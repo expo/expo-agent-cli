@@ -530,14 +530,14 @@ describe('@expo/agent-cli dev --detach', () => {
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a plain detach of a run
     // that builds reports at once, so its port is the plan's, not the one a busy-port retry takes
     // later. A --wait-ready repeat follows that run to the port it serves on.
-    it('reports a building run at once, refuses a plain repeat, and a --wait-ready repeat follows it', async () => {
+    it('reports a building run at once, refuses a plain or other-platform repeat, and a --wait-ready repeat follows it', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
       const env = {
         ...servingEnv(projectRoot),
         RCT_METRO_PORT: '8473',
         STUB_EXPO_PORT_BUSY: '8473',
-        STUB_EXPO_BUILD_DELAY_MS: '8000',
+        STUB_EXPO_BUILD_DELAY_MS: '12000',
         // Shorter than the build: the follow waits on the build budget, not this one.
         AGENT_CLI_DETACH_TIMEOUT_MS: '3000',
       };
@@ -551,18 +551,23 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(first.exitCode, first.all).toBe(0);
         expect(JSON.parse(first.stdout)).toMatchObject({ phase: 'building', ready: null });
 
-        // A repeat during the build is refused, not reported as the run it found.
-        const repeated = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', '--ios', '--local', '--detach', '--json'],
-          { env, reject: false }
-        );
-        expect(repeated.exitCode, repeated.all).toBe(20);
-        expect(JSON.parse(repeated.stdout).error).toMatchObject({
-          code: 'DEV_SERVER_RUNNING',
-          data: { phase: 'building' },
-          suggestedCommand: 'npx @expo/agent-cli dev:logs',
-        });
+        // A plain repeat, and a --wait-ready repeat for a platform the build does not open, are
+        // refused, not reported as the run they found.
+        for (const args of [
+          ['--ios', '--local', '--detach', '--json'],
+          ['--android', '--local', '--detach', '--wait-ready', '--json'],
+        ]) {
+          const repeated = await executeAgentCliAsync(projectRoot, ['dev', ...args], {
+            env,
+            reject: false,
+          });
+          expect(repeated.exitCode, repeated.all).toBe(20);
+          expect(JSON.parse(repeated.stdout).error).toMatchObject({
+            code: 'DEV_SERVER_RUNNING',
+            data: { phase: 'building' },
+            suggestedCommand: 'npx @expo/agent-cli dev:logs',
+          });
+        }
 
         const followed = await executeAgentCliAsync(
           projectRoot,

@@ -27,7 +27,8 @@ export type ReuseSession =
 /** What a `dev --detach` run did that decides whether it opened an app. */
 export type DevRun =
   | {
-      kind: 'spawned';
+      /** A child that opens the app: the one this run spawned, or a local build it followed. */
+      kind: 'child-opens';
       /** The platform of the EAS session the child opens the app on. */
       easPlatform: NativePlatform | null;
       /** The platform of this worktree's local binding. */
@@ -39,12 +40,6 @@ export type DevRun =
       easPlatform: NativePlatform | null;
       /** `none` for a `smoke` reuse, which opens nothing. */
       session: ReuseSession;
-    }
-  | {
-      /** A local run that this run followed through its build. Its child opens the app. */
-      kind: 'followed-build';
-      boundPlatform: NativePlatform | null;
-      open: boolean;
     };
 
 /** The `app` of the `--json` report: the app wait ended with a loaded app. */
@@ -67,9 +62,7 @@ export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
     const staleTargetIds = session.kind === 'reopened' ? session.staleTargetIds : [];
     return { on: 'eas', platform: easPlatform, staleTargetIds };
   }
-  if (run.kind === 'spawned' && run.easPlatform != null) {
-    return { on: 'eas', platform: run.easPlatform, staleTargetIds: [] };
-  }
+  if (run.easPlatform != null) return { on: 'eas', platform: run.easPlatform, staleTargetIds: [] };
   return run.open && run.boundPlatform != null
     ? { on: 'local', platform: run.boundPlatform, staleTargetIds: [] }
     : null;

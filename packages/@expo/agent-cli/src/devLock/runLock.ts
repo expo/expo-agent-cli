@@ -20,11 +20,16 @@ type Published = Extract<RunEvent, { type: 'published' }>;
  */
 export class RunLock {
   readonly #projectRoot: string;
+  readonly #localOpenPlatform: DevServerLockInfo['localOpenPlatform'];
   #state: RunState = { phase: 'unlocked', easOpen: 'none' };
   #handle: DevServerLockHandle | null = null;
 
-  constructor(projectRoot: string) {
+  constructor(
+    projectRoot: string,
+    localOpenPlatform: DevServerLockInfo['localOpenPlatform'] = null
+  ) {
     this.#projectRoot = projectRoot;
+    this.#localOpenPlatform = localOpenPlatform;
   }
 
   get state(): RunState {
@@ -37,7 +42,7 @@ export class RunLock {
     if (this.#handle || !next || !isHeld(next)) return this.#commit(published);
     const handle = await acquireAsync(
       this.#projectRoot,
-      lockInfo(this.#projectRoot, next),
+      lockInfo(this.#projectRoot, this.#localOpenPlatform, next),
       published.source
     );
     if (!handle) return;
@@ -86,7 +91,7 @@ export class RunLock {
     const handle = this.#handle;
     if (!handle) return;
     if (isHeld(next)) {
-      handle.update(lockInfo(this.#projectRoot, next));
+      handle.update(lockInfo(this.#projectRoot, this.#localOpenPlatform, next));
     } else {
       this.#handle = null;
       handle.release();
@@ -102,9 +107,10 @@ export class RunLock {
  */
 export async function withRunLockAsync<T>(
   projectRoot: string,
-  run: (lock: RunLock) => Promise<T>
+  run: (lock: RunLock) => Promise<T>,
+  { localOpenPlatform = null }: Pick<Partial<DevServerLockInfo>, 'localOpenPlatform'> = {}
 ): Promise<T> {
-  const lock = new RunLock(projectRoot);
+  const lock = new RunLock(projectRoot, localOpenPlatform);
   try {
     return await run(lock);
   } finally {
@@ -113,7 +119,11 @@ export async function withRunLockAsync<T>(
 }
 
 /** What the lock answers in a held state. */
-function lockInfo(projectRoot: string, state: HeldRunState): DevServerLockInfo {
+function lockInfo(
+  projectRoot: string,
+  localOpenPlatform: DevServerLockInfo['localOpenPlatform'],
+  state: HeldRunState
+): DevServerLockInfo {
   return {
     url: `http://127.0.0.1:${state.port}`,
     port: state.port,
@@ -122,6 +132,7 @@ function lockInfo(projectRoot: string, state: HeldRunState): DevServerLockInfo {
     startedAt: new Date(state.since).toISOString(),
     projectRoot,
     easPlatform: state.easPlatform,
+    localOpenPlatform,
     easOpenFinished: state.easOpen === 'returned',
     phase: state.phase,
   };

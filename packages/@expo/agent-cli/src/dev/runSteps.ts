@@ -4,7 +4,12 @@
 
 import os from 'node:os';
 
-import { publishPlannedPortAsync, withRunLockAsync, type RunLock } from '../devLock';
+import {
+  publishPlannedPortAsync,
+  withRunLockAsync,
+  type DevServerLockInfo,
+  type RunLock,
+} from '../devLock';
 import { isDevServerStep } from './forwardedArgs';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
@@ -35,16 +40,20 @@ export interface RunSteps {
 export async function withRunAsync<T>(
   projectRoot: string,
   plan: StartPlan,
-  easPlatform: 'ios' | 'android' | null,
+  opens: Pick<DevServerLockInfo, 'easPlatform' | 'localOpenPlatform'>,
   run: (lock: RunLock, steps: RunSteps) => Promise<T>
 ): Promise<T> {
-  return await withRunLockAsync(projectRoot, async (lock) => {
-    const port = plan.devServerPort?.port;
-    if (port != null && plan.steps.findIndex(isDevServerStep) > 0) {
-      await publishPlannedPortAsync(lock, projectRoot, port, easPlatform);
-    }
-    return await withSignalsAsync((steps) => run(lock, steps));
-  });
+  return await withRunLockAsync(
+    projectRoot,
+    async (lock) => {
+      const port = plan.devServerPort?.port;
+      if (port != null && plan.steps.findIndex(isDevServerStep) > 0) {
+        await publishPlannedPortAsync(lock, projectRoot, port, opens.easPlatform);
+      }
+      return await withSignalsAsync((steps) => run(lock, steps));
+    },
+    { localOpenPlatform: opens.localOpenPlatform }
+  );
 }
 
 /** Run `run`, and stop it between steps on SIGINT or SIGTERM. */

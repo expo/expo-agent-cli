@@ -362,7 +362,7 @@ export function stillBuildingOnLockError(
     [
       `This project's dev run (pid ${lock.pid}) is still building after ${Math.round(waitedMs / 1000)} s, so its dev server is not up yet.`,
       `Why: its plan builds before it serves, and its lock says that it builds. The run keeps going and starts the dev server on ${lock.url} when the build ends. AGENT_CLI_DETACH_BUILD_TIMEOUT_MS sets how long --wait-ready waits for a build.`,
-      `How: run "${rerun}" again. It follows this run and starts no second one. "${PROGRAM_PREFIX} dev:logs" shows the build of a detached run. "${PROGRAM_PREFIX} dev:stop" stops the run.`,
+      `How: run "${rerun}" again. While this run builds, that command follows it and starts no second one. "${PROGRAM_PREFIX} dev:logs" shows the build of a detached run. "${PROGRAM_PREFIX} dev:stop" stops the run.`,
     ].join('\n')
   );
   error.exitCode = EXIT_OUTCOME_TIMEOUT;

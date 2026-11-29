@@ -32,7 +32,7 @@ import {
 import { appReachedDevice } from './buildEvidence';
 import { event as devEvent } from './events';
 import { isDevServerStep } from './forwardedArgs';
-import { type DevOptions } from './resolveOptions';
+import { localOpenPlatform, type DevOptions } from './resolveOptions';
 import { DevServerStepRunner } from './runDevServerStep';
 import { withRunAsync, type RunSteps } from './runSteps';
 
@@ -87,7 +87,8 @@ export async function executeDevPlanAsync(
 ): Promise<ExecutedDevPlan> {
   const output = stepOutputFor(options);
   const server = new DevServerStepRunner(projectRoot, plan, options, acquired, output);
-  const outcome = await withRunAsync(projectRoot, plan, server.easPlatform, (lock, steps) =>
+  const opens = { easPlatform: server.easPlatform, localOpenPlatform: localOpenPlatform(options) };
+  const outcome = await withRunAsync(projectRoot, plan, opens, (lock, steps) =>
     runPlanStepsAsync(projectRoot, plan, state, options, output, server, { lock, steps })
   );
   if (outcome.status === 'failed') {

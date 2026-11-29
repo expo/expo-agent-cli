@@ -1,7 +1,7 @@
 import { env } from '../../utils/env';
 import { CALLER_ARGV_ENV } from '../deviceOption';
 import { parseAgentCliSettings } from '../../settings/parse';
-import { resolveDevOptions } from '../resolveOptions';
+import { localOpenPlatform, resolveDevOptions } from '../resolveOptions';
 
 describe(resolveDevOptions, () => {
   it(`should forward every argument the plan engine does not own`, () => {
@@ -465,5 +465,19 @@ describe('the caller argv of a detached child', () => {
   ])('resolves detachedChild once from the variable (%j)', (value, detachedChild) => {
     vi.stubEnv('__EXPO_AGENT_CLI_DETACHED', value);
     expect(resolveDevOptions(child).detachedChild).toBe(detachedChild);
+  });
+});
+
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — what a follower matches.
+describe(localOpenPlatform, () => {
+  it.each([
+    [['--ios', '--local'], 'ios'],
+    [['--android', '--local'], 'android'],
+    [['--ios', '--local', '--no-open'], null],
+    [['--ios', '--eas'], null],
+    [['--web'], null],
+    [['--ios', '--local', '--plan'], null],
+  ])('%j opens on %s', (argv, expected) => {
+    expect(localOpenPlatform(resolveDevOptions(argv))).toBe(expected);
   });
 });

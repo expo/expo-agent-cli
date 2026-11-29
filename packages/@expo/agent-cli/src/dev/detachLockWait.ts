@@ -9,10 +9,10 @@ import { stillBuildingOnLockError } from './detachHealth';
 /** How often the lock is asked while the parent waits for it. */
 const LOCK_POLL_INTERVAL_MS = 200;
 
-/** A lock answer, and when `detachTimeoutMs` starts to count for the waits after it. */
+/** A lock answer, and the deadline of the waits after it. */
 interface LockWait {
   lock: DevServerLockInfo | null;
-  budgetFrom: number;
+  readyBy: number;
 }
 
 /**
@@ -21,59 +21,61 @@ interface LockWait {
  * an exited child may still have a lock answer. Only exit recovers the last building lock;
  * a deadline uses the current answer, even when it is null.
  *
- * While the lock says `building`, the deadline is the build budget. After it, the detach budget
- * counts again from the last `building` read, so a long build leaves the dev server its full wait.
+ * While the lock says `building`, the deadline is the build budget. Each `building` read moves
+ * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait.
  */
 async function waitForLockAsync(
   projectRoot: string,
   {
+    readyBy: initialReadyBy,
     timeoutMs,
     buildTimeoutMs,
     hasExited,
-    acceptBuilding = false,
+    acceptBuilding,
   }: {
+    readyBy: number;
     timeoutMs: number;
     buildTimeoutMs: number;
     hasExited: () => boolean;
-    acceptBuilding?: boolean;
+    acceptBuilding: boolean;
   }
 ): Promise<LockWait> {
-  const start = Date.now();
-  let budgetFrom = start;
+  const buildBy = Date.now() + buildTimeoutMs;
+  let readyBy = initialReadyBy;
   // A run that ends in its build lets go of its lock; its last `building` answer says it built.
   let building: DevServerLockInfo | null = null;
   for (;;) {
     const lock = await readDevServerLockAsync(projectRoot);
     if (lock?.phase === 'building') {
       building = lock;
-      budgetFrom = Date.now();
+      readyBy = Date.now() + timeoutMs;
     }
     // A `building` lock has no dev server yet. It ends the wait only for a caller that reports it.
-    if (lock?.phase === 'building' && acceptBuilding) return { lock, budgetFrom };
+    if (lock?.phase === 'building' && acceptBuilding) return { lock, readyBy };
     if (lock && lock.phase !== 'building') {
       const spawnedAt = Date.parse(lock.startedAt);
       if (lock.portReported || Date.now() - spawnedAt >= PORT_WATCH_TIMEOUT_MS) {
-        return { lock, budgetFrom };
+        return { lock, readyBy };
       }
     }
     // Checked after the read, not before: a child that started the dev server and exited in the
     // same instant still published a lock, and that lock is the answer.
     if (hasExited()) {
-      return { lock: lock ?? building, budgetFrom };
+      return { lock: lock ?? building, readyBy };
     }
-    const deadline = lock?.phase === 'building' ? start + buildTimeoutMs : budgetFrom + timeoutMs;
+    const deadline = lock?.phase === 'building' ? buildBy : readyBy;
     if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
-      return { lock, budgetFrom };
+      return { lock, readyBy };
     }
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
   }
 }
 
 /**
- * What a wait for this project's lock came to, for a run that may still build. `budgetFrom` is
- * when `detachTimeoutMs` starts to count for the waits after it.
+ * What a wait for this project's lock came to, for a run that may still build. `readyBy` is the
+ * deadline of the dev-server and app waits after it.
  */
-type DetachedStartup = { budgetFrom: number } & (
+type DetachedStartup = { readyBy: number } & (
   | { kind: 'building' | 'serving' | 'finishing' | 'build-ended'; lock: DevServerLockInfo }
   | { kind: 'unobserved' }
 );
@@ -89,18 +91,25 @@ type DetachedStartup = { budgetFrom: number } & (
 export async function waitForDetachedStartupAsync(
   projectRoot: string,
   options: DevOptions,
-  startedAt: number,
-  hasExited: () => boolean
+  {
+    startedAt,
+    readyBy,
+    hasExited,
+  }: { startedAt: number; readyBy: number; hasExited: () => boolean }
 ): Promise<DetachedStartup> {
-  const { lock, budgetFrom } = await waitForLockAsync(projectRoot, {
+  const wait = await waitForLockAsync(projectRoot, {
+    readyBy,
     timeoutMs: options.detachTimeoutMs,
     buildTimeoutMs: env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS,
     hasExited,
     acceptBuilding: !options.waitReady,
   });
-  if (!lock) return { kind: 'unobserved', budgetFrom };
-  if (lock.phase !== 'building') return { kind: lock.phase, lock, budgetFrom };
-  if (hasExited() || !isProcessAlive(lock.pid)) return { kind: 'build-ended', lock, budgetFrom };
+  const { lock } = wait;
+  if (!lock) return { kind: 'unobserved', readyBy: wait.readyBy };
+  if (lock.phase !== 'building') return { kind: lock.phase, lock, readyBy: wait.readyBy };
+  if (hasExited() || !isProcessAlive(lock.pid)) {
+    return { kind: 'build-ended', lock, readyBy: wait.readyBy };
+  }
   if (options.waitReady) throw stillBuildingOnLockError(lock, options, Date.now() - startedAt);
-  return { kind: 'building', lock, budgetFrom };
+  return { kind: 'building', lock, readyBy: wait.readyBy };
 }

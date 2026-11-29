@@ -175,9 +175,9 @@ async function installStep(walk: PhaseWalk, createdByBoot: boolean): Promise<Ste
   // @ref llp/0005-runtime-loop-tools.rfc.md §The gate installs the app, whichever app it is
   //
   // The build budget rather than an install budget, because this phase now covers both and the
-  // larger of the two is a native compile — `NATIVE_BUILD_TIMEOUT_MS`. A download that finishes in twenty seconds is not made
-  // slower by a bound it never reaches; a compile stopped at two minutes is a build reported as
-  // failed for no reason (§It builds what the app needs, and says so first).
+  // larger of the two is a native compile (`NATIVE_BUILD_TIMEOUT_MS`). A download that finishes in
+  // twenty seconds is not made slower by a bound it never reaches; a compile stopped at two minutes
+  // is a build reported as failed for no reason (§It builds what the app needs, and says so first).
   const { value: installed } = await walk.record(
     'install-app',
     async () => {

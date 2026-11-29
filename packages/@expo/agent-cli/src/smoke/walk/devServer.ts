@@ -10,7 +10,8 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, options, environment, cleanups, phases, report } = walk;
   let started = false;
   /**
-   * The start phase ran a plan that compiled (@ref ../../utils/nativeBuild).
+   * The start phase ran a plan that compiled (@ref llp/0005-runtime-loop-tools.rfc.md §It builds
+   * what the app needs, and says so first).
    *
    * Kept for the follow-ups, and set whether the start succeeded or failed: a build that failed is
    * exactly the case where the cheapest next step differs from the ordinary one.

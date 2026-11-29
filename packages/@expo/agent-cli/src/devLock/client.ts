@@ -118,7 +118,8 @@ export async function probeDevServerLockAsync(
 /**
  * Parse one lock line into the info it names, or null.
  *
- * Every field but `portReported`, `easPlatform`, `easOpenFinished` and `phase` is required. A
+ * Every field but `portReported`, `easPlatform`, `localOpenPlatform`, `easOpenFinished` and `phase` is
+ * required. A
  * partial answer is treated as no answer, because the point of the lock is that what a reader gets
  * is complete and current — half of it is neither.
  */
@@ -146,6 +147,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     startedAt,
     projectRoot,
     easPlatform,
+    localOpenPlatform,
     easOpenFinished,
     phase,
   } = parsed as Record<string, unknown>;
@@ -169,6 +171,8 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     startedAt,
     projectRoot,
     easPlatform: easPlatform === 'ios' || easPlatform === 'android' ? easPlatform : null,
+    localOpenPlatform:
+      localOpenPlatform === 'ios' || localOpenPlatform === 'android' ? localOpenPlatform : null,
     easOpenFinished: easOpenFinished === true,
     phase: phase === 'building' || phase === 'finishing' ? phase : 'serving',
   };

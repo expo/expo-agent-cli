@@ -3,6 +3,8 @@
 import type { StartPlan } from '../../project/types';
 import { withRunAsync } from '../runSteps';
 
+const NO_OPEN = { easPlatform: null, localOpenPlatform: null };
+
 // A plan that serves nothing takes no lock, so the run touches no socket.
 const plan = { steps: [] } as unknown as StartPlan;
 
@@ -14,7 +16,7 @@ describe(withRunAsync, () => {
   it(`ends the process at once on a signal between steps`, async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
-    await withRunAsync('/project', plan, null, async (_lock, steps) => {
+    await withRunAsync('/project', plan, NO_OPEN, async (_lock, steps) => {
       await steps.stepAsync(async () => {});
       process.emit('SIGTERM', 'SIGTERM');
     });
@@ -26,7 +28,7 @@ describe(withRunAsync, () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
     await expect(
-      withRunAsync('/project', plan, null, async (_lock, steps) => {
+      withRunAsync('/project', plan, NO_OPEN, async (_lock, steps) => {
         await steps.stepAsync(async () => {
           process.emit('SIGINT', 'SIGINT');
         });
@@ -40,7 +42,7 @@ describe(withRunAsync, () => {
   // has nothing to forward the signal to, so the child must never start.
   it(`aborts the step's signal with DEV_INTERRUPTED before its child exists`, async () => {
     await expect(
-      withRunAsync('/project', plan, null, (_lock, steps) =>
+      withRunAsync('/project', plan, NO_OPEN, (_lock, steps) =>
         steps.stepAsync(async (signal) => {
           process.emit('SIGTERM', 'SIGTERM');
           signal.throwIfAborted();

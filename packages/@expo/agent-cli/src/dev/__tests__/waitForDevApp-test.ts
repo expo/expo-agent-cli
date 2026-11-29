@@ -1,7 +1,7 @@
 import { appWaitOf, type DevRun, type ReuseSession } from '../waitForDevApp';
 
-const spawned = (run: Partial<Extract<DevRun, { kind: 'spawned' }>> = {}): DevRun => ({
-  kind: 'spawned',
+const spawned = (run: Partial<Extract<DevRun, { kind: 'child-opens' }>> = {}): DevRun => ({
+  kind: 'child-opens',
   easPlatform: null,
   boundPlatform: null,
   open: true,
@@ -43,18 +43,6 @@ describe(appWaitOf, () => {
     ['an EAS re-run without --wait-ready', false, reused(reopened), null],
     ['a re-run with no session', true, reused({ ...reopened, sessionId: null }), null],
     ['a smoke reuse', true, reused({ kind: 'none' }), null],
-    [
-      'a local re-run that followed a build',
-      true,
-      { kind: 'followed-build', boundPlatform: 'ios', open: true },
-      { on: 'local', platform: 'ios', staleTargetIds: [] },
-    ],
-    [
-      'a followed build with no bound device',
-      true,
-      { kind: 'followed-build', boundPlatform: null, open: true },
-      null,
-    ],
   ] as const)('%s', (_case, waitReady, run, expected) => {
     expect(appWaitOf(waitReady, run)).toEqual(expected);
   });
