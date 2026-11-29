@@ -1,6 +1,7 @@
 import type { AppConnectionResult } from '../../runtime/waitReady';
 import { noScreenshot } from '../results';
-import { APP_PROBE_MS, BUILD_DEV_SERVER_TIMEOUT_MS, START_SESSION_TIMEOUT_MS } from '../timeouts';
+import { NATIVE_BUILD_TIMEOUT_MS } from '../../utils/nativeBuild';
+import { APP_PROBE_MS, START_SESSION_TIMEOUT_MS } from '../timeouts';
 import type { PhaseWalk, Step } from './walk';
 
 /** What phase 4 and the install hand the `app` phase. */
@@ -174,8 +175,7 @@ async function installStep(walk: PhaseWalk, createdByBoot: boolean): Promise<Ste
   // @ref llp/0005-runtime-loop-tools.rfc.md §The gate installs the app, whichever app it is
   //
   // The build budget rather than an install budget, because this phase now covers both and the
-  // larger of the two is a native compile — the same `BUILD_DEV_SERVER_TIMEOUT_MS` the start
-  // phase gives a plan that compiles. A download that finishes in twenty seconds is not made
+  // larger of the two is a native compile — `NATIVE_BUILD_TIMEOUT_MS`. A download that finishes in twenty seconds is not made
   // slower by a bound it never reaches; a compile stopped at two minutes is a build reported as
   // failed for no reason (§It builds what the app needs, and says so first).
   const { value: installed } = await walk.record(
@@ -198,7 +198,7 @@ async function installStep(walk: PhaseWalk, createdByBoot: boolean): Promise<Ste
             value: result,
           };
     },
-    { budgetMs: BUILD_DEV_SERVER_TIMEOUT_MS, bootstrap: true }
+    { budgetMs: NATIVE_BUILD_TIMEOUT_MS, bootstrap: true }
   );
   if (installed.ok) {
     // @ref llp/0005-runtime-loop-tools.rfc.md §Putting Expo Go on a simulator that has not got

@@ -13,7 +13,6 @@ import { waitForBundlerReadyAsync } from '../../runtime/waitReady';
 import { localRequirement } from '../../toolchain/runsOn';
 import { firstLine } from '../../utils/text';
 import type { SmokeDeps } from '../contract';
-import { BUILD_DEV_SERVER_TIMEOUT_MS, START_DEV_SERVER_TIMEOUT_MS } from '../timeouts';
 import { smokeCommand } from '../suggest';
 import { whatAndHow } from './reasons';
 import { deviceBoundByStart, START_DEV_SERVER_ARGV, startPortArgs } from './startArgs';
@@ -110,19 +109,13 @@ async function startDevServer(
     // `print: false`: the detached start is one phase of this run, and this run prints one
     // report. Its `cli:dev_detach` event is still emitted, so nothing about it is hidden.
     //
-    // The budget is this phase's own (@ref ../timeouts §START_DEV_SERVER_TIMEOUT_MS) rather than
-    // `--timeout`, which bounds the phases that read the app and is not charged for the start.
-    await devDetachAsync(
-      projectRoot,
-      {
-        ...resolveDevOptions(argv),
-        // A plan that compiles needs a budget the shape of a compile
-        // (@ref ../timeouts §BUILD_DEV_SERVER_TIMEOUT_MS).
-        detachTimeoutMs:
-          target.buildLocation != null ? BUILD_DEV_SERVER_TIMEOUT_MS : START_DEV_SERVER_TIMEOUT_MS,
-      },
-      { print: false, reuseRunning: true }
-    );
+    // The budgets are `dev --detach --wait-ready`'s own, not `--timeout`, which bounds the phases
+    // that read the app: a build gets the build budget while the lock says `building`
+    // (@ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization).
+    await devDetachAsync(projectRoot, resolveDevOptions(argv), {
+      print: false,
+      reuseRunning: true,
+    });
   } catch (error: unknown) {
     return {
       ok: false,

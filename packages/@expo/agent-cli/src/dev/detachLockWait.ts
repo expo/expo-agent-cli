@@ -9,7 +9,7 @@ import { stillBuildingOnLockError } from './detachHealth';
 /** How often the lock is asked while the parent waits for it. */
 const LOCK_POLL_INTERVAL_MS = 200;
 
-/** A lock answer, and the instant the waits after it count their budget from. */
+/** A lock answer, and when `detachTimeoutMs` starts to count for the waits after it. */
 interface LockWait {
   lock: DevServerLockInfo | null;
   budgetFrom: number;
@@ -61,10 +61,7 @@ async function waitForLockAsync(
     if (hasExited()) {
       return { lock: lock ?? building, budgetFrom };
     }
-    const deadline =
-      lock?.phase === 'building'
-        ? start + Math.max(timeoutMs, buildTimeoutMs)
-        : budgetFrom + timeoutMs;
+    const deadline = lock?.phase === 'building' ? start + buildTimeoutMs : budgetFrom + timeoutMs;
     if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
       return { lock, budgetFrom };
     }
@@ -74,14 +71,12 @@ async function waitForLockAsync(
 
 /**
  * What a wait for this project's lock came to, for a run that may still build. `budgetFrom` is
- * the instant the dev-server and app waits after it count `detachTimeoutMs` from.
+ * when `detachTimeoutMs` starts to count for the waits after it.
  */
-type DetachedStartup =
-  | { kind: 'building'; lock: DevServerLockInfo; budgetFrom: number }
-  | { kind: 'serving'; lock: DevServerLockInfo; budgetFrom: number }
-  | { kind: 'finishing'; lock: DevServerLockInfo; budgetFrom: number }
-  | { kind: 'build-ended'; lock: DevServerLockInfo; budgetFrom: number }
-  | { kind: 'unobserved' };
+type DetachedStartup = { budgetFrom: number } & (
+  | { kind: 'building' | 'serving' | 'finishing' | 'build-ended'; lock: DevServerLockInfo }
+  | { kind: 'unobserved' }
+);
 
 /**
  * Wait for this project's lock, past a run that builds.
@@ -103,7 +98,7 @@ export async function waitForDetachedStartupAsync(
     hasExited,
     acceptBuilding: !options.waitReady,
   });
-  if (!lock) return { kind: 'unobserved' };
+  if (!lock) return { kind: 'unobserved', budgetFrom };
   if (lock.phase !== 'building') return { kind: lock.phase, lock, budgetFrom };
   if (hasExited() || !isProcessAlive(lock.pid)) return { kind: 'build-ended', lock, budgetFrom };
   if (options.waitReady) throw stillBuildingOnLockError(lock, options, Date.now() - startedAt);

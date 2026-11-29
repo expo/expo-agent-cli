@@ -1,5 +1,7 @@
 import { boolish, int } from 'getenv';
 
+import { NATIVE_BUILD_TIMEOUT_MS } from './nativeBuild';
+
 /**
  * Environment variables `@expo/agent-cli` reads. This is a deliberately small subset of the
  * `@expo/cli` `Env` class: the process boundary means `@expo/agent-cli` forwards the rest to
@@ -110,13 +112,12 @@ class Env {
   }
 
   /**
-   * How long `dev --detach --wait-ready` waits while the run's lock says `building`. The size of a
-   * cold native build, as `smoke` gives one (`BUILD_DEV_SERVER_TIMEOUT_MS`).
+   * How long `dev --detach --wait-ready` waits while the run's lock says `building`.
    *
    * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */
   get AGENT_CLI_DETACH_BUILD_TIMEOUT_MS() {
-    return int('AGENT_CLI_DETACH_BUILD_TIMEOUT_MS', 1_800_000);
+    return int('AGENT_CLI_DETACH_BUILD_TIMEOUT_MS', NATIVE_BUILD_TIMEOUT_MS);
   }
 
   /** @internal Force the webcontainer environment checks to pass */

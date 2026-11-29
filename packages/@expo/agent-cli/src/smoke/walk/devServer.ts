@@ -10,7 +10,7 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, options, environment, cleanups, phases, report } = walk;
   let started = false;
   /**
-   * The start phase ran a plan that compiled (@ref ../timeouts §BUILD_DEV_SERVER_TIMEOUT_MS).
+   * The start phase ran a plan that compiled (@ref ../../utils/nativeBuild).
    *
    * Kept for the follow-ups, and set whether the start succeeded or failed: a build that failed is
    * exactly the case where the cheapest next step differs from the ordinary one.

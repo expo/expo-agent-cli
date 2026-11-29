@@ -112,7 +112,7 @@ function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
     // The `start-dev-server` phase is only in the list for a run that performed one, and it is
-    // charged as a build when the plan compiled (@ref ./timeouts §BUILD_DEV_SERVER_TIMEOUT_MS).
+    // charged as a build when the plan compiled (@ref ../utils/nativeBuild).
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
     port: startPortArgs(options.devServerUrl)[1] ?? null,

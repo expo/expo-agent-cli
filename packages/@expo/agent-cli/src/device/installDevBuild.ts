@@ -25,6 +25,7 @@
 // **It is not `@expo/agent-cli dev`.** That plans and starts a dev server, which is the thing this
 // run has already done; asking for it again from inside the install phase would start a second one.
 
+import { NATIVE_BUILD_TIMEOUT_MS } from '../utils/nativeBuild';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { modelOf, runAdbAsync } from './adb';
 import { isAdbDeviceStateUsable, parseAdbDeviceList } from './adbDeviceList';
@@ -64,16 +65,6 @@ export async function androidDeviceNameAsync(
   const record = parseAdbDeviceList(listed.stdout).find((record) => record.serial === serial);
   return record && isAdbDeviceStateUsable(record.state) ? modelOf(record.metadata) : null;
 }
-
-/**
- * How long the build gets.
- *
- * The same budget the start phase gives a plan that compiles (`BUILD_DEV_SERVER_TIMEOUT_MS`), and
- * for the same reason: a cold `expo run:ios` is a pod install and a full native compile, and the
- * cost of a bound that is too short is the worst failure this command has — twenty minutes spent
- * and then a timeout reported for a build that was going fine.
- */
-const BUILD_TIMEOUT_MS = 1_800_000;
 
 /** What putting a development build on a device amounted to. Never throws: a failure is a result. */
 export interface InstallDevBuildResult {
@@ -124,7 +115,7 @@ export async function installDevBuildAsync(
   deviceId: string,
   {
     spawn = spawnCaptureAsync,
-    timeoutMs = BUILD_TIMEOUT_MS,
+    timeoutMs = NATIVE_BUILD_TIMEOUT_MS,
     verifyInstalledAsync,
   }: InstallDevBuildOptions = {}
 ): Promise<InstallDevBuildResult> {
