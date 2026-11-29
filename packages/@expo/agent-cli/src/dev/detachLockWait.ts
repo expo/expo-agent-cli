@@ -72,6 +72,21 @@ async function waitForLockAsync(
 }
 
 /**
+ * Whether a local `dev --wait-ready` follows this lock: only a build that opens its app on this
+ * run's platform, so the app wait has an app, and on the port this run named, if it named one.
+ * A follower takes the owner's device and other flags.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+ */
+export function followsBuild(options: DevOptions, lock: DevServerLockInfo): boolean {
+  return (
+    lock.phase === 'building' &&
+    lock.localOpenPlatform === options.platform &&
+    (options.port == null || options.port === lock.port)
+  );
+}
+
+/**
  * What a wait for this project's lock came to, for a run that may still build. `readyBy` is the
  * deadline of the dev-server and app waits after it.
  */
@@ -110,6 +125,9 @@ export async function waitForDetachedStartupAsync(
   if (hasExited() || !isProcessAlive(lock.pid)) {
     return { kind: 'build-ended', lock, readyBy: wait.readyBy };
   }
-  if (options.waitReady) throw stillBuildingOnLockError(lock, options, Date.now() - startedAt);
+  if (options.waitReady) {
+    const rerunFollows = options.deviceBackend === 'eas' || followsBuild(options, lock);
+    throw stillBuildingOnLockError(lock, options, Date.now() - startedAt, rerunFollows);
+  }
   return { kind: 'building', lock, readyBy: wait.readyBy };
 }

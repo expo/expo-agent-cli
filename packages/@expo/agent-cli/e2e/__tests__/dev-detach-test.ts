@@ -16,6 +16,7 @@ import path from 'node:path';
 import { list as listSessions, tap } from '2g/api';
 
 import { PORT_WATCH_TIMEOUT_MS } from '../../src/devLock/port';
+import { rerunDevCommand } from '../../src/plan/rerun';
 import {
   executeAgentCliAsync,
   freePortAsync,
@@ -529,66 +530,110 @@ describe('@expo/agent-cli dev --detach', () => {
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a plain detach of a run
     // that builds reports at once, so its port is the plan's, not the one a busy-port retry takes
-    // later. A --wait-ready repeat follows that run to the port it serves on.
-    it('reports a building run at once, refuses a plain or other-platform repeat, and a --wait-ready repeat follows it', async () => {
+    // later. A --wait-ready repeat that runs out of build budget exits 22, and its next step, the
+    // same command, follows that run to the port it serves on.
+    it.each([
+      ['ios', 'android'],
+      ['android', 'ios'],
+    ] as const)(
+      'reports a building %s run at once, refuses other repeats, and its 22 retry follows it',
+      async (platform, other) => {
+        const projectRoot = await setupFixtureAsync('bare-app');
+        await installStubFingerprintAsync(projectRoot);
+        const env = {
+          ...servingEnv(projectRoot),
+          RCT_METRO_PORT: '8473',
+          STUB_EXPO_PORT_BUSY: '8473',
+          STUB_EXPO_BUILD_DELAY_MS: '15000',
+          // Shorter than the build: the follow waits on the build budget, not this one.
+          AGENT_CLI_DETACH_TIMEOUT_MS: '3000',
+        };
+        const follow = [`--${platform}`, '--local', '--detach', '--wait-ready', '--json'];
+
+        try {
+          const first = await executeAgentCliAsync(
+            projectRoot,
+            ['dev', `--${platform}`, '--local', '--detach', '--json'],
+            { env, reject: false }
+          );
+          expect(first.exitCode, first.all).toBe(0);
+          expect(JSON.parse(first.stdout)).toMatchObject({ phase: 'building', ready: null });
+
+          // A plain repeat, and a --wait-ready repeat for another platform or port, are refused,
+          // not reported as the run they found.
+          for (const args of [
+            [`--${platform}`, '--local', '--detach', '--json'],
+            [`--${other}`, '--local', '--detach', '--wait-ready', '--json'],
+            [...follow, '--port', '9473'],
+          ]) {
+            const repeated = await executeAgentCliAsync(projectRoot, ['dev', ...args], {
+              env,
+              reject: false,
+            });
+            expect(repeated.exitCode, repeated.all).toBe(20);
+            expect(JSON.parse(repeated.stdout).error).toMatchObject({
+              code: 'DEV_SERVER_RUNNING',
+              data: { phase: 'building' },
+              suggestedCommand: 'npx @expo/agent-cli dev:logs',
+            });
+          }
+
+          const expired = await executeAgentCliAsync(projectRoot, ['dev', ...follow], {
+            env: { ...env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '1000' },
+            reject: false,
+          });
+          expect(expired.exitCode, expired.all).toBe(22);
+          expect(JSON.parse(expired.stdout).error).toMatchObject({
+            code: 'DEV_DETACH_STILL_BUILDING',
+            suggestedCommand: rerunDevCommand(platform, follow),
+          });
+
+          const followed = await executeAgentCliAsync(projectRoot, ['dev', ...follow], {
+            env,
+            reject: false,
+          });
+          expect(followed.exitCode, followed.all).toBe(0);
+          const report = JSON.parse(followed.stdout);
+          expect(report).toMatchObject({
+            phase: 'serving',
+            alreadyRunning: true,
+            ready: true,
+            pid: JSON.parse(first.stdout).pid,
+          });
+          expect(report.port).not.toBe(8473);
+          expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
+          // One run: the follow spawned no second plan.
+          expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
+            [`run:${platform}`, '--port', '8473'],
+            [`run:${platform}`, '--port', String(report.port)],
+          ]);
+        } finally {
+          await cleanUpDetachedAsync(projectRoot);
+        }
+      }
+    );
+
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a run with --no-open
+    // publishes no local open, so its retry would not follow, and the 22 names dev:logs.
+    it('names dev:logs, not a retry, when a --no-open run is still building at its deadline', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
       const env = {
         ...servingEnv(projectRoot),
-        RCT_METRO_PORT: '8473',
-        STUB_EXPO_PORT_BUSY: '8473',
-        STUB_EXPO_BUILD_DELAY_MS: '12000',
-        // Shorter than the build: the follow waits on the build budget, not this one.
-        AGENT_CLI_DETACH_TIMEOUT_MS: '3000',
+        STUB_EXPO_BUILD_DELAY_MS: '15000',
+        AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '1000',
       };
-
       try {
-        const first = await executeAgentCliAsync(
+        const result = await executeAgentCliAsync(
           projectRoot,
-          ['dev', '--ios', '--local', '--detach', '--json'],
+          ['dev', '--ios', '--local', '--no-open', '--detach', '--wait-ready', '--json'],
           { env, reject: false }
         );
-        expect(first.exitCode, first.all).toBe(0);
-        expect(JSON.parse(first.stdout)).toMatchObject({ phase: 'building', ready: null });
-
-        // A plain repeat, and a --wait-ready repeat for a platform the build does not open, are
-        // refused, not reported as the run they found.
-        for (const args of [
-          ['--ios', '--local', '--detach', '--json'],
-          ['--android', '--local', '--detach', '--wait-ready', '--json'],
-        ]) {
-          const repeated = await executeAgentCliAsync(projectRoot, ['dev', ...args], {
-            env,
-            reject: false,
-          });
-          expect(repeated.exitCode, repeated.all).toBe(20);
-          expect(JSON.parse(repeated.stdout).error).toMatchObject({
-            code: 'DEV_SERVER_RUNNING',
-            data: { phase: 'building' },
-            suggestedCommand: 'npx @expo/agent-cli dev:logs',
-          });
-        }
-
-        const followed = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', '--ios', '--local', '--detach', '--wait-ready', '--json'],
-          { env, reject: false }
-        );
-        expect(followed.exitCode, followed.all).toBe(0);
-        const report = JSON.parse(followed.stdout);
-        expect(report).toMatchObject({
-          phase: 'serving',
-          alreadyRunning: true,
-          ready: true,
-          pid: JSON.parse(first.stdout).pid,
+        expect(result.exitCode, result.all).toBe(22);
+        expect(JSON.parse(result.stdout).error).toMatchObject({
+          code: 'DEV_DETACH_STILL_BUILDING',
+          suggestedCommand: 'npx @expo/agent-cli dev:logs',
         });
-        expect(report.port).not.toBe(8473);
-        expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
-        // One run: the follow spawned no second plan.
-        expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
-          ['run:ios', '--port', '8473'],
-          ['run:ios', '--port', String(report.port)],
-        ]);
       } finally {
         await cleanUpDetachedAsync(projectRoot);
       }

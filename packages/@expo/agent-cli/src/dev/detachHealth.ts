@@ -353,21 +353,26 @@ export function lostDevServerError(lock: DevServerLockInfo, logFile: string): Co
 export function stillBuildingOnLockError(
   lock: DevServerLockInfo,
   options: DevOptions,
-  waitedMs: number
+  waitedMs: number,
+  rerunFollows: boolean
 ): CommandError {
   const logFile = detachedLogPath(lock.projectRoot);
   const rerun = rerunDevCommand(options.platform, options.callerArgv);
+  const logs = `${PROGRAM_PREFIX} dev:logs`;
+  const how = rerunFollows
+    ? `How: run "${rerun}" again. While this run builds, that command follows it and starts no second one. "${logs}" shows the build of a detached run. "${PROGRAM_PREFIX} dev:stop" stops the run.`
+    : `How: "${logs}" shows the build of a detached run. "${PROGRAM_PREFIX} dev:stop" stops the run.`;
   const error = new CommandError(
     'DEV_DETACH_STILL_BUILDING',
     [
       `This project's dev run (pid ${lock.pid}) is still building after ${Math.round(waitedMs / 1000)} s, so its dev server is not up yet.`,
       `Why: its plan builds before it serves, and its lock says that it builds. The run keeps going and starts the dev server on ${lock.url} when the build ends. AGENT_CLI_DETACH_BUILD_TIMEOUT_MS sets how long --wait-ready waits for a build.`,
-      `How: run "${rerun}" again. While this run builds, that command follows it and starts no second one. "${PROGRAM_PREFIX} dev:logs" shows the build of a detached run. "${PROGRAM_PREFIX} dev:stop" stops the run.`,
+      how,
     ].join('\n')
   );
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
   error.data = { pid: lock.pid, url: lock.url, logFile, waitedMs };
-  error.suggestedCommand = rerun;
+  error.suggestedCommand = rerunFollows ? rerun : logs;
   return error;
 }
 

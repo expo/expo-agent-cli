@@ -40,7 +40,8 @@ export interface RunSteps {
 export async function withRunAsync<T>(
   projectRoot: string,
   plan: StartPlan,
-  opens: Pick<DevServerLockInfo, 'easPlatform' | 'localOpenPlatform'>,
+  easPlatform: DevServerLockInfo['easPlatform'],
+  localOpenPlatform: DevServerLockInfo['localOpenPlatform'],
   run: (lock: RunLock, steps: RunSteps) => Promise<T>
 ): Promise<T> {
   return await withRunLockAsync(
@@ -48,11 +49,11 @@ export async function withRunAsync<T>(
     async (lock) => {
       const port = plan.devServerPort?.port;
       if (port != null && plan.steps.findIndex(isDevServerStep) > 0) {
-        await publishPlannedPortAsync(lock, projectRoot, port, opens.easPlatform);
+        await publishPlannedPortAsync(lock, projectRoot, port, easPlatform);
       }
       return await withSignalsAsync((steps) => run(lock, steps));
     },
-    { localOpenPlatform: opens.localOpenPlatform }
+    { localOpenPlatform }
   );
 }
 

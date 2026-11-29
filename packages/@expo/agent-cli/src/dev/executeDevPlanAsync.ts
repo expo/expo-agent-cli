@@ -87,9 +87,13 @@ export async function executeDevPlanAsync(
 ): Promise<ExecutedDevPlan> {
   const output = stepOutputFor(options);
   const server = new DevServerStepRunner(projectRoot, plan, options, acquired, output);
-  const opens = { easPlatform: server.easPlatform, localOpenPlatform: localOpenPlatform(options) };
-  const outcome = await withRunAsync(projectRoot, plan, opens, (lock, steps) =>
-    runPlanStepsAsync(projectRoot, plan, state, options, output, server, { lock, steps })
+  const outcome = await withRunAsync(
+    projectRoot,
+    plan,
+    server.easPlatform,
+    localOpenPlatform(options),
+    (lock, steps) =>
+      runPlanStepsAsync(projectRoot, plan, state, options, output, server, { lock, steps })
   );
   if (outcome.status === 'failed') {
     const { failure } = outcome;

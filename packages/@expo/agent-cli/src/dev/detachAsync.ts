@@ -20,7 +20,7 @@ import {
   waitForChildVerdictAsync,
   watchOpenPlatformGraceAsync,
 } from './detachHealth';
-import { waitForDetachedStartupAsync } from './detachLockWait';
+import { followsBuild, waitForDetachedStartupAsync } from './detachLockWait';
 import { detachEas, reportDetached, WHOLE_LOG, type DetachEas } from './detachReport';
 import { otherPlatformSessionAsync } from './openAppEas';
 import { reopenEasAsync } from './reopenEas';
@@ -174,16 +174,13 @@ export async function devDetachAsync(
   return running ? await followRunningAsync(context, running) : await startDetachedAsync(context);
 }
 
-/** A local follow needs a build whose app is for this run's platform, so its app wait has an app. */
 function followsRunning(
   onRunning: OnRunning,
   options: DevOptions,
   lock: DevServerLockInfo
 ): boolean {
   if (onRunning === 'stop') return false;
-  if (onRunning === 'follow-build') {
-    return lock.phase === 'building' && lock.localOpenPlatform === options.platform;
-  }
+  if (onRunning === 'follow-build') return followsBuild(options, lock);
   return true;
 }
 
@@ -205,6 +202,10 @@ async function followRunningAsync(
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
   });
+  // A run that took the lock after the followed one ended is another run, with its own flags.
+  if (wait.kind !== 'build-ended' && 'lock' in wait && wait.lock.pid !== lock.pid) {
+    throw await runningStopAsync(projectRoot, options, wait.lock);
+  }
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, true);
   if (wait.kind === 'build-ended' || wait.kind === 'unobserved') {
     // A foreground run writes no detached log, so an older child's verdict is not this run's.
@@ -439,6 +440,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<OutcomeExi
     readyBy,
     hasExited,
   });
+  // A build moved the deadline of the waits after it; see waitForDetachedStartupAsync.
   const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {
     return await followForeignLockAsync(context, child, wait.lock);
