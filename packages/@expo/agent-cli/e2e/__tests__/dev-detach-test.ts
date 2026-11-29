@@ -529,15 +529,17 @@ describe('@expo/agent-cli dev --detach', () => {
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a plain detach of a run
     // that builds reports at once, so its port is the plan's, not the one a busy-port retry takes
-    // later.
-    it('reports a building run at once, then publishes the port the retry took', async () => {
+    // later. A --wait-ready repeat follows that run to the port it serves on.
+    it('reports a building run at once, refuses a plain repeat, and a --wait-ready repeat follows it', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
       const env = {
         ...servingEnv(projectRoot),
         RCT_METRO_PORT: '8473',
         STUB_EXPO_PORT_BUSY: '8473',
-        STUB_EXPO_BUILD_DELAY_MS: '2000',
+        STUB_EXPO_BUILD_DELAY_MS: '8000',
+        // Shorter than the build: the follow waits on the build budget, not this one.
+        AGENT_CLI_DETACH_TIMEOUT_MS: '3000',
       };
 
       try {
@@ -562,14 +564,26 @@ describe('@expo/agent-cli dev --detach', () => {
           suggestedCommand: 'npx @expo/agent-cli dev:logs',
         });
 
-        const deadline = Date.now() + 20_000;
-        let lock = await readDevLockAsync(projectRoot);
-        while (lock?.phase !== 'serving' && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          lock = await readDevLockAsync(projectRoot);
-        }
-        expect(lock).toMatchObject({ phase: 'serving' });
-        expect(lock!.port).not.toBe(8473);
+        const followed = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', '--ios', '--local', '--detach', '--wait-ready', '--json'],
+          { env, reject: false }
+        );
+        expect(followed.exitCode, followed.all).toBe(0);
+        const report = JSON.parse(followed.stdout);
+        expect(report).toMatchObject({
+          phase: 'serving',
+          alreadyRunning: true,
+          ready: true,
+          pid: JSON.parse(first.stdout).pid,
+        });
+        expect(report.port).not.toBe(8473);
+        expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
+        // One run: the follow spawned no second plan.
+        expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
+          ['run:ios', '--port', '8473'],
+          ['run:ios', '--port', String(report.port)],
+        ]);
       } finally {
         await cleanUpDetachedAsync(projectRoot);
       }

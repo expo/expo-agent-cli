@@ -39,6 +39,12 @@ export type DevRun =
       easPlatform: NativePlatform | null;
       /** `none` for a `smoke` reuse, which opens nothing. */
       session: ReuseSession;
+    }
+  | {
+      /** A local run that this run followed through its build. Its child opens the app. */
+      kind: 'followed-build';
+      boundPlatform: NativePlatform | null;
+      open: boolean;
     };
 
 /** The `app` of the `--json` report: the app wait ended with a loaded app. */
@@ -61,7 +67,9 @@ export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
     const staleTargetIds = session.kind === 'reopened' ? session.staleTargetIds : [];
     return { on: 'eas', platform: easPlatform, staleTargetIds };
   }
-  if (run.easPlatform != null) return { on: 'eas', platform: run.easPlatform, staleTargetIds: [] };
+  if (run.kind === 'spawned' && run.easPlatform != null) {
+    return { on: 'eas', platform: run.easPlatform, staleTargetIds: [] };
+  }
   return run.open && run.boundPlatform != null
     ? { on: 'local', platform: run.boundPlatform, staleTargetIds: [] }
     : null;

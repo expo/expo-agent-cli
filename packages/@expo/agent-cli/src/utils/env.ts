@@ -109,6 +109,16 @@ class Env {
     return int('AGENT_CLI_DETACH_TIMEOUT_MS', 120_000);
   }
 
+  /**
+   * How long `dev --detach --wait-ready` waits while the run's lock says `building`. The size of a
+   * cold native build, as `smoke` gives one (`BUILD_DEV_SERVER_TIMEOUT_MS`).
+   *
+   * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+   */
+  get AGENT_CLI_DETACH_BUILD_TIMEOUT_MS() {
+    return int('AGENT_CLI_DETACH_BUILD_TIMEOUT_MS', 1_800_000);
+  }
+
   /** @internal Force the webcontainer environment checks to pass */
   get EXPO_FORCE_WEBCONTAINER_ENV() {
     return boolish('EXPO_FORCE_WEBCONTAINER_ENV', false);
