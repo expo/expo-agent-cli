@@ -30,6 +30,16 @@ import {
   waitForAsync,
 } from '../utils';
 import { DETACHED_LOG_PATH, cleanUpDetachedAsync, detachEnv, STUB_ALIVE_MS } from '../detachUtils';
+import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
+import { startStubDevServerAsync } from '../stubDevServer';
+import {
+  androidBindingFixture,
+  BOOTED_SIMULATOR,
+  bindingFixture,
+  installStubAdbAsync,
+  installStubXcrunAsync,
+  stubEmulatorStatePath,
+} from './installedAppStubs';
 
 /** Whether a pid is still alive, without signalling it. */
 function isAlive(pid: number): boolean {
@@ -532,16 +542,57 @@ describe('@expo/agent-cli dev --detach', () => {
     // that builds reports at once, so its port is the plan's, not the one a busy-port retry takes
     // later. A --wait-ready repeat that runs out of build budget exits 22, and its next step, the
     // same command, follows that run to the port it serves on.
-    it.each([
-      ['ios', 'android'],
-      ['android', 'ios'],
-    ] as const)(
-      'reports a building %s run at once, refuses other repeats, and its 22 retry follows it',
+    /**
+     * Devices on, with this worktree bound to a stub device of `platform`, so the owner publishes
+     * a local open and a follower waits for the app on that device.
+     */
+    async function devicesOnAsync(
+      projectRoot: string,
+      platform: 'ios' | 'android'
+    ): Promise<Record<string, string>> {
+      if (platform === 'ios') {
+        await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
+        await bindingFixture(projectRoot, BOOTED_SIMULATOR.udid);
+        return { AGENT_CLI_NO_DEVICE: '0' };
+      }
+      const serial = 'emulator-5556';
+      // Only the bound emulator, so its model names one device and places the app on it.
+      const adb = await installStubAdbAsync(projectRoot, expoGoRuntimeTarget('android').appId, {
+        attached: false,
+      });
+      await fs.promises.writeFile(stubEmulatorStatePath(projectRoot), `${serial}\n`);
+      await androidBindingFixture(projectRoot, serial);
+      await installStubXcrunAsync(projectRoot);
+      return { ...adb.env, AGENT_CLI_NO_DEVICE: '0' };
+    }
+
+    it.each(
+      (
+        [
+          ['ios', 'android'],
+          ['android', 'ios'],
+        ] as const
+      ).filter(([platform]) => platform !== 'ios' || process.platform === 'darwin')
+    )(
+      'reports a building %s run at once, refuses other repeats, and its 22 retry follows it to the app',
       async (platform, other) => {
         const projectRoot = await setupFixtureAsync('bare-app');
         await installStubFingerprintAsync(projectRoot);
+        // The app on the bound device, which the follower waits for as the owner would.
+        const runtime = await startStubDevServerAsync({
+          projectRoot,
+          targets: [],
+          inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+        });
+        const target = expoGoRuntimeTarget(platform, {
+          webSocketDebuggerUrl: `ws://127.0.0.1:${new URL(runtime.url).port}/inspector/debug?device=${platform}&page=1`,
+        });
         const env = {
           ...servingEnv(projectRoot),
+          ...(await devicesOnAsync(projectRoot, platform)),
+          STUB_EXPO_TARGETS: JSON.stringify([target]),
+          // Counted from each stub's start: it outlives two 15 s builds and the follow after them.
+          STUB_EXPO_DELAY_MS: '90000',
           RCT_METRO_PORT: '8473',
           STUB_EXPO_PORT_BUSY: '8473',
           STUB_EXPO_BUILD_DELAY_MS: '15000',
@@ -608,17 +659,24 @@ describe('@expo/agent-cli dev --detach', () => {
             phase: 'serving',
             alreadyRunning: true,
             ready: true,
+            app: { attached: true, loaded: true },
             pid: JSON.parse(first.stdout).pid,
           });
           expect(report.port).not.toBe(8473);
           expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
           // One run: the follow spawned no second plan.
-          expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
-            [`run:${platform}`, '--port', '8473'],
-            [`run:${platform}`, '--port', String(report.port)],
+          expect(
+            readStubExpoInvocations(projectRoot).map(({ args }) => [
+              args[0],
+              args[args.indexOf('--port') + 1],
+            ])
+          ).toEqual([
+            [`run:${platform}`, '8473'],
+            [`run:${platform}`, String(report.port)],
           ]);
         } finally {
           await cleanUpDetachedAsync(projectRoot);
+          await runtime.close();
         }
       }
     );

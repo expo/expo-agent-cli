@@ -31,7 +31,7 @@ export interface DevServerLockInfo {
   easPlatform: 'ios' | 'android' | null;
   /**
    * The platform of the local device this run opens its app on; null when it opens none there
-   * (`--no-open`, `--eas`, web, `start`), and for a lock held by an older CLI. A `dev --wait-ready`
+   * (`--no-open`, `--eas`, web, `start`, devices off), and for a lock held by an older CLI. A `dev --wait-ready`
    * follows only a build whose app is for its own platform.
    */
   localOpenPlatform: 'ios' | 'android' | null;

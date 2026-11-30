@@ -442,6 +442,8 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<OutcomeExi
     startedAt,
     readyBy,
     hasExited,
+    // Another run's lock ends the wait at once, before its build budget can run out here.
+    follows: child.pid == null ? null : { pid: child.pid, port: null },
   });
   // A build moved the deadline of the waits after it; see waitForDetachedStartupAsync.
   const context = { ...beforeLock, readyBy: wait.readyBy };

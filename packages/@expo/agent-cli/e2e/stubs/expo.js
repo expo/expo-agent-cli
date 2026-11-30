@@ -183,11 +183,11 @@ if (
 const askedRunPort = args.includes('--port') ? args[args.indexOf('--port') + 1] : null;
 // With an explicit `--port` the real CLI asks nothing: it builds, then finds the port taken
 // (`ensurePortAvailabilityAsync`) and exits 1.
-const runPortBusy =
+if (
   (args[0] === 'run:ios' || args[0] === 'run:android') &&
   process.env.STUB_EXPO_PORT_BUSY &&
-  askedRunPort === process.env.STUB_EXPO_PORT_BUSY;
-if (runPortBusy) {
+  askedRunPort === process.env.STUB_EXPO_PORT_BUSY
+) {
   // The port check comes after the build, so a busy port costs the build time first.
   setTimeout(
     () => {
@@ -201,6 +201,8 @@ if (runPortBusy) {
     },
     Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
   );
+  // This invocation ends with that timer: nothing below may serve or exit first.
+  return;
 }
 
 if (
@@ -227,11 +229,7 @@ if (
 // the compiler finished and the step moved on to serving (`appReachedDevice`) — then the same dev
 // server the `start` path binds. This is the shape the F140 grace-window e2e needs: a run step
 // whose launch dies *after* the bundler has answered.
-if (
-  !runPortBusy &&
-  (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  process.env.STUB_EXPO_LISTEN
-) {
+if ((args[0] === 'run:ios' || args[0] === 'run:android') && process.env.STUB_EXPO_LISTEN) {
   setTimeout(serveAfterRunBuild, Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0));
 }
 
@@ -453,9 +451,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-if (runPortBusy) {
-  // Its own timer ends it, after the build.
-} else if (delayMs > 0) {
+if (delayMs > 0) {
   setTimeout(exit, delayMs);
 } else {
   exit();

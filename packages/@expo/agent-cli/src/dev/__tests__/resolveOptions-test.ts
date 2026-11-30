@@ -471,13 +471,15 @@ describe('the caller argv of a detached child', () => {
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — what a follower matches.
 describe(localOpenPlatform, () => {
   it.each([
-    [['--ios', '--local'], 'ios'],
-    [['--android', '--local'], 'android'],
-    [['--ios', '--local', '--no-open'], null],
-    [['--ios', '--eas'], null],
-    [['--web'], null],
-    [['--ios', '--local', '--plan'], null],
-  ])('%j opens on %s', (argv, expected) => {
+    [['--ios', '--local'], '0', 'ios'],
+    [['--android', '--local'], '0', 'android'],
+    [['--ios', '--local'], '1', null],
+    [['--ios', '--local', '--no-open'], '0', null],
+    [['--ios', '--eas'], '0', null],
+    [['--web'], '0', null],
+    [['--ios', '--local', '--plan'], '0', null],
+  ])('%j with AGENT_CLI_NO_DEVICE=%s opens on %s', (argv, noDevice, expected) => {
+    vi.stubEnv('AGENT_CLI_NO_DEVICE', noDevice);
     expect(localOpenPlatform(resolveDevOptions(argv))).toBe(expected);
   });
 });

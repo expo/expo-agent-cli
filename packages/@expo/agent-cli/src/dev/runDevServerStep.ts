@@ -25,7 +25,12 @@ import {
   findFreePortAsync,
   type PortCollision,
 } from './portCollision';
-import { easOpenPlatform, requestedOpenPlatform, type DevOptions } from './resolveOptions';
+import {
+  easOpenPlatform,
+  localOpenPlatform,
+  requestedOpenPlatform,
+  type DevOptions,
+} from './resolveOptions';
 import type { RunSteps } from './runSteps';
 
 type RunScope = { lock: RunLock; steps: RunSteps };
@@ -274,9 +279,9 @@ async function portTakenAfterRetryError(stop: {
 
 // @ref llp/0026-dev-owns-the-open.rfc.md §The stub tier and devices
 function openPlatformFor(options: DevOptions): NativePlatform | null {
-  return options.deviceBackend === 'eas' || process.env.AGENT_CLI_NO_DEVICE !== '1'
+  return options.deviceBackend === 'eas'
     ? requestedOpenPlatform(options)
-    : null;
+    : localOpenPlatform(options);
 }
 
 async function openAppForRunAsync(
