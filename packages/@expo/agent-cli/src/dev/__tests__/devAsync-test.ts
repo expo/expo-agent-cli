@@ -431,8 +431,7 @@ describe(devAsync, () => {
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   // One dev server per project. A run stops on the lock, before the port is probed, a device is
-  // bound or a step runs. Beside a server that serves, a local run reads its plan first, because
-  // the next command depends on whether that plan builds.
+  // bound or a step runs.
   describe('a dev server this project already runs', () => {
     const smoke = 'npx @expo/agent-cli smoke --ios';
     it.each([

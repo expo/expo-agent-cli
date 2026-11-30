@@ -80,8 +80,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — one dev server per project.
   // The lock is read once, before the project is probed. A run stops here on a live one and spends
   // nothing below this line, the last-request record included: a request the lock refused never
-  // replaces the one that started the running server. The stop reads the plan itself when its next
-  // command depends on it (§A native change beside a running dev server). A plan goes on, because it prints the rule
+  // replaces the one that started the running server. A plan goes on, because it prints the rule
   // and the reasons, and stops in its port block on the same lock.
   const lock = await readDevServerLockAsync(projectRoot);
   if (lock && options.mode !== 'plan') {

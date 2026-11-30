@@ -1,6 +1,4 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
-// Whether the app on the device must be built again, from two answers that fail in different ways:
-// the plan reads the build record, and the installed check reads the app itself.
 
 import { devicesDisabled } from '../deviceBinding';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
@@ -11,14 +9,11 @@ import type { NativePlatform, PlanPlatform, RebuildNeed } from './types';
 
 export type { RebuildNeed };
 
-/** One deadline for the fingerprint and the device read, as `status` gives its `installed` section. */
 const INSTALLED_READ_TIMEOUT_MS = 15_000;
 
 /**
- * The installed check can only veto the plan. A stale app under a plan that builds nothing is not a
- * need here: `dev` would not build it, so `dev:stop`, then `dev`, would change nothing. A build on
- * EAS that nobody asked for is not one either: a bare `dev` refuses that route, and no next command
- * spends EAS credits unasked (llp/0015 §The selection).
+ * The installed check can only veto the plan: the build record is behind the app while the run that
+ * built it serves. A bare `dev` refuses an EAS route that nobody chose, so that plan is no need.
  */
 export function rebuildNeed(
   plan: Pick<StartPlan, 'buildLocation'> | null,
@@ -30,7 +25,7 @@ export function rebuildNeed(
   return installed === 'rebuild-required' ? 'proven' : 'likely';
 }
 
-/** What the bound device of one platform has installed, or null when it was not asked. Never throws. */
+/** Null when the device was not asked. Never throws. */
 export async function readInstalledVerdictAsync(
   projectRoot: string,
   platform: NativePlatform,
@@ -57,7 +52,7 @@ export async function readInstalledVerdictAsync(
   }
 }
 
-/** {@link rebuildNeed} for a plan `dev` resolved, with the device asked only when the plan builds. */
+/** Asks the device only when the plan builds. */
 export async function readRebuildNeedAsync(
   projectRoot: string,
   platform: PlanPlatform,

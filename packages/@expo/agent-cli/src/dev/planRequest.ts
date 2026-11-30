@@ -1,6 +1,4 @@
-// @ref llp/0015-backend-selection-and-config.rfc.md §The selection
-// What a `dev` command line asks the plan resolver for. The run and the refusal of a run beside a
-// running dev server read one request, so they judge the same plan.
+// The run and the refusal beside a running dev server read one request, so they judge one plan.
 
 import { readLastBuildRecord } from '../plan/lastBuild';
 import type { ResolveStartPlanOptions } from '../plan/resolveAsync';

@@ -18,10 +18,7 @@ import { devPlanRequest } from './planRequest';
 import type { DevOptions } from './resolveOptions';
 import { RUN_PHASE, runningRow } from './runPhase';
 
-/**
- * This project's live dev-server lock, what its run does, and whether the plan must build beside
- * it. `rebuild` is `none` for every phase but `serving`.
- */
+/** This project's live dev-server lock, and what its run does. `rebuild` is `none` unless it serves. */
 export type RunningDevServer = {
   lock: DevServerLockInfo;
   phase: RunningDevServerPhase;
@@ -38,10 +35,7 @@ export type RunningDevServer = {
 export async function runningDevServerAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
-  /**
-   * Asked only of a server that serves and runs no EAS session. A stop of that server would also
-   * end a billed session, which no next command does unasked.
-   */
+  /** Not asked of a server with an EAS session: its stop would end a billed session. */
   readRebuildNeed: () => Promise<RebuildNeed> = async () => 'none'
 ): Promise<RunningDevServer> {
   if (lock.phase !== 'serving') return { lock, phase: lock.phase, rebuild: 'none' };
@@ -56,7 +50,7 @@ export async function runningDevServerAsync(
   };
 }
 
-/** A next command is a courtesy: a read that fails leaves the refusal as it was. */
+/** A read that fails leaves the refusal as it was. */
 async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise<RebuildNeed> {
   try {
     return await read();
@@ -67,10 +61,7 @@ async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise
 
 /**
  * The stop for a run, with its smoke platform resolved: a `--web` caller gets the project's default.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
- * Beside a server that serves, the stop reads the plan this run would make. It binds no device and
- * records no request.
+ * Beside a server that serves it reads the plan, and still binds no device and records no request.
  */
 export async function devServerRunningStopAsync(
   projectRoot: string,

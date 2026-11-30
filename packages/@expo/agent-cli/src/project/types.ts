@@ -163,7 +163,7 @@ export interface StartPlan {
  * - `running`: this project's dev server already holds its lock on `port`, so the run stops before
  *   any step; `phase` is `building` or `finishing` when the lock says so, else `serving` when its `/status`
  *   answers for this project, else `starting`. `rebuild` says whether the plan must build beside a
- *   server that serves: then the next step stops that server and runs `dev`, never `smoke`.
+ *   server that serves.
  */
 export type DevServerPort = {
   port: number;

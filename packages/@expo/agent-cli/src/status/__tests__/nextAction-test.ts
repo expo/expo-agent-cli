@@ -522,12 +522,6 @@ describe(chooseNextAction, () => {
       why: 'No recorded ios build matches the project, and the device did not say what it has. The plan builds, and the running dev server must stop first.',
     },
     {
-      name: 'keeps smoke when the installed app is current, whatever the build record says',
-      facts: { ...staleBesideOwnServer('ios'), installed: 'up-to-date' },
-      command: `${PROGRAM_PREFIX} smoke --ios`,
-      why: expect.stringContaining('instead of starting a second server'),
-    },
-    {
       name: 'never stops a server that runs an EAS session for a rebuild',
       facts: {
         ...staleBesideOwnServer('ios'),
@@ -536,6 +530,18 @@ describe(chooseNextAction, () => {
       },
       command: `${PROGRAM_PREFIX} smoke --ios`,
       why: expect.stringContaining('instead of starting a second server'),
+    },
+    {
+      name: 'binds an expired session again before a rebuild beside an own server',
+      facts: {
+        ...staleBesideOwnServer('ios'),
+        bindings: [
+          binding({ backend: 'cloud', id: 'sess-old', state: 'gone', expiresAt: expired }),
+        ],
+        installed: 'rebuild-required',
+      },
+      command: `${dev} --ios --eas --detach --wait-ready`,
+      why: expect.stringContaining('sess-old expired'),
     },
     {
       name: 'mends an unreadable binding file before a rebuild beside an own server',

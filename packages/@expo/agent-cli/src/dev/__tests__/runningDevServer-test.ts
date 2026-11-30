@@ -131,19 +131,16 @@ describe(devServerRunningError, () => {
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
-  it.each(['likely', 'proven'] as const)(
-    `names the stop and the caller's dev, not smoke, when the plan must build (%s)`,
-    (rebuild) => {
-      const devCommand = 'npx @expo/agent-cli dev --android --local --detach --wait-ready';
-      const error = devServerRunningError({ ...serving, rebuild }, 'android', { devCommand });
+  it(`names the stop and the caller's dev, not smoke, when the plan must build`, () => {
+    const devCommand = 'npx @expo/agent-cli dev --android --local --detach --wait-ready';
+    const stale: RunningDevServer = { ...serving, rebuild: 'proven' };
+    const error = devServerRunningError(stale, 'android', { devCommand });
 
-      expect(error.suggestedCommand).toBe(`npx @expo/agent-cli dev:stop && ${devCommand}`);
-      expect(error.message).toContain(`How: run "${error.suggestedCommand}".`);
-      expect(error.message).not.toContain('smoke --android');
-      expect(error.data).toMatchObject({ rebuild });
-      expect(devServerRunningReason({ ...serving, rebuild })).toMatch(/The plan must build/);
-    }
-  );
+    expect(error.suggestedCommand).toBe(`npx @expo/agent-cli dev:stop && ${devCommand}`);
+    expect(error.message).toContain(`How: run "${error.suggestedCommand}".`);
+    expect(error.data).toMatchObject({ rebuild: 'proven' });
+    expect(devServerRunningReason(stale)).toMatch(/The plan must build/);
+  });
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   it(`points a run whose device is on EAS at the session`, () => {

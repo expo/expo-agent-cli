@@ -327,7 +327,6 @@ export function buildStartPlanFollowUps(
       requestedPlatform === 'ios' || requestedPlatform === 'android'
         ? requestedPlatform
         : defaultSmokePlatform(state.nativeDirs);
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
     const row = runningRow(
       plan.devServerPort,
       rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv)

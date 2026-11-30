@@ -95,8 +95,7 @@ async function checkAppFitsProject(
 }
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
-// Only a proven need blocks the pass: the app itself carries another fingerprint. A build record
-// that lags behind a current app, and a device that cannot say, decide nothing here.
+// Only a proven need blocks the pass.
 async function staleBuildMismatch(
   ctx: SmokeDepsContext
 ): Promise<Awaited<ReturnType<SmokeDeps['checkAppFitsProject']>> | null> {

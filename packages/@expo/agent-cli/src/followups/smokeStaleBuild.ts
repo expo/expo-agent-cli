@@ -4,11 +4,10 @@ import { restartCommand } from '../dev/runPhase';
 import { PROGRAM_PREFIX } from '../programName';
 import type { FollowUp } from './types';
 
-/** After a gate that read a build from before a native change: build again, never look again. */
 export function staleBuildFollowUps(
   platform: 'ios' | 'android',
   onPort: string,
-  /** The run stopped the server it started, so nothing is left to stop. */
+  /** Nothing is left to stop. */
   serverStopped: boolean
 ): FollowUp[] {
   const dev = `${PROGRAM_PREFIX} dev --${platform} --detach --wait-ready${onPort}`;

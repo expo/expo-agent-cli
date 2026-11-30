@@ -26,9 +26,7 @@ describe(rebuildNeed, () => {
     ['the plan builds and the device was not asked', builds, null, 'likely'],
     // The build record lags behind a build whose dev server still runs.
     ['the plan builds and the app carries the project fingerprint', builds, 'up-to-date', 'none'],
-    // `dev` would not build, so a stop and a `dev` would leave the same app.
     ['the plan only serves and the app is stale', serves, 'rebuild-required', 'none'],
-    // A bare `dev` refuses that route, and `--eas` bills.
     ['the plan builds on EAS by detection alone', implicitEas, 'rebuild-required', 'none'],
     ['no plan could be made', null, 'rebuild-required', 'none'],
   ] as const)(`%s`, (_name, plan, installed, need) => {

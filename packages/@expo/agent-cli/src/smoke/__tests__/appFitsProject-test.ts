@@ -72,7 +72,7 @@ describe('checkAppFitsProject', () => {
       {},
       'stale-build',
     ],
-    ['an app with the project fingerprint, whatever the build record says', 'up-to-date', {}, null],
+    ['a device that cannot say, which decides nothing', 'unknown', {}, null],
     ['an app on an EAS session', 'rebuild-required', { cloud: 'required' }, null],
   ] as const)('judges %s', async (_name, installed, options, kind) => {
     const result = await createAppDeps(devBuildCtx(installed, options)).checkAppFitsProject(

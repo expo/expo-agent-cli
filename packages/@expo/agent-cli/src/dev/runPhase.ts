@@ -83,17 +83,11 @@ export const RUN_PHASE: Record<UnservedPhase, RunPhase & { command: string }> & 
   },
 };
 
-/** Stop this project's dev server, then run `dev`: the one way to a build beside a server that serves. */
 export function restartCommand(devCommand: string): string {
   return `${PROGRAM_PREFIX} dev:stop && ${devCommand}`;
 }
 
-/**
- * The `serving` row when the plan must build. `smoke` reads the running server's app, which is the
- * old build, so the next command is the restart.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
- */
+/** The `serving` row when the plan must build. @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server */
 export function rebuildRow(devCommand: string): RunPhase & { command: string } {
   const command = restartCommand(devCommand);
   return {
@@ -107,7 +101,6 @@ export function rebuildRow(devCommand: string): RunPhase & { command: string } {
   };
 }
 
-/** The phase row of a running server: the rebuild row when the plan must build beside it. */
 export function runningRow(
   { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
   devCommand: string

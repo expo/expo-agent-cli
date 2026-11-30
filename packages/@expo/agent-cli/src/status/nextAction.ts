@@ -129,7 +129,7 @@ export interface NextActionFacts {
   deviceBackend: DeviceBackend;
   /** The plan `@expo/agent-cli dev` would make here, or null when it could not be made. */
   plan: StartPlan | null;
-  /** What the installed check said about {@link platform}'s app, or null when it did not run. */
+  /** The installed check's verdict for {@link platform}, or null when it did not run. */
   installed: CheckStatus | null;
   host: NextActionHost;
 }
@@ -252,12 +252,10 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
 }
 
 /**
- * The restart beside an own server whose plan must build, or null.
+ * The restart beside an own server whose plan must build, or null. A server with an EAS session is
+ * left alone, because its stop ends the session.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
- * Only beside an own local server that answers: `dev` refuses on its lock, and `smoke` reads the
- * app that is on the device. A server with an EAS session is left alone, because its stop ends the
- * session.
  */
 function rebuildBesideOwnServer(
   { platform, deviceBackend, devServer, installed, request, recoveryPort, host }: NextActionFacts,
