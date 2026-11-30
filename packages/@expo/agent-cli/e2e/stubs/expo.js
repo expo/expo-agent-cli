@@ -188,13 +188,21 @@ if (
   process.env.STUB_EXPO_PORT_BUSY &&
   askedRunPort === process.env.STUB_EXPO_PORT_BUSY
 ) {
-  process.stdout.write(
-    (args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s') + '\n'
+  // The port check comes after the build, so a busy port costs the build time first.
+  setTimeout(
+    () => {
+      process.stdout.write(
+        (args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s') + '\n'
+      );
+      process.stderr.write(
+        `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
+      );
+      process.exit(1);
+    },
+    Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
   );
-  process.stderr.write(
-    `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
-  );
-  process.exit(1);
+  // This invocation ends with that timer: nothing below may serve or exit first.
+  return;
 }
 
 if (

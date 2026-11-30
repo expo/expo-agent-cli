@@ -159,6 +159,25 @@ export function easOpenPlatform(options: DevOptions): 'ios' | 'android' | null {
     : null;
 }
 
+/** The platform this run asks to open its app on, on any device backend; null when none. */
+export function requestedOpenPlatform(options: DevOptions): 'ios' | 'android' | null {
+  return options.mode === 'run' &&
+    options.open &&
+    (options.platform === 'ios' || options.platform === 'android')
+    ? options.platform
+    : null;
+}
+
+/**
+ * The platform of the local device this run opens the app on, or null when it opens none there:
+ * on EAS, or with devices off (`AGENT_CLI_NO_DEVICE=1`, llp/0002 §Tier 0).
+ */
+export function localOpenPlatform(options: DevOptions): 'ios' | 'android' | null {
+  return options.deviceBackend === 'eas' || process.env.AGENT_CLI_NO_DEVICE === '1'
+    ? null
+    : requestedOpenPlatform(options);
+}
+
 /** Read once, and removed so the child's own subprocesses never inherit it. */
 function callerArgvOf(argv: string[], detachedChild: boolean): string[] {
   const value = process.env[CALLER_ARGV_ENV];

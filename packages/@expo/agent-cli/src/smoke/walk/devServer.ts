@@ -1,3 +1,4 @@
+import type { RegisteredCleanup } from '../contract';
 import { noScreenshot } from '../results';
 import type { PhaseWalk, Step } from './walk';
 
@@ -10,7 +11,8 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, options, environment, cleanups, phases, report } = walk;
   let started = false;
   /**
-   * The start phase ran a plan that compiled (@ref ../timeouts §BUILD_DEV_SERVER_TIMEOUT_MS).
+   * The start phase ran a plan that compiled (@ref llp/0005-runtime-loop-tools.rfc.md §It builds
+   * what the app needs, and says so first).
    *
    * Kept for the follow-ups, and set whether the start succeeded or failed: a build that failed is
    * exactly the case where the cheapest next step differs from the ordinary one.
@@ -39,7 +41,12 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
     // @ref ../contract §RegisteredCleanup — registered **before** the start, so a start that got
     // halfway is still put back: a detached child that published its lock and then died in the
     // readiness wait is a dev server this run is responsible for, and one it never saw succeed.
-    cleanups.push({ resource: 'dev-server', target: null, release: () => deps.stopDevServer() });
+    const cleanup: RegisteredCleanup = {
+      resource: 'dev-server',
+      target: null,
+      release: () => deps.stopDevServer(),
+    };
+    cleanups.push(cleanup);
     const { value: start } = await walk.record(
       'start-dev-server',
       async () => {
@@ -48,20 +55,26 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
         return result.ok && result.devServerUrl != null
           ? {
               status: 'ok' as const,
-              reason: `started for this run at ${result.devServerUrl}, and stopped again afterwards`,
+              reason: result.started
+                ? `started for this run at ${result.devServerUrl}, and stopped again afterwards`
+                : `another run of this project was starting it; this run used it at ${result.devServerUrl} and leaves it running`,
               value: result,
             }
           : { status: 'failed' as const, reason: result.reason, value: result };
       },
       { bootstrap: true }
     );
+    // A start that followed another run's lock and spawned nothing leaves that run to the command
+    // that started it.
+    const at = cleanups.indexOf(cleanup);
+    if (!start.started && !start.spawned && at >= 0) cleanups.splice(at, 1);
     if (start.ok && start.devServerUrl != null) {
-      started = true;
-      environment.devServer = 'started';
+      started = start.started;
+      environment.devServer = start.started ? 'started' : 'reused';
       environment.boundDevice = start.bound
         ? {
             ...start.bound,
-            released: start.bound.action === 'existing' ? null : false,
+            released: start.bound.action === 'existing' || !start.started ? null : false,
             shutDown: false,
           }
         : null;

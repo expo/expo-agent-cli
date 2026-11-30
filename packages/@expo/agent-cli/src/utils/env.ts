@@ -1,5 +1,7 @@
 import { boolish, int } from 'getenv';
 
+import { NATIVE_BUILD_TIMEOUT_MS } from './nativeBuild';
+
 /**
  * Environment variables `@expo/agent-cli` reads. This is a deliberately small subset of the
  * `@expo/cli` `Env` class: the process boundary means `@expo/agent-cli` forwards the rest to
@@ -107,6 +109,15 @@ class Env {
    */
   get AGENT_CLI_DETACH_TIMEOUT_MS() {
     return int('AGENT_CLI_DETACH_TIMEOUT_MS', 120_000);
+  }
+
+  /**
+   * How long `dev --detach --wait-ready` waits while the run's lock says `building`.
+   *
+   * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+   */
+  get AGENT_CLI_DETACH_BUILD_TIMEOUT_MS() {
+    return int('AGENT_CLI_DETACH_BUILD_TIMEOUT_MS', NATIVE_BUILD_TIMEOUT_MS);
   }
 
   /** @internal Force the webcontainer environment checks to pass */

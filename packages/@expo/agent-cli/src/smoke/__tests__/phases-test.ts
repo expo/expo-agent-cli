@@ -190,6 +190,7 @@ describe(runSmokePhasesAsync, () => {
           discoverDevServer: async () => discovery({ reachable: false }),
           startDevServer: async () => ({
             ok: false,
+            started: true,
             devServerUrl: null,
             reason: 'port 8081 is taken',
           }),
@@ -233,24 +234,45 @@ describe(runSmokePhasesAsync, () => {
       };
     }
 
-    it(`starts the dev server and boots a device, then releases the device through dev:stop`, async () => {
-      const stopDevServer = vi.fn(async () => ({
-        ok: true,
-        target: 'http://127.0.0.1:8081',
-        reason: null,
-      }));
+    // A start that followed another run's lock leaves that run to the command that started it. A
+    // child this run spawned that lost the lock is still this run's to stop.
+    it.each([
+      [true, true, 'started', ['dev-server']],
+      // The device this run booted is still this run's to release.
+      [false, false, 'reused', ['device']],
+      [false, true, 'reused', ['device', 'dev-server']],
+    ] as const)(
+      'a start whose child holds the lock (%s) and that spawned one (%s) reports the dev server %s, and stops only its own',
+      async (started, spawned, disposition, cleanup) => {
+        const stopDevServer = vi.fn(async () => ({
+          ok: true,
+          target: 'http://127.0.0.1:8081',
+          reason: null,
+        }));
 
-      const run = await runSmokePhasesAsync(
-        deps({ ...bareMachine(), stopDevServer }),
-        options({ bootstrap: true })
-      );
+        const run = await runSmokePhasesAsync(
+          deps({
+            ...bareMachine(),
+            startDevServer: async () => ({
+              ok: true,
+              started,
+              spawned,
+              devServerUrl: 'http://127.0.0.1:8081',
+              reason: null,
+            }),
+            stopDevServer,
+          }),
+          options({ bootstrap: true })
+        );
 
-      expect(run.environment.devServer).toBe('started');
-      expect(run.environment.device).toBe('booted');
-      expect(stopDevServer).toHaveBeenCalled();
-      // dev:stop owns the device release after its child exits; no second device cleanup.
-      expect(run.environment.cleanup.map((entry) => entry.resource)).toEqual(['dev-server']);
-    });
+        expect(run.environment.devServer).toBe(disposition);
+        expect(run.started).toBe(started);
+        expect(run.environment.device).toBe('booted');
+        expect(stopDevServer).toHaveBeenCalledTimes(spawned ? 1 : 0);
+        // After its own run, dev:stop owns the device release; no second device cleanup.
+        expect(run.environment.cleanup.map((entry) => entry.resource)).toEqual(cleanup);
+      }
+    );
 
     it.each([
       ['started', {}],
@@ -328,6 +350,7 @@ describe(runSmokePhasesAsync, () => {
           }),
           startDevServer: async () => ({
             ok: true,
+            started: true,
             devServerUrl: 'http://127.0.0.1:8081',
             reason: null,
             bound: { id: 'emulator-5556', name: 'emulator-5556', action: 'spawned' as const },
@@ -381,6 +404,7 @@ describe(runSmokePhasesAsync, () => {
           }),
           startDevServer: async () => ({
             ok: true,
+            started: true,
             devServerUrl: 'http://127.0.0.1:8081',
             reason: null,
             bound: { id: 'emulator-5556', name: 'emulator-5556', action: 'spawned' as const },
@@ -418,6 +442,7 @@ describe(runSmokePhasesAsync, () => {
           }),
           startDevServer: async () => ({
             ok: true,
+            started: true,
             devServerUrl: 'http://127.0.0.1:8081',
             reason: null,
             bound: { id: 'SIM-UP', name: 'agent-cli f5ce27a6', action: 'existing' as const },
@@ -453,6 +478,7 @@ describe(runSmokePhasesAsync, () => {
             }),
             startDevServer: async () => ({
               ok: true,
+              started: true,
               devServerUrl: 'http://127.0.0.1:8081',
               reason: null,
               bound: bound
@@ -667,6 +693,7 @@ describe(runSmokePhasesAsync, () => {
           discoverDevServer: async () => discovery({ reachable: false }),
           startDevServer: async () => ({
             ok: false,
+            started: true,
             devServerUrl: 'http://127.0.0.1:8081',
             reason: 'its bundler never answered',
           }),

@@ -20,8 +20,14 @@ import {
   waitForChildVerdictAsync,
   watchOpenPlatformGraceAsync,
 } from './detachHealth';
-import { waitForDetachedStartupAsync } from './detachLockWait';
-import { detachEas, reportDetached, WHOLE_LOG, type DetachEas } from './detachReport';
+import { followsBuild, waitForDetachedStartupAsync } from './detachLockWait';
+import {
+  detachEas,
+  reportDetached,
+  WHOLE_LOG,
+  type DetachedRun,
+  type DetachEas,
+} from './detachReport';
 import { otherPlatformSessionAsync } from './openAppEas';
 import { reopenEasAsync } from './reopenEas';
 import { devServerRunningStopAsync } from './runningDevServer';
@@ -65,7 +71,6 @@ import {
   type DevServerGone,
   type ReuseSession,
 } from './waitForDevApp';
-import type { OutcomeExitCode } from '../exitCodes';
 
 /** The argv of the detached child, as a value a test can assert without spawning anything. */
 export interface DetachSpawn {
@@ -111,24 +116,33 @@ export interface DevDetachOptions {
    * opens its device in its own boot phase.
    */
   reuseRunning?: boolean;
+  /**
+   * Called with the child's pid as soon as this call spawns one, before any wait. A caller that
+   * stops what it started learns it even when the start then throws.
+   */
+  onSpawn?: ((pid: number) => void) | null;
 }
 
 /**
  * What a detached run does beside this project's running dev server.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a local `dev` stops on it
- * as a foreground `dev` does, `dev --eas` opens its session on it and records the request
- * (llp/0035 §Preserved sessions), and `smoke` reuses it.
+ * as a foreground `dev` does. A local `dev --wait-ready` follows a run that builds, because that
+ * run serves this project when its build ends, and stops on any other. `dev --eas` opens its
+ * session on it and records the request (llp/0035 §Preserved sessions), and `smoke` reuses it.
  */
-type OnRunning = 'stop' | 'reopen-eas' | 'reuse';
+type OnRunning = 'stop' | 'follow-build' | 'reopen-eas' | 'reuse';
 
 interface DetachContext {
   projectRoot: string;
   options: DevOptions;
   startedAt: number;
+  /** The deadline of the dev-server and app waits: `detachTimeoutMs` after the start, or after a build. */
+  readyBy: number;
   print: boolean;
   onRunning: OnRunning;
   smokePlatform: NativePlatform;
+  onSpawn: ((pid: number) => void) | null;
 }
 
 type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
@@ -138,25 +152,51 @@ type Readiness =
   | { status: 'unchecked'; lock: DevServerLockInfo }
   | { status: 'ready'; lock: DevServerLockInfo; projectRootMatched: true | null };
 
-/** Start or follow one detached run. Return 0 for a report; throw for a failed outcome. */
+/**
+ * Start or follow one detached run. Return the report's code and whose run it is; throw for a
+ * failed outcome.
+ */
 export async function devDetachAsync(
   projectRoot: string,
   options: DevOptions,
-  { print = true, reuseRunning = false }: DevDetachOptions = {}
-): Promise<OutcomeExitCode> {
+  { print = true, reuseRunning = false, onSpawn = null }: DevDetachOptions = {}
+): Promise<DetachedRun> {
   const startedAt = Date.now();
   const onRunning: OnRunning = reuseRunning
     ? 'reuse'
     : options.deviceBackend === 'eas'
       ? 'reopen-eas'
-      : 'stop';
+      : options.waitReady
+        ? 'follow-build'
+        : 'stop';
   // The one lock read of a detached run, before anything this run could spend.
   const running = await readDevServerLockAsync(projectRoot);
-  if (running && onRunning === 'stop') throw await runningStopAsync(projectRoot, options, running);
+  if (running && !followsRunning(onRunning, options, running)) {
+    throw await runningStopAsync(projectRoot, options, running);
+  }
   const smokePlatform =
     statedSmokePlatform(options.platform) ?? (await defaultSmokePlatformAsync(projectRoot));
-  const context = { projectRoot, options, startedAt, smokePlatform, print, onRunning };
+  const context = {
+    projectRoot,
+    options,
+    startedAt,
+    readyBy: startedAt + options.detachTimeoutMs,
+    smokePlatform,
+    print,
+    onRunning,
+    onSpawn,
+  };
   return running ? await followRunningAsync(context, running) : await startDetachedAsync(context);
+}
+
+function followsRunning(
+  onRunning: OnRunning,
+  options: DevOptions,
+  lock: DevServerLockInfo
+): boolean {
+  if (onRunning === 'stop') return false;
+  if (onRunning === 'follow-build') return followsBuild(options, lock);
+  return true;
 }
 
 function runningStopAsync(projectRoot: string, options: DevOptions, lock: DevServerLockInfo) {
@@ -165,39 +205,39 @@ function runningStopAsync(projectRoot: string, options: DevOptions, lock: DevSer
   });
 }
 
-/** Apply this run's {@link OnRunning} to a running dev server's lock. */
+/** Follow a running dev server's lock that {@link followsRunning} accepted. */
 async function followRunningAsync(
   context: DetachContext,
   lock: DevServerLockInfo
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
-  if (context.onRunning === 'stop') throw await runningStopAsync(projectRoot, options, lock);
-  let running = lock;
-  if (running.phase === 'building') {
-    const followed = running;
-    const wait = await waitForDetachedStartupAsync(
-      projectRoot,
-      options,
-      startedAt,
-      () => !isProcessAlive(followed.pid)
-    );
-    if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, true);
-    if (wait.kind === 'build-ended' || wait.kind === 'unobserved') {
-      // A foreground run writes no detached log, so an older child's verdict is not this run's.
-      const verdict = await waitForChildVerdictAsync(projectRoot, Date.parse(followed.startedAt));
-      throw relayedDeviceError(verdict) ?? buildEndedError(followed, verdict?.exitCode ?? null);
-    }
-    running = wait.lock;
+  if (lock.phase !== 'building') return await reuseRunningAsync(context, lock);
+  const wait = await waitForDetachedStartupAsync(projectRoot, options, {
+    startedAt,
+    readyBy: context.readyBy,
+    hasExited: () => !isProcessAlive(lock.pid),
+    // A run that took the lock after this one is another run, with its own flags. A busy-port
+    // retry can move this run off the port the follower named.
+    follows: {
+      pid: lock.pid,
+      port: context.onRunning === 'follow-build' ? options.port : null,
+    },
+  });
+  if (wait.kind === 'not-followed') throw await runningStopAsync(projectRoot, options, wait.lock);
+  if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, true);
+  if (wait.kind === 'build-ended' || wait.kind === 'unobserved') {
+    // A foreground run writes no detached log, so an older child's verdict is not this run's.
+    const verdict = await waitForChildVerdictAsync(projectRoot, Date.parse(lock.startedAt));
+    throw relayedDeviceError(verdict) ?? buildEndedError(lock, verdict?.exitCode ?? null);
   }
-  if (running.phase === 'finishing') throw await runningStopAsync(projectRoot, options, running);
-  return await reuseRunningAsync(context, running);
+  return await reuseRunningAsync({ ...context, readyBy: wait.readyBy }, wait.lock);
 }
 
 async function reportBuildingRunAsync(
   context: DetachContext,
   lock: DevServerLockInfo,
   alreadyRunning: boolean
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
   return reportDetached(projectRoot, options, {
     lock,
@@ -217,8 +257,9 @@ async function reportBuildingRunAsync(
 async function reuseRunningAsync(
   context: DetachContext,
   running: DevServerLockInfo
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
+  if (running.phase === 'finishing') throw await runningStopAsync(projectRoot, options, running);
   const runningPid = running.pid;
   const hasExited = () => !isProcessAlive(runningPid);
 
@@ -226,7 +267,7 @@ async function reuseRunningAsync(
   if (!options.waitReady) await checkReuseFailureAsync(context, hasExited, running);
   const checked = options.waitReady
     ? await waitForDetachedReadyAsync(projectRoot, running, {
-        timeoutMs: Math.max(0, options.detachTimeoutMs - (Date.now() - startedAt)),
+        timeoutMs: remainingMs(context),
         hasExited,
       })
     : null;
@@ -259,11 +300,15 @@ async function reuseRunningAsync(
     recordLastDevRequest(projectRoot, options, { easOpened: easOpenPlatform(options) != null });
   }
   const app = await appWaitAsync(context, lock, {
-    run: {
-      kind: 'reused',
-      easPlatform: easOpenPlatform(options),
-      session,
-    },
+    run:
+      context.onRunning === 'follow-build'
+        ? {
+            kind: 'child-opens',
+            easPlatform: null,
+            boundPlatform: device?.platform ?? null,
+            open: options.open,
+          }
+        : { kind: 'reused', easPlatform: easOpenPlatform(options), session },
     stillWanted: () => !hasExited(),
     serverGoneAsync: async (gone) => {
       await checkReuseFailureAsync(
@@ -386,8 +431,13 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
   };
 }
 
-async function startDetachedAsync(context: DetachContext): Promise<OutcomeExitCode> {
-  const { projectRoot, options, startedAt, print, smokePlatform } = context;
+/** The time left until {@link DetachContext.readyBy}. */
+function remainingMs({ readyBy }: DetachContext): number {
+  return Math.max(0, readyBy - Date.now());
+}
+
+async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
+  const { projectRoot, options, startedAt, readyBy, print, smokePlatform } = beforeLock;
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree — the refusal is the
   // exit code. Reusing a running server delegates the same refusal to reopenEasAsync.
   const easPlatform = easOpenPlatform(options);
@@ -402,8 +452,17 @@ async function startDetachedAsync(context: DetachContext): Promise<OutcomeExitCo
   const keptSessionId = easPlatform ? knownSessionIdSync(projectRoot, easPlatform) : null;
 
   const child = spawnDetachedChild(projectRoot, options);
+  if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { logFile, hasExited } = child;
-  const wait = await waitForDetachedStartupAsync(projectRoot, options, startedAt, hasExited);
+  const wait = await waitForDetachedStartupAsync(projectRoot, options, {
+    startedAt,
+    readyBy,
+    hasExited,
+    // Another run's lock ends the wait at once, before its build budget can run out here.
+    follows: child.pid == null ? null : { pid: child.pid, port: null },
+  });
+  // A build moved the deadline of the waits after it; see waitForDetachedStartupAsync.
+  const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {
     return await followForeignLockAsync(context, child, wait.lock);
   }
@@ -465,7 +524,7 @@ async function startDetachedAsync(context: DetachContext): Promise<OutcomeExitCo
 
   const app = await appWaitAsync(context, lock, {
     run: {
-      kind: 'spawned',
+      kind: 'child-opens',
       easPlatform,
       boundPlatform: device?.platform ?? null,
       open: options.open,
@@ -498,7 +557,7 @@ async function followForeignLockAsync(
   context: DetachContext,
   child: DetachedChild,
   lock: DevServerLockInfo
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
   const verdict = await waitForChildVerdictAsync(projectRoot, startedAt);
   const device = relayedDeviceError(verdict);
@@ -516,7 +575,7 @@ async function followForeignLockAsync(
       options.platform
     );
   }
-  if (context.onRunning === 'stop') {
+  if (!followsRunning(context.onRunning, options, lock)) {
     throw relayedSpawnRefusal(verdict) ?? (await runningStopAsync(projectRoot, options, lock));
   }
   return await followRunningAsync(context, lock);
@@ -598,11 +657,11 @@ async function checkSpawnedReadinessAsync(
   child: DetachedChild,
   childIsGone: () => boolean
 ): Promise<Readiness> {
-  const { projectRoot, options, startedAt } = context;
+  const { projectRoot, options } = context;
   const { logFile } = child;
   if (!options.waitReady) return { status: 'unchecked', lock };
   const checked = await waitForDetachedReadyAsync(projectRoot, lock, {
-    timeoutMs: Math.max(0, options.detachTimeoutMs - (Date.now() - startedAt)),
+    timeoutMs: remainingMs(context),
     hasExited: childIsGone,
     // Abort readiness when the child exits, even before a PID probe notices.
     signal: child.signal,
@@ -638,7 +697,7 @@ async function checkSpawnedHealthAsync(
   childIsGone: () => boolean,
   ready: boolean | null
 ): Promise<DetachedLogRead | null> {
-  const { projectRoot, options, startedAt } = context;
+  const { projectRoot, options } = context;
   const { logFile } = child;
   // @ref llp/0021-honest-reports.rfc.md §The rules
   // The probe can outlast the child. Read its state and log only after that await, so a handoff
@@ -662,7 +721,7 @@ async function checkSpawnedHealthAsync(
         OPEN_PLATFORM_GRACE_MS,
         // Bounded by the budget the caller gave the whole run, never beyond it: a `--wait-ready`
         // that has already spent its timeout must not spend a second one here.
-        Math.max(0, options.detachTimeoutMs - (Date.now() - startedAt))
+        remainingMs(context)
       ),
       // Only a run that waited for the bundler may be failed on the bundler.
       watchStatus: ready === true,

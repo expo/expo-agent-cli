@@ -59,11 +59,12 @@ describe('dev server lock', () => {
   });
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-  it(`answers the EAS platform of the run, easOpenFinished and the phase`, async () => {
+  it(`answers the open platforms of the run, easOpenFinished and the phase`, async () => {
     const projectRoot = makeProjectRoot();
     const info: DevServerLockInfo = {
       ...lockInfo(projectRoot, 8097),
       easPlatform: 'android',
+      localOpenPlatform: 'ios',
       easOpenFinished: true,
       phase: 'finishing',
     };
@@ -73,12 +74,13 @@ describe('dev server lock', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
   });
 
-  it(`reads an answer with no EAS platform, easOpenFinished or phase as a serving run with none`, async () => {
+  it(`reads an answer with no open platforms, easOpenFinished or phase as a serving run with none`, async () => {
     const projectRoot = makeProjectRoot();
     const info = lockInfo(projectRoot, 8098);
     await acquireAsync({
       ...info,
       easPlatform: undefined,
+      localOpenPlatform: undefined,
       easOpenFinished: undefined,
       phase: undefined,
     } as unknown as DevServerLockInfo);

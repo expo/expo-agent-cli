@@ -111,8 +111,9 @@ function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
-    // The `start-dev-server` phase is only in the list for a run that performed one, and it is
-    // charged as a build when the plan compiled (@ref ./timeouts §BUILD_DEV_SERVER_TIMEOUT_MS).
+    // The `start-dev-server` phase is only in the list for a run that performed one, and it counts
+    // as a build when the plan compiled (@ref llp/0005-runtime-loop-tools.rfc.md §It builds what the
+    // app needs, and says so first).
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
     port: startPortArgs(options.devServerUrl)[1] ?? null,

@@ -1,7 +1,7 @@
 import { appWaitOf, type DevRun, type ReuseSession } from '../waitForDevApp';
 
-const spawned = (run: Partial<Extract<DevRun, { kind: 'spawned' }>> = {}): DevRun => ({
-  kind: 'spawned',
+const spawned = (run: Partial<Extract<DevRun, { kind: 'child-opens' }>> = {}): DevRun => ({
+  kind: 'child-opens',
   easPlatform: null,
   boundPlatform: null,
   open: true,

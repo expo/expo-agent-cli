@@ -27,7 +27,8 @@ export type ReuseSession =
 /** What a `dev --detach` run did that decides whether it opened an app. */
 export type DevRun =
   | {
-      kind: 'spawned';
+      /** A child that opens the app: the one this run spawned, or a local build it followed. */
+      kind: 'child-opens';
       /** The platform of the EAS session the child opens the app on. */
       easPlatform: NativePlatform | null;
       /** The platform of this worktree's local binding. */

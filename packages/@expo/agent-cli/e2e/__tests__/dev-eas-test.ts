@@ -920,6 +920,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
         ...easRunEnv(projectRoot, platform === 'ios' ? 8586 : 8606),
         STUB_EAS_BUILD_DELAY_MS: '60000',
         AGENT_CLI_DETACH_TIMEOUT_MS: '3000',
+        AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '3000',
       };
       try {
         const result = await executeAgentCliAsync(
