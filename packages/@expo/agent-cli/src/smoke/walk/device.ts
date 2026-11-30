@@ -98,11 +98,8 @@ async function bootStep(
     'boot-device',
     async () => {
       const result = await deps.bootDevice();
-      if (
-        result.ok &&
-        result.deviceId &&
-        !cleanups.some(({ resource }) => resource === 'dev-server')
-      ) {
+      // After this run's own dev server, its dev:stop releases the device.
+      if (result.ok && result.deviceId && !walk.report.started) {
         cleanups.push({
           resource: 'device',
           target: result.deviceId,

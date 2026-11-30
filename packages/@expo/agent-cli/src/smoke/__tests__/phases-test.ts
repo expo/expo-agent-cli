@@ -234,14 +234,16 @@ describe(runSmokePhasesAsync, () => {
       };
     }
 
-    // A start that followed another run's lock leaves that run to the command that started it.
+    // A start that followed another run's lock leaves that run to the command that started it. A
+    // child this run spawned that lost the lock is still this run's to stop.
     it.each([
-      [true, 'started', ['dev-server']],
+      [true, true, 'started', ['dev-server']],
       // The device this run booted is still this run's to release.
-      [false, 'reused', ['device']],
+      [false, false, 'reused', ['device']],
+      [false, true, 'reused', ['device', 'dev-server']],
     ] as const)(
-      'a start that spawned its own run (%s) reports the dev server %s, and stops only its own',
-      async (started, disposition, cleanup) => {
+      'a start whose child holds the lock (%s) and that spawned one (%s) reports the dev server %s, and stops only its own',
+      async (started, spawned, disposition, cleanup) => {
         const stopDevServer = vi.fn(async () => ({
           ok: true,
           target: 'http://127.0.0.1:8081',
@@ -254,6 +256,7 @@ describe(runSmokePhasesAsync, () => {
             startDevServer: async () => ({
               ok: true,
               started,
+              spawned,
               devServerUrl: 'http://127.0.0.1:8081',
               reason: null,
             }),
@@ -265,7 +268,7 @@ describe(runSmokePhasesAsync, () => {
         expect(run.environment.devServer).toBe(disposition);
         expect(run.started).toBe(started);
         expect(run.environment.device).toBe('booted');
-        expect(stopDevServer).toHaveBeenCalledTimes(started ? 1 : 0);
+        expect(stopDevServer).toHaveBeenCalledTimes(spawned ? 1 : 0);
         // After its own run, dev:stop owns the device release; no second device cleanup.
         expect(run.environment.cleanup.map((entry) => entry.resource)).toEqual(cleanup);
       }

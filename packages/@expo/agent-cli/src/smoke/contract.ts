@@ -46,6 +46,11 @@ export interface SmokeStartResult {
    * one's to stop.
    */
   started: boolean;
+  /**
+   * Whether this run spawned its own `dev` child, whether or not that child holds the dev server.
+   * A spawned child keeps the cleanup: one that lost the lock still runs, and only this run stops it.
+   */
+  spawned?: boolean;
 }
 
 /** What booting a simulator or an emulator amounted to. */
@@ -210,7 +215,8 @@ export interface SmokeDeps {
   discoverDevServer(explicitUrl: string | null): Promise<DevServerDiscovery>;
   startDevServer(): Promise<SmokeStartResult>;
   /**
-   * Stop the dev server this run started. Only ever called for one this run started.
+   * Stop the dev server this run started, or this run's `dev` child when another run holds the
+   * lock. Only ever called for a run that spawned a child.
    *
    * Never throws, and answers `ok` for a dev server that is already gone: the question a cleanup
    * asks is "is it not running now", and a start that died on its own has answered it.

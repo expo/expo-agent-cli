@@ -4,12 +4,21 @@ import { vol } from 'memfs';
 import { bindingFor, fakeTools, writeBinding } from '../../deviceBinding/__tests__/fakeTools';
 import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import * as deviceTools from '../../deviceBinding/tools';
+import { devDetachAsync } from '../../dev/detachAsync';
 import { devStopAsync } from '../../dev/stopAsync';
+import { readDevServerLockAsync } from '../../devLock';
+import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { resolveSmokeOptions } from '../resolveOptions';
 import { buildSmokeDeps } from '../smokeAsync';
 
+const { spawn } = await vi.importActual<typeof import('child_process')>('child_process');
+
 vi.mock('../../log');
 vi.mock('../../dev/stopAsync', () => ({ devStopAsync: vi.fn(async () => 0) }));
+vi.mock('../../devLock', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../devLock')>()),
+  readDevServerLockAsync: vi.fn(async () => null),
+}));
 vi.mock('../../deviceBinding', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../deviceBinding')>()),
   hostBindsPlatform: vi.fn(() => true),
@@ -214,4 +223,37 @@ it('a device that dev:stop could not release does not mark the dev server as sti
   const result = await deps.stopDevServer();
   expect(result.ok).toBe(true);
   expect(result.devices).toEqual([device]);
+});
+
+it('a child this run spawned that lost the lock to another run is stopped at cleanup', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  onTestFinished(() => {
+    child.kill('SIGKILL');
+  });
+  const exited = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
+  vi.mocked(devDetachAsync).mockImplementationOnce(async (_root, _options, hooks) => {
+    hooks?.onSpawn?.(child.pid!);
+    throw new Error('another run holds the lock');
+  });
+  vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
+  const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
+  expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: true });
+  expect(await deps.stopDevServer()).toEqual({
+    ok: true,
+    target: `dev child ${child.pid}`,
+    reason: null,
+  });
+  expect(await exited).toBe('SIGTERM');
+  expect(devStopAsync).not.toHaveBeenCalled();
+});
+
+it('a start that followed another run and spawned nothing signals nothing at cleanup', async () => {
+  const kill = vi.spyOn(process, 'kill');
+  vi.mocked(devDetachAsync).mockResolvedValueOnce({ code: 0, run: 'followed', pid: process.pid });
+  vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
+  const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
+  expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: false });
+  expect(await deps.stopDevServer()).toEqual({ ok: true, target: null, reason: null });
+  expect(kill).not.toHaveBeenCalled();
+  expect(devStopAsync).not.toHaveBeenCalled();
 });

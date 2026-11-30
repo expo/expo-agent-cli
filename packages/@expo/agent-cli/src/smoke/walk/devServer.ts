@@ -64,9 +64,10 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
       },
       { bootstrap: true }
     );
-    // A start that followed another run's lock leaves that run to the command that started it.
+    // A start that followed another run's lock and spawned nothing leaves that run to the command
+    // that started it.
     const at = cleanups.indexOf(cleanup);
-    if (!start.started && at >= 0) cleanups.splice(at, 1);
+    if (!start.started && !start.spawned && at >= 0) cleanups.splice(at, 1);
     if (start.ok && start.devServerUrl != null) {
       started = start.started;
       environment.devServer = start.started ? 'started' : 'reused';
