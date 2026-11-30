@@ -2,6 +2,8 @@ import fs from 'fs';
 import { vol } from 'memfs';
 
 import { bindingFor, fakeTools, writeBinding } from '../../deviceBinding/__tests__/fakeTools';
+import type { ReleasedDevice } from '../../deviceBinding';
+import type { OutcomeExitCode } from '../../exitCodes';
 import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import * as deviceTools from '../../deviceBinding/tools';
 import { devDetachAsync } from '../../dev/detachAsync';
@@ -30,7 +32,6 @@ vi.mock('../../project/probe', () => ({
 }));
 vi.mock('../../dev/detachAsync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../dev/detachAsync')>()),
-  // A start that spawned its own child, which holds the lock.
   devDetachAsync: vi.fn(
     async (_root: string, _options: unknown, hooks?: { onSpawn?: (pid: number) => void }) => {
       hooks?.onSpawn?.(4242);
@@ -53,14 +54,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-/** The deps of a run whose start spawned its own `dev` child: the stop is only for such a run. */
 async function startedDeps(argv: string[]) {
   const deps = buildSmokeDeps(root, resolveSmokeOptions(argv));
   await deps.startDevServer();
   return deps;
 }
 
-it('an older smoke cleanup leaves a replacement binding untouched', async () => {
+it('an older smoke cleanup leaves a replacement binding untouched, and says it released nothing', async () => {
   const tools = fakeTools({ simulators: [{ udid: 'B', name: 'Personal', state: 'Booted' }] });
   vi.spyOn(deviceTools, 'defaultTools').mockReturnValue(tools);
   const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
@@ -68,20 +68,12 @@ it('an older smoke cleanup leaves a replacement binding untouched', async () => 
   const file = bindingPathFor(root, 'ios', 'local-ios');
   writeBinding(file, bindingFor(root, 'B'));
   const replacement = readBindingFile(file);
-  await deps.releaseDevice();
+  expect(await deps.releaseDevice()).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining('released nothing'),
+  });
   expect(readBindingFile(file)).toEqual(replacement);
   expect(tools.calls.filter(([command]) => command === 'shutdown')).toEqual([]);
-});
-
-it('a smoke cleanup that finds its binding replaced reports its device as not released', async () => {
-  vi.spyOn(deviceTools, 'defaultTools').mockReturnValue(
-    fakeTools({ simulators: [{ udid: 'B', name: 'Personal', state: 'Booted' }] })
-  );
-  const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
-  expect((await deps.bootDevice()).ok).toBe(true);
-  writeBinding(bindingPathFor(root, 'ios', 'local-ios'), bindingFor(root, 'B'));
-  const result = await deps.releaseDevice();
-  expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('released nothing') });
 });
 
 it('a start whose device check did not answer keeps the bound device on cleanup', async () => {
@@ -103,8 +95,7 @@ it('a start whose device check did not answer keeps the bound device on cleanup'
   );
 });
 
-// The route is read when the server stops, so a route the walk sets after the deps are built
-// counts the same as `--eas`.
+// The walk can set the route after the deps are built.
 it.each([
   ['--eas', ['--ios', '--eas'], false],
   ['the walk', ['--ios'], true],
@@ -122,107 +113,74 @@ it.each([
   }
 );
 
-it('cloud smoke reports no device rows for the local devices dev:stop kept', async () => {
-  const kept = {
-    backend: 'local-ios' as const,
-    platform: 'ios' as const,
+function device(overrides: Partial<ReleasedDevice> = {}): ReleasedDevice {
+  return {
+    backend: 'local-ios',
+    platform: 'ios',
     id: 'A',
     name: 'agent-cli 0000',
     released: null,
     shutDown: false,
     reason: null,
+    ...overrides,
   };
-  const deps = await startedDeps(['--ios', '--eas']);
+}
+
+it.each<
+  [string, string[], ReleasedDevice, string | null, OutcomeExitCode, ReleasedDevice[] | undefined]
+>([
+  [
+    'the devices it released',
+    ['--ios'],
+    device({ released: true, shutDown: true }),
+    null,
+    0,
+    [device({ released: true, shutDown: true })],
+  ],
+  [
+    'a device it could not release, and the dev server as stopped',
+    ['--ios'],
+    device({ released: false, reason: 'simctl shutdown failed' }),
+    'Some devices could not be released; see devices for details.',
+    20,
+    [device({ released: false, reason: 'simctl shutdown failed' })],
+  ],
+  [
+    "the refusal's reason on each device it kept",
+    ['--ios'],
+    device(),
+    'Devices were kept because the dev server is still running.\nHow: run dev:stop --release.',
+    0,
+    [
+      device({
+        reason:
+          'Devices were kept because the dev server is still running. How: run dev:stop --release.',
+      }),
+    ],
+  ],
+  [
+    'no device rows on EAS, for the local devices it kept',
+    ['--ios', '--eas'],
+    device(),
+    null,
+    0,
+    undefined,
+  ],
+])('the dev server cleanup reports %s', async (_, argv, reported, deviceError, code, devices) => {
+  const deps = await startedDeps(argv);
   vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
     onReport?.({
       stopped: true,
       reason: null,
       url: 'http://127.0.0.1:8081',
-      devices: [kept],
-      deviceError: null,
+      devices: [reported],
+      deviceError,
     } as any);
-    return 0;
-  });
-  const result = await deps.stopDevServer();
-  expect(devStopAsync).toHaveBeenCalled();
-  expect(result.devices).toBeUndefined();
-});
-
-it('a release dev:stop refused gives its reason to each device it kept', async () => {
-  const kept = {
-    backend: 'local-ios' as const,
-    platform: 'ios' as const,
-    id: 'A',
-    name: 'agent-cli 0000',
-    released: null,
-    shutDown: false,
-    reason: null,
-  };
-  const deps = await startedDeps(['--ios']);
-  vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
-    onReport?.({
-      stopped: true,
-      reason: null,
-      url: 'http://127.0.0.1:8081',
-      devices: [kept],
-      deviceError:
-        'Devices were kept because this worktree\'s dev server is still running.\nHow: run "npx @expo/agent-cli dev:stop --release" with no --port.',
-    } as any);
-    return 0;
-  });
-  const result = await deps.stopDevServer();
-  expect(result.devices).toEqual([
-    {
-      ...kept,
-      reason:
-        'Devices were kept because this worktree\'s dev server is still running. How: run "npx @expo/agent-cli dev:stop --release" with no --port.',
-    },
-  ]);
-});
-
-it('the dev server cleanup carries the devices dev:stop released', async () => {
-  const device = {
-    backend: 'local-ios' as const,
-    platform: 'ios' as const,
-    id: 'A',
-    name: 'agent-cli 0000',
-    released: true,
-    shutDown: true,
-    reason: null,
-  };
-  const deps = await startedDeps(['--ios']);
-  vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
-    onReport?.({ stopped: true, devices: [device], deviceError: null } as any);
-    return 0;
-  });
-  const result = await deps.stopDevServer();
-  expect(result.devices).toEqual([device]);
-});
-
-it('a device that dev:stop could not release does not mark the dev server as still running', async () => {
-  const device = {
-    backend: 'local-ios' as const,
-    platform: 'ios' as const,
-    id: 'A',
-    name: 'agent-cli 0000',
-    released: false,
-    shutDown: false,
-    reason: 'simctl shutdown failed',
-  };
-  const deps = await startedDeps(['--ios']);
-  vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
-    onReport?.({
-      stopped: true,
-      reason: null,
-      url: 'http://127.0.0.1:8081',
-      devices: [device],
-      deviceError: 'Some devices could not be released; see devices for details.',
-    } as any);
-    return 20;
+    return code;
   });
   const result = await deps.stopDevServer();
   expect(result.ok).toBe(true);
-  expect(result.devices).toEqual([device]);
+  expect(result.devices).toEqual(devices);
 });
 
 // POSIX only: on Windows, signalProcessAsync stops the child with taskkill through the mocked

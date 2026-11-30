@@ -1,5 +1,5 @@
 // Fakes and builders shared by the `phases*-test.ts` files: each case is a set of answers and the
-// verdict they add up to (@ref ./phases-test).
+// verdict they add up to.
 
 import type { ScreenshotResult } from '../../device/screenshot';
 import type { OpenRouteResult } from '../../navigate/openRoute';
@@ -9,7 +9,11 @@ import type { RuntimeErrorRecord } from '../../runtime/runtimeErrorCollector';
 import type { SmokeDeps, SmokeRun } from '../contract';
 import { silentProgress } from '../progress';
 import type { SmokeOptions } from '../resolveOptions';
-import type { SmokePhaseId, SmokePhaseStatus } from '../types';
+import type { SmokePhase, SmokePhaseId, SmokePhaseStatus } from '../types';
+
+type Answer<K extends keyof SmokeDeps> = SmokeDeps[K] extends (...args: never[]) => infer R
+  ? Awaited<R>
+  : never;
 
 export function options(overrides: Partial<SmokeOptions> = {}): SmokeOptions {
   return {
@@ -17,9 +21,8 @@ export function options(overrides: Partial<SmokeOptions> = {}): SmokeOptions {
     platform: 'ios',
     cloud: 'fallback',
     configuredEas: false,
-    // Off by default *in this table*, and on by default in the command: almost every case below is
-    // about a machine that already has a dev server and a device, and a helper that bootstrapped
-    // would make each of them assert the absence of a start it never needed.
+    // Off here and on in the command: most cases are about a machine that has a dev server and a
+    // device already.
     bootstrap: false,
     windowMs: 3_000,
     timeoutMs: 60_000,
@@ -27,9 +30,6 @@ export function options(overrides: Partial<SmokeOptions> = {}): SmokeOptions {
     screenshot: true,
     devServerUrl: null,
     routeCheck: true,
-    // On by default here *and* in the command, unlike `bootstrap` above: this is the flag that
-    // decides whether the four phases below the `app` one are about the code on disk, so a table
-    // that defaulted it off would be a table of the bug it was added to remove.
     reload: true,
     json: true,
     followups: false,
@@ -80,8 +80,6 @@ export function opened(overrides: Partial<OpenRouteResult> = {}): OpenRouteResul
     stderr: '',
     routeCheck: { checked: true, ok: true, matched: '/', routeCount: 4, reason: null },
     isExpoGo: true,
-    // `smoke` has an app-connection phase of its own, so its opens never wait for one — and the
-    // launcher-first ladder of F123 needs a budget to wait with, so it never fires here either.
     launch: null,
     adbPath: null,
     reverse: null,
@@ -112,15 +110,7 @@ export function screenshot(overrides: Partial<ScreenshotResult> = {}): Screensho
   };
 }
 
-/**
- * One record the gate fails on.
- *
- * `source: 'console'` on purpose, and that is the finding this whole file turns on: React Native
- * does not deliver an uncaught throw as `Runtime.exceptionThrown`, it reports it through the
- * console path [observed — 2026-08-24, live]. A fixture that used `source: 'exception'` would be
- * a fixture of a runtime this command never talks to, and every assertion below would pass for a
- * gate that lets real crashes through.
- */
+/** React Native reports an uncaught throw through the console path, not `Runtime.exceptionThrown`. */
 export function record(overrides: Partial<RuntimeErrorRecord> = {}): RuntimeErrorRecord {
   return {
     source: 'console',
@@ -130,6 +120,72 @@ export function record(overrides: Partial<RuntimeErrorRecord> = {}): RuntimeErro
     isError: true,
     ...overrides,
   };
+}
+
+export function reloaded(overrides: Partial<Answer<'reloadApp'>> = {}): Answer<'reloadApp'> {
+  return {
+    ok: true,
+    verifiedBy: 'message-socket-peers',
+    knownTargetIds: ['page-1'],
+    freshTargets: 0,
+    commandSocketReconnected: true,
+    targetOutcomes: [],
+    bundleServed: false,
+    reason: null,
+    ...overrides,
+  };
+}
+
+export const UNPROVED_RELOAD = reloaded({
+  ok: false,
+  verifiedBy: null,
+  commandSocketReconnected: false,
+  reason: 'no client reconnected',
+});
+
+export const BOOTED: Answer<'bootDevice'> = {
+  ok: true,
+  deviceId: 'SIM-BOOTED',
+  backend: 'local-ios',
+  reason: null,
+};
+
+export function device(
+  deviceId: string | null = 'SIM-1',
+  backend: Answer<'probeDevice'>['backend'] = 'local-ios'
+): Pick<SmokeDeps, 'probeDevice'> {
+  return {
+    probeDevice: async () =>
+      deviceId
+        ? { deviceId, backend, reason: null }
+        : { deviceId, backend: null, reason: 'no simulator' },
+  };
+}
+
+export const NOTHING_ATTACHED: Answer<'waitForAppConnection'> = {
+  appsConnected: 0,
+  timedOut: true,
+  waitedMs: 1,
+  skippedApps: [],
+};
+
+export const nothingAttaches: Pick<SmokeDeps, 'waitForAppConnection'> = {
+  waitForAppConnection: async () => NOTHING_ATTACHED,
+};
+
+/** Nothing attached on the first look, so the run opens the app; one app on every look after. */
+export function attachesAfterOpen(): Pick<SmokeDeps, 'waitForAppConnection'> {
+  let looks = 0;
+  return {
+    waitForAppConnection: async () =>
+      looks++ === 0 ? NOTHING_ATTACHED : { ...NOTHING_ATTACHED, appsConnected: 1, timedOut: false },
+  };
+}
+
+/** No dev server on the first look, and one on every look after the run started it. */
+export function startableDevServer(): Pick<SmokeDeps, 'discoverDevServer'> {
+  let looks = 0;
+  return { discoverDevServer: async () => discovery({ reachable: looks++ > 0 }) };
 }
 
 /** Every dependency answering the way a healthy project answers. */
@@ -146,13 +202,7 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
     stopDevServer: async () => ({ ok: true, target: 'http://127.0.0.1:8081', reason: null }),
     releaseDevice: async () => ({ ok: true, target: 'SIM-BOOTED', reason: null }),
     readBoundDevice: () => null,
-    bootDevice: async () => ({
-      ok: true,
-      deviceId: 'SIM-BOOTED',
-      backend: 'local-ios' as const,
-      reason: null,
-    }),
-    // A session that was already up, by default: the `--eas` cases override it.
+    bootDevice: async () => BOOTED,
     ensureEasSession: async () => ({
       ok: true,
       sessionId: 'sess-up',
@@ -161,10 +211,8 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
     }),
     cloudRoute: { current: 'fallback' },
     stopEasSession: async (sessionId) => ({ ok: true, target: sessionId, reason: null }),
-    // Nothing to install by default: the device this run settled on already has the app.
     installNeededOnDevice: async () => false,
     installApp: async () => ({ ok: true, version: null, replaced: null, reason: null }),
-    // Settled by default: the wait before the picture has its own cases (F57).
     waitForStableTargets: async () => ({ stable: true }),
     waitForBundlerReady: async () => ({
       ready: true,
@@ -175,38 +223,16 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
       skippedApps: [],
     }),
     checkEntryBundle: async () => bundle(),
-    waitForAppConnection: async () => ({
-      appsConnected: 1,
-      timedOut: false,
-      waitedMs: 3,
-      skippedApps: [],
-    }),
-    probeDevice: async () => ({ deviceId: 'SIM-1', backend: 'local-ios' as const, reason: null }),
+    waitForAppConnection: async () => ({ ...NOTHING_ATTACHED, appsConnected: 1, timedOut: false }),
+    ...device(),
     openRoute: async (route) => opened({ route }),
-    // The ordinary case: the app that answered is one this project can run, with nothing to note.
     checkAppFitsProject: async () => ({ mismatch: null, kind: null, note: null }),
-    // @ref ../contract §SmokeDeps.explainSilentApp — nothing on the device explains a wait that
-    // expired, which is the ordinary answer: a slow app is not a wrong app.
     explainSilentApp: async () => null,
-    // A reload the dev server's own command socket proved, which is the healthy local case.
-    reloadApp: async () => ({
-      ok: true,
-      verifiedBy: 'message-socket-peers' as const,
-      knownTargetIds: ['page-1'],
-      freshTargets: 0,
-      commandSocketReconnected: true,
-      targetOutcomes: [],
-      bundleServed: false,
-      reason: null,
-    }),
+    reloadApp: async () => reloaded(),
     evaluate: async () => ({ ok: true, unsupported: false, reason: null }),
     collectErrors: async () => ({ ok: true, records: [], reason: null }),
     captureScreenshot: async () => screenshot(),
-    // @ref ./progress §silentProgress — the walk narrates itself on stderr, and these cases are
-    // about the outcome table rather than about the prose. The cases that *are* about the narration
-    // pass a recorder of their own.
     progress: silentProgress,
-    // Monotonic and coarse, so every phase reports a duration a test can assert on.
     now: () => (clock += 10),
     ...overrides,
   };
@@ -214,18 +240,9 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
 
 /** A machine with no device until the run boots one; its probe then finds the device booted. */
 export function bootableDevice(
-  boot: SmokeDeps['bootDevice'] = async () => ({
-    ok: true,
-    deviceId: 'SIM-BOOTED',
-    backend: 'local-ios' as const,
-    reason: null,
-  })
+  boot: SmokeDeps['bootDevice'] = async () => BOOTED
 ): Pick<SmokeDeps, 'probeDevice' | 'bootDevice'> {
-  let found: Awaited<ReturnType<SmokeDeps['probeDevice']>> = {
-    deviceId: null,
-    backend: null,
-    reason: 'no simulator',
-  };
+  let found: Answer<'probeDevice'> = { deviceId: null, backend: null, reason: 'no simulator' };
   return {
     probeDevice: async () => found,
     bootDevice: async () => {
@@ -238,9 +255,21 @@ export function bootableDevice(
   };
 }
 
-/** One phase's status, by id, so a case reads as a table row. */
+export function phaseOf(run: SmokeRun, id: SmokePhaseId): SmokePhase | undefined {
+  return run.phases.find((phase) => phase.id === id);
+}
+
 export function statusOf(run: SmokeRun, id: SmokePhaseId): SmokePhaseStatus | undefined {
-  return run.phases.find((phase) => phase.id === id)?.status;
+  return phaseOf(run, id)?.status;
+}
+
+export function reasonOf(run: SmokeRun, id: SmokePhaseId): string | null | undefined {
+  return phaseOf(run, id)?.reason;
+}
+
+/** Every reported phase's status, by id, for `toMatchObject` against a table row. */
+export function statuses(run: SmokeRun): Partial<Record<SmokePhaseId, SmokePhaseStatus>> {
+  return Object.fromEntries(run.phases.map((phase) => [phase.id, phase.status]));
 }
 
 /** A clock that moves `ms` forward on every read. */

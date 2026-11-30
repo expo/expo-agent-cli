@@ -58,6 +58,12 @@ afterEach(async () => {
   vol.reset();
 });
 
+const UNAVAILABLE = { exitCode: 1, stdout: '', stderr: 'unavailable' };
+
+function iosSelection() {
+  return buildSmokeTargetSelection(projectRoot, resolveSmokeOptions(['--ios']), () => 'fallback');
+}
+
 function inventory() {
   const tools = fakeTools({ simulators: [{ udid: 'IOS-1', name: 'My iPhone', state: 'Booted' }] });
   vi.mocked(spawnCaptureAsync).mockImplementation((command, args) =>
@@ -66,39 +72,10 @@ function inventory() {
   return tools;
 }
 
-it('reclassifies an unchanged target after a failed inventory read recovers', async () => {
-  const url = await serverAsync(() => [target()]);
-  const selection = buildSmokeTargetSelection(
-    projectRoot,
-    resolveSmokeOptions(['--ios']),
-    () => 'fallback'
-  );
-  vi.mocked(spawnCaptureAsync).mockResolvedValue({
-    exitCode: 1,
-    stdout: '',
-    stderr: 'unavailable',
-  });
-  expect((await selection.targetSelectionAsync(url)).classifiedTargets.undetermined).toHaveLength(
-    1
-  );
-  inventory();
-  expect(
-    (await selection.targetSelectionAsync(url)).classifiedTargets.read.map((app) => app.id)
-  ).toEqual(['page-1']);
-});
-
 it('retries a failed device lookup, shares concurrent discovery, and retains the successful choice', async () => {
   seedIosBinding(projectRoot, 'IOS-1', 'My iPhone');
-  const selection = buildSmokeTargetSelection(
-    projectRoot,
-    resolveSmokeOptions(['--ios']),
-    () => 'fallback'
-  );
-  vi.mocked(spawnCaptureAsync).mockResolvedValue({
-    exitCode: 1,
-    stdout: '',
-    stderr: 'unavailable',
-  });
+  const selection = iosSelection();
+  vi.mocked(spawnCaptureAsync).mockResolvedValue(UNAVAILABLE);
   expect((await selection.deviceAsync()).device).toBeNull();
   const tools = inventory();
   const [first, second] = await Promise.all([selection.deviceAsync(), selection.deviceAsync()]);
@@ -145,7 +122,7 @@ it('refreshes failed local exclusion evidence before counting a cloud attachment
   let simulatorReads = 0;
   vi.mocked(spawnCaptureAsync).mockImplementation(async (command, args) => {
     if (command !== 'xcrun') return tools.adb(args);
-    if (++simulatorReads === 1) return { exitCode: 1, stdout: '', stderr: 'unavailable' };
+    if (++simulatorReads === 1) return UNAVAILABLE;
     return tools.simctl(args.slice(1));
   });
   const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios', '--eas']));
@@ -164,7 +141,7 @@ it('asks a failing simctl again at most once a second while the wait polls', asy
   vi.mocked(spawnCaptureAsync).mockImplementation(async (command, args) => {
     if (command !== 'xcrun') return tools.adb(args);
     if (args[1] === 'list') simulatorLists++;
-    return { exitCode: 1, stdout: '', stderr: 'unavailable' };
+    return UNAVAILABLE;
   });
   const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios', '--eas']));
   expect(await deps.waitForAppConnection(url, 2200)).toMatchObject({

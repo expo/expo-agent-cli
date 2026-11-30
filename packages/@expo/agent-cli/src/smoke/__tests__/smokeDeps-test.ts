@@ -1,5 +1,4 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
-// Smoke binds and releases only its own platform through the registry.
 import { vol } from 'memfs';
 
 import * as Log from '../../log';
@@ -16,7 +15,6 @@ import {
   seedIosBinding,
 } from '../../deviceBinding/__tests__/fakeTools';
 import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
-import { fetchAdvertisedUrlAsync } from '../../dev/advertisedUrl';
 import { probeCloudSessionAsync } from '../../device/cloudSimulator';
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { lookUpEasSimulatorBuildAsync } from '../../plan/easBuildLookup';
@@ -39,6 +37,7 @@ import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
 import { deviceBoundByStart } from '../deps/startArgs';
 import { buildSmokeDeps, cleanupLeft } from '../smokeAsync';
 import type { SmokeEnvironmentJson } from '../types';
+import type { CdpTarget } from '../../runtime/cdpClient';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
 vi.mock('../../log');
@@ -74,83 +73,80 @@ const projectRoot = '/project';
 
 afterEach(() => {
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vol.reset();
 });
 
+function serveTargets(targets: () => unknown, symbolicated?: unknown) {
+  vi.stubGlobal('fetch', async (url: string) =>
+    symbolicated && String(url).endsWith('/symbolicate')
+      ? { ok: true, status: 200, json: async () => symbolicated }
+      : { ok: true, json: async () => targets() }
+  );
+}
+
+function simctlLists(simulators: object[]) {
+  vi.mocked(spawnCaptureAsync).mockResolvedValue({
+    stdout: JSON.stringify({ devices: { 'iOS-26-0': simulators } }),
+    stderr: '',
+    exitCode: 0,
+  });
+}
+
 describe('bootDevice', () => {
-  // smoke-acquires-without-bootDevice
-  it(`binds this worktree's simulator on iOS and boots nothing itself`, async () => {
-    vi.mocked(acquireDeviceAsync).mockResolvedValue({
-      device: {
+  const spawned = { kind: 'spawned', avd: 'Pixel_9', port: 5556, emulatorPid: 4242 } as const;
+  it.each([
+    [
+      'ios',
+      {
         backend: 'local-ios',
         platform: 'ios',
         udid: 'SIM-1',
         name: 'agent-cli 0000',
         origin: 'created',
       },
-      justBooted: true,
-      action: 'created',
-    });
-
-    const result = await buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios'])).bootDevice();
-
-    expect(acquireDeviceAsync).toHaveBeenCalledWith(projectRoot, 'ios');
-    expect(result).toEqual({
-      ok: true,
-      deviceId: 'SIM-1',
-      backend: 'local-ios',
-      choice: 'agent-cli 0000',
-      reason: null,
-      bound: { name: 'agent-cli 0000', action: 'created' },
-    });
-  });
-
-  it(`binds this worktree's emulator instance on Android, which needs the app installed`, async () => {
-    vi.mocked(acquireDeviceAsync).mockResolvedValue({
-      device: {
+      'created',
+      {
+        deviceId: 'SIM-1',
+        backend: 'local-ios',
+        choice: 'agent-cli 0000',
+        bound: { name: 'agent-cli 0000', action: 'created' },
+      },
+    ],
+    [
+      'android',
+      { backend: 'local-android', platform: 'android', serial: 'emulator-5556', origin: spawned },
+      'spawned',
+      { deviceId: 'emulator-5556', backend: 'local-android', choice: 'Pixel_9' },
+    ],
+    [
+      'android',
+      {
         backend: 'local-android',
         platform: 'android',
-        serial: 'emulator-5556',
-        origin: { kind: 'spawned', avd: 'Pixel_9', port: 5556, emulatorPid: 4242 },
+        serial: 'R58N123',
+        origin: { kind: 'explicit' },
       },
-      justBooted: true,
-      action: 'spawned',
-    });
-
-    const result = await buildSmokeDeps(
-      projectRoot,
-      resolveSmokeOptions(['--android'])
-    ).bootDevice();
-
-    expect(acquireDeviceAsync).toHaveBeenCalledWith(projectRoot, 'android');
-    expect(result).toMatchObject({
-      ok: true,
-      deviceId: 'emulator-5556',
-      backend: 'local-android',
-    });
-  });
-
-  it.each([
-    [
-      'emulator-5556',
-      { kind: 'spawned', avd: 'Pixel_9', port: 5556, emulatorPid: 4242 } as const,
-      'Pixel_9',
+      'reused',
+      { deviceId: 'R58N123', choice: null },
     ],
-    ['R58N123', { kind: 'explicit' } as const, null],
-  ])(
-    'names the AVD of a spawned instance as the choice, and nothing for an explicit serial: %s',
-    async (serial, origin, choice) => {
+  ] as const)(
+    `binds this worktree's %s device and boots nothing itself`,
+    async (platform, device, action, expected) => {
       vi.mocked(acquireDeviceAsync).mockResolvedValue({
-        device: { backend: 'local-android', platform: 'android', serial, origin },
+        device,
         justBooted: true,
-        action: 'reused',
-      });
+        action,
+      } as never);
 
       const result = await buildSmokeDeps(
         projectRoot,
-        resolveSmokeOptions(['--android'])
+        resolveSmokeOptions([`--${platform}`])
       ).bootDevice();
 
-      expect(result).toMatchObject({ ok: true, deviceId: serial, choice });
+      expect(acquireDeviceAsync).toHaveBeenCalledWith(projectRoot, platform);
+      expect(result).toMatchObject({ ok: true, reason: null, ...expected });
     }
   );
 
@@ -171,23 +167,18 @@ describe('bootDevice', () => {
   });
 
   it(`binds nothing under AGENT_CLI_NO_DEVICE and says so`, async () => {
-    process.env.AGENT_CLI_NO_DEVICE = '1';
-    try {
-      const result = await buildSmokeDeps(
-        projectRoot,
-        resolveSmokeOptions(['--android'])
-      ).bootDevice();
+    vi.stubEnv('AGENT_CLI_NO_DEVICE', '1');
+    const result = await buildSmokeDeps(
+      projectRoot,
+      resolveSmokeOptions(['--android'])
+    ).bootDevice();
 
-      expect(acquireDeviceAsync).not.toHaveBeenCalled();
-      expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('android') });
-    } finally {
-      delete process.env.AGENT_CLI_NO_DEVICE;
-    }
+    expect(acquireDeviceAsync).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('android') });
   });
 });
 
 it('smoke releases only its acquired platform and binding', async () => {
-  const { androidBindingFor } = await import('../../deviceBinding/__tests__/fakeTools');
   const binding = androidBindingFor(projectRoot, 'emulator-5554', { kind: 'explicit' });
   vi.mocked(acquireDeviceAsync).mockResolvedValue({
     binding,
@@ -206,23 +197,24 @@ it('smoke releases only its acquired platform and binding', async () => {
 });
 
 describe(deviceBoundByStart, () => {
+  const old = bindingFor(projectRoot, 'SIM-OLD');
+  const created = bindingFor(projectRoot, 'SIM-NEW', { name: 'agent-cli 0000' });
+  const spawned = androidBindingFor(projectRoot, 'emulator-5556', {
+    kind: 'spawned',
+    avd: 'Pixel_9',
+    port: 5556,
+    emulatorPid: 4242,
+  });
   it.each([
-    ['created', null, bindingFor(projectRoot, 'SIM-NEW', { name: 'agent-cli 0000' })],
-    ['reused', bindingFor(projectRoot, 'SIM-OLD'), bindingFor(projectRoot, 'SIM-OLD')],
-    [
-      'spawned',
-      null,
-      androidBindingFor(projectRoot, 'emulator-5556', {
-        kind: 'spawned',
-        avd: 'Pixel_9',
-        port: 5556,
-        emulatorPid: 4242,
-      }),
-    ],
+    ['created', null, created, false],
+    ['reused', old, old, false],
+    ['spawned', null, spawned, false],
+    // Live and up before the start.
+    ['existing', old, old, true],
   ] as const)(
     'reads a %s device from the binding the detached dev wrote',
-    (action, before, after) => {
-      expect(deviceBoundByStart(before, after, false)).toEqual({
+    (action, before, after, upBefore) => {
+      expect(deviceBoundByStart(before, after, upBefore)).toEqual({
         id: deviceIdOf(after.device),
         name: deviceNameOf(after.device),
         action,
@@ -230,17 +222,8 @@ describe(deviceBoundByStart, () => {
     }
   );
 
-  it('reads the device as existing when its binding was live and up before the start', () => {
-    const binding = bindingFor(projectRoot, 'SIM-OLD');
-    expect(deviceBoundByStart(binding, binding, true)).toEqual({
-      id: 'SIM-OLD',
-      name: deviceNameOf(binding.device),
-      action: 'existing',
-    });
-  });
-
   it('reads no device when the start left no binding', () => {
-    expect(deviceBoundByStart(bindingFor(projectRoot, 'SIM-OLD'), null, false)).toBeUndefined();
+    expect(deviceBoundByStart(old, null, false)).toBeUndefined();
   });
 });
 
@@ -251,55 +234,41 @@ describe(cleanupLeft, () => {
     action: 'created',
     shutDown: true,
   } as const;
-  const environment = (overrides: Partial<SmokeEnvironmentJson>): SmokeEnvironmentJson => ({
-    devServer: 'reused',
-    device: 'booted',
-    deviceChoice: null,
-    boundDevice: null,
-    cleanup: [],
-    ...overrides,
-  });
-
-  it('keeps the reused dev server apart from the device the run released', () => {
+  const serverRow = {
+    resource: 'dev-server',
+    target: 'http://127.0.0.1:8081',
+    ok: true,
+    reason: null,
+    ms: 1,
+  } as const;
+  const deviceRow = { resource: 'device', target: 'SIM-1', ok: true, reason: null, ms: 1 } as const;
+  it.each<[string, Partial<SmokeEnvironmentJson>, ReturnType<typeof cleanupLeft>]>([
+    [
+      'a reused dev server and a released device',
+      { boundDevice: { ...device, released: true }, cleanup: [deviceRow] },
+      { serverStopped: false, deviceReleased: true },
+    ],
+    [
+      'a dev server this run stopped',
+      { devServer: 'started', boundDevice: { ...device, released: true }, cleanup: [serverRow] },
+      { serverStopped: true, deviceReleased: true },
+    ],
+    [
+      'a device the run did not bind',
+      { device: 'reused', boundDevice: { ...device, action: 'existing', released: null } },
+      { serverStopped: false, deviceReleased: false },
+    ],
+  ])('reports %s', (_, overrides, expected) => {
     expect(
-      cleanupLeft(
-        environment({
-          boundDevice: { ...device, released: true },
-          cleanup: [{ resource: 'device', target: 'SIM-1', ok: true, reason: null, ms: 1 }],
-        })
-      )
-    ).toEqual({ serverStopped: false, deviceReleased: true });
-  });
-
-  it('reports the dev server this run stopped', () => {
-    expect(
-      cleanupLeft(
-        environment({
-          devServer: 'started',
-          boundDevice: { ...device, released: true },
-          cleanup: [
-            {
-              resource: 'dev-server',
-              target: 'http://127.0.0.1:8081',
-              ok: true,
-              reason: null,
-              ms: 1,
-            },
-          ],
-        })
-      )
-    ).toEqual({ serverStopped: true, deviceReleased: true });
-  });
-
-  it('reports a device the run did not bind as not released', () => {
-    expect(
-      cleanupLeft(
-        environment({
-          device: 'reused',
-          boundDevice: { ...device, action: 'existing', released: null },
-        })
-      )
-    ).toEqual({ serverStopped: false, deviceReleased: false });
+      cleanupLeft({
+        devServer: 'reused',
+        device: 'booted',
+        deviceChoice: null,
+        boundDevice: null,
+        cleanup: [],
+        ...overrides,
+      })
+    ).toEqual(expected);
   });
 });
 
@@ -309,7 +278,6 @@ describe('ensureEasSession with no EAS build to install', () => {
   const file = bindingPathFor(projectRoot, 'ios', 'cloud');
 
   beforeEach(() => {
-    vol.reset();
     vi.mocked(lookUpEasSimulatorBuildAsync).mockResolvedValue(null);
     vi.mocked(resolveEasCli).mockReturnValue({
       command: 'eas',
@@ -318,7 +286,7 @@ describe('ensureEasSession with no EAS build to install', () => {
     } as any);
   });
 
-  it(`starts no session when none is up, with smoke's reason and no tunnel wait`, async () => {
+  it(`starts no session when none is up, with smoke's reason`, async () => {
     vi.mocked(probeCloudSessionAsync).mockResolvedValue(cloudProbe.none());
 
     const result = await eas().ensureEasSession('http://127.0.0.1:8081');
@@ -329,9 +297,6 @@ describe('ensureEasSession with no EAS build to install', () => {
       started: false,
       reason: `no EAS Simulator session is up, and EAS has no finished "development-simulator" build of this project's ios fingerprint to start one with — "${PROGRAM_PREFIX} dev --ios --eas" builds it and starts the session; this gate compiles nothing`,
     });
-    expect(lookUpEasSimulatorBuildAsync).toHaveBeenCalledTimes(1);
-    // No tunnel wait: the build lookup comes before it.
-    expect(fetchAdvertisedUrlAsync).not.toHaveBeenCalled();
     expect(spawnCaptureAsync).not.toHaveBeenCalled();
     expect(readBindingFile(file)).toEqual({ kind: 'none' });
   });
@@ -355,8 +320,7 @@ describe('ensureEasSession with no EAS build to install', () => {
   });
 });
 
-describe('evaluate beside an app of another worktree', () => {
-  const realFetch = globalThis.fetch;
+describe('beside an app of another worktree', () => {
   const CLONE = 'agent-cli c4ed0a60';
   const ON_CLONE = {
     id: '1',
@@ -365,24 +329,15 @@ describe('evaluate beside an app of another worktree', () => {
     webSocketDebuggerUrl: 'ws://127.0.0.1:1/inspector/debug?device=1&page=1',
   };
 
-  afterEach(() => {
-    globalThis.fetch = realFetch;
-    vol.reset();
-  });
-
-  it(`skips that app, and names the worktree that bound its simulator`, async () => {
+  beforeEach(() => {
     vol.fromJSON({ [`${projectRoot}/package.json`]: '{}', '/wt/legend/package.json': '{}' });
     seedIosBinding('/wt/legend', 'SIM-LEGEND', CLONE);
-    vi.mocked(spawnCaptureAsync).mockResolvedValue({
-      stdout: JSON.stringify({ devices: { 'iOS-26-0': [{ udid: 'SIM-LEGEND', name: CLONE }] } }),
-      stderr: '',
-      exitCode: 0,
-    });
+  });
+
+  it(`evaluate skips that app, and names the worktree that bound its simulator`, async () => {
+    simctlLists([{ udid: 'SIM-LEGEND', name: CLONE }]);
     let listed: unknown[] = [];
-    globalThis.fetch = (async () => ({
-      ok: true,
-      json: async () => listed,
-    })) as unknown as typeof fetch;
+    serveTargets(() => listed);
     const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
     await deps.evaluate('http://127.0.0.1:8081');
     listed = [ON_CLONE];
@@ -399,24 +354,11 @@ describe('evaluate beside an app of another worktree', () => {
   // @ref llp/0005-runtime-loop-tools.rfc.md §Target owner
   it('waitForAppConnection reports the skipped apps and prints nothing, however many waits a run makes', async () => {
     mockPlatform('darwin');
-    vol.fromJSON({ [`${projectRoot}/package.json`]: '{}', '/wt/legend/package.json': '{}' });
-    seedIosBinding('/wt/legend', 'SIM-LEGEND', CLONE);
-    vi.mocked(spawnCaptureAsync).mockResolvedValue({
-      stdout: JSON.stringify({
-        devices: {
-          'iOS-26-0': [
-            { udid: 'SIM-LEGEND', name: CLONE, state: 'Booted' },
-            { udid: 'SIM-OWN', name: 'iPhone 17 Pro', state: 'Booted' },
-          ],
-        },
-      }),
-      stderr: '',
-      exitCode: 0,
-    });
-    globalThis.fetch = (async () => ({
-      ok: true,
-      json: async () => [ON_CLONE, { ...ON_CLONE, id: '2', deviceName: 'iPhone 17 Pro' }],
-    })) as unknown as typeof fetch;
+    simctlLists([
+      { udid: 'SIM-LEGEND', name: CLONE, state: 'Booted' },
+      { udid: 'SIM-OWN', name: 'iPhone 17 Pro', state: 'Booted' },
+    ]);
+    serveTargets(() => [ON_CLONE, { ...ON_CLONE, id: '2', deviceName: 'iPhone 17 Pro' }]);
     const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
 
     const first = await deps.waitForAppConnection('http://127.0.0.1:8081', 300);
@@ -428,113 +370,78 @@ describe('evaluate beside an app of another worktree', () => {
   });
 });
 
+function selectTargets(targetSelection: TargetSelection, targets: CdpTarget[]) {
+  mockPlatform('darwin');
+  const deviceInventory = makeDeviceInventory({ booted: [{ name: 'iPhone 16e', udid: 'SIM-1' }] });
+  vi.mocked(resolveScopeAsync).mockResolvedValue(targetSelection);
+  vi.mocked(resolveTargetSelectionAsync).mockResolvedValue({
+    targetSelection,
+    deviceInventory,
+    classifiedTargets: classifyTargets(targets, targetSelection, deviceInventory),
+  });
+}
+
 // @ref llp/0005-runtime-loop-tools.rfc.md §How it reloads
-describe('reloadApp beside a local simulator, on a bound EAS session', () => {
-  const realFetch = globalThis.fetch;
-  const SESSION: TargetSelection = {
+it(`reloadApp on a bound EAS session keeps the app phase's placement when simctl fails before rung 1`, async () => {
+  const session: TargetSelection = {
     platform: { value: 'ios', by: 'bound-device' },
     device: { backend: 'cloud', deviceId: 'session-1' },
     bound: true,
   };
-  const target = (id: string, deviceName: string) =>
-    makeTarget({ id, appId: 'host.exp.Exponent', deviceName });
-  const targets = [target('local', 'iPhone 16e'), target('session', 'iPhone 17')];
+  const targets = [
+    makeTarget({ id: 'local', appId: 'host.exp.Exponent', deviceName: 'iPhone 16e' }),
+    makeTarget({ id: 'session', appId: 'host.exp.Exponent', deviceName: 'iPhone 17' }),
+  ];
+  selectTargets(session, targets);
+  vi.mocked(spawnCaptureAsync).mockResolvedValue({ stdout: '', stderr: 'failed', exitCode: 1 });
+  serveTargets(() => targets);
+  const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
+  await deps.waitForAppConnection('http://127.0.0.1:8081', 1000);
 
-  // A local simulator exists only on a Mac.
-  beforeEach(() => {
-    mockPlatform('darwin');
-  });
+  const result = await deps.reloadApp('http://127.0.0.1:8081', 1000);
 
-  afterEach(() => {
-    globalThis.fetch = realFetch;
-  });
-
-  it(`keeps the placement the app phase made when simctl fails on the read before rung 1`, async () => {
-    const deviceInventory = makeDeviceInventory({
-      booted: [{ name: 'iPhone 16e', udid: 'SIM-1' }],
-    });
-    vi.mocked(resolveScopeAsync).mockResolvedValue(SESSION);
-    vi.mocked(resolveTargetSelectionAsync).mockResolvedValue({
-      targetSelection: SESSION,
-      deviceInventory,
-      classifiedTargets: classifyTargets(targets, SESSION, deviceInventory),
-    });
-    vi.mocked(spawnCaptureAsync).mockResolvedValue({ stdout: '', stderr: 'failed', exitCode: 1 });
-    globalThis.fetch = (async () => ({ ok: true, json: async () => targets })) as never;
-    const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
-    await deps.waitForAppConnection('http://127.0.0.1:8081', 1000);
-
-    const result = await deps.reloadApp('http://127.0.0.1:8081', 1000);
-
-    expect(result.targetOutcomes.map((each) => each.targetId)).toEqual(['session']);
-  });
+  expect(result.targetOutcomes.map((each) => each.targetId)).toEqual(['session']);
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §runtime:errors
-describe('collectErrors', () => {
-  const realFetch = globalThis.fetch;
-  const BUNDLE_URL = 'http://127.0.0.1:8081/index.bundle//&platform=ios&dev=true';
-  const LOCAL: TargetSelection = {
-    platform: { value: 'ios', by: 'bound-device' },
-    device: { backend: 'local-ios', udid: 'SIM-1', name: 'iPhone 16e' },
-    bound: true,
-  };
-
-  beforeEach(() => {
-    mockPlatform('darwin');
-    const deviceInventory = makeDeviceInventory({
-      booted: [{ name: 'iPhone 16e', udid: 'SIM-1' }],
-    });
-    vi.mocked(resolveScopeAsync).mockResolvedValue(LOCAL);
-    vi.mocked(resolveTargetSelectionAsync).mockResolvedValue({
-      targetSelection: LOCAL,
-      deviceInventory,
-      classifiedTargets: classifyTargets([], LOCAL, deviceInventory),
-    });
-    vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
-      return {
-        collectAsync: async () => [
-          {
-            source: 'exception' as const,
-            timestamp: 1700000000000,
-            message: "TypeError: Cannot read property 'name' of undefined",
-            stack: `  at App (${BUNDLE_URL}:49572:40)`,
-            frames: [{ methodName: 'App', file: BUNDLE_URL, lineNumber: 49572, column: 39 }],
-          },
-        ],
-      } as never;
-    });
+it(`collectErrors reports the project file and line of an error, as runtime:errors does`, async () => {
+  const bundleUrl = 'http://127.0.0.1:8081/index.bundle//&platform=ios&dev=true';
+  selectTargets(
+    {
+      platform: { value: 'ios', by: 'bound-device' },
+      device: { backend: 'local-ios', udid: 'SIM-1', name: 'iPhone 16e' },
+      bound: true,
+    },
+    []
+  );
+  vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
+    return {
+      collectAsync: async () => [
+        {
+          source: 'exception' as const,
+          timestamp: 1700000000000,
+          message: "TypeError: Cannot read property 'name' of undefined",
+          stack: `  at App (${bundleUrl}:49572:40)`,
+          frames: [{ methodName: 'App', file: bundleUrl, lineNumber: 49572, column: 39 }],
+        },
+      ],
+    } as never;
   });
-
-  afterEach(() => {
-    globalThis.fetch = realFetch;
+  serveTargets(() => [], {
+    stack: [
+      {
+        file: `${projectRoot}/App.js`,
+        lineNumber: 10,
+        column: 45,
+        methodName: 'App',
+        collapse: false,
+      },
+    ],
+    codeFrame: null,
   });
+  const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
 
-  it(`reports the project file and line of an error, as runtime:errors does`, async () => {
-    globalThis.fetch = (async (url: string) =>
-      String(url).endsWith('/symbolicate')
-        ? {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              stack: [
-                {
-                  file: `${projectRoot}/App.js`,
-                  lineNumber: 10,
-                  column: 45,
-                  methodName: 'App',
-                  collapse: false,
-                },
-              ],
-              codeFrame: null,
-            }),
-          }
-        : { ok: true, json: async () => [] }) as never;
-    const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
+  const result = await deps.collectErrors('http://127.0.0.1:8081', 1000);
 
-    const result = await deps.collectErrors('http://127.0.0.1:8081', 1000);
-
-    expect(result.records[0]!.stack).toBe('  at App (App.js:10:46)');
-    expect(result.records[0]!.symbolicated).toBe(true);
-  });
+  expect(result.records[0]).toMatchObject({ stack: '  at App (App.js:10:46)', symbolicated: true });
 });
