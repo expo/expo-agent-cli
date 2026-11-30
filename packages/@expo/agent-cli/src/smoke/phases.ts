@@ -1,12 +1,6 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
-// The gate itself: nine phases, one verdict — and four more that only some runs perform.
-//
-// Every phase is a question one existing command already answers, asked here through the same
-// function rather than by running that command again. That is the whole design constraint. A
-// `smoke` built out of subprocesses of itself would have nine processes, nine dev-server
-// discoveries, and nine chances for the answers to disagree — and it would hand back a chain of
-// exit codes rather than one.
+// Every phase asks the function an existing command already calls, never a subprocess of itself.
 //
 // The phases and where each one comes from:
 //
@@ -26,17 +20,9 @@
 // | `errors`           | `runtime:errors`                 | `CdpRuntimeErrorCollector`  |
 // | `screenshot`       | (new)                            | `captureScreenshotAsync`    |
 //
-// **The four conditional phases are acts rather than questions**, and that shapes three things
-// (llp/0005 §The run brings its own environment): they are reported only by a run that performed
-// them, they are never charged to `--timeout`, and the ones that hold a resource register the way
-// to undo themselves *before* they do anything. `runSmokePhasesAsync` is the wrapper that runs
-// those undos, newest first, on every path out of the walk. A booted device registers its release
-// only after a reused dev server; after a started one, `dev:stop --release` releases it
-// (llp/0035 §Lifecycle smoke).
-//
-// The dependencies are injected rather than imported, so the outcome table below — which is the
-// part that can be wrong in a way no type checker sees — is testable against fakes, with no dev
-// server, no device and no clock.
+// The conditional phases are acts: reported only when performed, never charged to `--timeout`, and
+// each registers its undo before it acts. A booted device registers its release only after a reused
+// dev server; after a started one, `dev:stop --release` releases it (llp/0035 §Lifecycle smoke).
 
 import type { ReleasedDevice } from '../deviceBinding';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
@@ -54,16 +40,7 @@ import { reloadStep, routeStep, runtimeAndErrorsStep } from './walk/reads';
 import { createPhaseWalk, type WalkRun } from './walk/walk';
 import type { OutcomeExitCode } from '../exitCodes';
 
-/**
- * The exit code one verdict deserves (llp/0010 §Exit codes).
- *
- * Three codes for three answers, and the split between the last two is what the band exists for:
- * after `20` the next action is to fix something, and after `22` it is to look again. Collapsing
- * them would send an agent to debug an app that is fine, or to re-run a gate that will fail the
- * same way until a file is edited.
- *
- * Kept next to the outcome it maps, and pure, so the table is testable as a table.
- */
+// llp/0010 §Exit codes: after `20` fix something, after `22` look again.
 export function smokeExitCode(outcome: SmokeOutcome): OutcomeExitCode {
   switch (outcome) {
     case 'passed':
@@ -75,15 +52,7 @@ export function smokeExitCode(outcome: SmokeOutcome): OutcomeExitCode {
   }
 }
 
-/**
- * Run the gate.
- *
- * Never throws for anything about the *app*: an app that crashes, a bundle that does not compile
- * and a runtime that cannot be read are all outcomes this reports. It does propagate a genuine
- * tool failure — a route the project has not got, a `--dev-server-url` typo — because those are
- * the caller's own command being wrong, which is exit `1` and not a verdict on the project
- * (llp/0010 §Exit codes).
- */
+// Never throws about the app. A tool failure (a bad route, a bad URL) propagates as exit `1`.
 export async function runSmokePhasesAsync(
   deps: SmokeDeps,
   options: SmokeOptions
@@ -98,21 +67,14 @@ export async function runSmokePhasesAsync(
     cleanup: [],
   };
 
-  // The cleanup runs on both paths, and neither of them is a `finally` that swallows anything: a
-  // tool error still propagates, and it still leaves the machine as it found it. `durationMs` is
-  // computed afterwards because the caller waited for the cleanup too, and a run that reported
-  // `4.2s` while spending eight seconds shutting a simulator down would be describing a moment
-  // that had passed (llp/0021 §The rules).
+  // `durationMs` includes the cleanup: the caller waited for it too.
   try {
     const run = await runPhasesAsync(deps, options, {
       startedAt,
       cleanups,
       environment,
     });
-    // Whether a device was *reused* is read off the run rather than probed for, and that is what
-    // keeps a healthy run free of device tools: the phase that decides about a boot only asks
-    // about a device when no app is connected, so on the ordinary run nothing has asked yet when
-    // it goes past. The screenshot resolves one anyway (F98), and that is the answer.
+    // Read off the run rather than probed, so a healthy run touches no device tool.
     if (environment.device === 'absent' && run.deviceId != null) {
       environment.device = 'reused';
     }
@@ -135,17 +97,7 @@ export async function runSmokePhasesAsync(
   }
 }
 
-/**
- * Put back everything this run started, newest first, and report each one.
- *
- * Newest first because the two are ordered: the dev server was started before the device was
- * booted, and an app left talking to a bundler that has gone is a worse state to leave a machine in
- * than the reverse.
- *
- * Nothing here throws. A cleanup that fails is a **fact of the run**, and it is reported rather
- * than folded into the verdict: whether a dev server would stop says nothing about whether the app
- * boots, and a gate that failed on it would report a broken app to a caller whose app is fine.
- */
+// Newest first. Never throws: a failed cleanup is reported, not folded into the verdict.
 async function releaseAsync(
   deps: SmokeDeps,
   cleanups: RegisteredCleanup[],
@@ -195,7 +147,6 @@ async function releaseAsync(
   }
 }
 
-/** The phases themselves, in order. Everything they start is registered with the context first. */
 async function runPhasesAsync(
   deps: SmokeDeps,
   options: SmokeOptions,
@@ -219,19 +170,11 @@ async function runPhasesAsync(
   if ('stop' in routed) return routed.stop;
   const { runtime, collected } = await runtimeAndErrorsStep(walk);
 
-  // The verdict. `failed` needs something to have gone wrong; `passed` needs the runtime to have
-  // answered, so a window nobody could have read is never a pass.
-  //
-  // **And it needs the window to be of the code on disk** (@ref ./walk/reads §reloadStep). A
-  // reload that was attempted and never observed leaves the run unable to say which of two
-  // sessions the runtime read and the window are about, and `passed` is a claim about the app the
-  // caller has on disk. `threw` still wins: an app that reported an error has been shown to be
-  // broken, and which session it was is no longer the open question.
+  // `passed` needs a readable runtime, a window of the code on disk (@ref ./walk/reads §reloadStep)
+  // and an app that fits. An error the app reported wins over all of them.
   const threw = collected.records.some(isFailingRecord);
   const sessionKnown = walk.report.reload.disposition !== 'unproved';
-  // @ref llp/0005 §Expo Go is only a target for a project that fits in it. `threw` still outranks
-  // it: Expo Go reporting an error while running this project's bundle is a fact about the code,
-  // whichever app was holding it.
+  // @ref llp/0005 §Expo Go is only a target for a project that fits in it
   const appFitsProject = appMismatch == null;
   const outcome = threw
     ? 'failed'
@@ -239,11 +182,7 @@ async function runPhasesAsync(
       ? 'passed'
       : 'inconclusive';
 
-  // ---- Phase 10: the picture ----------------------------------------------------------------
-  //
-  // The settle was already done before the runtime read on this path, so it costs nothing here:
-  // the wait happens once per run, for a run that opened the app. An app is connected on this
-  // path — the run got past the `app` phase — so the picture is of the project.
+  // The settle already ran before the runtime read on this path.
   return stopWithPicture(walk, outcome, 'project', {
     runtimeSupported: runtime.unsupported ? false : runtime.ok ? true : null,
     appMismatch,

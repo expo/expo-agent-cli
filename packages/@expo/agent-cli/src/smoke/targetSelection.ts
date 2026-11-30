@@ -11,19 +11,16 @@ import type { RungOneObservation } from '../runtime/reload/rungOne';
 import type { TargetSelection } from '../runtime/targetSelection';
 import type { SmokeOptions } from './resolveOptions';
 
-/** The run's device, or why the lookup found none and the refusal it threw. */
-export type SmokeDeviceLookup =
+type SmokeDeviceLookup =
   | { device: NavigateDevice; reason: null }
   | { device: null; reason: string; error: unknown };
 
 export interface SmokeTargetSelection {
-  /** The scope, and the one target list and inventory it was resolved on. */
   targetSelectionAsync(
     devServerUrl: string
   ): Promise<ResolvedTargetSelection & { targets: CdpTarget[] }>;
   /** The scope alone, for a caller that reads its own target list. Probes nothing. */
   scopeAsync(): Promise<TargetSelection>;
-  /** The last target list `targetSelectionAsync` read, and the inventory that placed it. */
   lastObservation(): RungOneObservation | null;
   deviceAsync(): Promise<SmokeDeviceLookup>;
   setDevice(device: NavigateDevice | null): void;

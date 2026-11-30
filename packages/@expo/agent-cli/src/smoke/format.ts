@@ -1,7 +1,4 @@
 // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
-// The two channels of `@expo/agent-cli smoke`: labelled lines for a terminal, and one JSON object whose
-// keys mirror those labels. Pure over one `SmokeRun`, so both shapes are testable without a dev
-// server, a device, or a clock.
 
 import chalk from 'chalk';
 
@@ -14,13 +11,11 @@ import { isFailingRecord } from './results';
 import type { SmokeOptions } from './resolveOptions';
 import type { SmokeBoundDeviceJson, SmokePhase, SmokeResource, SmokeResultJson } from './types';
 
-/** Width of the label column, matching `status` and `deploy`. */
+// Matches `status` and `deploy`.
 const LABEL_WIDTH = 12;
 
-/** Separates the facts inside one line. */
 const SEPARATOR = ' · ';
 
-/** The route check of a run that never reached one, so the key set never varies. */
 function uncheckedRoute(reason: string): RouteCheckJson {
   return { checked: false, ok: null, matched: null, routeCount: 0, reason };
 }
@@ -47,8 +42,7 @@ export function smokeResultToJson(
     environment: run.environment,
     appsConnected: run.appsConnected,
     skippedApps: run.skippedApps,
-    // Every caller builds this object with `bundleToJson`, so one question has one shape
-    // (llp/0010 §Other gates, in brief).
+    // One shape for every caller (llp/0010 §Other gates, in brief).
     bundle: bundleToJson(run.bundle),
     route: run.route,
     routeCheck:
@@ -67,8 +61,7 @@ export function smokeResultToJson(
     appMismatchKind: run.appMismatchKind,
     errors: {
       windowMs: run.windowMs,
-      // Null rather than 0 for a window that never opened: zero errors and no window are opposite
-      // facts, and only one of them is evidence.
+      // Null, not 0, for a window that never opened: zero errors is evidence, no window is not.
       count: run.windowMs == null ? null : run.errors.length,
       failing: run.windowMs == null ? null : failing,
       logs: run.windowMs == null ? null : run.errors.length - failing,
@@ -81,12 +74,10 @@ export function smokeResultToJson(
   };
 }
 
-/** One label, one value, matching the other reports of this CLI. */
 function row(label: string, value: string): string {
   return `${chalk.dim(label.padEnd(LABEL_WIDTH))}${value}`;
 }
 
-/** Render the run as one labelled line per fact, in the order they were established. */
 export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string {
   const lines = [
     row('smoke', outcomeValue(run)),
@@ -101,9 +92,6 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
     lines.push(row('screenshot', run.screenshot.path));
   }
 
-  // What this run did to the machine, said out loud and only by the runs that did something. A run
-  // that started a dev server and booted a simulator changed what is on the developer's laptop,
-  // and the two facts they need are that it happened and that it was undone.
   const environment = environmentLine(run);
   if (environment) {
     lines.push(row('environment', environment));
@@ -113,8 +101,6 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
   }
   for (const cleanup of run.environment.cleanup) {
     if (!cleanup.ok) {
-      // Loud, and never folded into the verdict: the app may be perfectly fine and there is still
-      // something running that this run put there.
       lines.push(
         row(
           '',
@@ -135,8 +121,6 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
         run.errors
           .map((error, index) =>
             [
-              // What the app did, in the terms this command decides on: an `Error` it reported —
-              // which on React Native is how an uncaught throw arrives — or a line it logged.
               `[${index + 1}] ${isFailingRecord(error) ? 'error reported by the app' : 'console.error'}`,
               `message: ${error.message}`,
               ...(error.stack ? ['stack:', error.stack] : []),
@@ -156,21 +140,14 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
   return lines.join('\n');
 }
 
-/**
- * What this run started and put back, or null when it started nothing.
- *
- * Only the runs that acted get a line. "Reused the dev server that was already up" is the ordinary
- * case and saying it every time would bury the case that matters (llp/0005 §The run brings its own
- * environment).
- */
+// Only runs that acted get a line (llp/0005 §The run brings its own environment).
 function environmentLine(run: SmokeRun): string | null {
   const acts: string[] = [];
   if (run.environment.devServer === 'started') {
     acts.push(`started the dev server${stoppedSuffix(run, 'dev-server')}`);
   }
   if (run.environment.device === 'booted' && run.environment.boundDevice == null) {
-    // Which device, **and on what grounds**: a machine has ten simulators and this run picked one
-    // of them (llp/0005 §The device that can open the app).
+    // llp/0005 §The device that can open the app
     acts.push(
       `booted ${run.deviceId ?? 'a device'}${
         run.environment.deviceChoice ? chalk.dim(` — ${run.environment.deviceChoice}`) : ''
@@ -199,7 +176,6 @@ function boundDeviceLine(device: SmokeBoundDeviceJson, platform: SmokeOptions['p
   return [`${device.name} (${device.id})`, ACQUIRED[device.action], release].join(SEPARATOR);
 }
 
-/** Whether the thing this run started went back, in the words the cleanup reported. */
 function stoppedSuffix(run: SmokeRun, resource: SmokeResource): string {
   const cleanup = run.environment.cleanup.find((entry) => entry.resource === resource);
   if (cleanup == null) {
@@ -208,7 +184,6 @@ function stoppedSuffix(run: SmokeRun, resource: SmokeResource): string {
   return cleanup.ok ? chalk.dim(' · stopped again') : chalk.yellow(' · NOT stopped');
 }
 
-/** The word a person uses for one of the two things a run can bring. */
 function cleanupName(resource: SmokeResource): string {
   return resource === 'dev-server'
     ? 'dev server'
@@ -217,7 +192,6 @@ function cleanupName(resource: SmokeResource): string {
       : 'device';
 }
 
-/** The verdict, in the word an agent reads and a colour a person does. */
 function outcomeValue(run: SmokeRun): string {
   switch (run.outcome) {
     case 'passed':
@@ -239,7 +213,6 @@ export function displayPhaseReason(phase: SmokePhase): string | null {
     : phase.reason;
 }
 
-/** One phase, as `status  id · reason`. */
 function phaseLine(phase: SmokePhase, reason: string | null): string {
   const mark =
     phase.status === 'ok'
@@ -253,7 +226,6 @@ function phaseLine(phase: SmokePhase, reason: string | null): string {
   return `${mark.padEnd(18)}${phase.id}${timing}${reason ? chalk.dim(`${SEPARATOR}${reason}`) : ''}`;
 }
 
-/** Milliseconds, in the unit a reader thinks in: `840ms`, `4.2s`. */
 export function formatDuration(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }

@@ -6,6 +6,7 @@ import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv } from '../utils';
 import { startStubDevServerAsync, type StubDevServerOptions } from '../stubDevServer';
 import { appStartedMarkerPath, BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+import { attachArgs } from './smokeFixtures';
 
 type Row = {
   name: string;
@@ -46,18 +47,7 @@ describe('an app that ran no bundle', () => {
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        [
-          'smoke',
-          `--${platform}`,
-          '--dev-server-url',
-          stub.url,
-          '--no-start',
-          '--no-screenshot',
-          '--window',
-          '100ms',
-          '--json',
-          ...flags,
-        ],
+        ['smoke', `--${platform}`, ...attachArgs(stub.url), '--no-start', ...flags],
         { env: stubExpoEnv(projectRoot), reject: false }
       );
 

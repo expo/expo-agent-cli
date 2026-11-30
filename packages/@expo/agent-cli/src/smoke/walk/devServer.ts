@@ -2,29 +2,15 @@ import type { RegisteredCleanup } from '../contract';
 import { noScreenshot } from '../results';
 import type { PhaseWalk, Step } from './walk';
 
-// ---- Phase 1: is there a dev server, and does this run start one? -------------------------
-//
-// The look comes first and is not a phase of its own: it is the question "is one running", and
-// its answer decides whether there is a start to report at all. Its time belongs to the
-// `dev-server` phase, which is the phase about finding one, so it is counted there by hand.
+// The first look is not a phase of its own; its time is counted in `dev-server`.
 export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, options, environment, cleanups, phases, report } = walk;
   let started = false;
-  /**
-   * The start phase ran a plan that compiled (@ref llp/0005-runtime-loop-tools.rfc.md §It builds
-   * what the app needs, and says so first).
-   *
-   * Kept for the follow-ups, and set whether the start succeeded or failed: a build that failed is
-   * exactly the case where the cheapest next step differs from the ordinary one.
-   */
+  // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
   let buildAttempted = false;
   let devServerMs = 0;
   // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
-  //
-  // Said here rather than left to `record`, because this phase is the one that does not go through
-  // it: its row is pushed by hand further down, since its milliseconds are the *sum* of the look
-  // and the second look after a start. The caller is nonetheless waiting on this from the first
-  // moment of the run, so it is the first thing the run says.
+  // Said by hand: this row is pushed by hand, not through `record`.
   deps.progress('dev-server', null);
   const lookAt = deps.now();
   let discovery = await deps.discoverDevServer(options.devServerUrl);
@@ -33,14 +19,11 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
   if (discovery.reachable) {
     environment.devServer = 'reused';
   } else if (options.bootstrap) {
-    // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend — this run starts the
-    // dev server, so the config's EAS device applies. The walk and the deps share this cell.
+    // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
     if (options.configuredEas && deps.cloudRoute.current === 'fallback') {
       deps.cloudRoute.current = 'required';
     }
-    // @ref ../contract §RegisteredCleanup — registered **before** the start, so a start that got
-    // halfway is still put back: a detached child that published its lock and then died in the
-    // readiness wait is a dev server this run is responsible for, and one it never saw succeed.
+    // Registered before the start, so a start that got halfway is still put back.
     const cleanup: RegisteredCleanup = {
       resource: 'dev-server',
       target: null,
@@ -64,8 +47,7 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
       },
       { bootstrap: true }
     );
-    // A start that followed another run's lock and spawned nothing leaves that run to the command
-    // that started it.
+    // Another run's dev server, and no child of ours: not ours to stop.
     const at = cleanups.indexOf(cleanup);
     if (!start.started && !start.spawned && at >= 0) cleanups.splice(at, 1);
     if (start.ok && start.devServerUrl != null) {
@@ -78,10 +60,7 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
             shutDown: false,
           }
         : null;
-      // Discovered the same way the first look was, rather than by naming the URL the start
-      // reported: naming it would make `source` say `flag` for a run whose caller passed no flag,
-      // and `source` is reported precisely because `lock` and `flag` prove different things
-      // (llp/0005 §One preflight for the runtime family).
+      // Discovered, not named, so `source` never says `flag` without one (llp/0005 §One preflight for the runtime family).
       const againAt = deps.now();
       discovery = await deps.discoverDevServer(options.devServerUrl);
       devServerMs += deps.now() - againAt;

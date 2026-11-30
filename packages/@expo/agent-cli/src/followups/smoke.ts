@@ -1,10 +1,5 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — the smoke gate.
-//
-// `smoke` is the composite, so its follow-ups are the *one* command that answers what it could not.
-// The rule that shapes them: never suggest re-running `smoke` for a state a re-run cannot change.
-// A bundle that does not compile, another project's dev server and a runtime with no debugger all
-// stay exactly as they are however many times the gate runs, and the shipped follow-ups of the
-// commands this replaces made that mistake often enough to be worth stating (F41, F48-8).
+// Never suggest re-running `smoke` for a state a re-run cannot change.
 
 import { quoteArgument } from '../utils/consent';
 import { PROGRAM_PREFIX } from '../programName';
@@ -14,143 +9,55 @@ import { brokenBundleFollowUps } from './smokeBundle';
 import { capFollowUps, type FollowUp } from './types';
 
 export interface SmokeFollowUpInput {
-  /** Original smoke arguments for a repeat of the same gate after a repair. */
   argv: readonly string[];
   outcome: 'passed' | 'failed' | 'inconclusive';
-  /** Whether a dev server answered at all. */
   devServerFound: boolean;
-  /** Whether this run was allowed to start one and boot a device (`--no-start` clears it). */
   bootstrap: boolean;
-  /** Whether the dev server proved it serves another project. */
   foreignDevServer: boolean;
-  /** How the entry-bundle check ended, or null when the run never reached it. */
   bundle: Pick<BundleCheckResult, 'outcome' | 'error'> | null;
-  /** Debugger targets attached, or null when the run never read them. */
   appsConnected: number | null;
-  /** Whether the runtime answered an evaluation; null when it was never asked. */
   runtimeSupported: boolean | null;
-  /**
-   * How many records the window caught that the gate fails on.
-   *
-   * Not "exceptions": React Native reports an uncaught throw through the console path, so what is
-   * countable is whether a record carried the error's own stack (llp/0005 §The smoke gate).
-   */
+  /** Records with their own stack (llp/0005 §The smoke gate). */
   failing: number;
-  /** Whether a picture was taken. */
   screenshotTaken: boolean;
-  /** Where it is, when one was. */
   screenshotPath: string | null;
-  /** The route the run was about, for a re-run that keeps it. */
   route: string | null;
-  /**
-   * The platform the run was about.
-   *
-   * Carried into every command these follow-ups suggest, because a re-run that drops it is a
-   * different run: `smoke --android` failing suggested `npx @expo/agent-cli smoke`, which on a Mac reads
-   * the iOS simulator [friction run 6, F58].
-   */
+  /** Carried into every suggested command: a re-run that drops it is a different run. */
   platform: 'ios' | 'android';
-  /**
-   * This run's start phase ran a plan that **compiled**.
-   *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
-   * It changes what the cheapest next step is. "Start one in the foreground and watch it fail" is
-   * good advice for a start that took seconds and expensive advice for one that took minutes — the
-   * build already wrote down why it failed, and reading that costs nothing.
-   */
+  /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildAttempted: boolean;
-  /**
-   * Why the app under test cannot run this project, or null when it can.
-   *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
-   * A state a bare re-run can never change, so one that has to lead with a different command
-   * entirely: no amount of looking again turns Expo Go into a runtime that holds this project's
-   * native code, and none of it turns the wrong release of Expo Go into the right one.
-   */
+  /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;
-  /**
-   * Which kind of mismatch it is, which decides which command leads.
-   *
-   * @see SmokeAppMismatchKind — a project Expo Go cannot run needs a development build; a project it
-   * can run needs the right *version* of Expo Go, which the gate installs for itself. Read from
-   * here rather than from {@link appMismatch}, because a follow-up that picked its command by
-   * matching English would be one sentence edit away from wrong advice.
-   */
   appMismatchKind: SmokeAppMismatchKind | null;
-  /**
-   * What the `reload` phase did about the app the window was read from.
-   *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
-   * It decides whether `runtime:reload` is still the first thing to do about a non-empty window.
-   * The advice exists because the window belongs to a session that outlives the fix — and a run
-   * that reloaded, or that opened the app itself, has already left that state.
-   */
+  /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
-  /**
-   * Whether this run was told to use the project's EAS Simulator session.
-   *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
-   * The same fact as {@link platform}, for the other half of "which device is this run about", and
-   * carried for the same reason: a `smoke --eas` that found no session used to be answered with
-   * `npx @expo/agent-cli navigate / --ios`, which is a ladder off the backend the caller chose onto a
-   * booted device the host that reached for the cloud may not have at all. `src/followups/reload.ts`
-   * already carried it; this did not.
-   */
+  /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */
   cloud: boolean;
-  /**
-   * This run stopped the dev server it started, so `navigate` finds no dev server.
-   *
-   * @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
-   */
+  /** @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke */
   serverStopped: boolean;
   deviceReleased: boolean;
-  /** The caller's `--port`, for a repeated run on the same dev server. */
   port: string | null;
 }
 
 // oxlint-disable-next-line max-lines-per-function -- known debt: split this before it grows
 export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   const sameRoute = input.route == null ? '' : ` --route ${input.route}`;
-  // Every command that takes `--eas` keeps it, so a suggested run is the run the caller asked
-  // for. The commands that do not take it — `dev --detach`, `typecheck`, `status`,
-  // `runtime:errors` — are unaffected: none of them is about a device.
   const onCloud = input.cloud ? ' --eas' : '';
-  // The flag first, so a reader sees what the command is about before what it opens.
   const onPort = input.port == null ? '' : ` --port ${input.port}`;
   const same = ` --${input.platform}${sameRoute}${onCloud}${onPort}`;
   const otherPlatform = input.platform === 'android' ? 'ios' : 'android';
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
-  //
-  // Above the dev-server rows, because it is the one state here that no command in this file's
-  // ordinary ladder addresses: the dev server is fine, the bundle is fine, an app answered — and it
-  // is the wrong app for this project. Offering a re-run of the gate would be the exact mistake
-  // llp/0009 was written against, since the same Expo Go will answer the same way for ever.
+  // Above the dev-server rows: the same Expo Go will answer the same way for ever.
   if (input.appMismatch) {
     // @ref llp/0005-runtime-loop-tools.rfc.md §The Expo Go on the device is not the Expo Go the SDK wants
-    //
-    // **Two mismatches, two next actions** (@ref src/smoke/contract §SmokeAppMismatchKind). Before
-    // this branch existed both got the development-build advice, which is right for a project Expo
-    // Go cannot run and wrong for a project it can: the answer to the wrong *version* of Expo Go is
-    // the right version, which this gate installs for itself on any run that was not told to change
-    // nothing. Sending that caller to a native build would cost them twenty minutes to fix
-    // something a re-run fixes in seconds.
     // @ref llp/0005-runtime-loop-tools.rfc.md §A refused link is a device without the app
-    //
-    // The device has not got the app. For a development build that is a compile, which `dev` owns;
-    // for an Expo Go run it means `--no-start` forbade the install this gate would have done. Both
-    // lead with the command that puts the app there, and neither leads with `navigate` — which is
-    // what this used to suggest, and which is refused in exactly the same way every time (llp/0009).
-    // These two kinds come only from a local device, so the re-run drops `--eas` and `same` is not used.
+    // Each kind leads with a different command (@ref src/smoke/contract §SmokeAppMismatchKind).
+    // These two come only from a local device, so the re-run drops `--eas`.
     if (input.appMismatchKind === 'app-not-installed') {
       return capFollowUps([
         {
           // @ref llp/0005-runtime-loop-tools.rfc.md §The gate installs the app, whichever app it is
-          //
-          // One answer for both kinds of app now, and it is this command: a run allowed to bring
-          // its own environment installs what is missing — a download for Expo Go, an
-          // `expo run:<platform>` for a development build. So a run that reached this was told to
-          // change nothing, and the fix is the run without that flag rather than a separate `dev`.
           id: 'smoke-installs-it',
           command: `${PROGRAM_PREFIX} smoke --${input.platform}${sameRoute}${onPort}`,
           why: '--no-start told this run to change nothing, so it could not put the app on the device. A run without it installs what is missing — Expo Go by download, a development build by building it — and then reads the app.',
@@ -167,8 +74,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
       return capFollowUps([
         {
           id: 'smoke-install-expo-go',
-          // Deliberately without `--no-start`, whether or not the caller passed it: the point of
-          // the suggestion is the install, and `--no-start` is what forbids it.
+          // Without `--no-start`, which forbids the install.
           command: `${PROGRAM_PREFIX} smoke --${input.platform}${sameRoute}${onPort}`,
           why: 'The Expo Go on the device is built from another SDK, so it is not the app this project runs. A run allowed to bring its own environment installs the release this SDK ships and reads that instead.',
         },
@@ -202,12 +108,9 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     ]);
   }
 
-  // No dev server. A run that tried to start one and could not needs to see the start fail where
-  // its output is visible; a `--no-start` run needs the start it declined to do.
   if (!input.devServerFound) {
     return capFollowUps([
-      // @ref llp/0005 §It builds what the app needs, and says so first. The log first when a build
-      // ran, because the alternative below is that build again.
+      // @ref llp/0005 §It builds what the app needs, and says so first
       ...(input.buildAttempted
         ? [
             {
@@ -236,7 +139,6 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     ]);
   }
 
-  // Another project's. Every other suggestion would be about a stranger's app, so it is alone.
   if (input.foreignDevServer) {
     return capFollowUps([
       {
@@ -311,26 +213,17 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     ]);
   }
 
-  // The runtime that cannot be read. Never a re-run: this never changes for this app on this
-  // platform (llp/0005-runtime-loop-tools.rfc.md §Android), and a caller told to look again would loop.
+  // Never a re-run: this never changes for this app on this platform (llp/0005-runtime-loop-tools.rfc.md §Android).
   if (input.runtimeSupported === false) {
     return capFollowUps([
       ...deviceBack,
       {
         id: 'runtime-errors',
-        // @ref ../runtime/runtimeAsync — friction run 6, F52 and F55. This used to be
-        // `npx @expo/agent-cli dev --plan --android` under the sentence "this prints what a development
-        // build would take", which is **not what that command prints** for a project Expo Go can
-        // still serve: the plan engine answers `expo start --android` for it and only reaches the
-        // development-build path when a native module makes Expo Go incompatible
-        // (`src/plan/decide.ts`). What does help is the command that can still see the errors.
+        // @ref ../runtime/runtimeAsync — falls back to the dev server's own log.
         command: `${PROGRAM_PREFIX} runtime:errors --android --duration 5s`,
         why: "This runtime reports nothing over the debugger, so that command falls back to the dev server's own log, which does carry the app's errors — with a code frame. It needs a dev server started with --detach.",
       },
-      // Not on a cloud run: a session is one device, so "the other platform" is a *different*
-      // session — one this CLI was never told about. Naming it with `--eas` would name a session
-      // that does not exist, and naming it without would drop the backend the caller chose, so the
-      // honest ladder here is one rung.
+      // Not on a cloud run: the other platform would be a session this CLI was never told about.
       ...(input.cloud
         ? []
         : [
@@ -344,11 +237,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   }
 
   if (input.failing > 0) {
-    // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk. The reload
-    // leads this list only when the window might still be of the session before the fix. A run
-    // that reloaded the app, or that opened it and so loaded the served bundle on the way in, has
-    // already answered that — and repeating it as the first step is advice about a state this run
-    // has left, which is the class of stale follow-up llp/0009 exists to keep out.
+    // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
     const windowMightPredateTheFix =
       input.reloadDisposition === 'declined' || input.reloadDisposition === 'unproved';
     return capFollowUps([
@@ -379,10 +268,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     ]);
   }
 
-  // A pass. The two things this gate is structurally blind to, in the order llp/0010 §The fourth
-  // put them: nothing threw and the bundle transformed, which is not the same as the code being
-  // right — the `Spacing.md` finding rendered a screen with `padding: undefined` and every gate
-  // green.
+  // A pass: what this gate cannot see (llp/0010 §The fourth).
   const passed: FollowUp[] = [
     ...deviceBack,
     {

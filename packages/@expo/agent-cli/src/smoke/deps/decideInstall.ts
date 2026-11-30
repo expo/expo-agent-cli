@@ -2,16 +2,11 @@ import type { ExpoGoVersionCheck } from '../../device/expoGoVersion';
 import type { DeviceBackend } from '../../navigate/device';
 import type { SmokeTarget } from './target';
 
-/**
- * What {@link decideInstall} reads. `hasApp` and `expoGoVerdict` are device reads that cost a
- * subprocess: `undefined` means "not asked yet", and `hasApp: null` means "asked, and the device
- * could not answer".
- */
+// `undefined` on a device read means not asked yet; `hasApp: null` means the device could not answer.
 export interface InstallFacts {
   deviceId: string;
   createdByBoot: boolean;
   backend: DeviceBackend | null;
-  /** The plan's install kind. `null` is a plan that could not be read. */
   kind: SmokeTarget['installWithKind'];
   appId: string | null;
   hasApp?: boolean | null;
@@ -23,13 +18,8 @@ export type InstallDecision =
   | { ask: 'hasApp'; deviceId: string; appId: string }
   | { ask: 'expoGoVerdict'; deviceId: string };
 
-/**
- * The install table of llp/0005 §The gate installs the app, whichever app it is. The first row that
- * matches decides; the comments carry the row numbers of the table.
- * Rows 1 and 2, `--no-start` and no device, are the walk's: it never asks without a device.
- *
- * Pure: a row that needs a device read answers `{ ask }`, and the caller reads it and asks again.
- */
+// The install table of llp/0005 §The gate installs the app, whichever app it is; comments are row
+// numbers. Rows 1 and 2 are the walk's. A row that needs a device read answers `{ ask }`.
 export function decideInstall(facts: InstallFacts): InstallDecision {
   if (facts.kind == null) return { install: false }; // 3
   if (facts.createdByBoot) return { install: true }; // 4

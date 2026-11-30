@@ -1,17 +1,8 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 //
-// What this tier owns, and what it does not.
-//
-// The **outcome table** is the unit tests' (`src/smoke/__tests__/phases*-test.ts`), because it is a
-// pure function of eight answers and pinning it needs no processes. What only a run through the
-// published bin can show is the process boundary itself: that the exit codes leave the process,
-// that `--json` is one parseable object, that a bogus route reaches the device tool **zero** times,
-// and — the one thing no mock can prove — that a PNG written to a real pipe by `adb exec-out`
-// arrives on disk as the same bytes.
-//
-// No simulator is involved: the device tools are stubs on `PATH`, and the dev server is the stub
-// HTTP one every other runtime test uses.
+// The outcome table is the unit tests'. This tier owns the process boundary: exit codes, one JSON
+// object on stdout, the argv that reaches the device tools, and bytes through a real pipe.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -21,7 +12,6 @@ import {
   breakXcodeSelectAsync,
   executeAgentCliAsync,
   installStubFingerprintAsync,
-  pathEnvVars,
   readDevLockAsync,
   setupFixtureAsync,
   readStubExpoInvocations,
@@ -29,7 +19,7 @@ import {
   holdLockForAsync,
   readEvents,
 } from '../utils';
-import { startStubDevServerAsync, STUB_MANIFEST_ERROR, type StubDevServer } from '../stubDevServer';
+import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
 import { appStartedMarkerPath } from './installedAppStubs';
 import {
   SIMULATOR_UDID,
@@ -39,74 +29,49 @@ import {
   installStubAdbAsync,
   writeRoutesAsync,
   devServerOnlyEnv,
+  phaseOf,
+  runSmokeAsync,
+  startedDevServerEnv,
+  writeAgentCliConfigAsync,
 } from './smokeFixtures';
 
 describe('@expo/agent-cli smoke', () => {
-  describe('--help', () => {
-    it('names the eight phases and the three exit codes', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
+  it('--help names the flags, the exit codes, and what the run starts and builds', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
 
-      const result = await executeAgentCliAsync(projectRoot, ['smoke', '--help']);
+    const result = await executeAgentCliAsync(projectRoot, ['smoke', '--help']);
 
-      expect(result.exitCode).toBe(0);
-      expect(result.all).toContain('--route');
-      expect(result.all).toContain('--start');
-      expect(result.all).toContain('--no-start');
-      expect(result.all).toContain('--window');
-      expect(result.all).toContain('--no-screenshot');
-      expect(result.all).toContain('0');
-      expect(result.all).toContain('20');
-      expect(result.all).toContain('22');
-    });
-
-    // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment. A command that
-    // starts a dev server and boots a simulator changes the machine, so the help says so before
-    // anybody runs it — and says what to do to keep the dev server afterwards.
-    it(`says it starts what is missing, puts it back, and builds what is missing`, async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(projectRoot, ['smoke', '--help']);
-
-      expect(result.all).toContain('brings its own environment');
-      expect(result.all).toContain('stops exactly what it started');
-      // @ref llp/0005 §It builds what the app needs, and says so first. This said "It does not
-      // build" until 2026-09-03, which was the boundary and is now the opposite promise.
-      expect(result.all).toContain('It builds the development build');
-    });
-
-    // The two limits a reader would otherwise assume away, both of them llp/0005 findings.
-    it('says a runtime with no debugger never passes, and that the window is a window', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(projectRoot, ['smoke', '--help']);
-
-      expect(result.all).toContain('never passes');
-      expect(result.all).toContain('before it opened is not in it');
-    });
-
-    it('appears in the top-level help, next to the commands it composes', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(projectRoot, ['--help']);
-
-      expect(result.all).toContain('smoke');
-      // Renamed twice: wave 34 tried "Check a running app", and the familiar dev
-      // vocabulary was picked over it [confirmed, 2026-08-28].
-      expect(result.all).toContain('Debug a running app');
-    });
+    expect(result.exitCode).toBe(0);
+    for (const text of [
+      '--route',
+      '--start',
+      '--no-start',
+      '--window',
+      '--no-screenshot',
+      '20',
+      '22',
+      'brings its own environment',
+      'stops exactly what it started',
+      'It builds the development build',
+      'never passes',
+      'before it opened is not in it',
+    ]) {
+      expect(result.all).toContain(text);
+    }
   });
 
-  // @ref llp/0010-agent-conventions.rfc.md §Exit codes. `--no-start` is the attach-only run this
-  // command used to be by default: it reports that the operation failed rather than starting one.
   describe('with no dev server and --no-start', () => {
-    it('exits 20 and never starts one', async () => {
+    // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
+    // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
+    it('exits 20, never starts one, prints one object on stdout and narrates on stderr', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
+      const eventsPath = path.join(projectRoot, 'events.jsonl');
 
       const result = await executeAgentCliAsync(
         projectRoot,
-        // A port nothing is on, named explicitly so no scan can find another project's server.
         ['smoke', '--ios', '--json', '--no-start', '--port', '59117'],
-        { env: stubExpoEnv(projectRoot), reject: false }
+        { env: { ...stubExpoEnv(projectRoot), LOG_EVENTS: eventsPath }, reject: false }
       );
 
       expect(result.exitCode).toBe(20);
@@ -121,8 +86,6 @@ describe('@expo/agent-cli smoke', () => {
         cleanup: [],
       });
       expect(report.phases[0]).toMatchObject({ id: 'dev-server', status: 'failed' });
-      // Everything after it says it did not run, rather than reading as a pass — and the two
-      // conditional phases are not in the list at all, because there was nothing to start.
       expect(report.phases.map((phase: any) => phase.id)).not.toContain('start-dev-server');
       expect(report.phases.map((phase: any) => phase.id)).not.toContain('boot-device');
       for (const phase of report.phases.slice(1)) {
@@ -130,6 +93,11 @@ describe('@expo/agent-cli smoke', () => {
         expect(phase.reason).toEqual(expect.any(String));
       }
       expect(report.screenshot.ok).toBe(false);
+      expect(result.stderr).toContain('Looking for a dev server');
+      expect(result.stdout).not.toContain('Looking for a dev server');
+      const event = readEvents(eventsPath).find((entry) => entry._e === 'cli:smoke');
+      expect(event).toMatchObject({ outcome: 'failed', started: false });
+      expect(event.phases).toHaveLength(9);
     });
 
     it('says what to run, on stderr, for a person', async () => {
@@ -148,127 +116,30 @@ describe('@expo/agent-cli smoke', () => {
     });
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment.
-  //
-  // The property no unit test can show: a *second process* was started, it published this
-  // project's lock, and it is gone by the time this command's own process exits. The dev server is
-  // the stub `expo` bin, which takes the lock exactly as the real one does, because the wrapper
-  // that takes it is real here.
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
-  //
-  // This command used to refuse a project whose development build is missing, and name `dev`. That
-  // is a correct instruction and a dead end for a loop that cannot leave itself to take it, so it
-  // now runs the plan — and the one thing a caller needs from a command that will block for
-  // minutes is the sentence saying so, before the wait rather than after it.
-  describe('a project that has to be built first', () => {
-    it('says it is building, on stderr, before it waits', async () => {
-      // No recorded build for its fingerprint, so the plan compiles.
-      const projectRoot = await setupFixtureAsync('dev-client-app');
-      // The PATH below has no toolchain, and a bare run on such a machine stops before it builds,
-      // naming --eas (llp/0015 §The selection). The project's config chooses EAS instead, which is
-      // a choice and not detection's guess — so the build starts, and this case is about the
-      // sentence it prints first.
-      const file = path.join(projectRoot, 'package.json');
-      const manifest = JSON.parse(await fs.promises.readFile(file, 'utf8'));
-      manifest.expo = { ...manifest.expo, 'agent-cli': { buildBackend: 'eas' } };
-      await fs.promises.writeFile(file, JSON.stringify(manifest, null, 2));
+  it('says it is building, on stderr, before it waits', async () => {
+    // No recorded build for its fingerprint, so the plan compiles. EAS is chosen in config because
+    // this PATH has no toolchain, and a bare run would stop before it builds.
+    const projectRoot = await setupFixtureAsync('dev-client-app');
+    await writeAgentCliConfigAsync(projectRoot, { buildBackend: 'eas' });
 
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        // `--ios` named, not left to the host. The platform default is iOS on a Mac and Android
-        // everywhere else, so a test that asserted the sentence without naming one passed here and
-        // failed on both CI runners with `Building the android development build`
-        // [observed — tier0-linux and tier0-windows, 2026-09-03]. F58's rule for the follow-ups is
-        // the same rule for an assertion: a run that drops the platform is a different run.
-        ['smoke', '--ios', '--json', '--no-screenshot', '--port', '9377', '--timeout', '4s'],
-        {
-          env: {
-            ...devServerOnlyEnv(projectRoot),
-            // The stub `expo` exits without ever listening, so the start fails fast — this case is
-            // about what was *said* before the wait, not about a build succeeding.
-            STUB_EXPO_EXIT_CODE: '1',
-          },
-          reject: false,
-        }
-      );
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      // The platform is named: the host default would make this sentence differ per runner.
+      ['smoke', '--ios', '--json', '--no-screenshot', '--port', '9377', '--timeout', '4s'],
+      { env: { ...devServerOnlyEnv(projectRoot), STUB_EXPO_EXIT_CODE: '1' }, reject: false }
+    );
 
-      // On stderr, never stdout: a `--json` run puts one object there and nothing else.
-      expect(result.stderr).toContain('Building the ios development build');
-      expect(result.stderr).toContain('nothing is stuck');
-      expect(() => JSON.parse(result.stdout)).not.toThrow();
-    });
-
-    // The other half: a project that needs no build says nothing, because a line printed on every
-    // healthy run is a line nobody reads.
-    it('says nothing about building for a project that needs none', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['smoke', '--ios', '--json', '--no-screenshot', '--port', '9378', '--timeout', '4s'],
-        { env: { ...devServerOnlyEnv(projectRoot), STUB_EXPO_EXIT_CODE: '1' }, reject: false }
-      );
-
-      expect(result.stderr).not.toContain('Building the');
-    });
+    expect(result.stderr).toContain('Building the ios development build');
+    expect(result.stderr).toContain('nothing is stuck');
+    expect(() => JSON.parse(result.stdout)).not.toThrow();
   });
 
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
   describe('with no dev server, by default', () => {
-    /** Whether this project's dev-server lock still answers. */
-    async function lockHeldAsync(projectRoot: string): Promise<boolean> {
-      return (await readDevLockAsync(projectRoot)) != null;
-    }
-
-    it('starts one, and stops it again before it exits', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          // No screenshot and no device: this case is about the dev server, and a stub `xcrun` is
-          // what the screenshot tests own.
-          ['smoke', '--ios', '--json', '--no-screenshot', '--port', '9351', '--timeout', '10s'],
-          {
-            env: {
-              ...devServerOnlyEnv(projectRoot),
-              STUB_EXPO_DELAY_MS: '30000',
-              STUB_EXPO_DEV_SERVER_PORT: '9351',
-              // The stub binds the port and answers `GET /status`, which is what `--wait-ready`
-              // needs — and `--wait-ready` is what the start phase runs.
-              STUB_EXPO_LISTEN: '1',
-            },
-            reject: false,
-          }
-        );
-
-        const report = JSON.parse(result.stdout);
-        // The dev server was started for this run, and the phase that did it is in the list.
-        expect(report.environment.devServer).toBe('started');
-        expect(report.started).toBe(true);
-        expect(report.phases[0]).toMatchObject({ id: 'start-dev-server', status: 'ok' });
-        expect(report.phases[1]).toMatchObject({ id: 'dev-server', status: 'ok' });
-
-        // And it was put back. Both halves: the run says it stopped it, and the lock agrees.
-        expect(report.environment.cleanup).toContainEqual(
-          expect.objectContaining({ resource: 'dev-server', ok: true })
-        );
-        expect(await lockHeldAsync(projectRoot)).toBe(false);
-      } finally {
-        await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
-          env: stubExpoEnv(projectRoot),
-          reject: false,
-        });
-      }
-    });
-
-    // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment.
-    //
-    // The deterministic form of the whole finding, through the published bin and a real second
-    // process. The stub answers the entry bundle **four seconds late**, which is what a dev server
-    // that has never bundled does, and `--timeout 2s` is the window the caller gave the *reads*.
-    // A run that charged the first compile to that window would report `bundle: inconclusive`
-    // after two seconds and go no further; this one waits it out on the bootstrap's own budget.
-    it('does not charge the first compile of a dev server it started to --timeout', async () => {
+    // The stub answers the entry bundle 4 s late, past `--timeout 2s`: the first compile of a dev
+    // server this run started is charged to the bootstrap budget, not to the reads.
+    it('starts one, waits out its first compile past --timeout, and stops it before it exits', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
 
       try {
@@ -278,9 +149,7 @@ describe('@expo/agent-cli smoke', () => {
           {
             env: {
               ...devServerOnlyEnv(projectRoot),
-              STUB_EXPO_DELAY_MS: '30000',
-              STUB_EXPO_DEV_SERVER_PORT: '9352',
-              STUB_EXPO_LISTEN: '1',
+              ...startedDevServerEnv(9352),
               STUB_EXPO_BUNDLE_DELAY_MS: '4000',
             },
             reject: false,
@@ -289,11 +158,18 @@ describe('@expo/agent-cli smoke', () => {
 
         const report = JSON.parse(result.stdout);
         expect(report.environment.devServer).toBe('started');
-        const bundlePhase = report.phases.find((phase: any) => phase.id === 'bundle');
-        // It compiled, and it took longer than the whole reading window to do it.
-        expect(bundlePhase).toMatchObject({ status: 'ok' });
-        expect(bundlePhase.ms).toBeGreaterThan(2_000);
+        expect(report.started).toBe(true);
+        expect(report.phases[0]).toMatchObject({ id: 'start-dev-server', status: 'ok' });
+        expect(report.phases[1]).toMatchObject({ id: 'dev-server', status: 'ok' });
+        expect(phaseOf(report, 'bundle')).toMatchObject({ status: 'ok' });
+        expect(phaseOf(report, 'bundle').ms).toBeGreaterThan(2_000);
         expect(report.bundle).toMatchObject({ checked: true, ok: true });
+        expect(report.environment.cleanup).toContainEqual(
+          expect.objectContaining({ resource: 'dev-server', ok: true })
+        );
+        expect(await readDevLockAsync(projectRoot)).toBeNull();
+        // A project that needs no build says nothing about building.
+        expect(result.stderr).not.toContain('Building the');
       } finally {
         await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
           env: stubExpoEnv(projectRoot),
@@ -302,8 +178,6 @@ describe('@expo/agent-cli smoke', () => {
       }
     });
 
-    // The other half of "restore what you found": a dev server this run did not start is not this
-    // run's to take away, however the run ends.
     it('leaves a dev server that was already running', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       const stub = await startStubDevServerAsync({ projectRoot, targets: [] });
@@ -313,7 +187,7 @@ describe('@expo/agent-cli smoke', () => {
         const result = await executeAgentCliAsync(
           projectRoot,
           ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '4s'],
-          { env: pathEnvVars(path.join(projectRoot, '.no-bin')), reject: false }
+          { env: devServerOnlyEnv(projectRoot), reject: false }
         );
 
         const report = JSON.parse(result.stdout);
@@ -321,24 +195,20 @@ describe('@expo/agent-cli smoke', () => {
         expect(report.started).toBe(false);
         expect(report.environment.cleanup).toEqual([]);
         expect(report.phases.map((phase: any) => phase.id)).not.toContain('start-dev-server');
-        // Still answering, and still this project's.
-        expect(await lockHeldAsync(projectRoot)).toBe(true);
+        expect(await readDevLockAsync(projectRoot)).not.toBeNull();
       } finally {
         release();
         await stub.close();
       }
     });
-    // A dev run that is still building has a lock and no dev server yet, so the first look finds
-    // nothing and smoke takes its start path. That path follows the building run, and the run
-    // stays the command's that started it: smoke reports it reused and stops nothing.
+
+    // A dev run that is still building has a lock and no dev server yet, so smoke takes its start
+    // path, follows that run, and leaves it to the command that started it.
     it('leaves a dev run it found still building, and stops nothing', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
       // Built here, not on EAS, so the start is not refused on a host that cannot build iOS.
-      const file = path.join(projectRoot, 'package.json');
-      const manifest = JSON.parse(await fs.promises.readFile(file, 'utf8'));
-      manifest.expo = { ...manifest.expo, 'agent-cli': { buildBackend: 'local' } };
-      await fs.promises.writeFile(file, JSON.stringify(manifest, null, 2));
+      await writeAgentCliConfigAsync(projectRoot, { buildBackend: 'local' });
       const env = {
         ...stubExpoEnv(projectRoot),
         STUB_EXPO_LISTEN: '1',
@@ -368,7 +238,6 @@ describe('@expo/agent-cli smoke', () => {
         expect(report.environment.cleanup).not.toContainEqual(
           expect.objectContaining({ resource: 'dev-server' })
         );
-        // The first run still holds the lock, and still serves.
         expect(await readDevLockAsync(projectRoot)).toMatchObject({ pid, phase: 'serving' });
       } finally {
         await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], { env, reject: false });
@@ -376,55 +245,58 @@ describe('@expo/agent-cli smoke', () => {
     });
   });
 
-  describe('against a dev server with no app', () => {
-    let stub: StubDevServer | null = null;
-    let release: (() => void) | null = null;
-
-    afterEach(async () => {
-      release?.();
-      await stub?.close();
-      stub = null;
-      release = null;
-    });
-
-    // No app and no device: nothing can open one, and nothing is known about the app. `22`, so a
-    // caller reads "look again" rather than "the app is broken".
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
+  //
+  // The gate waits for a debugger target, not for `simctl openurl`. The stub dev server lists the
+  // target only once the stub `xcrun` writes the file an open produces.
+  describe('what counts as the app being there', () => {
     it('exits 22 when nothing is attached and no device answers', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      stub = await startStubDevServerAsync({ projectRoot, targets: [] });
-      release = await holdLockForAsync(projectRoot, stub);
 
-      const result = await executeAgentCliAsync(
+      // An empty PATH, so no real `xcrun` or `adb` answers either.
+      const { result, report } = await runSmokeAsync(
         projectRoot,
-        ['smoke', '--ios', '--json', '--no-start', '--timeout', '4s'],
-        {
-          // An empty `PATH`, so neither a stub nor this machine's own `xcrun` and `adb` can be
-          // found. Inheriting the real one made this pass against a simulator that happened to be
-          // booted on the developer's Mac, which is a test of the machine rather than of the code.
-          env: pathEnvVars(path.join(projectRoot, '.no-bin')),
-          reject: false,
-        }
+        ['--ios', '--json', '--no-start', '--timeout', '4s'],
+        { env: devServerOnlyEnv(projectRoot) }
       );
 
       expect(result.exitCode).toBe(22);
-      const report = JSON.parse(result.stdout);
       expect(report.outcome).toBe('inconclusive');
-      expect(report.phases.find((phase: any) => phase.id === 'app').status).toBe('inconclusive');
+      expect(phaseOf(report, 'app').status).toBe('inconclusive');
       expect(report.appsConnected).toBe(0);
       expect(report.screenshot.ok).toBe(false);
     });
 
-    // The gate opens one rather than waiting out its budget on a state it could change itself.
-    it('opens the app with the device tool when there is a device and no app', async () => {
+    it('reports the app connected only after the deep link produced a target', async () => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const opened = appStartedMarkerPath(projectRoot);
+      await installStubXcrunAsync(projectRoot);
+
+      const { report } = await runSmokeAsync(
+        projectRoot,
+        ['--ios', '--json', '--no-screenshot', '--timeout', '20s'],
+        {
+          targets: [{ ...EXPO_GO_TARGET, deviceName: 'iPhone 17 Pro' }],
+          targetsAppearWithFile: opened,
+        }
+      );
+
+      expect(phaseOf(report, 'app')).toMatchObject({ status: 'ok' });
+      expect(phaseOf(report, 'app').reason).toContain('to connect one');
+      expect(report.appsConnected).toBe(1);
+      expect(fs.existsSync(opened)).toBe(true);
+    });
+
+    // Expo Go missing from the simulator: the link is accepted and nothing ever attaches.
+    it('opens the app with the device tool, and never passes on the deep link alone', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       const readXcrun = await installStubXcrunAsync(projectRoot);
-      stub = await startStubDevServerAsync({ projectRoot, targets: [] });
-      release = await holdLockForAsync(projectRoot, stub);
 
-      await executeAgentCliAsync(projectRoot, ['smoke', '--ios', '--json', '--timeout', '4s'], {
-        env: stubExpoEnv(projectRoot),
-        reject: false,
-      });
+      const { result, report, stub } = await runSmokeAsync(
+        projectRoot,
+        ['--ios', '--json', '--no-screenshot', '--timeout', '4s'],
+        { targets: [EXPO_GO_TARGET], targetsAppearWithFile: path.join(projectRoot, '.never') }
+      );
 
       expect(readXcrun().filter((argv) => argv[1] === 'openurl')).toEqual([
         [
@@ -434,171 +306,54 @@ describe('@expo/agent-cli smoke', () => {
           automationConnectUrl(`exp://127.0.0.1:${stub.port}`, true),
         ],
       ]);
-    });
-  });
-
-  // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment.
-  //
-  // `xcrun simctl openurl` exits 0 the moment the URL is handed to the device, and the app behind
-  // it may be a minute from registering a debugger target — or may never register one, because it
-  // is not installed on the simulator that was booted. What the gate waits for is the *target*,
-  // and this tier is the only one that can show it: the dev server lists nothing until the stub
-  // `xcrun` writes the file the open produces, so an attach here is a **consequence of the link**
-  // rather than a fixture that was true all along.
-  describe('what counts as the app being there', () => {
-    it('reports the app connected only after the deep link produced a target', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-      const opened = appStartedMarkerPath(projectRoot);
-      await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({
-        projectRoot,
-        targets: [{ ...EXPO_GO_TARGET, deviceName: 'iPhone 17 Pro' }],
-        targetsAppearWithFile: opened,
-      });
-      const release = await holdLockForAsync(projectRoot, stub);
-
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '20s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
-
-        const report = JSON.parse(result.stdout);
-        const app = report.phases.find((phase: any) => phase.id === 'app');
-        expect(app).toMatchObject({ status: 'ok' });
-        expect(app.reason).toContain('to connect one');
-        expect(report.appsConnected).toBe(1);
-        // The file is the proof that the target arrived because of the open, not before it.
-        expect(fs.existsSync(opened)).toBe(true);
-      } finally {
-        release();
-        await stub.close();
-      }
-    });
-
-    // Expo Go missing from the simulator, exactly: the link is accepted and nothing ever attaches.
-    it('never passes on the deep link alone when nothing attaches', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-      const readXcrun = await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({
-        projectRoot,
-        targets: [EXPO_GO_TARGET],
-        // A file the stub `xcrun` above is not writing, so no target ever appears.
-        targetsAppearWithFile: path.join(projectRoot, '.never-written'),
-      });
-      const release = await holdLockForAsync(projectRoot, stub);
-
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '4s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
-
-        // The link really was opened, and exit 22 rather than 0 all the same.
-        expect(readXcrun().some((argv) => argv.includes('openurl'))).toBe(true);
-        expect(result.exitCode).toBe(22);
-        const report = JSON.parse(result.stdout);
-        expect(report.phases.find((phase: any) => phase.id === 'app')).toMatchObject({
-          status: 'inconclusive',
-        });
-        expect(report.appsConnected).toBe(0);
-        // And nothing after it claims to have read the app it never reached.
-        for (const id of ['route', 'runtime', 'errors']) {
-          expect(report.phases.find((phase: any) => phase.id === id)).toMatchObject({
-            status: 'skipped',
-          });
-        }
-      } finally {
-        release();
-        await stub.close();
+      expect(result.exitCode).toBe(22);
+      expect(phaseOf(report, 'app')).toMatchObject({ status: 'inconclusive' });
+      expect(report.appsConnected).toBe(0);
+      for (const id of ['route', 'runtime', 'errors']) {
+        expect(phaseOf(report, id)).toMatchObject({ status: 'skipped' });
       }
     });
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it.
-  //
-  // `<scheme>://<route>` navigates an app that is **already** running against a dev server;
-  // `<scheme>://?__expo_url=<origin>` is what loads one. A cold development build
-  // handed the first sits on the dev launcher's own screen, which is what the re-test
-  // photographed. This tier owns the argv, which is the whole question: which URL reached the
-  // device, and in what order.
-  describe('the URL that loads the app', () => {
-    it('opens the dev-client loading link before the route link', async () => {
-      const projectRoot = await setupFixtureAsync('dev-client-fresh-app');
-      const opened = appStartedMarkerPath(projectRoot);
-      const readXcrun = await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({
-        projectRoot,
-        // The app the loading link loads. It appears when the stub `xcrun` has opened a URL, so
-        // this run's own first open is what puts it there — and the wait that follows the launcher
-        // link ends on the app arriving rather than on the budget expiring, which is what keeps
-        // this test to a few seconds while the budget above stays generous.
-        targets: [DEV_BUILD_TARGET],
-        targetsAppearWithFile: opened,
-      });
-      const release = await holdLockForAsync(projectRoot, stub);
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it
+  it('opens the dev-client loading link before the route link', async () => {
+    const projectRoot = await setupFixtureAsync('dev-client-fresh-app');
+    const readXcrun = await installStubXcrunAsync(projectRoot);
 
-      try {
-        await executeAgentCliAsync(
-          projectRoot,
-          // A minute, where this used to say six seconds. The ladder under test is gated on the
-          // run having a budget left to wait with, and `--timeout` is spent by everything before
-          // the app phase — the install of this fixture's development build alone took 5.8 s of
-          // the six on a loaded machine, so the gate read "no time to load the app" and opened the
-          // route link on its own [observed — 48 busy processes, 2026-09-06: `opens[0]` was
-          // `exp+dev-client-fresh-app://`]. The number is not a wait: nothing here waits it out.
-          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '60s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
+    const { stub } = await runSmokeAsync(
+      projectRoot,
+      // A generous budget: the ladder opens the loading link only while budget is left, and the
+      // install alone can take most of a short one on a loaded machine. Nothing waits it out.
+      ['--ios', '--json', '--no-screenshot', '--timeout', '60s'],
+      { targets: [DEV_BUILD_TARGET], targetsAppearWithFile: appStartedMarkerPath(projectRoot) }
+    );
 
-        const opens = readXcrun()
-          .filter((argv) => argv[1] === 'openurl')
-          .map((argv) => argv[3]);
-        // The loading link first, and it carries the dev server this run settled on.
-        expect(opens[0]).toContain('?__expo_url=');
-        expect(opens[0]).toContain(encodeURIComponent(stub.url));
-        // And the route link after it, into the app the first one loaded — the pair is the finding,
-        // and a run that opened only one of them would be the F123 shape either way round.
-        expect(opens[1]).toBe('exp+dev-client-fresh-app://');
-      } finally {
-        release();
-        await stub.close();
-      }
-    });
+    const opens = readXcrun()
+      .filter((argv) => argv[1] === 'openurl')
+      .map((argv) => argv[3]);
+    expect(opens[0]).toContain('?__expo_url=');
+    expect(opens[0]).toContain(encodeURIComponent(stub.url));
+    expect(opens[1]).toBe('exp+dev-client-fresh-app://');
   });
 
   describe('the entry bundle', () => {
     it('exits 20 for a bundle that does not compile, and reads no app', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({
-        projectRoot,
+
+      const { result, report } = await runSmokeAsync(projectRoot, ['--ios', '--json'], {
         targets: [EXPO_GO_TARGET],
         bundle: 'broken',
       });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(projectRoot, ['smoke', '--ios', '--json'], {
-          env: stubExpoEnv(projectRoot),
-          reject: false,
-        });
-
-        expect(result.exitCode).toBe(20);
-        const report = JSON.parse(result.stdout);
-        expect(report.outcome).toBe('failed');
-        expect(report.bundle).toMatchObject({
-          checked: true,
-          ok: false,
-          error: { type: 'TransformError', filename: 'src/app/index.tsx' },
-        });
-        expect(report.phases.find((phase: any) => phase.id === 'app').status).toBe('skipped');
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(result.exitCode).toBe(20);
+      expect(report.outcome).toBe('failed');
+      expect(report.bundle).toMatchObject({
+        checked: true,
+        ok: false,
+        error: { type: 'TransformError', filename: 'src/app/index.tsx' },
+      });
+      expect(phaseOf(report, 'app').status).toBe('skipped');
     });
 
     it.each(['ios', 'android'])(
@@ -606,46 +361,30 @@ describe('@expo/agent-cli smoke', () => {
       async (platform) => {
         const projectRoot = await setupFixtureAsync('go-app');
         await installStubXcrunAsync(projectRoot);
-        const stub = await startStubDevServerAsync({
+
+        const { result, report } = await runSmokeAsync(
           projectRoot,
-          targets: [EXPO_GO_TARGET],
-          bundle: 'manifest-error',
+          [`--${platform}`, '--no-start', '--no-reload', '--json'],
+          { targets: [EXPO_GO_TARGET], bundle: 'manifest-error' }
+        );
+
+        expect(result.exitCode).toBe(20);
+        expect(report.bundle).toMatchObject({
+          platform,
+          ok: false,
+          error: { type: 'PluginError', message: STUB_MANIFEST_ERROR },
         });
-        const release = await holdLockForAsync(projectRoot, stub);
-
-        try {
-          const result = await executeAgentCliAsync(
-            projectRoot,
-            ['smoke', `--${platform}`, '--no-start', '--no-reload', '--json'],
-            {
-              env: stubExpoEnv(projectRoot),
-              reject: false,
-            }
-          );
-
-          expect(result.exitCode).toBe(20);
-          const report = JSON.parse(result.stdout);
-          expect(report.bundle).toMatchObject({
-            platform,
-            ok: false,
-            error: { type: 'PluginError', message: STUB_MANIFEST_ERROR },
-          });
-          expect(report.followups.map((item: { id: string }) => item.id)).toEqual(['smoke-again']);
-          expect(report.followups[0].command).toBe(
-            `npx @expo/agent-cli smoke --${platform} --no-start --no-reload --json`
-          );
-          expect(report.followups[0].why).toContain('make sure it is installed');
-          expect(report.followups[0].why).toContain('check that its path exists');
-        } finally {
-          release();
-          await stub.close();
-        }
+        expect(report.followups.map((item: { id: string }) => item.id)).toEqual(['smoke-again']);
+        expect(report.followups[0].command).toBe(
+          `npx @expo/agent-cli smoke --${platform} --no-start --no-reload --json`
+        );
+        expect(report.followups[0].why).toContain('make sure it is installed');
+        expect(report.followups[0].why).toContain('check that its path exists');
       }
     );
   });
 
-  // @ref llp/0010-agent-conventions.rfc.md §Other gates, in brief. A dev server that proved it
-  // serves another project is `20`, never `22`, and nothing of its app is read.
+  // @ref llp/0010-agent-conventions.rfc.md §Other gates, in brief
   it('exits 20 for another project s dev server', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const stub = await startStubDevServerAsync({
@@ -663,407 +402,188 @@ describe('@expo/agent-cli smoke', () => {
       expect(result.exitCode).toBe(20);
       const report = JSON.parse(result.stdout);
       expect(report.projectRootMatched).toBe(false);
-      expect(report.phases.find((phase: any) => phase.id === 'bundler-ready').status).toBe(
-        'failed'
-      );
+      expect(phaseOf(report, 'bundler-ready').status).toBe('failed');
     } finally {
       await stub.close();
     }
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §Verifying the route. The process boundary this tier
-  // owns: a bogus route reaches the device tool **zero** times.
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Verifying the route
   describe('the route check', () => {
     it('exits 1 for a route the project has not got, and opens nothing', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       await writeRoutesAsync(projectRoot, ['index.tsx', 'notes.tsx']);
       const readXcrun = await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({ projectRoot, targets: [EXPO_GO_TARGET] });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--route', '/note'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
+      const { result, report } = await runSmokeAsync(
+        projectRoot,
+        ['--ios', '--json', '--route', '/note'],
+        { targets: [EXPO_GO_TARGET] }
+      );
 
-        // A route that does not exist is the caller's own argument being wrong: exit 1, not a
-        // verdict on the project.
-        expect(result.exitCode).toBe(1);
-        const { error } = JSON.parse(result.stdout);
-        expect(error.code).toBe('ROUTE_NOT_FOUND');
-        // And the suggestion keeps the command the caller was running (friction run 5) —
-        // **including the platform**, since the gate requires one and a `Try:` line an agent runs
-        // verbatim must not be refused for a second reason
-        // (@ref src/navigate/routeCheck §ROUTE_COMMANDS).
-        expect(error.suggestedCommand).toBe('npx @expo/agent-cli smoke --ios --route /notes');
-        expect(readXcrun().filter((argv) => argv.includes('openurl'))).toEqual([]);
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(result.exitCode).toBe(1);
+      expect(report.error.code).toBe('ROUTE_NOT_FOUND');
+      // The `Try:` line keeps the platform, so an agent can run it verbatim.
+      expect(report.error.suggestedCommand).toBe('npx @expo/agent-cli smoke --ios --route /notes');
+      expect(readXcrun().filter((argv) => argv.includes('openurl'))).toEqual([]);
     });
   });
 
   describe('the screenshot', () => {
-    // The exact argv handed to a stub `xcrun`, which is the half of this primitive that only fails
-    // on a machine with a simulator on it.
     it('hands xcrun simctl io the udid and the path', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       const readXcrun = await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({ projectRoot, targets: [] });
-      const release = await holdLockForAsync(projectRoot, stub);
       const shotPath = path.join(projectRoot, 'shot.png');
 
-      try {
-        await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--timeout', '4s', '--screenshot', shotPath],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
+      await runSmokeAsync(projectRoot, [
+        '--ios',
+        '--json',
+        '--timeout',
+        '4s',
+        '--screenshot',
+        shotPath,
+      ]);
 
-        expect(readXcrun()).toContainEqual([
-          'simctl',
-          'io',
-          SIMULATOR_UDID,
-          'screenshot',
-          shotPath,
-        ]);
-        expect(fs.existsSync(shotPath)).toBe(true);
-        expect(fs.readFileSync(shotPath).subarray(0, 8)).toEqual(
-          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-        );
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(readXcrun()).toContainEqual(['simctl', 'io', SIMULATOR_UDID, 'screenshot', shotPath]);
+      expect(fs.readFileSync(shotPath).subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      );
     });
 
-    // The one property no mock can show: `adb exec-out` writes the PNG to stdout, and the bytes
-    // have to reach the file through a real pipe unchanged. A `\r\n` in the payload is what a pty
-    // would rewrite, which is why `exec-out` is used rather than `shell`.
+    // `adb exec-out` writes the PNG to stdout; the `\r\n` in it would be rewritten by a pty.
     it('redirects adb exec-out screencap into the file, byte for byte', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      const adbEnv = await installStubAdbAsync(projectRoot);
-      const stub = await startStubDevServerAsync({ projectRoot, targets: [] });
-      const release = await holdLockForAsync(projectRoot, stub);
+      const adb = await installStubAdbAsync(projectRoot);
       const shotPath = path.join(projectRoot, 'android.png');
 
-      try {
-        await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--android', '--json', '--timeout', '4s', '--screenshot', shotPath],
-          { env: { ...stubExpoEnv(projectRoot), ...adbEnv }, reject: false }
-        );
+      await runSmokeAsync(
+        projectRoot,
+        ['--android', '--json', '--timeout', '4s', '--screenshot', shotPath],
+        { env: adb.env }
+      );
 
-        expect(fs.existsSync(shotPath)).toBe(true);
-        expect(fs.readFileSync(shotPath)).toEqual(
-          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x0d, 0x0a, 0x00, 0xff])
-        );
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(fs.readFileSync(shotPath)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x0d, 0x0a, 0x00, 0xff])
+      );
     });
 
     it('runs no device tool at all with --no-screenshot', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       const readXcrun = await installStubXcrunAsync(projectRoot);
-      const stub = await startStubDevServerAsync({ projectRoot, targets: [EXPO_GO_TARGET] });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '6s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
+      const { report } = await runSmokeAsync(
+        projectRoot,
+        ['--ios', '--json', '--no-screenshot', '--timeout', '6s'],
+        { targets: [EXPO_GO_TARGET] }
+      );
 
-        const report = JSON.parse(result.stdout);
-        expect(report.screenshot).toMatchObject({ ok: false, path: '' });
-        expect(report.screenshot.reason).toContain('--no-screenshot');
-        expect(readXcrun().filter((argv) => argv.includes('screenshot'))).toEqual([]);
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(report.screenshot).toMatchObject({ ok: false, path: '' });
+      expect(report.screenshot.reason).toContain('--no-screenshot');
+      expect(readXcrun().filter((argv) => argv.includes('screenshot'))).toEqual([]);
     });
 
-    // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke — issue #171. `--no-start`
-    // binds nothing, so a worktree with no binding gets no screenshot, even beside a booted
-    // simulator with the app on it. The skip then has to say how to bind one: the registry's
-    // refusal names the `dev` command, and the probe used to keep its first line only.
+    // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
+    // `--no-start` binds nothing, so the skip names the `dev` command that binds a device.
     it('names the dev command that binds a device when there is none to photograph', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      const stub = await startStubDevServerAsync({ projectRoot, targets: [EXPO_GO_TARGET] });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-start', '--no-reload', '--timeout', '6s'],
-          { env: pathEnvVars(path.join(projectRoot, '.no-bin')), reject: false }
-        );
+      const { report } = await runSmokeAsync(
+        projectRoot,
+        ['--ios', '--json', '--no-start', '--no-reload', '--timeout', '6s'],
+        { targets: [EXPO_GO_TARGET], env: devServerOnlyEnv(projectRoot) }
+      );
 
-        const report = JSON.parse(result.stdout);
-        expect(report.appsConnected).toBe(1);
-        const screenshot = report.phases.find((phase: any) => phase.id === 'screenshot');
-        expect(screenshot.status).toBe('skipped');
-        expect(screenshot.reason).toContain('No ios device is bound to this worktree.');
-        expect(screenshot.reason).toContain(
-          'How: run "npx @expo/agent-cli dev --ios --detach --wait-ready", then this command again.'
-        );
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(report.appsConnected).toBe(1);
+      const screenshot = phaseOf(report, 'screenshot');
+      expect(screenshot.status).toBe('skipped');
+      expect(screenshot.reason).toContain('No ios device is bound to this worktree.');
+      expect(screenshot.reason).toContain(
+        'How: run "npx @expo/agent-cli dev --ios --detach --wait-ready", then this command again.'
+      );
     });
   });
 
-  // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract — the property the flag exists
-  // for, checked as the property rather than as a substring.
   // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
   //
-  // The gate's four reading phases are about the *running* app, and an app that was already
-  // attached is running whatever it last loaded. Live, that made `smoke` exit 0 over a `throw` at
-  // the top of the entry component, with the previous screen in its own screenshot [observed —
-  // iOS 26.5 simulator, Expo Go SDK 57, 2026-09-03]. The stub dev server speaks the real
-  // `/message` protocol, so the rung and both of its proofs are exercised here rather than mocked.
+  // An attached app runs whatever it last loaded, so the gate reloads it first. The stub dev
+  // server speaks the real `/message` protocol.
   describe('putting the app on the code on disk', () => {
+    const args = ['--ios', '--json', '--no-screenshot', '--timeout', '20s'];
+
     it('reloads an app that was already attached, and says what proved it', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      const stub = await startStubDevServerAsync({
-        projectRoot,
+
+      const { report } = await runSmokeAsync(projectRoot, args, {
         targets: [EXPO_GO_TARGET],
         messageSocket: 'v2',
         reloadTargets: 'reconnect',
       });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '20s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
-
-        const report = JSON.parse(result.stdout);
-        expect(report.phases.find((phase: any) => phase.id === 'reload')).toMatchObject({
-          status: 'ok',
-        });
-        expect(report.reload.disposition).toBe('reloaded');
-        // The label, and the evidence it rests on in the same payload (llp/0021 §The rules band).
-        expect(report.reload.verifiedBy).not.toBeNull();
-        expect(
-          report.reload.commandSocketReconnected === true ||
-            report.reload.freshTargets > 0 ||
-            report.reload.bundleServed === true
-        ).toBe(true);
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(phaseOf(report, 'reload')).toMatchObject({ status: 'ok' });
+      expect(report.reload.disposition).toBe('reloaded');
+      expect(report.reload.verifiedBy).not.toBeNull();
+      expect(
+        report.reload.commandSocketReconnected === true ||
+          report.reload.freshTargets > 0 ||
+          report.reload.bundleServed === true
+      ).toBe(true);
     });
 
-    // A dev server that answers `getpeers` and whose broadcast changes nothing: the app did not
-    // act. Nothing is wrong with the app, and the run cannot say which session it read — so 22,
-    // and never a pass.
     it('will not pass when nothing came of the reload', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      const stub = await startStubDevServerAsync({
-        projectRoot,
+
+      const { result, report } = await runSmokeAsync(projectRoot, args, {
         targets: [EXPO_GO_TARGET],
         messageSocket: 'no-churn',
         reloadTargets: 'stale',
       });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '20s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
-
-        const report = JSON.parse(result.stdout);
-        expect(report.phases.find((phase: any) => phase.id === 'reload')).toMatchObject({
-          status: 'inconclusive',
-        });
-        expect(report.reload.disposition).toBe('unproved');
-        expect(report.reload.verifiedBy).toBeNull();
-        expect(report.outcome).toBe('inconclusive');
-        expect(result.exitCode).toBe(22);
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(phaseOf(report, 'reload')).toMatchObject({ status: 'inconclusive' });
+      expect(report.reload.disposition).toBe('unproved');
+      expect(report.reload.verifiedBy).toBeNull();
+      expect(report.outcome).toBe('inconclusive');
+      expect(result.exitCode).toBe(22);
     });
 
-    // The opt-out, and the row that has to say which of the two questions the run answered.
     it('reads the app where it is under --no-reload, and says so', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      const stub = await startStubDevServerAsync({
-        projectRoot,
+
+      const { report } = await runSmokeAsync(projectRoot, [...args, '--no-reload'], {
         targets: [EXPO_GO_TARGET],
-        // Deaf on purpose: a run that declines the reload must not touch this socket at all.
+        // Deaf: a run that declines the reload must not touch this socket.
         messageSocket: 'deaf',
       });
-      const release = await holdLockForAsync(projectRoot, stub);
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['smoke', '--ios', '--json', '--no-screenshot', '--no-reload', '--timeout', '20s'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
-
-        const report = JSON.parse(result.stdout);
-        const reload = report.phases.find((phase: any) => phase.id === 'reload');
-        expect(reload).toMatchObject({ status: 'skipped' });
-        expect(reload.reason).toContain('--no-reload');
-        expect(report.reload.disposition).toBe('declined');
-      } finally {
-        release();
-        await stub.close();
-      }
+      expect(phaseOf(report, 'reload')).toMatchObject({ status: 'skipped' });
+      expect(phaseOf(report, 'reload').reason).toContain('--no-reload');
+      expect(report.reload.disposition).toBe('declined');
     });
   });
 
-  describe('--json', () => {
-    it('prints exactly one parseable object, whatever the outcome', async () => {
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
+  it.each([
+    { args: ['--ios', '--bogus'], suggested: 'npx @expo/agent-cli smoke --help' },
+    { args: [], suggested: 'npx @expo/agent-cli smoke --ios' },
+    { args: ['--platform', 'web'], suggested: 'npx @expo/agent-cli typecheck' },
+  ])(
+    'exits 1 with BAD_ARGS for $args and names the command to run',
+    async ({ args, suggested }) => {
       const projectRoot = await setupFixtureAsync('go-app');
 
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['smoke', '--ios', '--json', '--no-start', '--port', '59119'],
-        { env: stubExpoEnv(projectRoot), reject: false }
-      );
-
-      expect(() => JSON.parse(result.stdout)).not.toThrow();
-      expect(Object.keys(JSON.parse(result.stdout)).sort()).toEqual([
-        'appMismatch',
-        'appMismatchKind',
-        'appsConnected',
-        'bundle',
-        'devServerUrl',
-        'deviceBackend',
-        'deviceId',
-        'durationMs',
-        'environment',
-        'errors',
-        'followups',
-        'ok',
-        'outcome',
-        'phases',
-        'platform',
-        'projectRootMatched',
-        'reload',
-        'route',
-        'routeCheck',
-        'runtimeSupported',
-        'screenshot',
-        'skippedApps',
-        'source',
-        'started',
-        'untrusted',
-      ]);
-    });
-
-    // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
-    // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
-    //
-    // The gate narrates itself now, and this tier owns the one property that matters about where
-    // those lines go: `stdout` still carries one object and nothing else. A progress line printed
-    // there would break `JSON.parse(stdout)` for every `--json` caller — which is why the narration
-    // goes through `Log.progress` and not `Log.log` (@ref src/log §progress).
-    it('narrates the walk on stderr, and leaves stdout one object', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['smoke', '--ios', '--json', '--no-start', '--port', '59121'],
-        { env: stubExpoEnv(projectRoot), reject: false }
-      );
-
-      expect(result.stderr).toContain('Looking for a dev server');
-      expect(() => JSON.parse(result.stdout)).not.toThrow();
-      // And the narration is on the other stream, not both.
-      expect(result.stdout).not.toContain('Looking for a dev server');
-    });
-
-    it('prints the error envelope for a command that was wrong', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['smoke', '--ios', '--json', '--bogus'],
-        { reject: false }
-      );
-
-      expect(result.exitCode).toBe(1);
-      const { error } = JSON.parse(result.stdout);
-      expect(error.code).toBe('BAD_ARGS');
-      expect(error.suggestedCommand).toBe('npx @expo/agent-cli smoke --help');
-    });
-
-    // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
-    //
-    // The one flag with no default. It used to default from the host — iOS on a Mac, Android
-    // everywhere else — which is a fact about the machine the CLI runs on and not about the device
-    // the caller has, so on a Mac with only an Android emulator running the gate produced a real
-    // verdict about a platform nobody had asked about.
-    it('refuses to guess the platform, and names the flags that say it', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(projectRoot, ['smoke', '--json'], {
+      const result = await executeAgentCliAsync(projectRoot, ['smoke', '--json', ...args], {
         reject: false,
       });
 
       expect(result.exitCode).toBe(1);
       const { error } = JSON.parse(result.stdout);
       expect(error.code).toBe('BAD_ARGS');
-      expect(error.message).toContain('Missing platform');
-      expect(error.suggestedCommand).toBe('npx @expo/agent-cli smoke --ios');
-    });
-
-    // @ref llp/0010-agent-conventions.rfc.md §Exit codes.
-    it('refuses --platform web and names the command that answers for web', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['smoke', '--json', '--platform', 'web'],
-        { reject: false }
-      );
-
-      expect(result.exitCode).toBe(1);
-      const { error } = JSON.parse(result.stdout);
-      expect(error.code).toBe('BAD_ARGS');
-      expect(error.suggestedCommand).toBe('npx @expo/agent-cli typecheck');
-    });
-  });
-
-  it('puts the run on the event stream, with every phase', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const eventsPath = path.join(projectRoot, 'events.jsonl');
-
-    await executeAgentCliAsync(
-      projectRoot,
-      ['smoke', '--ios', '--json', '--no-start', '--port', '59120'],
-      { env: { ...stubExpoEnv(projectRoot), LOG_EVENTS: eventsPath }, reject: false }
-    );
-
-    const events = readEvents(eventsPath);
-    const smoke = events.find((entry) => entry._e === 'cli:smoke');
-    expect(smoke).toMatchObject({ outcome: 'failed', started: false });
-    expect(smoke.phases).toHaveLength(9);
-  });
+      expect(error.suggestedCommand).toBe(suggested);
+    }
+  );
 });
 
-// @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken.
-// The gate's start phase would build, and the only route this machine leaves is EAS, which uses EAS
-// credits. Nothing asked for that, so the phase fails with the line that would, and nothing is spawned.
+// @ref llp/0015-backend-selection-and-config.rfc.md §The selection
+// The only build route left is EAS, which costs credits, so the start phase names it and spawns nothing.
 describe('a machine that cannot build, with no --eas', () => {
   it('fails the start phase naming smoke --eas and the credits it costs, and spawns nothing', async () => {
     const projectRoot = await setupFixtureAsync('dev-client-app');
@@ -1078,11 +598,10 @@ describe('a machine that cannot build, with no --eas', () => {
     expect(result.exitCode).toBe(20);
     const report = JSON.parse(result.stdout);
     expect(report.ok).toBe(false);
-    const start = report.phases.find((phase: { id: string }) => phase.id === 'start-dev-server');
+    const start = phaseOf(report, 'start-dev-server');
     expect(start).toMatchObject({ status: 'failed' });
     expect(start.reason).toContain('uses EAS credits');
     expect(start.reason).toContain('npx @expo/agent-cli smoke --ios --eas');
-    // Nothing was spawned: the stub `expo` was never run at all.
     expect(readStubExpoInvocations(projectRoot)).toEqual([]);
   });
 });

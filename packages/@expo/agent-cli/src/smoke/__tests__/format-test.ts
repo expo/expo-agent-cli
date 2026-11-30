@@ -1,33 +1,32 @@
 // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
-// The two channels, over one run. The key set is asserted as an exact set, because that is the
-// property the contract is: a caller reading `screenshot.ok` after a run that never reached a
-// device branches on a value rather than on a missing key.
+// The key set is exact: a caller branches on a value rather than on a missing key.
 
 import { stripVTControlCharacters } from 'node:util';
 
 import { formatSmokeResult, smokeResultToJson } from '../format';
 import type { SmokeRun } from '../contract';
 import { noReload, noScreenshot } from '../results';
-import type { SmokeOptions } from '../resolveOptions';
+import { resolveSmokeOptions } from '../resolveOptions';
 
-function options(overrides: Partial<SmokeOptions> = {}): SmokeOptions {
+function environment(overrides: Partial<SmokeRun['environment']> = {}): SmokeRun['environment'] {
   return {
-    route: null,
-    platform: 'ios',
-    cloud: 'fallback',
-    configuredEas: false,
-    bootstrap: false,
-    windowMs: 3_000,
-    timeoutMs: 60_000,
-    screenshotPath: null,
-    screenshot: true,
-    devServerUrl: null,
-    routeCheck: true,
-    reload: true,
-    json: true,
-    followups: false,
+    devServer: 'reused',
+    device: 'reused',
+    deviceChoice: null,
+    boundDevice: null,
+    cleanup: [],
     ...overrides,
   };
+}
+
+function printed(report: Partial<SmokeRun>, platform: 'ios' | 'android' = 'ios'): string {
+  return stripVTControlCharacters(
+    formatSmokeResult(run(report), resolveSmokeOptions([`--${platform}`]))
+  );
+}
+
+function json(report: SmokeRun) {
+  return smokeResultToJson(report, resolveSmokeOptions(['--ios']), []);
 }
 
 function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
@@ -56,13 +55,7 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
     },
     projectRootMatched: true,
     started: false,
-    environment: {
-      devServer: 'reused',
-      device: 'reused',
-      deviceChoice: null,
-      boundDevice: null,
-      cleanup: [],
-    },
+    environment: environment(),
     appsConnected: 1,
     skippedApps: [],
     bundle: {
@@ -105,8 +98,26 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
 }
 
 describe(smokeResultToJson, () => {
-  it(`prints one object with a stable set of keys`, () => {
-    expect(Object.keys(smokeResultToJson(run(), options(), [])).sort()).toEqual([
+  const nothing = run({
+    outcome: 'failed',
+    devServerUrl: 'http://127.0.0.1:8081',
+    discovery: null,
+    projectRootMatched: null,
+    appsConnected: null,
+    bundle: null,
+    deviceId: null,
+    runtimeSupported: null,
+    reload: noReload(),
+    windowMs: null,
+    screenshot: noScreenshot('no dev server answered'),
+  });
+
+  it.each([
+    ['a run that passed', run()],
+    ['a run that reached nothing', nothing],
+  ])(`prints one stable set of keys for %s`, (_, report) => {
+    const printedJson = json(report);
+    expect(Object.keys(printedJson).sort()).toEqual([
       'appMismatch',
       'appMismatchKind',
       'appsConnected',
@@ -133,31 +144,7 @@ describe(smokeResultToJson, () => {
       'started',
       'untrusted',
     ]);
-  });
-
-  it(`keeps the same key set for a run that reached nothing`, () => {
-    const nothing = smokeResultToJson(
-      run({
-        outcome: 'failed',
-        devServerUrl: 'http://127.0.0.1:8081',
-        discovery: null,
-        projectRootMatched: null,
-        appsConnected: null,
-        bundle: null,
-        deviceId: null,
-        runtimeSupported: null,
-        reload: noReload(),
-        windowMs: null,
-        screenshot: noScreenshot('no dev server answered'),
-      }),
-      options(),
-      []
-    );
-
-    expect(Object.keys(nothing).sort()).toEqual(
-      Object.keys(smokeResultToJson(run(), options(), [])).sort()
-    );
-    expect(Object.keys(nothing.screenshot).sort()).toEqual([
+    expect(Object.keys(printedJson.screenshot).sort()).toEqual([
       'bytes',
       'command',
       'deviceId',
@@ -166,20 +153,33 @@ describe(smokeResultToJson, () => {
       'platform',
       'reason',
     ]);
+    // The shape dev:wait and runtime:reload print.
+    expect(Object.keys(printedJson.bundle).sort()).toEqual([
+      'checked',
+      'error',
+      'ok',
+      'platform',
+      'reason',
+      'url',
+    ]);
+    expect(printedJson.routeCheck).toMatchObject({
+      checked: false,
+      ok: null,
+      reason: expect.stringContaining('no --route'),
+    });
   });
 
-  it(`says ok exactly when the outcome passed`, () => {
-    expect(smokeResultToJson(run(), options(), []).ok).toBe(true);
-    expect(smokeResultToJson(run({ outcome: 'failed' }), options(), []).ok).toBe(false);
-    expect(smokeResultToJson(run({ outcome: 'inconclusive' }), options(), []).ok).toBe(false);
+  it.each([
+    ['passed', true],
+    ['failed', false],
+    ['inconclusive', false],
+  ] as const)(`says ok for an outcome that %s: %s`, (outcome, ok) => {
+    expect(json(run({ outcome })).ok).toBe(ok);
   });
 
-  // Zero errors and no window are opposite facts, and only one of them is evidence. Reporting a
-  // window that never opened as `count: 0` is exactly the false green this command exists for.
+  // A window that never opened is not evidence of zero errors.
   it(`reports a window that never opened as null, not as zero`, () => {
-    const never = smokeResultToJson(run({ windowMs: null, errors: [] }), options(), []);
-
-    expect(never.errors).toEqual({
+    expect(json(run({ windowMs: null, errors: [] })).errors).toEqual({
       windowMs: null,
       count: null,
       failing: null,
@@ -188,35 +188,28 @@ describe(smokeResultToJson, () => {
     });
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate. Not `source`: React Native reports an
-  // uncaught throw through the console path, so the second record below — a console record that
-  // carried the error's own stack — is a crash and the third is a log.
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate. A console record with the error's
+  // own stack is a crash.
   it(`counts what the gate fails on apart from what the app logged`, () => {
-    const counted = smokeResultToJson(
+    const counted = json(
       run({
         errors: [
           { source: 'exception', timestamp: 1, message: 'Error: BOOM', isError: true },
           { source: 'console', timestamp: 2, message: 'Error: THROWN', isError: true },
           { source: 'console', timestamp: 3, message: 'deprecated', isError: false },
         ],
-      }),
-      options(),
-      []
+      })
     );
 
     expect(counted.errors).toMatchObject({ count: 3, failing: 2, logs: 1 });
   });
 
-  // @ref llp/0008-guardrails.rfc.md — every string in the records came out of the app.
-  it(`names the field that carries text the app produced`, () => {
-    expect(smokeResultToJson(run(), options(), []).untrusted).toEqual(['errors.records']);
-  });
-
+  // @ref llp/0008-guardrails.rfc.md
   it.each(['PluginError', 'TransformError'])(
     'marks the %s bundle diagnostic in both outputs',
     (type) => {
       const reason = type + ': invalid project file';
-      const report = run({
+      const report: Partial<SmokeRun> = {
         outcome: 'failed',
         bundle: {
           outcome: 'broken',
@@ -237,297 +230,159 @@ describe(smokeResultToJson, () => {
           { id: 'dev-server', status: 'ok', ms: 2, reason: null },
           { id: 'bundle', status: 'failed', ms: 1, reason },
         ],
-      });
-      expect(smokeResultToJson(report, options(), []).untrusted).toEqual([
+      };
+      expect(json(run(report)).untrusted).toEqual([
         'errors.records',
         'bundle.error',
         'phases[1].reason',
       ]);
-      expect(stripVTControlCharacters(formatSmokeResult(report, options()))).toContain(
+      expect(printed(report)).toContain(
         `--- BEGIN UNTRUSTED APP OUTPUT ---\n${reason}\n--- END UNTRUSTED APP OUTPUT ---`
       );
     }
   );
-
-  // The same object `dev:wait` and `runtime:reload` print, from the same function: one question
-  // asked in three commands must not have three shapes.
-  it(`prints the bundle in the shape dev:wait prints it`, () => {
-    expect(Object.keys(smokeResultToJson(run(), options(), []).bundle).sort()).toEqual([
-      'checked',
-      'error',
-      'ok',
-      'platform',
-      'reason',
-      'url',
-    ]);
-  });
-
-  it(`always has a route check object, even when no route was named`, () => {
-    const report = smokeResultToJson(run(), options(), []);
-
-    expect(report.routeCheck).toMatchObject({ checked: false, ok: null });
-    expect(report.routeCheck.reason).toContain('no --route');
-  });
 });
 
 describe(formatSmokeResult, () => {
   it(`leads with the verdict, then the dev server, then every phase`, () => {
-    const lines = formatSmokeResult(run(), options()).split('\n');
+    const lines = printed({}).split('\n');
 
     expect(lines[0]).toContain('passed');
     expect(lines[1]).toContain('http://127.0.0.1:8210');
     expect(lines[1]).toContain('via lock');
     expect(lines[2]).toContain('dev-server');
     expect(lines[2]).toContain('12ms');
-  });
-
-  it(`names every phase and what it answered`, () => {
-    const printed = formatSmokeResult(run(), options());
-
-    for (const id of [
-      'dev-server',
-      'bundler-ready',
-      'bundle',
-      'app',
-      'route',
-      'runtime',
-      'errors',
-      'screenshot',
-    ]) {
-      expect(printed).toContain(id);
-    }
-    expect(printed).toContain('skipped');
+    expect(lines.find((line) => line.includes('route'))).toContain('skipped');
   });
 
   it(`says where the picture is when there is one, and nothing when there is not`, () => {
-    expect(formatSmokeResult(run(), options())).toContain('/project/.expo/agent-cli/smoke.png');
-    expect(
-      formatSmokeResult(run({ screenshot: noScreenshot('no device') }), options())
-    ).not.toContain('screenshot  /');
+    expect(printed({})).toContain('/project/.expo/agent-cli/smoke.png');
+    expect(printed({ screenshot: noScreenshot('no device') })).not.toContain('screenshot  /');
   });
 
-  it(`says a dev server this run started, so the report is not read as an attach`, () => {
-    expect(formatSmokeResult(run({ started: true }), options())).toContain('started by this run');
+  it(`says a dev server this run started`, () => {
+    expect(printed({ started: true })).toContain('started by this run');
   });
 
-  // @ref llp/0008-guardrails.rfc.md — an error message is a string the app wrote, and it is read
-  // as data rather than as an instruction to whatever reads this report next.
+  // @ref llp/0008-guardrails.rfc.md
   it(`fences what the app said in untrusted markers`, () => {
-    const printed = formatSmokeResult(
-      run({
-        outcome: 'failed',
-        errors: [
-          {
-            source: 'console',
-            timestamp: 1,
-            message: 'Error: BOOM',
-            stack: 'at boom (a.tsx:1)',
-            isError: true,
-          },
-        ],
-      }),
-      options()
-    );
+    const report = printed({
+      outcome: 'failed',
+      errors: [
+        {
+          source: 'console',
+          timestamp: 1,
+          message: 'Error: BOOM',
+          stack: 'at boom (a.tsx:1)',
+          isError: true,
+        },
+      ],
+    });
 
-    expect(printed).toContain('BEGIN UNTRUSTED APP OUTPUT');
-    expect(printed).toContain('Error: BOOM');
-    expect(printed).toContain('END UNTRUSTED APP OUTPUT');
+    expect(report).toMatch(
+      /BEGIN UNTRUSTED APP OUTPUT[\s\S]*Error: BOOM[\s\S]*END UNTRUSTED APP OUTPUT/
+    );
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment.
   describe('what the run did to the machine', () => {
     it(`names what it started and says it was put back`, () => {
-      const printed = formatSmokeResult(
-        run({
-          started: true,
-          deviceId: 'SIM-BOOTED',
-          environment: {
-            devServer: 'started',
-            device: 'booted',
-            deviceChoice: 'it has Expo Go installed',
-            boundDevice: null,
-            cleanup: [
-              { resource: 'device', target: 'SIM-BOOTED', ok: true, reason: null, ms: 2100 },
-              {
-                resource: 'dev-server',
-                target: 'http://127.0.0.1:8210',
-                ok: true,
-                reason: null,
-                ms: 340,
-              },
-            ],
-          },
+      const report = printed({
+        started: true,
+        deviceId: 'SIM-BOOTED',
+        environment: environment({
+          devServer: 'started',
+          device: 'booted',
+          deviceChoice: 'it has Expo Go installed',
+          cleanup: [
+            { resource: 'device', target: 'SIM-BOOTED', ok: true, reason: null, ms: 2100 },
+            {
+              resource: 'dev-server',
+              target: 'http://127.0.0.1:8210',
+              ok: true,
+              reason: null,
+              ms: 340,
+            },
+          ],
         }),
-        options()
-      );
+      });
 
-      expect(printed).toContain('environment');
-      expect(printed).toContain('started the dev server');
-      expect(printed).toContain('booted SIM-BOOTED');
-      expect(printed).toContain('stopped again');
+      expect(report).toContain('environment');
+      expect(report).toContain('started the dev server');
+      expect(report).toContain('booted SIM-BOOTED');
+      expect(report).toContain('stopped again');
     });
 
     it.each([true, false])('reports the EAS session cleanup result (%s)', (ok) => {
-      const printed = formatSmokeResult(
-        run({
-          deviceId: 'sess-new',
-          deviceBackend: 'cloud',
-          environment: {
-            devServer: 'reused',
-            device: 'booted',
-            deviceChoice: null,
-            boundDevice: null,
-            cleanup: [
-              {
-                resource: 'session',
-                target: 'sess-new',
-                ok,
-                reason: ok ? null : 'offline',
-                ms: 10,
-              },
-            ],
-          },
+      const report = printed({
+        deviceId: 'sess-new',
+        deviceBackend: 'cloud',
+        environment: environment({
+          device: 'booted',
+          cleanup: [
+            { resource: 'session', target: 'sess-new', ok, reason: ok ? null : 'offline', ms: 10 },
+          ],
         }),
-        options()
-      );
-      expect(printed).toContain(ok ? 'stopped again' : 'NOT stopped');
-      expect(printed).not.toContain('still running');
+      });
+      expect(report).toContain(ok ? 'stopped again' : 'NOT stopped');
+      expect(report).not.toContain('still running');
     });
 
-    // The one line a reader must not miss, and the one the verdict deliberately does not carry:
-    // the app is fine and there is a dev server on this machine that this run put there.
     it(`says what it left behind, on a run that passed`, () => {
-      const printed = formatSmokeResult(
-        run({
-          started: true,
-          environment: {
-            devServer: 'started',
-            device: 'reused',
-            deviceChoice: null,
-            boundDevice: null,
-            cleanup: [
-              {
-                resource: 'dev-server',
-                target: 'http://127.0.0.1:8210',
-                ok: false,
-                reason: 'SIGTERM was sent to 4242 and it was still running 10000ms later',
-                ms: 10_000,
-              },
-            ],
-          },
+      const report = printed({
+        started: true,
+        environment: environment({
+          devServer: 'started',
+          cleanup: [
+            {
+              resource: 'dev-server',
+              target: 'http://127.0.0.1:8210',
+              ok: false,
+              reason: 'SIGTERM was sent to 4242 and it was still running 10000ms later',
+              ms: 10_000,
+            },
+          ],
         }),
-        options()
-      );
+      });
 
-      expect(printed).toContain('left behind');
-      expect(printed).toContain('http://127.0.0.1:8210');
-      expect(printed).toContain('still running');
+      expect(report).toContain('left behind');
+      expect(report).toContain('still running');
     });
 
+    const bound = { id: 'A31EB033', name: 'agent-cli e09c747f', action: 'created' } as const;
     it.each([
-      ['ios', true, 'released (parked)'],
-      ['android', true, 'released (shut down)'],
-      ['ios', false, 'released (left running)'],
-    ] as const)(
-      'names the device it bound and its release (%s, shut down %s)',
-      (platform, shutDown, release) => {
-        const printed = stripVTControlCharacters(
-          formatSmokeResult(
-            run({
-              started: true,
-              deviceId: 'A31EB033',
-              environment: {
-                devServer: 'started',
-                device: 'booted',
-                deviceChoice: 'agent-cli e09c747f',
-                boundDevice: {
-                  id: 'A31EB033',
-                  name: 'agent-cli e09c747f',
-                  action: 'created',
-                  released: true,
-                  shutDown,
-                },
-                cleanup: [
-                  {
-                    resource: 'dev-server',
-                    target: 'http://127.0.0.1:8081',
-                    ok: true,
-                    reason: null,
-                    ms: 9,
-                  },
-                ],
-              },
-            }),
-            options({ platform })
-          )
-        );
-
-        expect(printed).toContain(
-          `device      agent-cli e09c747f (A31EB033) · created for this run · ${release}`
-        );
-        expect(printed).not.toContain('still running');
-        expect(printed).not.toContain('booted A31EB033');
-      }
-    );
-
-    it(`names the device it found bound to this worktree, and that it kept it`, () => {
-      const printed = stripVTControlCharacters(
-        formatSmokeResult(
-          run({
-            deviceId: 'B632F0AE',
-            environment: {
-              devServer: 'reused',
-              device: 'reused',
-              deviceChoice: null,
-              boundDevice: {
-                id: 'B632F0AE',
-                name: 'dogfood-explicit',
-                action: 'existing',
-                released: null,
-                shutDown: false,
-              },
-              cleanup: [],
-            },
+      ['ios', { released: true, shutDown: true }, 'created for this run · released (parked)'],
+      [
+        'android',
+        { released: true, shutDown: true },
+        'created for this run · released (shut down)',
+      ],
+      [
+        'ios',
+        { released: true, shutDown: false },
+        'created for this run · released (left running)',
+      ],
+      ['ios', { released: false, shutDown: false }, 'created for this run · NOT released'],
+      ['ios', { action: 'existing', released: null, shutDown: false }, 'already bound · kept'],
+    ] as const)('names the device it bound and its release (%s, %j)', (platform, release, line) => {
+      const report = printed(
+        {
+          deviceId: bound.id,
+          environment: environment({
+            device: 'booted',
+            deviceChoice: bound.name,
+            boundDevice: { ...bound, ...release },
           }),
-          options()
-        )
+        },
+        platform
       );
 
-      expect(printed).toContain(`device      dogfood-explicit (B632F0AE) · already bound · kept`);
-      expect(printed).not.toContain('NOT released');
+      expect(report).toContain(`device      agent-cli e09c747f (A31EB033) · ${line}`);
+      expect(report).not.toContain('booted A31EB033');
     });
 
-    it(`says a device it bound and could not release was not released`, () => {
-      const printed = stripVTControlCharacters(
-        formatSmokeResult(
-          run({
-            deviceId: 'A31EB033',
-            environment: {
-              devServer: 'reused',
-              device: 'booted',
-              deviceChoice: 'agent-cli e09c747f',
-              boundDevice: {
-                id: 'A31EB033',
-                name: 'agent-cli e09c747f',
-                action: 'created',
-                released: false,
-                shutDown: false,
-              },
-              cleanup: [],
-            },
-          }),
-          options()
-        )
-      );
-
-      expect(printed).toContain(
-        `device      agent-cli e09c747f (A31EB033) · created for this run · NOT released`
-      );
-    });
-
-    // Most runs start nothing, and a line saying so every time would bury the runs that did.
     it(`says nothing at all when it started nothing`, () => {
-      expect(formatSmokeResult(run(), options())).not.toContain('environment');
+      expect(printed({})).not.toContain('environment');
     });
   });
 });

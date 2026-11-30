@@ -14,13 +14,11 @@ import {
 } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
 import { bindingFixture, BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+import { attachArgs, writeAgentCliConfigAsync } from './smokeFixtures';
 
 it('smoke evaluates the cloud app selected by deviceBackend config without --eas', async () => {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
-  const file = path.join(root, 'package.json');
-  const pkg = JSON.parse(await fs.promises.readFile(file, 'utf8'));
-  pkg.expo = { ...pkg.expo, 'agent-cli': { deviceBackend: 'eas' } };
-  await fs.promises.writeFile(file, JSON.stringify(pkg));
+  await writeAgentCliConfigAsync(root, { deviceBackend: 'eas' });
   await installStubXcrunAsync(root, { simulators: [] });
   await installStubEasAsync(root);
   await writeCloudBindingAsync(expoHomeOf(root), root, { id: 'sess-e2e' });
@@ -50,20 +48,7 @@ if (process.argv[2] === 'start') require('fs').writeFileSync(${JSON.stringify(re
   try {
     const result = await executeAgentCliAsync(
       root,
-      [
-        'smoke',
-        '--ios',
-        '--dev-server-url',
-        server.url,
-        '--no-reload',
-        '--no-screenshot',
-        '--window',
-        '100ms',
-        '--timeout',
-        '5s',
-        '--json',
-        '--no-followups',
-      ],
+      ['smoke', '--ios', ...attachArgs(server.url), '--no-reload', '--timeout', '5s'],
       {
         reject: false,
         env: {
@@ -154,17 +139,11 @@ it.skipIf(process.platform !== 'darwin').each([
         [
           'smoke',
           '--ios',
-          '--dev-server-url',
-          server.url,
+          ...attachArgs(server.url),
           '--no-start',
           '--no-reload',
-          '--no-screenshot',
-          '--window',
-          '100ms',
           '--timeout',
           '5s',
-          '--json',
-          '--no-followups',
         ],
         { reject: false, env: { AGENT_CLI_NO_DEVICE: '0' } }
       );

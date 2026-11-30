@@ -1,9 +1,16 @@
-// Stubs and debugger targets shared by `smoke-test.ts`, `smoke-simulator-binding-test.ts` and
-// `smoke-expo-go-test.ts`.
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { installStubBinAsync, pathEnvVars, readJsonLines } from '../utils';
+import {
+  executeAgentCliAsync,
+  holdLockForAsync,
+  installStubBinAsync,
+  pathEnvVars,
+  readJsonLines,
+  setupFixtureAsync,
+  stubExpoEnv,
+} from '../utils';
+import { startStubDevServerAsync, type StubDevServerOptions } from '../stubDevServer';
 import {
   androidBindingFixture,
   installStubXcrunAsync as installStatefulXcrunAsync,
@@ -12,33 +19,98 @@ import {
 
 export const SIMULATOR_UDID = 'E2E-SIM-SMOKE';
 
-/** A debugger target that looks like Expo Go, so the `exp://` URL shape is chosen. */
 export const EXPO_GO_TARGET = {
   id: '1',
   appId: 'host.exp.Exponent',
   webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=1&page=1',
 };
 
-/**
- * The same, for a project whose app is a development build rather than Expo Go.
- *
- * The application id is the difference and the whole of it: a target listed under
- * `host.exp.Exponent` is Expo Go's, and a run that decided this project needs a development build
- * would be reading the wrong app's runtime.
- */
 export const DEV_BUILD_TARGET = {
   id: '1',
   appId: 'com.example.devclientfreshapp',
-  // The name the stub `xcrun` reports as booted, and the reason this target counts as an iOS one:
-  // nothing about a development build's app id names a platform, so `platformOfTarget` falls
-  // through to the device index the simulator list builds (`src/runtime/targetPlatform.ts`). Expo
-  // Go needs none of this — its bundle id *is* the evidence — which is why the constant above has
-  // no device name and this one must.
+  // A development build's app id names no platform, so the booted simulator's name makes it iOS.
   deviceName: 'iPhone 17 Pro',
   webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=1&page=1',
 };
 
-/** The stateful stub `xcrun`, listing this file's one booted simulator, and its argv reader. */
+export function phaseOf(report: any, id: string): any {
+  return report.phases.find((phase: { id: string }) => phase.id === id);
+}
+
+/**
+ * Run `smoke <args>` against a stub dev server that holds this project's dev-server lock, then
+ * release the lock and close the server.
+ */
+export async function runSmokeAsync(
+  projectRoot: string,
+  args: string[],
+  {
+    env = {},
+    ...server
+  }: Omit<StubDevServerOptions, 'projectRoot'> & { env?: Record<string, string> } = {}
+) {
+  const stub = await startStubDevServerAsync({ projectRoot, ...server });
+  const release = await holdLockForAsync(projectRoot, stub);
+  try {
+    const result = await executeAgentCliAsync(projectRoot, ['smoke', ...args], {
+      env: { ...stubExpoEnv(projectRoot), ...env },
+      reject: false,
+    });
+    return { result, report: JSON.parse(result.stdout), stub };
+  } finally {
+    release();
+    await stub.close();
+  }
+}
+
+/** The flags of a run that reads the apps of the dev server at `url` for 100 ms. */
+export function attachArgs(url: string): string[] {
+  return [
+    '--dev-server-url',
+    url,
+    '--no-screenshot',
+    '--window',
+    '100ms',
+    '--json',
+    '--no-followups',
+  ];
+}
+
+/** The stub `expo` env for a run that starts a dev server that listens on `port`. */
+export function startedDevServerEnv(port: number): Record<string, string> {
+  return {
+    STUB_EXPO_DELAY_MS: '30000',
+    STUB_EXPO_DEV_SERVER_PORT: String(port),
+    STUB_EXPO_LISTEN: '1',
+  };
+}
+
+/** Set the fixture's `expo["agent-cli"]` config in `package.json`. */
+export async function writeAgentCliConfigAsync(
+  projectRoot: string,
+  config: Record<string, string>
+): Promise<void> {
+  const file = path.join(projectRoot, 'package.json');
+  const manifest = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+  manifest.expo = { ...manifest.expo, 'agent-cli': config };
+  await fs.promises.writeFile(file, JSON.stringify(manifest, null, 2));
+}
+
+/** A `dev-client-fresh-app` fixture whose `app.json` names these app ids. */
+export async function devClientFixtureAsync(ids: {
+  ios?: string;
+  android?: string;
+}): Promise<string> {
+  const projectRoot = await setupFixtureAsync('dev-client-fresh-app');
+  const configPath = path.join(projectRoot, 'app.json');
+  const config = JSON.parse(await fs.promises.readFile(configPath, 'utf8'));
+  if (ids.ios) config.expo.ios = { bundleIdentifier: ids.ios };
+  if (ids.android) config.expo.android = { package: ids.android };
+  await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2));
+  return projectRoot;
+}
+
+/** The stateful stub `xcrun` with one booted simulator, and its argv reader. */
 export async function installStubXcrunAsync(projectRoot: string): Promise<() => string[][]> {
   const { calls } = await installStatefulXcrunAsync(projectRoot, {
     simulators: [{ udid: SIMULATOR_UDID, name: 'iPhone 17 Pro', state: 'Booted' }],
@@ -47,65 +119,19 @@ export async function installStubXcrunAsync(projectRoot: string): Promise<() => 
 }
 
 /**
- * Install a stub `adb` that reports one attached device, bound to the fixture, and writes a PNG to
- * **stdout** for `exec-out screencap -p`, exactly as the real one does.
- *
- * This is the fixture the whole Android screenshot path rests on: the bytes go through a real pipe
- * into a real file descriptor, which is the one thing a mocked `spawn` cannot show.
- */
-export async function installStubAdbAsync(projectRoot: string): Promise<Record<string, string>> {
-  const scriptPath = path.join(projectRoot, '.stub-bin', 'adb-stub.js');
-  await fs.promises.mkdir(path.dirname(scriptPath), { recursive: true });
-  await androidBindingFixture(projectRoot, 'emulator-5554');
-  await fs.promises.writeFile(
-    scriptPath,
-    [
-      `const args = process.argv.slice(2);`,
-      `if (args[0] === 'devices') {`,
-      `  process.stdout.write('List of devices attached\\nemulator-5554\\tdevice\\n');`,
-      `  process.exit(0);`,
-      `}`,
-      `if (args[2] === 'get-state') { process.stdout.write('device\\n'); process.exit(0); }`,
-      `if (args.includes('screencap')) {`,
-      // Bytes a pty would rewrite, so a path that went through `adb shell` would corrupt them.
-      `  process.stdout.write(Buffer.from("${PNG_HEADER_ESCAPE}\\r\\n\\x00\\xff", 'binary'));`,
-      `  process.exit(0);`,
-      `}`,
-      `process.exit(0);`,
-    ].join('\n')
-  );
-  await installStubBinAsync(path.join(projectRoot, '.stub-bin'), 'adb', scriptPath);
-  // ANDROID_HOME beats PATH, and a runner that already has an SDK would otherwise photograph
-  // a real emulator (or none) instead of this stub.
-  const sdk = path.join(projectRoot, '.stub-android-sdk');
-  await installStubBinAsync(path.join(sdk, 'platform-tools'), 'adb', scriptPath);
-  return { ANDROID_HOME: sdk };
-}
-
-/**
- * A stub `adb` for the Expo Go questions, and every call recorded.
+ * A stub `adb` with one bound emulator that records every call and writes a PNG to stdout for
+ * `exec-out screencap -p`.
  *
  * @ref llp/0005-runtime-loop-tools.rfc.md §The Expo Go on the device is not the Expo Go the SDK wants
- *
- * Separate from {@link installStubAdbAsync}, which answers the screenshot path. What this one is
- * for is the three commands the version check and the install go through, and each of its answers
- * is copied from a run against a real emulator rather than invented
- * [emulator-5554, Android 36, 2026-09-03]:
- *
- * - `shell pm path <id>` — exit **1** for a package the device has not got, and a `package:` line
- *   with exit 0 for one it has.
- * - `shell dumpsys package <id>` — `versionName=…`, and **exit 0 even when the package is absent**,
- *   printing `Unable to find package`.
- * - `install -r -d <apk>` — `Success`.
- *
- * @param installedVersion the Expo Go on the fixture's device, or null for a device without one.
+ * With `expoGoVersion` (null for none) it answers `pm path`, `dumpsys package` and `install` as a
+ * real emulator does: `pm path` exits 1 for a missing package, `dumpsys` exits 0 either way.
  */
-export async function installStubAdbForExpoGoAsync(
+export async function installStubAdbAsync(
   projectRoot: string,
-  installedVersion: string | null
+  expoGoVersion?: string | null
 ): Promise<{ env: Record<string, string>; read: () => string[][] }> {
   const recordPath = path.join(projectRoot, '.adb-calls.jsonl');
-  const scriptPath = path.join(projectRoot, '.stub-bin', 'adb-expo-go-stub.js');
+  const scriptPath = path.join(projectRoot, '.stub-bin', 'adb-stub.js');
   await fs.promises.mkdir(path.dirname(scriptPath), { recursive: true });
   await androidBindingFixture(projectRoot, 'emulator-5554');
   await fs.promises.writeFile(
@@ -114,24 +140,28 @@ export async function installStubAdbForExpoGoAsync(
       `const fs = require('fs');`,
       `const args = process.argv.slice(2);`,
       `fs.appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify(args) + '\\n');`,
-      `const installed = ${JSON.stringify(installedVersion)};`,
+      `const expoGo = ${expoGoVersion === undefined ? 'undefined' : JSON.stringify(expoGoVersion)};`,
       `if (args[0] === 'devices') {`,
       `  process.stdout.write('List of devices attached\\nemulator-5554\\tdevice\\n');`,
       `  process.exit(0);`,
       `}`,
       `if (args[2] === 'get-state') { process.stdout.write('device\\n'); process.exit(0); }`,
-      `if (args.includes('pm') && args.includes('path')) {`,
-      `  if (installed == null) { process.exit(1); }`,
+      `if (args.includes('screencap')) {`,
+      // A pty would rewrite these bytes, so a path through `adb shell` would corrupt them.
+      `  process.stdout.write(Buffer.from("${PNG_HEADER_ESCAPE}\\r\\n\\x00\\xff", 'binary'));`,
+      `  process.exit(0);`,
+      `}`,
+      `if (expoGo !== undefined && args.includes('pm') && args.includes('path')) {`,
+      `  if (expoGo == null) { process.exit(1); }`,
       `  process.stdout.write('package:/data/app/~~abc==/host.exp.exponent-def==/base.apk\\n');`,
       `  process.exit(0);`,
       `}`,
-      `if (args.includes('dumpsys')) {`,
-      // Exit 0 either way, which is the quirk the reader has to survive.
-      `  if (installed == null) { process.stdout.write('Unable to find package: host.exp.exponent\\n'); process.exit(0); }`,
-      `  process.stdout.write('  Package [host.exp.exponent] (abc):\\n    versionCode=444 minSdk=24\\n    versionName=' + installed + '\\n');`,
+      `if (expoGo !== undefined && args.includes('dumpsys')) {`,
+      `  if (expoGo == null) { process.stdout.write('Unable to find package: host.exp.exponent\\n'); process.exit(0); }`,
+      `  process.stdout.write('  Package [host.exp.exponent] (abc):\\n    versionCode=444 minSdk=24\\n    versionName=' + expoGo + '\\n');`,
       `  process.exit(0);`,
       `}`,
-      `if (args.includes('install')) {`,
+      `if (expoGo !== undefined && args.includes('install')) {`,
       `  process.stdout.write('Performing Streamed Install\\nSuccess\\n');`,
       `  process.exit(0);`,
       `}`,
@@ -139,14 +169,10 @@ export async function installStubAdbForExpoGoAsync(
     ].join('\n')
   );
   await installStubBinAsync(path.join(projectRoot, '.stub-bin'), 'adb', scriptPath);
-  // ANDROID_HOME beats PATH, and a runner that already has an SDK would otherwise reach a real
-  // emulator instead of this stub (@ref src/device/adb §resolveAdb).
+  // ANDROID_HOME beats PATH, so a runner with a real SDK would otherwise reach a real emulator.
   const sdk = path.join(projectRoot, '.stub-android-sdk');
   await installStubBinAsync(path.join(sdk, 'platform-tools'), 'adb', scriptPath);
-  return {
-    env: { ANDROID_HOME: sdk },
-    read: () => readJsonLines(recordPath),
-  };
+  return { env: { ANDROID_HOME: sdk }, read: () => readJsonLines(recordPath) };
 }
 
 /** Give the fixture an Expo Router `app/` directory with the named route files. */
@@ -159,13 +185,9 @@ export async function writeRoutesAsync(projectRoot: string, files: string[]): Pr
 }
 
 /**
- * A stub `npx`, so no test in this tier downloads Expo Go.
+ * A stub `npx` that records its calls, so no test downloads Expo Go (423 MB).
  *
  * @ref llp/0005-runtime-loop-tools.rfc.md §Putting Expo Go on a simulator that has not got it
- * The install phase shells `npx --yes expo-go download`, which is a 423 MB transfer over the
- * network. Left unstubbed it doubled this suite's wall clock and made it depend on a CDN
- * [observed, 2026-09-03]. It answers the `{"path":…}` shape the real CLI does, and records what it
- * was asked so a test can assert the install happened without one byte moving.
  */
 export async function installStubNpxAsync(projectRoot: string): Promise<() => string[][]> {
   const recordPath = path.join(projectRoot, '.npx-calls.jsonl');
@@ -178,8 +200,6 @@ export async function installStubNpxAsync(projectRoot: string): Promise<() => st
       `const path = require('path');`,
       `const args = process.argv.slice(2);`,
       `fs.appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify(args) + '\\n');`,
-      // The one verb this tier exercises. A downloaded bundle is a directory, so the stub makes an
-      // empty one at the path it answers — which is what `simctl install` would be handed.
       `if (args.includes('download')) {`,
       `  const target = path.join(process.cwd(), 'Expo-Go-57.0.9.tar.app');`,
       `  fs.mkdirSync(target, { recursive: true });`,
@@ -198,13 +218,8 @@ export async function installStubNpxAsync(projectRoot: string): Promise<() => st
 }
 
 /**
- * The stub `expo` and **no device tools at all**, for the cases that are about the dev server.
- *
- * `stubExpoEnv` inherits this machine's `PATH`, so `xcrun` on it is the real one — and once a run
- * gets past the readiness check it will happily boot the developer's own simulator and wait two
- * minutes for an app that was never installed on it. The stub `expo` is resolved through the
- * project's `node_modules` rather than through `PATH`, so dropping the inherited entries costs
- * these cases nothing and keeps them tests of the code rather than of the machine.
+ * An empty `PATH`, so a run that gets past the dev server cannot reach this machine's real `xcrun`
+ * and boot its simulator. The stub `expo` resolves through `node_modules`, not `PATH`.
  */
 export function devServerOnlyEnv(projectRoot: string): Record<string, string> {
   return pathEnvVars(path.join(projectRoot, '.no-bin'));

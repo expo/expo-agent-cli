@@ -9,6 +9,7 @@ import { writeCloudBindingAsync } from '../stubEas';
 import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
 import { bindingFixture, BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+import { attachArgs } from './smokeFixtures';
 
 const CLONE = { udid: 'SIM-CLONE', name: 'agent-cli c4ed0a60', state: 'Booted' } as const;
 const app = (id: string, deviceName: string) =>
@@ -42,20 +43,7 @@ it.skipIf(process.platform !== 'darwin').each([
   try {
     const result = await executeAgentCliAsync(
       root,
-      [
-        'smoke',
-        '--ios',
-        '--dev-server-url',
-        server.url,
-        '--no-start',
-        '--no-screenshot',
-        '--window',
-        '100ms',
-        '--timeout',
-        '5s',
-        '--json',
-        '--no-followups',
-      ],
+      ['smoke', '--ios', ...attachArgs(server.url), '--no-start', '--timeout', '5s'],
       { reject: false, env: { AGENT_CLI_NO_DEVICE: '0' } }
     );
     const report = JSON.parse(result.stdout);
@@ -104,20 +92,7 @@ it('smoke takes an Android bundle as proof when Page.reload kept the context bes
   try {
     const result = await executeAgentCliAsync(
       root,
-      [
-        'smoke',
-        '--android',
-        '--dev-server-url',
-        server.url,
-        '--no-start',
-        '--no-screenshot',
-        '--window',
-        '100ms',
-        '--timeout',
-        '20s',
-        '--json',
-        '--no-followups',
-      ],
+      ['smoke', '--android', ...attachArgs(server.url), '--no-start', '--timeout', '20s'],
       { reject: false }
     );
     const report = JSON.parse(result.stdout);
