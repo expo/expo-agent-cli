@@ -91,19 +91,14 @@ export const smokeHelp: CommandHelp = {
 export const agentCliSmoke: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
-      // Types
       '--help': Boolean,
-      // Aliases
       '-h': '--help',
     },
     {
       argv,
-      // The remaining options are resolved by `resolveSmokeOptions`, which owns their errors.
+      // `resolveSmokeOptions` owns the other flags and the positional arguments, and their errors.
       permissive: true,
       command: 'smoke',
-      // The options and the positional arguments are resolved together by this command's own
-      // `resolveSmokeOptions`; a permissive parse cannot tell an unrecognized flag from a
-      // positional argument, so it must not judge either.
       positionalArgs: 'own',
     }
   );
@@ -113,8 +108,7 @@ export const agentCliSmoke: Command = async (argv) => {
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli smoke -h` shows as fast as possible.
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — this command acts on the app, so it stops in a
-  // directory that holds no app rather than planning work against whatever is there.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =
     require('../project/expoApp') as typeof import('../project/expoApp');
   const { resolveSmokeOptions, withConfiguredDevice } =
@@ -123,16 +117,11 @@ export const agentCliSmoke: Command = async (argv) => {
 
   return (async () => {
     const resolved = resolveSmokeOptions(argv ?? []);
-    // Asserting: this command reads the project's routes and writes its
-    // screenshot under the project's `.expo`, so there is no useful run outside one.
     const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
     assertDependenciesInstalledSync(projectRoot);
     const options = withConfiguredDevice(resolved, readAgentCliSettings(projectRoot).settings);
 
     const { smokeAsync } = require('./smokeAsync') as typeof import('./smokeAsync');
-    const code = await smokeAsync(projectRoot, options, argv ?? []);
-    // An outcome, not an error: it has already printed everything it has to say, and the code is
-    // what the caller branches on (llp/0010 §Exit codes).
-    return code;
+    return await smokeAsync(projectRoot, options, argv ?? []);
   })();
 };

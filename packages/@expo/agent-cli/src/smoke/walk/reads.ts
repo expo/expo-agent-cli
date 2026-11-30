@@ -9,20 +9,8 @@ import {
 } from '../timeouts';
 import type { PhaseWalk, Step } from './walk';
 
-// ---- Phase 6: is the app that answers the rest of this run the code on disk? --------------
-//
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
-//
-// The phase that makes the three after it mean something. `runtime`, `errors` and `screenshot`
-// all read *the app*, and an app that was already attached when this run arrived is running
-// whatever it last loaded — which, at the moment this command is for, is the bundle from before
-// the edit the caller wants verified. Without this the gate reported `passed` over a `throw` at
-// the top of the entry component, with the *previous* screen in the screenshot [observed — iOS
-// 26.5 simulator, Expo Go SDK 57, 2026-09-03; `errors` ok at 3.1 s, exit 0].
-//
-// llp/0005 §Reloading the app had already written the rule this phase applies — "an error window
-// is a property of the app's session, and the session outlives the fix" — and named the command
-// that must not be believed without it. `smoke` reads that window and was not applying it.
+// An app already attached runs the bundle from before the edit; `runtime`, `errors` and `screenshot` read it.
 export async function reloadStep(walk: PhaseWalk): Promise<void> {
   const { deps, options, phases, remaining } = walk;
   const { devServerUrl } = walk.report;
@@ -30,8 +18,6 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
   walk.report.reload = reloadJson;
 
   if (walk.app.openedByThisRun) {
-    // Nothing to replace: the app came up during the `app` phase, so it holds no bundle older than
-    // the one the dev server serves now. Whether that bundle ran is the `runtime` phase's question.
     phases.push({
       id: 'reload',
       status: 'skipped',
@@ -39,9 +25,7 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
       reason: 'this run opened the app, so it has no older bundle to replace',
     });
   } else if (!options.reload) {
-    // Asked for, so the row says which of the two questions this run is answering rather than
-    // reading as a step that was owed and not done. The verdict is left alone: "is the app throwing
-    // where I left it" is a real question, and it is the one this caller asked.
+    // The verdict is left alone: "is the app throwing where I left it" is the caller's question.
     reloadJson.disposition = 'declined';
     phases.push({
       id: 'reload',
@@ -69,10 +53,7 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
             value: result,
           };
         }
-        // @ref llp/0021-honest-reports.rfc.md §The rules band. Not `failed`: nothing has been shown
-        // to be wrong with the app, and the next action is to look again rather than to fix
-        // something. What is unknown is *which session* the phases below are about, and that is
-        // exactly the band `inconclusive` exists for (llp/0010 §Exit codes).
+        // @ref llp/0021-honest-reports.rfc.md §The rules band. Not `failed`: only the session is unknown.
         reloadJson.disposition = 'unproved';
         return {
           status: 'inconclusive' as const,
@@ -83,17 +64,12 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
       { budgetMs: Math.min(RELOAD_TIMEOUT_MS, remaining()) }
     );
     if (reloaded.ok) {
-      // The app is coming back, so it owes the same waits a freshly opened one does: the settle
-      // before the reads, and the runtime-ready poll rather than a single look
-      // (@ref ../timeouts §APP_SETTLE_MS, §RUNTIME_READY_TIMEOUT_MS). A reload that was *not* proved
-      // must not claim them — an app that never acted is not coming up, and waiting on it would
-      // spend the caller's budget proving nothing.
+      // Owes the waits of a fresh open; an unproved reload does not.
       walk.app.noteReloaded();
     }
   }
 }
 
-// ---- Phase 7: the route, unless the app phase already opened it -------------------------
 export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, options, phases } = walk;
   if (options.route == null) {
@@ -134,23 +110,12 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
     'the route was not opened, so the app is not on the screen under test',
     'screenshot'
   );
-  // The route was refused, so whatever is on screen is not the route under test.
   return { stop: await stopWithPicture(walk, 'failed', 'route-pending') };
 }
 
 /**
- * Ask the runtime until it answers, for an app this run opened.
- *
- * @ref ../timeouts §RUNTIME_READY_TIMEOUT_MS. The settle before it waits for the target *list* to
- * stop changing, which is a fact about registration and turned out to be too weak a proxy for "the
- * bundle has run": two reads of one id 500 ms apart are alike whether the app is ready or about
- * to reload. This asks the runtime itself whether a JavaScript bundle ran. An answer proves that
- * the runtime answers the debugger; only the answer "no bundle ran" is not `ok`
- * (llp/0005 §A loaded app).
- *
- * An app that was already there when this run arrived **and was not reloaded** is asked once,
- * exactly as before: it is not coming up, so a second look would answer the same and cost the
- * caller a wait. One this run reloaded *is* coming up, and gets the same poll a cold launch does.
+ * @ref ../timeouts §RUNTIME_READY_TIMEOUT_MS. Polls only an app this run moved; asks the
+ * runtime whether a bundle ran, since stable target ids do not prove it (llp/0005 §A loaded app).
  */
 async function evaluateUntilReadableAsync(walk: PhaseWalk): Promise<SmokeEvaluateResult> {
   const { deps } = walk;
@@ -160,8 +125,7 @@ async function evaluateUntilReadableAsync(walk: PhaseWalk): Promise<SmokeEvaluat
   for (;;) {
     const result = await deps.evaluate(devServerUrl);
     const now = deps.now();
-    // `unsupported` is decided only after the grace: a runtime with no debugger (llp/0005
-    // §Android) will not grow one, but a reloading one answers the same way until it is back.
+    // A reloading runtime answers like one with no debugger (llp/0005 §Android) until it is back.
     const unsupportedFor = result.unsupported ? now - (unsupportedSince ??= now) : 0;
     if (result.ok || now >= deadline || unsupportedFor >= RUNTIME_UNSUPPORTED_GRACE_MS) {
       return result;
@@ -170,16 +134,12 @@ async function evaluateUntilReadableAsync(walk: PhaseWalk): Promise<SmokeEvaluat
   }
 }
 
-// ---- Phase 8: can the runtime be read at all? ---------------------------------------------
-// ---- Phase 9: what did the app report while it was watched? -------------------------------
 export async function runtimeAndErrorsStep(
   walk: PhaseWalk
 ): Promise<{ runtime: SmokeEvaluateResult; collected: SmokeErrorsResult }> {
   const { deps, options } = walk;
   const { devServerUrl } = walk.report;
-  // @ref ../timeouts §APP_SETTLE_MS. Before the read rather than only before the picture: an app that
-  // has just been launched onto a simulator this run booted is still registering, and asking a
-  // debugger target list mid-churn answers "No target found" about an app that is running fine.
+  // @ref ../timeouts §APP_SETTLE_MS
   await walk.app.settleAsync();
 
   const { value: runtime } = await walk.record('runtime', async () => {
@@ -188,7 +148,6 @@ export async function runtimeAndErrorsStep(
       return { status: 'ok' as const, value: result };
     }
     return {
-      // Both are "nothing was proved", and they differ only in whether looking again could help.
       status: 'inconclusive' as const,
       reason: result.unsupported
         ? 'this runtime has no debugger, so an error window from it would be empty whatever the app is doing'
@@ -197,10 +156,8 @@ export async function runtimeAndErrorsStep(
     };
   });
 
-  // Opened even for a runtime that cannot be evaluated, because an empty window costs one wait and
-  // the report is more useful with it — but the *verdict* never rests on it. That is the rule
-  // llp/0005-runtime-loop-tools.rfc.md §Android forces: Expo Go on Android acknowledges `Runtime.enable` and reports
-  // nothing, so an empty window there is silence and not health.
+  // Opened even for an unreadable runtime, but its empty window is silence, not health
+  // (llp/0005-runtime-loop-tools.rfc.md §Android).
   const { value: collected } = await walk.record(
     'errors',
     async () => {

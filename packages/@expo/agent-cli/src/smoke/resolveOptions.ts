@@ -1,7 +1,5 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // @ref llp/0010-agent-conventions.rfc.md §Registry rules
-// Argument resolution for `@expo/agent-cli smoke`. Pure: argv in, options out, `CommandError` for anything
-// a user can get wrong, so every flag combination is testable without a dev server or a device.
 
 import type { CloudPreference } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
@@ -11,111 +9,43 @@ import { CommandError } from '../utils/errors';
 import { settingsDeviceBackend } from '../settings/parse';
 import type { AgentCliSettings } from '../settings/types';
 
-/** Platforms a smoke run can be performed on: the two that have a runtime to read. */
-export type SmokePlatform = 'ios' | 'android';
-
-/**
- * How long the error window stays open, when `--window` says nothing.
- *
- * Three seconds because the window's job is to catch what the app throws *while it settles* after
- * the route was opened, and a longer default would make the common healthy run feel like a hang.
- * An error thrown before it opened is not in it, which the report says out loud.
- */
+// Long enough to catch what the app throws while it settles; longer makes a healthy run feel like a hang.
 export const DEFAULT_SMOKE_WINDOW_MS = 3_000;
 
-/** Total budget of an attach-only run (`--no-start`), which reads a dev server that is already up. */
 export const DEFAULT_SMOKE_TIMEOUT_MS = 60_000;
 
-/**
- * Total budget of a run allowed to start the dev server, which is the default.
- *
- * Larger because it contains a cold first bundle, which is the same reason a readiness wait defaults to
- * two minutes: a budget that expired before the common slow path finished would report `22` for
- * every first run of the day.
- *
- * **It does not contain the bootstrap itself.** Starting a dev server and booting a simulator each
- * get a budget of their own (`./timeouts.ts`), and the time they spend is taken off the clock this
- * bounds — a minute spent waiting for a simulator to come up must not be a minute the error window
- * no longer has (llp/0005 §The run brings its own environment).
- */
+// Contains a cold first bundle. Starting a dev server and booting a device have their own budgets
+// (`./timeouts.ts`), not taken from this one (llp/0005 §The run brings its own environment).
 export const DEFAULT_SMOKE_START_TIMEOUT_MS = 180_000;
 
-/**
- * The budget an app opened onto a cold environment gets to attach (`./timeouts` §APP_ATTACH_TIMEOUT_MS),
- * or the one `AGENT_CLI_COLD_ATTACH_MS` names.
- *
- * A harness switch, like `AGENT_CLI_NO_DEVICE`: the stub tier's no-app cases boot a stub device
- * and open a stub app that never attaches, and the two minutes they would wait prove nothing.
- */
+// `AGENT_CLI_COLD_ATTACH_MS` is a harness switch: stub apps never attach, and waiting proves nothing.
 export function coldWaitMs(defaultMs: number): number {
   const named = Number(process.env.AGENT_CLI_COLD_ATTACH_MS);
   return Number.isFinite(named) && named > 0 ? named : defaultMs;
 }
 
 export interface SmokeOptions {
-  /** Route to open before the window, or null to read the app where it already is. */
   route: string | null;
-  /** Platform to drive and to build the entry bundle for. */
-  platform: SmokePlatform;
-  /**
-   * Which device backends the device-dependent phases may use, decided by `--eas`.
-   *
-   * The same ladder `navigate` resolves, and it has to be: the `route` phase *is* `navigate`, and a
-   * gate whose route phase and screenshot phase looked at different devices would photograph one
-   * device to answer for another.
-   *
-   * @see llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
-   */
+  platform: 'ios' | 'android';
+  /** @see llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */
   readonly cloud: CloudPreference;
-  /**
-   * The config puts this platform's device on EAS. Read only when the run starts its own dev
-   * server: then the run takes the EAS route, `cloudRoute: 'required'` (llp/0015 §The device backend).
-   */
+  /** Read only when the run starts its own dev server (llp/0015 §The device backend). */
   configuredEas: boolean;
-  /**
-   * Whether this run brings its own environment: start a dev server when there is none, boot a
-   * device when there is none, and put both back afterwards. Cleared by `--no-start`.
-   *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
-   */
+  /** @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment */
   bootstrap: boolean;
-  /** How long the error window stays open, in milliseconds. */
   windowMs: number;
-  /**
-   * Budget for the phases that read the app, in milliseconds.
-   *
-   * Not for the whole command: the two bootstrap phases have budgets of their own, and what they
-   * spend is not taken out of this one.
-   */
+  /** Budget for the phases that read the app; the bootstrap phases have their own. */
   timeoutMs: number;
-  /** Where the screenshot goes, or null for the default path under `.expo/`. */
   screenshotPath: string | null;
-  /** Whether to take one at all, cleared by `--no-screenshot`. */
   screenshot: boolean;
-  /** The `--dev-server-url` the caller named, or null when it is still to be found. */
   devServerUrl: string | null;
-  /** Check `--route` against the project's routes first, cleared by `--no-route-check`. */
   routeCheck: boolean;
   /**
-   * Put an app that was already attached back on the code on disk before reading it. Cleared by
-   * `--no-reload`.
-   *
    * @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
-   * On by default because the moment this command is for is the moment after an edit, and at that
-   * moment the app is already running the bundle from *before* it. A run that read that session
-   * answered about code the caller had already replaced — exit 0 over a `throw` at the top of the
-   * component, with the previous screen in the screenshot [observed — iOS 26.5 simulator, Expo Go
-   * SDK 57, 2026-09-03].
-   *
-   * The opt-out is for the one question a reload destroys: "is the app throwing *right now*, where
-   * I navigated it to by hand". A reload sends it back to the initial route, so that caller has to
-   * be able to say no — and the `reload` phase row then says out loud which of the two questions
-   * the run answered.
+   * `--no-reload` keeps a hand-navigated screen, which a reload would send back to the initial route.
    */
   reload: boolean;
-  /** Print the result as one JSON object instead of the human summary (`--json`). */
   json: boolean;
-  /** Attach the state-aware next actions to the output, cleared by `--no-followups`. */
   followups: boolean;
 }
 
@@ -125,8 +55,7 @@ const SMOKE_ARGS = {
   '--ios': Boolean,
   '--android': Boolean,
   '--eas': Boolean,
-  // `--start` is what this command does by default now, and it stays accepted rather than being
-  // removed: it is on command lines people have already written, and it still names the truth.
+  // The default, still accepted because people write it.
   '--start': Boolean,
   '--no-start': Boolean,
   '--window': String,
@@ -137,20 +66,14 @@ const SMOKE_ARGS = {
   // Sugar for the URL above (llp/0005 §One preflight for the runtime family).
   '--port': String,
   '--no-route-check': Boolean,
-  // Accepted as well as its negation, for the same reason `--start` is: it names what the command
-  // already does, and it is on command lines people write to be explicit.
+  // The default, still accepted because people write it.
   '--reload': Boolean,
   '--no-reload': Boolean,
   '--json': Boolean,
   '--no-followups': Boolean,
 };
 
-/**
- * Whether `deviceBackend: "eas"` in the config applies to this run, once the phases know it starts
- * its own dev server. A flag wins, and a run that may not start one never reads it.
- *
- * @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
- */
+/** @ref llp/0015-backend-selection-and-config.rfc.md §The device backend */
 export function withConfiguredDevice(
   options: SmokeOptions,
   settings: AgentCliSettings
@@ -164,24 +87,11 @@ export function withConfiguredDevice(
   };
 }
 
-/**
- * Resolve the arguments of `@expo/agent-cli smoke`.
- *
- * @throws {CommandError} `BAD_ARGS` for two platforms at once, a platform with no runtime to read,
- * a screenshot both asked for and refused, an unusable duration or port, or a stray argument.
- */
 export function resolveSmokeOptions(argv: string[]): SmokeOptions {
   const args = parseArgsOrThrow(SMOKE_ARGS, argv, 'smoke');
 
-  // @ref llp/0010-agent-conventions.rfc.md §Registry rules. The route is a flag, not a
-  // positional: this command's subject is the app, and a bare word is a caller who meant --route.
-  //
-  // The hint carries the platform too, and that is a fix rather than decoration
-  // [found by sweeping what this change teaches, 2026-09-04]: it used to print
-  // `smoke --route /notes`, which since the platform became required is a correct instruction and a
-  // second error — a caller who followed it would be refused again. The platform is read
-  // **leniently** here, without the refusal, because this error is about the stray word and a
-  // caller with two things wrong should be told the more specific one first.
+  // @ref llp/0010-agent-conventions.rfc.md §Registry rules. A bare word is a caller who meant --route.
+  // The platform is read leniently so the hint is a command line that works.
   if (args._.length > 0) {
     const named = namedPlatform(args) ?? 'ios|--android';
     throw strayArgumentError('smoke', args._, {
@@ -225,7 +135,6 @@ export function resolveSmokeOptions(argv: string[]): SmokeOptions {
   }
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
-  // of 2026-08-29. On by default, and the flag that changes anything is the one that turns it off.
   const bootstrap = !args['--no-start'];
   return {
     route: args['--route'] ? String(args['--route']) : null,
@@ -234,8 +143,7 @@ export function resolveSmokeOptions(argv: string[]): SmokeOptions {
     configuredEas: false,
     bootstrap,
     windowMs: resolveDuration(args['--window'], '--window', DEFAULT_SMOKE_WINDOW_MS, {
-      // A window of zero catches nothing and would report an empty one as evidence, which is the
-      // reading this whole command exists to stop.
+      // An empty zero-length window would read as evidence.
       allowZero: false,
     }),
     timeoutMs: resolveDuration(
@@ -254,12 +162,6 @@ export function resolveSmokeOptions(argv: string[]): SmokeOptions {
   };
 }
 
-/**
- * The platform this command line names, or null when it names none. Never throws.
- *
- * For the messages that want to *quote* a usable command line rather than decide the run's
- * platform — see the stray-argument hint above. {@link resolveSmokePlatform} is the deciding one.
- */
 function namedPlatform(args: { [flag: string]: unknown }): string | null {
   if (args['--ios']) {
     return 'ios';
@@ -272,23 +174,11 @@ function namedPlatform(args: { [flag: string]: unknown }): string | null {
 }
 
 /**
- * Read the platform flags: `--ios`/`--android`, or `--platform <name>`.
- *
- * **One of them is required** [confirmed, Kudo, 2026-09-03], which is the one flag in this command
- * that has no default. @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
- *
- * **`--platform web` is refused**, and this is the one place the command's flag set is narrower
- * than a bundler wait's. The reason is llp/0010 §An empty target list is inconclusive: `/json/list` is
- * the inspector proxy's list of React Native runtimes, a browser registers nothing in it, and this
- * command's whole subject is the running app. Every phase after the bundle check would be skipped,
- * so a `passed` would be a bundle check under a name that promises a runtime check.
- * That section settled the same shape for `--require-app --platform web`, and for the same reason
- * it is exit `1` rather than `22`: no amount of looking again makes a browser answer a debugger.
- *
- * @throws {CommandError} `BAD_ARGS` for no platform at all, two platforms at once, or one with no
- * runtime.
+ * @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
+ * Web is refused: a browser registers no debugger target, so a pass would be only a bundle check
+ * (llp/0010 §An empty target list is inconclusive).
  */
-function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokePlatform {
+function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['platform'] {
   const named = args['--platform'] == null ? null : String(args['--platform']);
   const flagged = args['--ios'] ? 'ios' : args['--android'] ? 'android' : null;
 
@@ -327,16 +217,8 @@ function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokePlatform 
   }
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
-  //
-  // No flag at all used to mean iOS on a Mac and Android everywhere else. That is a guess about
-  // the *host*, and every question this command answers is about a *device* — so the two came
-  // apart on the ordinary Mac with an Android emulator running and nothing else, where the guess
-  // produced a real verdict about a platform the caller had not asked about.
+  // The host does not say which device the caller means.
   if (named == null && flagged == null) {
-    // One line, in the shape `navigate` already uses for a missing route. The three-part
-    // What/Why/How form belongs to a failure whose cause is not obvious from the command line;
-    // a required flag that was not passed is obvious, and the reasoning above is for a reader of
-    // this file rather than for somebody who just needs to add `--ios` [confirmed, Kudo, 2026-09-04].
     const error = new CommandError(
       'BAD_ARGS',
       `Missing platform. Usage: ${PROGRAM_PREFIX} smoke --ios|--android, for example: ${PROGRAM_PREFIX} smoke --ios`
@@ -345,5 +227,5 @@ function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokePlatform 
     throw error;
   }
 
-  return (named ?? flagged) as SmokePlatform;
+  return (named ?? flagged) as SmokeOptions['platform'];
 }

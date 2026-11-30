@@ -1,11 +1,6 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
-// `@expo/agent-cli smoke`: the composite gate.
-//
-// This module holds the command run, its report and `buildSmokeDeps`, and nothing else. The
-// decisions are in `phases.ts` and `walk/*`, which are given the deps rather than importing them, so the outcome
-// table can be tested against fakes. The real deps are in `deps/*`, one function per phase question,
-// and each is the same function the command that owns the question already calls.
+// The decisions are in `phases.ts` and `walk/*`, given the deps so they can be tested against fakes.
 
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
@@ -37,13 +32,7 @@ export function cleanupLeft(environment: SmokeEnvironmentJson): {
   };
 }
 
-/**
- * Run the gate, report it, and answer with the exit code.
- *
- * @returns the exit code, per llp/0010 §Exit codes: `0` passed, `20` failed, `22` inconclusive.
- * A *tool* error — a route the project has not got, an unusable flag — is thrown instead, so it
- * gets the `1` and the envelope every other tool failure in this CLI gets.
- */
+// A tool error is thrown instead of returned, so it gets exit `1` like every other tool failure.
 export async function smokeAsync(
   projectRoot: string,
   options: SmokeOptions,
@@ -63,8 +52,6 @@ export async function smokeAsync(
     devServerUrl: run.devServerUrl,
     source: run.discovery?.source ?? null,
     started: run.started,
-    // What this run did to the machine, on the stream too: an agent watching events rather than
-    // stdout has to be able to see that a dev server appeared and went again.
     devServer: run.environment.devServer,
     device: run.environment.device,
     leftBehind: run.environment.cleanup.filter((entry) => !entry.ok).map((entry) => entry.resource),
@@ -92,7 +79,6 @@ export async function smokeAsync(
   return smokeExitCode(run.outcome);
 }
 
-/** The follow-ups of one run, from the facts it established. */
 function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
   return buildSmokeFollowUps({
     outcome: run.outcome,
@@ -111,26 +97,16 @@ function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
-    // The `start-dev-server` phase is only in the list for a run that performed one, and it counts
-    // as a build when the plan compiled (@ref llp/0005-runtime-loop-tools.rfc.md §It builds what the
-    // app needs, and says so first).
+    // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
     port: startPortArgs(options.devServerUrl)[1] ?? null,
-    // `required` is `--eas`; `fallback` is a run that would only reach a session if this machine
-    // had no device, and a ladder must not put a billed session on a line the caller never asked
-    // for (llp/0005 §Cloud simulator).
+    // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
   });
 }
 
-/**
- * The what / why / how of a run that did not pass.
- *
- * Built from the first phase that was not `ok`, because that is the one the rest followed from:
- * a report that led with the last thing to happen would explain the silence of a runtime that was
- * never reached.
- */
+// Built from the first phase that was not `ok`: the rest followed from it.
 function explainOutcome(run: SmokeRun): string {
   const culprit = run.phases.find(
     (phase) => phase.status === 'failed' || phase.status === 'inconclusive'
@@ -147,14 +123,10 @@ function explainOutcome(run: SmokeRun): string {
       ? `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`
       : `Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on. ${
           run.appMismatchKind === 'expo-go-version'
-            ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants. Looking
-              // again changes nothing *while the device holds that copy* — but unlike the case
-              // below, the thing that has to change is cheap and this command does it itself.
+            ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
               'The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.'
             : run.appMismatch != null
-              ? // @ref llp/0009 §the no-useless-re-run rule. The one inconclusive state looking
-                // again cannot change: the same Expo Go will answer the same way for ever, so "look
-                // again" here would send a caller round a loop with no exit.
+              ? // @ref llp/0009 §the no-useless-re-run rule.
                 'The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.'
               : run.runtimeSupported === false
                 ? 'This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.'
@@ -163,14 +135,7 @@ function explainOutcome(run: SmokeRun): string {
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
 }
 
-/**
- * The real dependencies: for each phase, the function the command that owns that question calls.
- * Each `deps/*` module builds its own slice, with the state it alone reads and writes.
- *
- * Cited rather than reimplemented, and that is the point of the whole module — a second reading of
- * "is the bundle broken" or "which URL does this route deep-link to" is a second place for the
- * findings behind them to be forgotten.
- */
+// Each phase cites the function the command that owns that question calls, never a second reading.
 export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): SmokeDeps {
   const cloudRoute: CloudRouteCell = { current: options.cloud };
   const ctx = createSmokeDepsContext(projectRoot, options, cloudRoute);
@@ -180,10 +145,8 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
     ...createDeviceDeps(ctx),
     ...createAppDeps(ctx),
     waitForStableTargets,
-
     // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
     progress: buildSmokeProgress(options, { installKind: () => ctx.installKind }),
-
     now: () => Date.now(),
   };
 }

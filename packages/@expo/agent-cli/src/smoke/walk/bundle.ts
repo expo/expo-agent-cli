@@ -2,16 +2,13 @@ import { bundleErrorSentence, noScreenshot } from '../results';
 import { FIRST_BUNDLE_TIMEOUT_MS } from '../timeouts';
 import type { PhaseWalk, RecordOptions, Step } from './walk';
 
-// @ref ../timeouts §FIRST_BUNDLE_TIMEOUT_MS. On a dev server this run started, phases 2 and 3 are
-// the dev server *coming up* rather than this run reading it, so they get the cold budget and what
-// they spend is not taken off the window the caller gave the reads.
+// @ref ../timeouts §FIRST_BUNDLE_TIMEOUT_MS
 function warmingBudget(walk: PhaseWalk): { budgetMs: number; record: RecordOptions } {
   const warming = walk.environment.devServer === 'started';
   const budgetMs = warming ? FIRST_BUNDLE_TIMEOUT_MS : walk.remaining();
   return { budgetMs, record: { budgetMs, bootstrap: warming } };
 }
 
-// ---- Phase 2: has its bundler finished, and is it this project's? -------------------------
 export async function bundlerReadyStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, report } = walk;
   const { value: readiness } = await walk.record(
@@ -21,8 +18,7 @@ export async function bundlerReadyStep(walk: PhaseWalk): Promise<Step<null>> {
         report.devServerUrl,
         warmingBudget(walk).budgetMs
       );
-      // Checked before the timeout, because it is decided rather than pending: no amount of looking
-      // again turns another project's dev server into this one's (llp/0010 §Other gates, in brief).
+      // Decided, not pending, so it wins over a timeout (llp/0010 §Other gates, in brief).
       if (result.projectRootMatched === false) {
         return {
           status: 'failed' as const,
@@ -44,8 +40,6 @@ export async function bundlerReadyStep(walk: PhaseWalk): Promise<Step<null>> {
   report.projectRootMatched = readiness.projectRootMatched;
 
   if (readiness.projectRootMatched === false) {
-    // Building *their* entry bundle answers nothing about this code, and reading *their* app is
-    // worse: it would report on a stranger's runtime as though it were this project's.
     walk.skipRest(
       'bundle',
       'the dev server serves another project, so nothing here is about this one'
@@ -72,7 +66,6 @@ export async function bundlerReadyStep(walk: PhaseWalk): Promise<Step<null>> {
   return { next: null };
 }
 
-// ---- Phase 3: does this project's own code compile? ---------------------------------------
 export async function bundleStep(walk: PhaseWalk): Promise<Step<null>> {
   const { deps, report } = walk;
   const { value: bundle } = await walk.record(
@@ -91,8 +84,7 @@ export async function bundleStep(walk: PhaseWalk): Promise<Step<null>> {
             value: result,
           };
         default:
-          // Fail-open: a dev server that answered nothing this CLI
-          // understands has not shown the project to be broken (llp/0010 §An empty target list is inconclusive).
+          // llp/0010 §An empty target list is inconclusive
           return {
             status: 'inconclusive' as const,
             reason: result.reason ?? 'the bundler gave no answer about the entry bundle',
@@ -105,8 +97,6 @@ export async function bundleStep(walk: PhaseWalk): Promise<Step<null>> {
   report.bundle = bundle;
 
   if (bundle.outcome === 'broken') {
-    // Nothing after this is worth doing: the app cannot be running code that does not compile, and
-    // an error window against the red screen would report the bundler's own error as the app's.
     const reason =
       bundle.error?.source === 'manifest'
         ? 'the native manifest failed'

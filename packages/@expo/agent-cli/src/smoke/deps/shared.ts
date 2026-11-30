@@ -10,35 +10,18 @@ import type { SmokeOptions } from '../resolveOptions';
 import { buildSmokeTargetSelection, type SmokeTargetSelection } from '../targetSelection';
 import { resolveSmokeTargetAsync, type SmokeTarget } from './target';
 
-/**
- * What one `buildSmokeDeps` call shares between its dependencies: the run's inputs, which app it is
- * about and which device it chose. Created once per run.
- */
 export interface SmokeDepsContext extends SmokeTargetSelection {
   readonly projectRoot: string;
   readonly options: SmokeOptions;
-  /** The run's cloud route, shared with the walk. Read `current` at call time. */
+  /** Read `current` at call time. */
   readonly cloudRoute: CloudRouteCell;
-  /**
-   * The plan's install kind once anything has asked for the target. `null` before that and for a
-   * plan that could not be read. Read at call time by `progress`.
-   */
+  /** `null` until something asked for the target. */
   readonly installKind: SmokeTarget['installWithKind'];
-  /**
-   * Built once and shared by every phase that reads a target, so no two phases can disagree about
-   * which app this run is about (F51). Built lazily: a run that fails at the dev-server phase never
-   * spawns a device tool for it.
-   */
+  /** Shared so no two phases disagree about the app. Lazy: a run that fails early spawns nothing. */
   targetAsync(): Promise<SmokeTarget>;
   /**
-   * Forget it, so the next reader sees the project as it is now.
-   *
    * @ref llp/0005-runtime-loop-tools.rfc.md §A build changes the project it was read from
-   * Called after a start phase that **compiled**, and for one reason: `expo prebuild` writes
-   * `android.package` and `ios.bundleIdentifier` into the app config when they were not declared,
-   * so a build is one of the few things that changes the answer to "which app is this run about"
-   * [observed — Kudo, local run, 2026-09-04: an Android project whose package the prebuild was
-   * about to write read `null`, so the install phase never fired and the deep link was refused].
+   * Called after a start that compiled: `expo prebuild` can write the app id into the config.
    */
   forgetTarget(): void;
   ownBinding(): Binding | null;
