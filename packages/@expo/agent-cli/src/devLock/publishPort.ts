@@ -10,7 +10,7 @@ import {
   type ResolveDevServerPortOptions,
   type ResolvedDevServerPort,
 } from './port';
-import type { RunLock } from './runLock';
+import type { PublishOutcome, RunLock } from './runLock';
 import { isHeld } from './runState';
 import type { DevServerLockInfo } from './types';
 
@@ -36,7 +36,8 @@ export type PublishDevServerPortOptions = ResolveDevServerPortOptions & {
  * lock then answers with the reported port and `portReported: true`. With no port in the
  * arguments, the lock waits for the report, or for the watch to give up.
  *
- * Best effort by contract: never rejects, and the run's lock swallows every failure.
+ * Never rejects. A take that another process won leaves the step with no lock; a run that must
+ * hold one takes it before the step ({@link publishPlannedPortAsync}).
  */
 export async function publishDevServerPortAsync(
   projectRoot: string,
@@ -119,23 +120,20 @@ async function noteServerPidAsync(
 }
 
 /**
- * Take the run's lock with phase `building` on the port the plan will serve on, before a build
- * step. Nothing is taken when another project's dev server answers on that port: the dev-server
- * step then publishes what it finds.
+ * Take the run's lock on the port a step will serve on, before that step. Nothing is taken when
+ * another project's dev server answers on that port: the dev-server step then publishes what it
+ * finds.
  */
 export async function publishPlannedPortAsync(
   lock: RunLock,
   projectRoot: string,
-  port: number,
-  easPlatform: DevServerLockInfo['easPlatform']
-): Promise<void> {
-  if (await servesAnotherProjectAsync(projectRoot, port)) return;
-  await lock.publishAsync({
+  planned: Pick<DevServerLockInfo, 'port' | 'easPlatform'> & { phase: 'building' | 'serving' }
+): Promise<PublishOutcome> {
+  if (await servesAnotherProjectAsync(projectRoot, planned.port)) return { status: 'settled' };
+  return await lock.publishAsync({
     type: 'published',
-    phase: 'building',
-    port,
     source: 'arg',
     since: Date.now(),
-    easPlatform,
+    ...planned,
   });
 }

@@ -2,15 +2,12 @@
 
 import os from 'node:os';
 
-import {
-  publishPlannedPortAsync,
-  withRunLockAsync,
-  type DevServerLockInfo,
-  type RunLock,
-} from '../devLock';
+import { withRunLockAsync, type DevServerLockInfo, type RunLock } from '../devLock';
 import { isDevServerStep } from './forwardedArgs';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
+import type { DevOptions } from './resolveOptions';
+import { takeRunLockAsync } from './runningDevServer';
 
 /** A signal waits for a running step to end, so a run marks its steps. */
 export interface RunSteps {
@@ -29,11 +26,14 @@ export interface RunSteps {
  * before the dev-server step, the run takes the lock first, with phase `building`. Otherwise the
  * dev-server step takes it.
  *
+ * A run that loses the take to another run stops there, with `DEV_SERVER_RUNNING`.
+ *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 export async function withRunAsync<T>(
   projectRoot: string,
   plan: StartPlan,
+  options: DevOptions,
   easPlatform: DevServerLockInfo['easPlatform'],
   localOpenPlatform: DevServerLockInfo['localOpenPlatform'],
   run: (lock: RunLock, steps: RunSteps) => Promise<T>
@@ -43,7 +43,8 @@ export async function withRunAsync<T>(
     async (lock) => {
       const port = plan.devServerPort?.port;
       if (port != null && plan.steps.findIndex(isDevServerStep) > 0) {
-        await publishPlannedPortAsync(lock, projectRoot, port, easPlatform);
+        const planned = { port, easPlatform, phase: 'building' } as const;
+        await takeRunLockAsync(lock, projectRoot, planned, options);
       }
       return await withSignalsAsync((steps) => run(lock, steps));
     },
