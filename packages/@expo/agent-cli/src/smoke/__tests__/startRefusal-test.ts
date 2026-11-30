@@ -14,14 +14,10 @@ vi.mock('../../plan/resolveAsync', () => ({
   })),
 }));
 
-it('a start refused before acquisition keeps the bound device on cleanup', async () => {
+it('a start refused before its spawn owns nothing, so its cleanup stops nothing', async () => {
   const deps = buildSmokeDeps('/work/app', resolveSmokeOptions(['--ios']));
   const start = await deps.startDevServer();
-  expect(start.reason).toContain('EAS credits');
-  await deps.stopDevServer();
-  expect(devStopAsync).toHaveBeenCalledWith(
-    '/work/app',
-    expect.objectContaining({ release: false }),
-    expect.anything()
-  );
+  expect(start).toMatchObject({ started: false, reason: expect.stringContaining('EAS credits') });
+  expect(await deps.stopDevServer()).toMatchObject({ ok: true });
+  expect(devStopAsync).not.toHaveBeenCalled();
 });

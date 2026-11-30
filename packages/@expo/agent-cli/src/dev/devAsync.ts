@@ -75,7 +75,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   // detached run reads the lock in devDetachAsync.
   if (options.detach) {
     const { devDetachAsync } = require('./detachAsync') as typeof import('./detachAsync');
-    return await devDetachAsync(projectRoot, options);
+    return (await devDetachAsync(projectRoot, options)).code;
   }
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — one dev server per project.
   // The lock is read once, before the project is probed. A run stops here on a live one and spends

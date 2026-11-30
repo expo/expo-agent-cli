@@ -137,7 +137,12 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
   let clock = 0;
   return {
     discoverDevServer: async () => discovery(),
-    startDevServer: async () => ({ ok: true, devServerUrl: 'http://127.0.0.1:8081', reason: null }),
+    startDevServer: async () => ({
+      ok: true,
+      devServerUrl: 'http://127.0.0.1:8081',
+      reason: null,
+      started: true,
+    }),
     stopDevServer: async () => ({ ok: true, target: 'http://127.0.0.1:8081', reason: null }),
     releaseDevice: async () => ({ ok: true, target: 'SIM-BOOTED', reason: null }),
     readBoundDevice: () => null,

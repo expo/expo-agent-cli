@@ -80,6 +80,18 @@ export interface DevDetachResultJson {
   followups: FollowUp[];
 }
 
+/**
+ * Whose run a detached `dev` reported. A caller that stops what it started, such as `smoke`, stops
+ * only a `started` run: a `followed` one belongs to the command that started it.
+ */
+export interface DetachedRun {
+  code: OutcomeExitCode;
+  /** `started`: this call's own child serves. `followed`: a run that already held the lock. */
+  run: 'started' | 'followed';
+  /** The pid that holds this project's lock. */
+  pid: number;
+}
+
 /** The plan is printed before the build output, so a tail can miss it. */
 export const WHOLE_LOG = Number.MAX_SAFE_INTEGER;
 
@@ -116,7 +128,7 @@ export function reportDetached(
     /** Reuse the caller’s full log read to avoid reading compiler output twice. */
     log?: DetachedLogRead | null;
   }
-): OutcomeExitCode {
+): DetachedRun {
   const report: DevDetachResultJson = {
     url: lock.url,
     port: lock.port,
@@ -162,7 +174,7 @@ export function reportDetached(
     }
     reportFollowUps('dev', report.followups, { json: options.json });
   }
-  return 0;
+  return { code: 0, run: alreadyRunning ? 'followed' : 'started', pid: lock.pid };
 }
 
 /**

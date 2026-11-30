@@ -350,7 +350,7 @@ describe(`${runSmokePhasesAsync.name} and a start that changed the project`, () 
         discoverDevServer: async () => discovery({ reachable: looks++ > 0 }),
         startDevServer: async () => {
           order.push('start');
-          return { ok: true, devServerUrl: 'http://127.0.0.1:8081', reason: null };
+          return { ok: true, devServerUrl: 'http://127.0.0.1:8081', reason: null, started: true };
         },
         installNeededOnDevice: async () => {
           order.push('install-needed');

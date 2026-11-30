@@ -21,7 +21,13 @@ vi.mock('../../project/probe', () => ({
 }));
 vi.mock('../../dev/detachAsync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../dev/detachAsync')>()),
-  devDetachAsync: vi.fn(async () => 0),
+  // A start that spawned its own child, which holds the lock.
+  devDetachAsync: vi.fn(
+    async (_root: string, _options: unknown, hooks?: { onSpawn?: (pid: number) => void }) => {
+      hooks?.onSpawn?.(4242);
+      return { code: 0, run: 'started', pid: 4242 };
+    }
+  ),
 }));
 vi.mock('../../runtime/discoverDevServer', () => ({
   discoverDevServerAsync: vi.fn(async () => ({
@@ -37,6 +43,13 @@ beforeEach(() => {
   delete process.env.AGENT_CLI_NO_DEVICE;
 });
 afterEach(() => vi.restoreAllMocks());
+
+/** The deps of a run whose start spawned its own `dev` child: the stop is only for such a run. */
+async function startedDeps(argv: string[]) {
+  const deps = buildSmokeDeps(root, resolveSmokeOptions(argv));
+  await deps.startDevServer();
+  return deps;
+}
 
 it('an older smoke cleanup leaves a replacement binding untouched', async () => {
   const tools = fakeTools({ simulators: [{ udid: 'B', name: 'Personal', state: 'Booted' }] });
@@ -89,7 +102,7 @@ it.each([
 ] as const)(
   'cloud smoke stops its server without releasing local devices (route from %s)',
   async (_, argv, setByWalk) => {
-    const deps = buildSmokeDeps(root, resolveSmokeOptions([...argv]));
+    const deps = await startedDeps([...argv]);
     if (setByWalk) deps.cloudRoute.current = 'required';
     await deps.stopDevServer();
     expect(devStopAsync).toHaveBeenCalledWith(
@@ -110,6 +123,7 @@ it('cloud smoke reports no device rows for the local devices dev:stop kept', asy
     shutDown: false,
     reason: null,
   };
+  const deps = await startedDeps(['--ios', '--eas']);
   vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
     onReport?.({
       stopped: true,
@@ -120,10 +134,8 @@ it('cloud smoke reports no device rows for the local devices dev:stop kept', asy
     } as any);
     return 0;
   });
-  const result = await buildSmokeDeps(
-    root,
-    resolveSmokeOptions(['--ios', '--eas'])
-  ).stopDevServer();
+  const result = await deps.stopDevServer();
+  expect(devStopAsync).toHaveBeenCalled();
   expect(result.devices).toBeUndefined();
 });
 
@@ -137,6 +149,7 @@ it('a release dev:stop refused gives its reason to each device it kept', async (
     shutDown: false,
     reason: null,
   };
+  const deps = await startedDeps(['--ios']);
   vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
     onReport?.({
       stopped: true,
@@ -148,7 +161,7 @@ it('a release dev:stop refused gives its reason to each device it kept', async (
     } as any);
     return 0;
   });
-  const result = await buildSmokeDeps(root, resolveSmokeOptions(['--ios'])).stopDevServer();
+  const result = await deps.stopDevServer();
   expect(result.devices).toEqual([
     {
       ...kept,
@@ -168,11 +181,12 @@ it('the dev server cleanup carries the devices dev:stop released', async () => {
     shutDown: true,
     reason: null,
   };
+  const deps = await startedDeps(['--ios']);
   vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
     onReport?.({ stopped: true, devices: [device], deviceError: null } as any);
     return 0;
   });
-  const result = await buildSmokeDeps(root, resolveSmokeOptions(['--ios'])).stopDevServer();
+  const result = await deps.stopDevServer();
   expect(result.devices).toEqual([device]);
 });
 
@@ -186,6 +200,7 @@ it('a device that dev:stop could not release does not mark the dev server as sti
     shutDown: false,
     reason: 'simctl shutdown failed',
   };
+  const deps = await startedDeps(['--ios']);
   vi.mocked(devStopAsync).mockImplementationOnce(async (_root, _options, { onReport } = {}) => {
     onReport?.({
       stopped: true,
@@ -196,7 +211,7 @@ it('a device that dev:stop could not release does not mark the dev server as sti
     } as any);
     return 20;
   });
-  const result = await buildSmokeDeps(root, resolveSmokeOptions(['--ios'])).stopDevServer();
+  const result = await deps.stopDevServer();
   expect(result.ok).toBe(true);
   expect(result.devices).toEqual([device]);
 });

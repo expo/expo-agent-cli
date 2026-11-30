@@ -20,6 +20,7 @@ import { smokeHelp } from '../../src/smoke';
 import {
   breakXcodeSelectAsync,
   executeAgentCliAsync,
+  installStubFingerprintAsync,
   pathEnvVars,
   readDevLockAsync,
   setupFixtureAsync,
@@ -325,6 +326,52 @@ describe('@expo/agent-cli smoke', () => {
       } finally {
         release();
         await stub.close();
+      }
+    });
+    // A dev run that is still building has a lock and no dev server yet, so the first look finds
+    // nothing and smoke takes its start path. That path follows the building run, and the run
+    // stays the command's that started it: smoke reports it reused and stops nothing.
+    it('leaves a dev run it found still building, and stops nothing', async () => {
+      const projectRoot = await setupFixtureAsync('bare-app');
+      await installStubFingerprintAsync(projectRoot);
+      // Built here, not on EAS, so the start is not refused on a host that cannot build iOS.
+      const file = path.join(projectRoot, 'package.json');
+      const manifest = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+      manifest.expo = { ...manifest.expo, 'agent-cli': { buildBackend: 'local' } };
+      await fs.promises.writeFile(file, JSON.stringify(manifest, null, 2));
+      const env = {
+        ...stubExpoEnv(projectRoot),
+        STUB_EXPO_LISTEN: '1',
+        STUB_EXPO_DELAY_MS: '60000',
+        STUB_EXPO_BUILD_DELAY_MS: '6000',
+      };
+
+      try {
+        const first = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', '--ios', '--local', '--detach', '--json'],
+          { env, reject: false }
+        );
+        expect(first.exitCode, first.all).toBe(0);
+        const { pid, phase } = JSON.parse(first.stdout);
+        expect(phase).toBe('building');
+
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['smoke', '--ios', '--json', '--no-screenshot', '--timeout', '4s'],
+          { env, reject: false }
+        );
+
+        const report = JSON.parse(result.stdout);
+        expect(report.environment.devServer, result.all).toBe('reused');
+        expect(report.started).toBe(false);
+        expect(report.environment.cleanup).not.toContainEqual(
+          expect.objectContaining({ resource: 'dev-server' })
+        );
+        // The first run still holds the lock, and still serves.
+        expect(await readDevLockAsync(projectRoot)).toMatchObject({ pid, phase: 'serving' });
+      } finally {
+        await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], { env, reject: false });
       }
     });
   });

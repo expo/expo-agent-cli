@@ -564,6 +564,7 @@ describe('the start-session phase, on --eas', () => {
     const discoverDevServer = async () => discovery({ reachable: looks++ > 0 });
     const startDevServer = vi.fn(async () => ({
       ok: true,
+      started: true,
       devServerUrl: 'http://127.0.0.1:8081',
       built: false,
       reason: null,

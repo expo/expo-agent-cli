@@ -1,6 +1,8 @@
 import chalk from 'chalk';
 
 import { devDetachAsync } from '../../dev/detachAsync';
+import type { DetachedRun } from '../../dev/detachReport';
+import { readDevServerLockAsync } from '../../devLock';
 import { resolveDevOptions } from '../../dev/resolveOptions';
 import { resolveDevStopOptions } from '../../dev/resolveStopOptions';
 import { devStopAsync, type DevStopResultJson } from '../../dev/stopAsync';
@@ -18,9 +20,19 @@ import { whatAndHow } from './reasons';
 import { deviceBoundByStart, START_DEV_SERVER_ARGV, startPortArgs } from './startArgs';
 import type { SmokeDepsContext } from './shared';
 
-/** What the start phase tells the stop phase: whether the device it found was already running. */
+/** What the start phase tells the stop phase. */
 interface DevServerState {
+  /** Whether the device the start found was already running. */
   keepBoundDevice: boolean;
+  /** The pid of the `dev` child this run spawned. Null when it spawned none. */
+  spawnedPid: number | null;
+}
+
+/** Whether the run that holds this project's lock, if any, is the child this run spawned. */
+async function ownsDevServerAsync(projectRoot: string, server: DevServerState): Promise<boolean> {
+  if (server.spawnedPid == null) return false;
+  const lock = await readDevServerLockAsync(projectRoot);
+  return lock == null || lock.pid === server.spawnedPid;
 }
 
 /** How long discovery may spend on each candidate port. Short: a dev server that is up answers. */
@@ -67,6 +79,7 @@ async function startDevServer(
       ok: false,
       devServerUrl: null,
       built: false,
+      started: false,
       reason: `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`,
     };
   }
@@ -105,6 +118,7 @@ async function startDevServer(
     ...(ctx.cloudRoute.current === 'required' ? ['--eas'] : []),
     ...startPortArgs(options.devServerUrl),
   ];
+  let detached: DetachedRun;
   try {
     // `print: false`: the detached start is one phase of this run, and this run prints one
     // report. Its `cli:dev_detach` event is still emitted, so nothing about it is hidden.
@@ -112,15 +126,20 @@ async function startDevServer(
     // The budgets are `dev --detach --wait-ready`'s own, not `--timeout`, which bounds the phases
     // that read the app: a build gets the build budget while the lock says `building`
     // (@ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization).
-    await devDetachAsync(projectRoot, resolveDevOptions(argv), {
+    detached = await devDetachAsync(projectRoot, resolveDevOptions(argv), {
       print: false,
       reuseRunning: true,
+      onSpawn: (pid) => {
+        server.spawnedPid = pid;
+      },
     });
   } catch (error: unknown) {
     return {
       ok: false,
       devServerUrl: null,
       built,
+      // A child that refused beside another run's lock leaves that run holding it.
+      started: await ownsDevServerAsync(projectRoot, server),
       reason: `a dev server could not be started (${error instanceof Error ? firstLine(error.message) : String(error)})`,
     };
   }
@@ -135,6 +154,7 @@ async function startDevServer(
     devServerUrl: found.devServerUrl,
     built,
     bound: deviceBoundByStart(before, ctx.ownBinding(), beforeUp),
+    started: detached.run === 'started',
     reason: found.reachable
       ? null
       : `a dev server was started and nothing answered at ${found.devServerUrl} afterwards (${found.reason ?? 'no answer'})`,
@@ -150,6 +170,11 @@ async function stopDevServer(
   server: DevServerState
 ): ReturnType<SmokeDeps['stopDevServer']> {
   const { projectRoot, options } = ctx;
+  // The lock can change hands during the run: a run that took it after this one's child ended is
+  // not this run's to stop.
+  if (!(await ownsDevServerAsync(projectRoot, server))) {
+    return { ok: true, target: null, reason: null };
+  }
   const captured: { report: DevStopResultJson | null } = { report: null };
   const release = ctx.cloudRoute.current !== 'required' && !server.keepBoundDevice;
   await devStopAsync(
@@ -207,7 +232,7 @@ function checkEntryBundle(
 
 /** The dev-server deps of one run. `keepBoundDevice` is the start phase's note to the stop phase. */
 export function createDevServerDeps(ctx: SmokeDepsContext) {
-  const server: DevServerState = { keepBoundDevice: false };
+  const server: DevServerState = { keepBoundDevice: false, spawnedPid: null };
   return {
     discoverDevServer: (explicitUrl) => discoverDevServer(ctx, explicitUrl),
     startDevServer: () => startDevServer(ctx, server),

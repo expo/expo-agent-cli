@@ -378,7 +378,11 @@ describe('reusing a running server', () => {
       fs.unlinkSync(logFile);
     }
 
-    const result = expect(reuse(waitReady)).resolves.toBe(0);
+    const result = expect(reuse(waitReady)).resolves.toEqual({
+      code: 0,
+      run: 'followed',
+      pid: 4242,
+    });
     await vi.runAllTimersAsync();
 
     await result;
@@ -395,7 +399,7 @@ it('keeps the same grace window for a child that stays healthy', async () => {
   const result = run();
   await vi.runAllTimersAsync();
 
-  await expect(result).resolves.toBe(0);
+  await expect(result).resolves.toMatchObject({ code: 0, run: 'started' });
   expect(Date.now()).toBe(OPEN_PLATFORM_GRACE_MS);
 });
 
@@ -547,7 +551,7 @@ describe('a lock whose port Metro has not reported', () => {
     expect(waitForBundlerReadyAsync).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(10_000);
-    await expect(result).resolves.toBe(0);
+    await expect(result).resolves.toMatchObject({ code: 0 });
     expect(waitForBundlerReadyAsync).toHaveBeenCalledWith(
       'http://127.0.0.1:8180',
       expect.anything()
@@ -567,7 +571,7 @@ describe('a lock whose port Metro has not reported', () => {
     );
     await vi.runAllTimersAsync();
 
-    await expect(result).resolves.toBe(0);
+    await expect(result).resolves.toMatchObject({ code: 0 });
     expect(Date.now()).toBeLessThan(20_000);
     expect(cliEvent).toHaveBeenCalledWith('dev_detach', expect.objectContaining({ port: 8180 }));
   });
@@ -640,7 +644,7 @@ describe('the bound device', () => {
       { print: false }
     );
     await vi.runAllTimersAsync();
-    await expect(result).resolves.toBe(0);
+    await expect(result).resolves.toMatchObject({ code: 0 });
 
     expect(summary).toHaveBeenCalledWith(projectRoot, SIMCTL_CALL_TIMEOUT_MS);
   });
@@ -820,7 +824,7 @@ describe('the EAS session under --wait-ready', () => {
     const result = start();
     await vi.runAllTimersAsync();
 
-    expect(await result).toBe(0);
+    expect(await result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeGreaterThanOrEqual(3_000);
     expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-new' } });
     expect(printedReport().followups.at(-1).why).toContain('sess-new');
@@ -842,7 +846,7 @@ describe('the EAS session under --wait-ready', () => {
     const result = start();
     await vi.runAllTimersAsync();
 
-    expect(await result).toBe(0);
+    expect(await result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeGreaterThanOrEqual(3_000);
     expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-new' } });
     const lines = vi
@@ -865,7 +869,7 @@ describe('the EAS session under --wait-ready', () => {
     const result = start();
     await vi.runAllTimersAsync();
 
-    expect(await result).toBe(0);
+    expect(await result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeGreaterThanOrEqual(2_000);
     expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
   });
@@ -890,7 +894,7 @@ describe('the EAS session under --wait-ready', () => {
     const result = start();
     await vi.runAllTimersAsync();
 
-    expect(await result).toBe(0);
+    expect(await result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeLessThan(10_000);
     expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
   });
@@ -942,7 +946,7 @@ describe('the EAS session under --wait-ready', () => {
     const result = start(['--ios', '--eas', '--detach']);
     await vi.runAllTimersAsync();
 
-    expect(await result).toBe(0);
+    expect(await result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeLessThan(5_000);
     const printed = vi
       .mocked(Log.log)
@@ -967,7 +971,7 @@ describe('the EAS session under --wait-ready', () => {
       const result = start();
       await vi.runAllTimersAsync();
 
-      expect(await result).toBe(0);
+      expect(await result).toMatchObject({ code: 0 });
       expect(reopenEasAsync).not.toHaveBeenCalled();
       expect(printedReport()).toMatchObject({
         alreadyRunning: true,
@@ -985,7 +989,7 @@ describe('the EAS session under --wait-ready', () => {
       const result = start();
       await vi.runAllTimersAsync();
 
-      expect(await result).toBe(0);
+      expect(await result).toMatchObject({ code: 0 });
       expect(Date.now()).toBeLessThan(10_000);
       expect(reopenEasAsync).not.toHaveBeenCalled();
       expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
@@ -995,7 +999,7 @@ describe('the EAS session under --wait-ready', () => {
       const result = start(['--ios', '--eas', '--detach', '--json']);
       await vi.runAllTimersAsync();
 
-      expect(await result).toBe(0);
+      expect(await result).toMatchObject({ code: 0 });
       expect(reopenEasAsync).not.toHaveBeenCalled();
       expect(printedReport()).toMatchObject({ eas: { sessionId: null } });
     });

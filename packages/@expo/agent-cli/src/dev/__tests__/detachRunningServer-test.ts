@@ -188,7 +188,8 @@ describe('a lock another run takes after the spawn', () => {
     const result = run(['--local', '--wait-ready'], { reuseRunning: true });
     await vi.runAllTimersAsync();
 
-    expect(await result).toBe(0);
+    // The spawned child refused, so the run is the other one's, not this call's to stop.
+    expect(await result).toEqual({ code: 0, run: 'followed', pid: OTHER_PID });
     expect(cliEvent).toHaveBeenCalledWith(
       'dev_detach',
       expect.objectContaining({ alreadyRunning: true, pid: OTHER_PID })

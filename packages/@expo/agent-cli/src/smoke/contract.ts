@@ -40,6 +40,12 @@ export interface SmokeStartResult {
   built?: boolean;
   /** The worktree device the detached `dev` bound, read from its binding file, for the report. */
   bound?: { id: string; name: string; action: AcquireAction | 'existing' };
+  /**
+   * Whether this run's own `dev` child holds the dev server, which is what keeps the cleanup. False
+   * when the start followed a run that already held this project's lock: that run is not this
+   * one's to stop.
+   */
+  started: boolean;
 }
 
 /** What booting a simulator or an emulator amounted to. */

@@ -21,7 +21,13 @@ import {
   watchOpenPlatformGraceAsync,
 } from './detachHealth';
 import { followsBuild, waitForDetachedStartupAsync } from './detachLockWait';
-import { detachEas, reportDetached, WHOLE_LOG, type DetachEas } from './detachReport';
+import {
+  detachEas,
+  reportDetached,
+  WHOLE_LOG,
+  type DetachedRun,
+  type DetachEas,
+} from './detachReport';
 import { otherPlatformSessionAsync } from './openAppEas';
 import { reopenEasAsync } from './reopenEas';
 import { devServerRunningStopAsync } from './runningDevServer';
@@ -65,7 +71,6 @@ import {
   type DevServerGone,
   type ReuseSession,
 } from './waitForDevApp';
-import type { OutcomeExitCode } from '../exitCodes';
 
 /** The argv of the detached child, as a value a test can assert without spawning anything. */
 export interface DetachSpawn {
@@ -111,6 +116,11 @@ export interface DevDetachOptions {
    * opens its device in its own boot phase.
    */
   reuseRunning?: boolean;
+  /**
+   * Called with the child's pid as soon as this call spawns one, before any wait. A caller that
+   * stops what it started learns it even when the start then throws.
+   */
+  onSpawn?: ((pid: number) => void) | null;
 }
 
 /**
@@ -132,6 +142,7 @@ interface DetachContext {
   print: boolean;
   onRunning: OnRunning;
   smokePlatform: NativePlatform;
+  onSpawn: ((pid: number) => void) | null;
 }
 
 type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
@@ -141,12 +152,15 @@ type Readiness =
   | { status: 'unchecked'; lock: DevServerLockInfo }
   | { status: 'ready'; lock: DevServerLockInfo; projectRootMatched: true | null };
 
-/** Start or follow one detached run. Return 0 for a report; throw for a failed outcome. */
+/**
+ * Start or follow one detached run. Return the report's code and whose run it is; throw for a
+ * failed outcome.
+ */
 export async function devDetachAsync(
   projectRoot: string,
   options: DevOptions,
-  { print = true, reuseRunning = false }: DevDetachOptions = {}
-): Promise<OutcomeExitCode> {
+  { print = true, reuseRunning = false, onSpawn = null }: DevDetachOptions = {}
+): Promise<DetachedRun> {
   const startedAt = Date.now();
   const onRunning: OnRunning = reuseRunning
     ? 'reuse'
@@ -170,6 +184,7 @@ export async function devDetachAsync(
     smokePlatform,
     print,
     onRunning,
+    onSpawn,
   };
   return running ? await followRunningAsync(context, running) : await startDetachedAsync(context);
 }
@@ -194,7 +209,7 @@ function runningStopAsync(projectRoot: string, options: DevOptions, lock: DevSer
 async function followRunningAsync(
   context: DetachContext,
   lock: DevServerLockInfo
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
   if (lock.phase !== 'building') return await reuseRunningAsync(context, lock);
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
@@ -222,7 +237,7 @@ async function reportBuildingRunAsync(
   context: DetachContext,
   lock: DevServerLockInfo,
   alreadyRunning: boolean
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
   return reportDetached(projectRoot, options, {
     lock,
@@ -242,7 +257,7 @@ async function reportBuildingRunAsync(
 async function reuseRunningAsync(
   context: DetachContext,
   running: DevServerLockInfo
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
   if (running.phase === 'finishing') throw await runningStopAsync(projectRoot, options, running);
   const runningPid = running.pid;
@@ -421,7 +436,7 @@ function remainingMs({ readyBy }: DetachContext): number {
   return Math.max(0, readyBy - Date.now());
 }
 
-async function startDetachedAsync(beforeLock: DetachContext): Promise<OutcomeExitCode> {
+async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, readyBy, print, smokePlatform } = beforeLock;
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree — the refusal is the
   // exit code. Reusing a running server delegates the same refusal to reopenEasAsync.
@@ -437,6 +452,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<OutcomeExi
   const keptSessionId = easPlatform ? knownSessionIdSync(projectRoot, easPlatform) : null;
 
   const child = spawnDetachedChild(projectRoot, options);
+  if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { logFile, hasExited } = child;
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
@@ -541,7 +557,7 @@ async function followForeignLockAsync(
   context: DetachContext,
   child: DetachedChild,
   lock: DevServerLockInfo
-): Promise<OutcomeExitCode> {
+): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
   const verdict = await waitForChildVerdictAsync(projectRoot, startedAt);
   const device = relayedDeviceError(verdict);

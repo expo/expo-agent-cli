@@ -202,7 +202,7 @@ describe(runSmokePhasesAsync, () => {
           },
           startDevServer: async () => {
             clock.ms += 20_000;
-            return { ok: true, devServerUrl: 'http://127.0.0.1:8081', reason: null };
+            return { ok: true, devServerUrl: 'http://127.0.0.1:8081', reason: null, started: true };
           },
           probeDevice: async () => ({
             deviceId: booted ? 'SIM-BOOTED' : null,
