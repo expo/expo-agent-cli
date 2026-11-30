@@ -2,10 +2,12 @@
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 // The decisions are in `phases.ts` and `walk/*`, given the deps so they can be tested against fakes.
 
+import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
+import { savedRequestArgs } from '../plan/rerun';
 import { describeSkippedApps } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
@@ -64,7 +66,9 @@ export async function smokeAsync(
     phases: run.phases.map((phase) => ({ id: phase.id, status: phase.status, ms: phase.ms })),
   });
 
-  const followups = followUpsEnabled(options.followups) ? buildFollowUps(run, options, argv) : [];
+  const followups = followUpsEnabled(options.followups)
+    ? buildFollowUps(run, options, argv, readLastDevRequest(projectRoot))
+    : [];
 
   if (options.json) {
     Log.log(JSON.stringify(smokeResultToJson(run, options, followups), null, 2));
@@ -79,7 +83,12 @@ export async function smokeAsync(
   return smokeExitCode(run.outcome);
 }
 
-function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
+function buildFollowUps(
+  run: SmokeRun,
+  options: SmokeOptions,
+  argv: string[],
+  request: LastDevRequest | null
+) {
   return buildSmokeFollowUps({
     outcome: run.outcome,
     devServerFound: run.discovery?.reachable ?? false,
@@ -101,6 +110,7 @@ function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
     port: startPortArgs(options.devServerUrl)[1] ?? null,
+    savedDevArgs: savedRequestArgs(request?.platform === options.platform ? request : null),
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
   });

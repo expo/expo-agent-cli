@@ -12,7 +12,7 @@ import type { DevicePlatform } from '../deviceBinding/types';
 import type { CheckStatus } from '../installedApp/installedAppAsync';
 import type { LastBuildRecord } from '../plan/lastBuild';
 import { rebuildNeed } from '../plan/rebuildNeed';
-import { rerunDevCommand } from '../plan/rerun';
+import { rerunDevCommand, savedRequestArgs } from '../plan/rerun';
 import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { ProjectState, StartPlan } from '../project/types';
@@ -267,7 +267,8 @@ function rebuildBesideOwnServer(
     deviceBackend !== 'eas' &&
     ownServer?.easPlatform === null &&
     devServer?.running &&
-    devServer.projectRootMatched !== false;
+    devServer.projectRootMatched !== false &&
+    localPortOf(devServer.url) === ownServer.port;
   const need = beside ? rebuildNeed(devNext, installed) : 'none';
   // A restart does not mend a binding file, so that repair keeps its own next step.
   if (need === 'none' || platform === 'web' || host.unreadableBindingFile(platform)) return null;
@@ -367,8 +368,7 @@ function devRerun(
 ): { backend: string | null; devArgs: string[]; devCommand: string } {
   const backend = request?.buildBackend ?? (devNext.command.includes(' --eas') ? 'eas' : null);
   const devArgs = [
-    ...(backend ? [`--${backend}`] : []),
-    ...(request?.runTarget ? [request.runTarget === 'expo-go' ? '--go' : '--dev-client'] : []),
+    ...savedRequestArgs(request, backend),
     ...(recoveryPort != null ? ['--port', String(recoveryPort)] : []),
   ];
   const devCommand = rerunDevCommand(

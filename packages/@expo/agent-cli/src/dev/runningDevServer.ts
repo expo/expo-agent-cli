@@ -14,6 +14,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
+import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { devPlanRequest } from './planRequest';
 import type { DevOptions } from './resolveOptions';
 import { RUN_PHASE, runningRow } from './runPhase';
@@ -24,6 +25,9 @@ export type RunningDevServer = {
   phase: RunningDevServerPhase;
   rebuild: RebuildNeed;
 };
+
+/** The fingerprint, the plan and the device read together: a stalled one must not hold the refusal. */
+const REBUILD_READ_TIMEOUT_MS = 20_000;
 
 /**
  * The lock's phase, and for a `serving` lock one `/status` probe of its URL, picks the word.
@@ -50,10 +54,10 @@ export async function runningDevServerAsync(
   };
 }
 
-/** A read that fails leaves the refusal as it was. */
+/** A read that fails, or outlasts its deadline, leaves the refusal as it was. */
 async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise<RebuildNeed> {
   try {
-    return await read();
+    return await withSubprocessDeadlineAsync(REBUILD_READ_TIMEOUT_MS, 'timed out', read);
   } catch {
     return 'none';
   }

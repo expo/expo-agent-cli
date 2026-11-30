@@ -27,6 +27,7 @@ function input(overrides: Partial<SmokeFollowUpInput> = {}): SmokeFollowUpInput 
     serverStopped: false,
     deviceReleased: false,
     port: null,
+    savedDevArgs: [],
     ...overrides,
   };
 }
@@ -246,8 +247,8 @@ describe(buildSmokeFollowUps, () => {
     // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
     [
       'a build from before a native change, on a server this run found',
-      { ...mismatch('stale-build'), platform: 'android', port: '9377' },
-      ['dev:stop && dev --android --detach --wait-ready --port 9377', 'status'],
+      { ...mismatch('stale-build'), platform: 'android', port: '9377', savedDevArgs: ['--local'] },
+      ['dev:stop && dev --android --local --port 9377 --detach --wait-ready', 'status'],
     ],
     [
       'a build from before a native change, after this run stopped its own server',

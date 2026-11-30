@@ -456,8 +456,10 @@ export async function collectStatusReportAsync(
         request,
         deviceBackend,
         plan,
-        installed:
-          installed?.platforms.find((entry) => entry.platform === platform)?.status ?? null,
+        // `--device` reads another device than the bound one, which a restart builds for.
+        installed: options.device
+          ? null
+          : (installed?.platforms.find((entry) => entry.platform === platform)?.status ?? null),
         host: {
           now: Date.now(),
           devicesDisabled: devicesDisabled(),

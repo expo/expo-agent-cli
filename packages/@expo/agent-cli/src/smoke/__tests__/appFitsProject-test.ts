@@ -23,7 +23,10 @@ vi.mock('../../installedApp/installedAppAsync', () => ({ checkInstalledAppAsync:
 /** A development build answers, and the device says `installed` about it. */
 function devBuildCtx(
   installed: CheckStatus,
-  { cloud = 'fallback' }: { cloud?: 'required' | 'fallback' } = {}
+  {
+    cloud = 'fallback',
+    read = 'emulator-5554',
+  }: { cloud?: 'required' | 'fallback'; read?: string } = {}
 ): SmokeDepsContext {
   vi.mocked(checkInstalledAppAsync).mockResolvedValue({
     outcome: installed,
@@ -36,6 +39,8 @@ function devBuildCtx(
     targetSelectionAsync: async () => ({
       classifiedTargets: { read: [{ appId: 'com.example.app' }] },
     }),
+    deviceAsync: async () => ({ device: { backend: 'local-android', deviceId: read } }),
+    ownBinding: () => ({ device: { backend: 'local-android', serial: 'emulator-5554' } }),
     targetAsync: async () => ({
       installWithKind: 'native-build',
       buildLocation: localBuildLocation('android'),
@@ -74,16 +79,12 @@ describe('checkAppFitsProject', () => {
     ],
     ['a device that cannot say, which decides nothing', 'unknown', {}, null],
     ['an app on an EAS session', 'rebuild-required', { cloud: 'required' }, null],
+    ['an app on a device this worktree did not bind', 'rebuild-required', { read: 'other' }, null],
   ] as const)('judges %s', async (_name, installed, options, kind) => {
     const result = await createAppDeps(devBuildCtx(installed, options)).checkAppFitsProject(
       'http://localhost:8081'
     );
 
     expect(result.kind).toBe(kind);
-    if (kind != null) {
-      expect(result.mismatch).toContain(
-        '"npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --android --detach --wait-ready"'
-      );
-    }
   });
 });

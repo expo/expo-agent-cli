@@ -1,16 +1,18 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
 
 import { restartCommand } from '../dev/runPhase';
+import { rerunDevCommand } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
 import type { FollowUp } from './types';
 
 export function staleBuildFollowUps(
   platform: 'ios' | 'android',
-  onPort: string,
+  /** The saved request's flags and the port, so the re-run takes the route the server took. */
+  devArgs: readonly string[],
   /** Nothing is left to stop. */
   serverStopped: boolean
 ): FollowUp[] {
-  const dev = `${PROGRAM_PREFIX} dev --${platform} --detach --wait-ready${onPort}`;
+  const dev = rerunDevCommand(platform, devArgs);
   return [
     {
       id: 'dev-rebuild',

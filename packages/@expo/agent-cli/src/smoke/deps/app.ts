@@ -1,4 +1,4 @@
-import { restartCommand } from '../../dev/runPhase';
+import { deviceIdOf } from '../../deviceBinding';
 import { isExpoGoAppId } from '../../navigate/target';
 import { openRouteAsync } from '../../navigate/openRoute';
 import { readRebuildNeedAsync } from '../../plan/rebuildNeed';
@@ -101,14 +101,16 @@ async function staleBuildMismatch(
 ): Promise<Awaited<ReturnType<SmokeDeps['checkAppFitsProject']>> | null> {
   const { projectRoot, options } = ctx;
   if (ctx.cloudRoute.current === 'required') return null;
+  // The installed check reads the device bound to this worktree, so the run must read that device.
+  const { device } = await ctx.deviceAsync();
+  const bound = ctx.ownBinding();
+  if (device == null || bound == null || device.deviceId !== deviceIdOf(bound.device)) return null;
   const target = await ctx.targetAsync();
   if (target.installWithKind !== 'native-build') return null;
   if ((await readRebuildNeedAsync(projectRoot, options.platform, target)) !== 'proven') return null;
-  const restart = restartCommand(
-    `${PROGRAM_PREFIX} dev --${options.platform} --detach --wait-ready`
-  );
   return {
-    mismatch: `the app that answered was built before a native change: its fingerprint is not the project's, so this window is about the old build. "${restart}" stops the dev server and builds the app again`,
+    mismatch:
+      "the app that answered was built before a native change: its fingerprint is not the project's, so this window is about the old build",
     kind: 'stale-build' as const,
     note: null,
   };

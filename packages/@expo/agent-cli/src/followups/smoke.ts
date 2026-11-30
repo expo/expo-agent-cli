@@ -38,6 +38,8 @@ export interface SmokeFollowUpInput {
   serverStopped: boolean;
   deviceReleased: boolean;
   port: string | null;
+  /** The backend and target flags of the last `dev` request for this platform. */
+  savedDevArgs: readonly string[];
 }
 
 // oxlint-disable-next-line max-lines-per-function -- known debt: split this before it grows
@@ -87,7 +89,11 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
       ]);
     }
     if (input.appMismatchKind === 'stale-build') {
-      return capFollowUps(staleBuildFollowUps(input.platform, onPort, input.serverStopped));
+      const devArgs = [
+        ...input.savedDevArgs,
+        ...(input.port == null ? [] : ['--port', input.port]),
+      ];
+      return capFollowUps(staleBuildFollowUps(input.platform, devArgs, input.serverStopped));
     }
     return capFollowUps([
       {

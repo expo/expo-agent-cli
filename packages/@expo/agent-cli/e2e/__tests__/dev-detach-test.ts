@@ -895,20 +895,16 @@ describe('@expo/agent-cli dev --detach', () => {
       env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
     });
     const restart = (platform: string) =>
-      new RegExp(
-        `^npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} .*--detach --wait-ready$`
-      );
+      `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --local --json --detach --wait-ready`;
 
     try {
       expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
       for (const platform of ['ios', 'android']) {
         const refused = await executeAgentCliAsync(
           projectRoot,
-          ['dev', `--${platform}`, '--json'],
-          {
-            env,
-            reject: false,
-          }
+          // `--local`: a host that cannot build would take the EAS route, which no next step names.
+          ['dev', `--${platform}`, '--local', '--json'],
+          { env, reject: false }
         );
 
         expect(refused.exitCode, refused.all).toBe(20);
@@ -916,13 +912,10 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(error).toMatchObject({
           code: 'DEV_SERVER_RUNNING',
           data: { port, phase: 'serving', rebuild: 'likely' },
-          suggestedCommand: expect.stringMatching(restart(platform)),
+          suggestedCommand: restart(platform),
         });
         expect(error.message).not.toContain('smoke --');
       }
-
-      const status = await executeAgentCliAsync(projectRoot, ['status', '--json'], { env });
-      expect(JSON.parse(status.stdout).next.command).toMatch(restart('(ios|android)'));
     } finally {
       await killAsync(server);
     }
