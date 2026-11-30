@@ -4,9 +4,11 @@
 // run that lost must stop before its first step: a dev server with no lock is one that `status`,
 // `dev:stop` and a detached parent cannot find.
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 import {
+  devLockAddress,
   executeAgentCliAsync,
   freePortAsync,
   holdDevLockAsync,
@@ -52,6 +54,48 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/** A holder that accepts each connection and says nothing about its run. */
+async function holdSilentLockAsync(projectRoot: string): Promise<() => void> {
+  const address = devLockAddress(projectRoot);
+  fs.mkdirSync(path.dirname(address), { recursive: true });
+  const server = net.createServer((socket) => socket.end());
+  await new Promise<void>((resolve) => server.listen(address, resolve));
+  return () => {
+    server.close();
+    fs.rmSync(address, { force: true });
+  };
+}
+
+/** Run `dev`, and let `holdAsync` take the lock while the run plans. */
+async function loseLockWhilePlanningAsync(
+  projectRoot: string,
+  args: string[],
+  holdAsync: () => Promise<() => void>
+) {
+  const gate = await gatePlanningAsync(projectRoot);
+  let release = () => {};
+  try {
+    const run = executeAgentCliAsync(
+      projectRoot,
+      ['dev', ...args, '--local', '--no-open', '--json'],
+      { env: stubExpoEnv(projectRoot), reject: false }
+    );
+    await gate.reachedAsync();
+    release = await holdAsync();
+    gate.open();
+    return await run;
+  } finally {
+    gate.open();
+    release();
+  }
+}
+
+function servingSteps(projectRoot: string) {
+  return readStubExpoInvocations(projectRoot).filter(({ args }) =>
+    /^(start|run:)/.test(args[0] ?? '')
+  );
+}
+
 describe('a lock another run takes while a dev run plans', () => {
   it.each([
     { platform: 'ios', detach: [] },
@@ -60,47 +104,47 @@ describe('a lock another run takes while a dev run plans', () => {
     { platform: 'android', detach: ['--detach'] },
   ])('stops dev --$platform $detach before its first step', async ({ platform, detach }) => {
     const projectRoot = await setupFixtureAsync('go-app');
-    const gate = await gatePlanningAsync(projectRoot);
     const port = await freePortAsync();
-    let release = () => {};
 
-    try {
-      const run = executeAgentCliAsync(
-        projectRoot,
-        ['dev', `--${platform}`, '--local', '--no-open', '--json', ...detach],
-        { env: stubExpoEnv(projectRoot), reject: false }
-      );
-      await gate.reachedAsync();
-      release = await holdDevLockAsync(projectRoot, {
+    const result = await loseLockWhilePlanningAsync(projectRoot, [`--${platform}`, ...detach], () =>
+      holdDevLockAsync(projectRoot, {
         url: `http://127.0.0.1:${port}`,
         port,
         pid: process.pid,
         startedAt: new Date().toISOString(),
         projectRoot,
         phase: 'building',
-      });
-      gate.open();
-      const result = await run;
+      })
+    );
 
-      expect(result.exitCode, result.all).toBe(20);
-      expect(JSON.parse(result.stdout).error).toMatchObject({
-        code: 'DEV_SERVER_RUNNING',
-        data: { port, pid: process.pid, phase: 'building' },
-        suggestedCommand: 'npx @expo/agent-cli dev:logs',
-      });
-      if (detach.length) {
-        const line1 = fs.readFileSync(path.join(projectRoot, DETACHED_LOG_PATH), 'utf8');
-        const child = Number(/^Detached dev run, pid (\d+)\./.exec(line1)?.[1]);
-        await waitForAsync(() => !isAlive(child), 10_000);
-        expect(isAlive(child)).toBe(false);
-      }
-      const served = readStubExpoInvocations(projectRoot).filter(({ args }) =>
-        /^(start|run:)/.test(args[0] ?? '')
-      );
-      expect(served).toEqual([]);
-    } finally {
-      gate.open();
-      release();
+    expect(result.exitCode, result.all).toBe(20);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'DEV_SERVER_RUNNING',
+      data: { port, pid: process.pid, phase: 'building' },
+      suggestedCommand: 'npx @expo/agent-cli dev:logs',
+    });
+    if (detach.length) {
+      const line1 = fs.readFileSync(path.join(projectRoot, DETACHED_LOG_PATH), 'utf8');
+      const child = Number(/^Detached dev run, pid (\d+)\./.exec(line1)?.[1]);
+      await waitForAsync(() => !isAlive(child), 10_000);
+      expect(isAlive(child)).toBe(false);
     }
+    expect(servingSteps(projectRoot)).toEqual([]);
+  });
+
+  // The parent reads no lock here, so the child's verdict is the only word on why nothing started.
+  it('relays the stop of a detached child on a holder that answers nothing', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+
+    const result = await loseLockWhilePlanningAsync(projectRoot, ['--ios', '--detach'], () =>
+      holdSilentLockAsync(projectRoot)
+    );
+
+    expect(result.exitCode, result.all).toBe(20);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'DEV_LOCK_HELD',
+      suggestedCommand: 'npx @expo/agent-cli status',
+    });
+    expect(servingSteps(projectRoot)).toEqual([]);
   });
 });

@@ -225,7 +225,7 @@ The lock is a listening socket, not a file. A file outlives its process; a socke
 | `in-use`: another live process holds the address            | stops before that step with `DEV_SERVER_RUNNING`, worded for the holder's phase (§A busy port) | goes on; a second server is allowed |
 | `error`: the address cannot be bound (a path, a permission) | warns once and goes on with no lock                                                            | the same                            |
 
-Each emits `cli:dev_lock_skipped` with its reason. An `in-use` holder that answers nothing is `DEV_LOCK_HELD`, exit 20, because there is no run to name. An address that cannot be bound has no other holder, so no second run hides behind it; stopping there was rejected, because `dev` would not work on a host that cannot bind the socket. `e2e/__tests__/dev-lock-race-test.ts` holds the `in-use` rule.
+Each emits `cli:dev_lock_skipped` with its reason. An `in-use` holder that answers nothing is `DEV_LOCK_HELD`, exit 20, because there is no run to name; a `--detach` parent relays it as it relays `DEV_SERVER_RUNNING`. An address that cannot be bound has no other holder, so no second run hides behind it; stopping there was rejected, because `dev` would not work on a host that cannot bind the socket. `e2e/__tests__/dev-lock-race-test.ts` holds the `in-use` rule.
 
 One window stays open. A run holds no lock while another project's dev server answers on its port (below). When that server leaves and Metro then binds and reports the port, the take comes after the spawn, and an `in-use` there does not stop the dev server.
 
