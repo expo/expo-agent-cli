@@ -201,15 +201,23 @@ function record(run, result, label, note) {
   process.stderr.write(`verify: ${exit} · evidence ${evidence}\n`);
 }
 
-/** Repeat a read-only command until `accept(result)` is true. Returns the last result. */
+/**
+ * Repeat a read-only command until `accept(result)` is true. Returns the matching result, or else
+ * the last attempt that finished: the deadline can cut the last attempt off with no output.
+ */
 async function poll(argv, accept, { timeout, interval, killAfter = 60 }) {
   const deadline = Date.now() + timeout * 1000;
+  let finished = null;
   for (let attempts = 1; ; attempts++) {
     // An attempt does not run past the deadline.
     const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
     const result = await execCli(argv, { killAfter: Math.min(killAfter, left) });
+    if (result.killedAfter === null) finished = result;
     const matched = accept(result);
-    if (matched || Date.now() + interval * 1000 >= deadline) return { result, matched, attempts };
+    if (matched) return { result, matched, attempts };
+    if (Date.now() + interval * 1000 >= deadline) {
+      return { result: finished ?? result, matched, attempts };
+    }
     await new Promise((resolve) => setTimeout(resolve, interval * 1000));
   }
 }

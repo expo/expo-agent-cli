@@ -28,7 +28,7 @@ Preconditions:
 - The baseline of [README.md](./README.md).
 - [dev-server.md](./dev-server.md) `dev-start` and [navigate.md](./navigate.md) `navigate-open` are done for `$PF`. `runtime:tree --all --$PF` shows `EAS Example home`.
 
-- **Interactive tree.** List what can be driven. Run `node $V run --label runtime-tree-$PF -- runtime:tree --$PF`. Exit code `0`. stdout has `Scoped to $PF`, and the untrusted block has `testID=home-title`, `testID=counter-button  onPress`, `testID=counter-value` with `text="Count: 0"`, and `testID=explore-link  onPress`.
+- **Interactive tree.** List what can be driven. Run `node $V run --label runtime-tree-$PF -- runtime:tree --$PF`. Exit code `0`. stderr has `Scoped to $PF:`, and the untrusted block on stdout has `testID=home-title`, `testID=counter-button  onPress`, `testID=counter-value` with `text="Count: 0"`, and `testID=explore-link  onPress`.
 - **Full tree.** Read the text too. Run `node $V run --label runtime-tree-all-$PF -- runtime:tree --all --$PF`. Exit code `0`. stdout has `full projection` and `screen=index`.
 - **Tap.** Call the handler and read the change. Run `node $V run --label runtime-tap-$PF -- runtime:tap counter-button --$PF --verify`. Exit code `0`. The untrusted block has `called onPress on Pressable` and `~ counter-value: "Count: 0" -> "Count: 1"`.
 - **Second view.** Run `node $V run --until "Count: 1" -- runtime:tree --all --$PF`. It matches.
@@ -36,14 +36,15 @@ Preconditions:
 - **Eval.** Evaluate an expression. Run `node $V run --label runtime-eval-$PF -- runtime:eval '1 + 1' --$PF`. Exit code `0`. stdout has `Result type: number.` and `2` in the untrusted block.
 - **Edit.** In `APP/src/app/index.tsx`, replace `EAS Example home` with `Verify marker 42`.
 - **Reload.** Put the app on the edit. Run `node $V run --label runtime-reload-$PF -- runtime:reload --$PF --json`. Exit code `0`. The object has `method: "dev-server"`.
-- **Second view.** Run `node $V run --until "Verify marker 42" -- runtime:tree --all --$PF`. It matches. The counter is back at `Count: 0`: a reload resets the app state.
+- **Second view.** Run `node $V run --until "Verify marker 42" -- runtime:tree --all --$PF`. It matches, and the same output has `text="Count: 0"`. The tap left `Count: 1`, so the reset to `Count: 0` is the proof of the reload; the marker alone is not.
 - **Errors.** Read the error window. Run `node $V run --label runtime-errors-$PF -- runtime:errors --$PF --json`. Exit code `0` on the healthy app.
 - **Restore.** Run `git checkout -- apps/eas-example/src/app/index.tsx`, then `node $V run -- runtime:reload --$PF`, then `node $V run --until "EAS Example home" --timeout 240 -- runtime:tree --all --$PF`.
 
 ## Gotchas
 
 - When a command after an Android reload is slow or killed, report the evidence file and run the cycle again.
-- On the Android emulator, a reload can exceed the 8 seconds that `runtime:reload` waits for the app to reconnect. The command then reports `method: "device"`: it stopped and relaunched the app. The exit code is still `0`, but the relaunch is a cold start of about two minutes. Record which method the proof saw. A proof of the dev-server reload needs `method: "dev-server"`.
+- On the Android emulator, a reload can exceed the 8 seconds that `runtime:reload` waits for the app's dev-server connection to come back. The command then reports `method: "device"`: it stopped and relaunched the app. The exit code is still `0`, but the relaunch is a cold start. Record which method the proof saw. A proof of the dev-server reload needs `method: "dev-server"`.
+- Seen on Android right after `dev-start`: the reload reported `method: "device"`, then `runtime:errors` exited `22` with `NO_APP_CONNECTED` and `runtime:tree` did not see the app for more than 4 minutes. A later `smoke` passed. On a settled emulator the same reload was `method: "dev-server"` in 2 seconds. Report the first result, then run the cycle again.
 - On iOS, every reload reported `method: "dev-server"` in under one second.
 - `runtime:tap` calls the prop. It does not touch the screen. `runtime:tap --verify` reports `nothing in the interactive projection changed` for a handler that changes nothing in the component tree.
 - `runtime:eval` of an expression that throws exits `20` and prints the error in the untrusted block.
