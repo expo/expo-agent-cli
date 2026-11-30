@@ -11,6 +11,7 @@ import {
   type RunningDevServer,
 } from '../runningDevServer';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import type { RebuildNeed } from '../../plan/types';
 
 const projectRoot = '/workspace/apps/my-app';
 
@@ -49,7 +50,11 @@ describe(runningDevServerAsync, () => {
   it(`is serving when /status answers for this project`, async () => {
     const lock = lockOn(await serveStatusAsync(projectRoot));
 
-    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({ lock, phase: 'serving' });
+    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({
+      lock,
+      phase: 'serving',
+      rebuild: 'none',
+    });
   });
 
   // llp/0004 §A busy port: no project-root header is this project's server, as for every consumer
@@ -61,13 +66,35 @@ describe(runningDevServerAsync, () => {
     });
     const lock = lockOn(port);
 
-    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({ lock, phase: 'serving' });
+    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({
+      lock,
+      phase: 'serving',
+      rebuild: 'none',
+    });
+  });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+  it.each<[string, Partial<DevServerLockInfo>, () => Promise<RebuildNeed>, RebuildNeed]>([
+    ['a server that serves', {}, async () => 'proven', 'proven'],
+    ['a server with an EAS session', { easPlatform: 'ios' }, async () => 'proven', 'none'],
+    ['a read that fails', {}, () => Promise.reject(new Error('no fingerprint')), 'none'],
+  ])(`asks whether the plan must build beside %s`, async (_name, overrides, read, rebuild) => {
+    const lock = { ...lockOn(await serveStatusAsync(projectRoot)), ...overrides };
+
+    expect(await runningDevServerAsync(projectRoot, lock, read)).toMatchObject({
+      phase: 'serving',
+      rebuild,
+    });
   });
 
   it(`is starting when another project's Metro answers on the lock's port`, async () => {
     const lock = lockOn(await serveStatusAsync('/workspace/apps/other-app'));
 
-    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({ lock, phase: 'starting' });
+    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({
+      lock,
+      phase: 'starting',
+      rebuild: 'none',
+    });
   });
 
   it(`is starting when nothing answers on the lock's port`, async () => {
@@ -76,13 +103,17 @@ describe(runningDevServerAsync, () => {
     server = null;
     const lock = lockOn(port);
 
-    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({ lock, phase: 'starting' });
+    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({
+      lock,
+      phase: 'starting',
+      rebuild: 'none',
+    });
   });
 });
 
 describe(devServerRunningError, () => {
-  const serving: RunningDevServer = { lock: lockOn(8081), phase: 'serving' };
-  const starting: RunningDevServer = { lock: lockOn(8082), phase: 'starting' };
+  const serving: RunningDevServer = { lock: lockOn(8081), phase: 'serving', rebuild: 'none' };
+  const starting: RunningDevServer = { lock: lockOn(8082), phase: 'starting', rebuild: 'none' };
 
   it(`is an outcome with the facts it was made on`, () => {
     expect(devServerRunningError(serving, 'ios')).toMatchObject({
@@ -98,6 +129,21 @@ describe(devServerRunningError, () => {
       suggestedCommand: 'npx @expo/agent-cli status',
     });
   });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+  it.each(['likely', 'proven'] as const)(
+    `names the stop and the caller's dev, not smoke, when the plan must build (%s)`,
+    (rebuild) => {
+      const devCommand = 'npx @expo/agent-cli dev --android --local --detach --wait-ready';
+      const error = devServerRunningError({ ...serving, rebuild }, 'android', { devCommand });
+
+      expect(error.suggestedCommand).toBe(`npx @expo/agent-cli dev:stop && ${devCommand}`);
+      expect(error.message).toContain(`How: run "${error.suggestedCommand}".`);
+      expect(error.message).not.toContain('smoke --android');
+      expect(error.data).toMatchObject({ rebuild });
+      expect(devServerRunningReason({ ...serving, rebuild })).toMatch(/The plan must build/);
+    }
+  );
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   it(`points a run whose device is on EAS at the session`, () => {
@@ -136,7 +182,7 @@ describe('the phase table', () => {
       'npx @expo/agent-cli dev:stop --eas',
     ],
   ] as const)(`names a %s run, and suggests what it needs`, (phase, state, second, command) => {
-    const running: RunningDevServer = { lock: lockOn(8081), phase };
+    const running: RunningDevServer = { lock: lockOn(8081), phase, rebuild: 'none' };
     const error = devServerRunningError(running, 'ios');
 
     expect(error.message).toMatch(

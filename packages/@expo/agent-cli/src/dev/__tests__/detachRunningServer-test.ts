@@ -133,7 +133,9 @@ describe('a lock another run takes after the spawn', () => {
   });
 
   const childRefusal = () =>
-    childLogOf(devServerRunningError({ lock: lock(OTHER_PID), phase: 'serving' }, 'ios'));
+    childLogOf(
+      devServerRunningError({ lock: lock(OTHER_PID), phase: 'serving', rebuild: 'none' }, 'ios')
+    );
 
   it("relays the child's DEV_SERVER_RUNNING to a local run", async () => {
     spawnChild(childRefusal(), 20);

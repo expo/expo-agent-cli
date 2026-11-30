@@ -12,7 +12,7 @@ import type { ToolchainStatus } from '../toolchain/types';
 import { capFollowUps, type FollowUp } from './types';
 import { rerunDevCommand } from '../plan/rerun';
 import { withoutDeviceArgs } from '../dev/deviceOption';
-import { RUN_PHASE } from '../dev/runPhase';
+import { RUN_PHASE, runningRow } from '../dev/runPhase';
 import { easCommandPrefix } from '../utils/easCli';
 
 /** Where `expo start` listens when the command line names no port. */
@@ -327,10 +327,14 @@ export function buildStartPlanFollowUps(
       requestedPlatform === 'ios' || requestedPlatform === 'android'
         ? requestedPlatform
         : defaultSmokePlatform(state.nativeDirs);
-    const row = RUN_PHASE[phase];
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+    const row = runningRow(
+      plan.devServerPort,
+      rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv)
+    );
     return [
       {
-        id: 'dev-server-running',
+        id: row === RUN_PHASE[phase] ? 'dev-server-running' : 'dev-server-restart',
         command: row.command ?? `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`,
         why: `${row.state({ port })}, so the plan has no steps. ${row.does}`,
       },

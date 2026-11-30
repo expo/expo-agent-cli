@@ -5,11 +5,13 @@
 import type { DevServerLockInfo } from '../devLock';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
-import { RUN_PHASE } from '../dev/runPhase';
+import { restartCommand, RUN_PHASE } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
+import type { CheckStatus } from '../installedApp/installedAppAsync';
 import type { LastBuildRecord } from '../plan/lastBuild';
+import { rebuildNeed } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
@@ -127,24 +129,27 @@ export interface NextActionFacts {
   deviceBackend: DeviceBackend;
   /** The plan `@expo/agent-cli dev` would make here, or null when it could not be made. */
   plan: StartPlan | null;
+  /** What the installed check said about {@link platform}'s app, or null when it did not run. */
+  installed: CheckStatus | null;
   host: NextActionHost;
 }
 
-export function chooseNextAction({
-  state,
-  record,
-  platform,
-  recoveryPort,
-  devServer,
-  device,
-  devBuildScheme,
-  bindings,
-  ownLock,
-  request,
-  deviceBackend,
-  plan,
-  host,
-}: NextActionFacts): NextActionStatus {
+export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
+  const {
+    state,
+    record,
+    platform,
+    recoveryPort,
+    devServer,
+    device,
+    devBuildScheme,
+    bindings,
+    ownLock,
+    request,
+    deviceBackend,
+    plan,
+    host,
+  } = facts;
   const { cloud, cloudPlatform, bound, liveBound, expiredSession } = bindingsFor(
     bindings ?? [],
     platform,
@@ -186,6 +191,8 @@ export function chooseNextAction({
     unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
+  const rebuild = expiredSession ? null : rebuildBesideOwnServer(facts, ownServer, devNext);
+  if (rebuild) return rebuild;
   const { backend, devArgs, devCommand } = devRerun(platform, request, recoveryPort, devNext);
   if ((request || recoveryPort != null) && next.command.startsWith(`${PROGRAM_PREFIX} dev `))
     next.command =
@@ -242,6 +249,39 @@ export function chooseNextAction({
     };
   }
   return next;
+}
+
+/**
+ * The restart beside an own server whose plan must build, or null.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+ * Only beside an own local server that answers: `dev` refuses on its lock, and `smoke` reads the
+ * app that is on the device. A server with an EAS session is left alone, because its stop ends the
+ * session.
+ */
+function rebuildBesideOwnServer(
+  { platform, deviceBackend, devServer, installed, request, recoveryPort, host }: NextActionFacts,
+  ownServer: DevServerLockInfo | null,
+  devNext: NextActionStatus
+): NextActionStatus | null {
+  const beside =
+    platform !== 'web' &&
+    deviceBackend !== 'eas' &&
+    ownServer?.easPlatform === null &&
+    devServer?.running &&
+    devServer.projectRootMatched !== false;
+  const need = beside ? rebuildNeed(devNext, installed) : 'none';
+  // A restart does not mend a binding file, so that repair keeps its own next step.
+  if (need === 'none' || platform === 'web' || host.unreadableBindingFile(platform)) return null;
+  return {
+    ...devNext,
+    command: restartCommand(devRerun(platform, request, recoveryPort, devNext).devCommand),
+    why: `${
+      need === 'proven'
+        ? `The ${platform} app on the device was built before a native change.`
+        : `No recorded ${platform} build matches the project, and the device did not say what it has.`
+    } The plan builds, and the running dev server must stop first.`,
+  };
 }
 
 /** Why `dev --eas` is the next step beside this platform's own EAS server. */

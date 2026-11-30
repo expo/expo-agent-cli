@@ -13,7 +13,10 @@ import {
   type NextTargetFacts,
 } from '../nextAction';
 import type { DevServerStatus, LocalDeviceStatus } from '../types';
-import { createProjectState } from '../../project/__tests__/projectStateFixture';
+import {
+  createDevClientState,
+  createProjectState,
+} from '../../project/__tests__/projectStateFixture';
 
 const state = createProjectState();
 
@@ -83,6 +86,16 @@ const unbound = (platform: string) => `No ${platform} device is bound to this wo
 const restart = (platform: string) =>
   `${unbound(platform)} The running dev server must restart to bind one.`;
 
+/** A development-build project with no recorded build, a bound device, and an app on its own server. */
+const staleBesideOwnServer = (platform: 'ios' | 'android'): Partial<Facts> => ({
+  state: createDevClientState(),
+  platform,
+  devServer: server(),
+  device: bootedIos,
+  ownLock: own,
+  bindings: [binding({ platform })],
+});
+
 type Facts = Omit<NextTargetFacts & NextActionFacts, 'host' | 'bindings' | 'recoveryPort'> & {
   bindings: BindingSummary[] | null;
 };
@@ -100,6 +113,7 @@ const defaults: Facts = {
   request: null,
   deviceBackend: 'local',
   plan: null,
+  installed: null,
 };
 
 const host: NextActionHost = {
@@ -493,6 +507,47 @@ describe(chooseNextAction, () => {
       },
       command: `${dev} --ios --port 8081 --detach --wait-ready`,
       why: null,
+    },
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+    ...(['ios', 'android'] as const).map((platform): Row => ({
+      name: `stops an own ${platform} server whose app is older than the project, then builds`,
+      facts: { ...staleBesideOwnServer(platform), installed: 'rebuild-required' },
+      command: `${dev}:stop && ${dev} --${platform} --port 8081 --detach --wait-ready`,
+      why: `The ${platform} app on the device was built before a native change. The plan builds, and the running dev server must stop first.`,
+    })),
+    {
+      name: 'stops an own server when the plan builds and the device did not answer',
+      facts: staleBesideOwnServer('ios'),
+      command: `${dev}:stop && ${dev} --ios --port 8081 --detach --wait-ready`,
+      why: 'No recorded ios build matches the project, and the device did not say what it has. The plan builds, and the running dev server must stop first.',
+    },
+    {
+      name: 'keeps smoke when the installed app is current, whatever the build record says',
+      facts: { ...staleBesideOwnServer('ios'), installed: 'up-to-date' },
+      command: `${PROGRAM_PREFIX} smoke --ios`,
+      why: expect.stringContaining('instead of starting a second server'),
+    },
+    {
+      name: 'never stops a server that runs an EAS session for a rebuild',
+      facts: {
+        ...staleBesideOwnServer('ios'),
+        ownLock: easLock('android'),
+        installed: 'rebuild-required',
+      },
+      command: `${PROGRAM_PREFIX} smoke --ios`,
+      why: expect.stringContaining('instead of starting a second server'),
+    },
+    {
+      name: 'mends an unreadable binding file before a rebuild beside an own server',
+      facts: {
+        ...staleBesideOwnServer('ios'),
+        devServer: noApp,
+        bindings: [],
+        installed: 'rebuild-required',
+      },
+      host: { unreadableBindingFile: () => '/bindings/local-ios.json' },
+      command: `rm -f '/bindings/local-ios.json' && ${dev}:stop && ${dev} --ios --port 8081 --detach --wait-ready`,
+      why: expect.stringContaining('does not parse'),
     },
     {
       name: 'removes an unreadable binding file before the dev command that would refuse on it',

@@ -195,7 +195,7 @@ describe(buildStartPlanFollowUps, () => {
       const followups = buildStartPlanFollowUps(
         mockPlan({
           steps: [],
-          devServerPort: { port: 8081, movedFrom: null, state: 'running', phase },
+          devServerPort: { port: 8081, movedFrom: null, state: 'running', phase, rebuild: 'none' },
         }),
         createProjectState({ nativeDirs }),
         platform
@@ -212,7 +212,13 @@ describe(buildStartPlanFollowUps, () => {
     const followups = buildStartPlanFollowUps(
       mockPlan({
         steps: [],
-        devServerPort: { port: 8081, movedFrom: null, state: 'running', phase: 'serving' },
+        devServerPort: {
+          port: 8081,
+          movedFrom: null,
+          state: 'running',
+          phase: 'serving',
+          rebuild: 'none',
+        },
       }),
       createProjectState(),
       'ios',

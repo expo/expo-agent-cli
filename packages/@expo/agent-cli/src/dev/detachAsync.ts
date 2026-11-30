@@ -230,9 +230,7 @@ function followsRunning(
 }
 
 function runningStopAsync(projectRoot: string, options: DevOptions, lock: DevServerLockInfo) {
-  return devServerRunningStopAsync(projectRoot, lock, options.platform, {
-    eas: options.deviceBackend === 'eas',
-  });
+  return devServerRunningStopAsync(projectRoot, lock, options);
 }
 
 /** Follow a running dev server's lock that {@link followsRunning} accepted. */

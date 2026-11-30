@@ -85,7 +85,13 @@ export type SmokeAppMismatchKind =
    * @ref llp/0005-runtime-loop-tools.rfc.md §A refused link is a device without the app
    * A development build is this project's own artefact, so the answer is `dev --<platform>`.
    */
-  | 'app-not-installed';
+  | 'app-not-installed'
+  /**
+   * @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
+   * The development build on the device carries another fingerprint than the project. The answer
+   * is `dev:stop`, then `dev --<platform>`: `dev` refuses to build beside the running server.
+   */
+  | 'stale-build';
 
 /** @see SmokeDeps.checkAppFitsProject */
 export interface SmokeAppFit {

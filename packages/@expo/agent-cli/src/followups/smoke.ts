@@ -6,6 +6,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { SmokeAppMismatchKind } from '../smoke/contract';
 import { brokenBundleFollowUps } from './smokeBundle';
+import { staleBuildFollowUps } from './smokeStaleBuild';
 import { capFollowUps, type FollowUp } from './types';
 
 export interface SmokeFollowUpInput {
@@ -84,6 +85,9 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
           why: 'Says which SDK this project is on, which is what decides which Expo Go belongs on the device.',
         },
       ]);
+    }
+    if (input.appMismatchKind === 'stale-build') {
+      return capFollowUps(staleBuildFollowUps(input.platform, onPort, input.serverStopped));
     }
     return capFollowUps([
       {

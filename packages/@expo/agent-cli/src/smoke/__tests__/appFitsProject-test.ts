@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import {
+  checkInstalledAppAsync,
+  type CheckStatus,
+  type PlatformCheck,
+} from '../../installedApp/installedAppAsync';
+import { localBuildLocation } from '../../toolchain/planLocation';
 import { createAppDeps } from '../deps/app';
 import type { SmokeDepsContext } from '../deps/shared';
 
@@ -7,6 +13,35 @@ vi.mock('../../project/expoGo', () => ({
   checkExpoGoCompatibilityAsync: vi.fn(async () => ({})),
   decidesAgainstExpoGo: () => false,
 }));
+
+vi.mock('../../deviceBinding', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../deviceBinding')>()),
+  devicesDisabled: () => false,
+}));
+vi.mock('../../installedApp/installedAppAsync', () => ({ checkInstalledAppAsync: vi.fn() }));
+
+/** A development build answers, and the device says `installed` about it. */
+function devBuildCtx(
+  installed: CheckStatus,
+  { cloud = 'fallback' }: { cloud?: 'required' | 'fallback' } = {}
+): SmokeDepsContext {
+  vi.mocked(checkInstalledAppAsync).mockResolvedValue({
+    outcome: installed,
+    platforms: { android: { status: installed } as PlatformCheck },
+  });
+  return {
+    projectRoot: '/project',
+    options: { platform: 'android' },
+    cloudRoute: { current: cloud },
+    targetSelectionAsync: async () => ({
+      classifiedTargets: { read: [{ appId: 'com.example.app' }] },
+    }),
+    targetAsync: async () => ({
+      installWithKind: 'native-build',
+      buildLocation: localBuildLocation('android'),
+    }),
+  } as unknown as SmokeDepsContext;
+}
 
 function ctxOn(cloud: 'required' | 'fallback'): SmokeDepsContext {
   return {
@@ -27,5 +62,28 @@ describe('checkAppFitsProject', () => {
     const result = await createAppDeps(ctxOn(cloud)).checkAppFitsProject('http://localhost:8081');
     expect(result.kind).toBe('expo-go-incompatible');
     expect(result.mismatch).toContain(command);
+  });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
+  it.each([
+    [
+      'an app with another fingerprint under a plan that builds',
+      'rebuild-required',
+      {},
+      'stale-build',
+    ],
+    ['an app with the project fingerprint, whatever the build record says', 'up-to-date', {}, null],
+    ['an app on an EAS session', 'rebuild-required', { cloud: 'required' }, null],
+  ] as const)('judges %s', async (_name, installed, options, kind) => {
+    const result = await createAppDeps(devBuildCtx(installed, options)).checkAppFitsProject(
+      'http://localhost:8081'
+    );
+
+    expect(result.kind).toBe(kind);
+    if (kind != null) {
+      expect(result.mismatch).toContain(
+        '"npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --android --detach --wait-ready"'
+      );
+    }
   });
 });

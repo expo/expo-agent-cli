@@ -114,11 +114,11 @@ describe(formatStartPlan, () => {
       'Dev server: port 8180, as named, which is taken.',
     ],
     [
-      { port: 8081, movedFrom: null, state: 'running', phase: 'serving' },
+      { port: 8081, movedFrom: null, state: 'running', phase: 'serving', rebuild: 'none' },
       'Dev server: port 8081, already running.',
     ],
     [
-      { port: 8081, movedFrom: null, state: 'running', phase: 'starting' },
+      { port: 8081, movedFrom: null, state: 'running', phase: 'starting', rebuild: 'none' },
       'Dev server: port 8081, still starting.',
     ],
   ])(`should name the dev server's port and its state: %o`, (devServerPort, line) => {

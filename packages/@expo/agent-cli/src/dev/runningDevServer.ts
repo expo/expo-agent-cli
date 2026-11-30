@@ -4,16 +4,29 @@
 
 import type { DevServerLockInfo } from '../devLock';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
-import type { NativePlatform, PlanPlatform } from '../plan/types';
+import { readRebuildNeedAsync, type RebuildNeed } from '../plan/rebuildNeed';
+import { rerunDevCommand } from '../plan/rerun';
+import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import type { NativePlatform } from '../plan/types';
+import { probeProjectStateAsync } from '../project/probe';
 import type { RunningDevServerPhase } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
-import { RUN_PHASE } from './runPhase';
+import { devPlanRequest } from './planRequest';
+import type { DevOptions } from './resolveOptions';
+import { RUN_PHASE, runningRow } from './runPhase';
 
-/** This project's live dev-server lock, and what its run does. */
-export type RunningDevServer = { lock: DevServerLockInfo; phase: RunningDevServerPhase };
+/**
+ * This project's live dev-server lock, what its run does, and whether the plan must build beside
+ * it. `rebuild` is `none` for every phase but `serving`.
+ */
+export type RunningDevServer = {
+  lock: DevServerLockInfo;
+  phase: RunningDevServerPhase;
+  rebuild: RebuildNeed;
+};
 
 /**
  * The lock's phase, and for a `serving` lock one `/status` probe of its URL, picks the word.
@@ -24,31 +37,73 @@ export type RunningDevServer = { lock: DevServerLockInfo; phase: RunningDevServe
  */
 export async function runningDevServerAsync(
   projectRoot: string,
-  lock: DevServerLockInfo
+  lock: DevServerLockInfo,
+  /**
+   * Asked only of a server that serves and runs no EAS session. A stop of that server would also
+   * end a billed session, which no next command does unasked.
+   */
+  readRebuildNeed: () => Promise<RebuildNeed> = async () => 'none'
 ): Promise<RunningDevServer> {
-  if (lock.phase !== 'serving') return { lock, phase: lock.phase };
+  if (lock.phase !== 'serving') return { lock, phase: lock.phase, rebuild: 'none' };
   const probe = await probeBundlerAsync(lock.url, { projectRoot });
-  const serving = probe.answering && probe.projectRootMatched !== false;
-  return { lock, phase: serving ? 'serving' : 'starting' };
+  if (!probe.answering || probe.projectRootMatched === false) {
+    return { lock, phase: 'starting', rebuild: 'none' };
+  }
+  return {
+    lock,
+    phase: 'serving',
+    rebuild: lock.easPlatform == null ? await settleRebuildNeedAsync(readRebuildNeed) : 'none',
+  };
 }
 
-/** The stop for a run, with its smoke platform resolved: a `--web` caller gets the project's default. */
+/** A next command is a courtesy: a read that fails leaves the refusal as it was. */
+async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise<RebuildNeed> {
+  try {
+    return await read();
+  } catch {
+    return 'none';
+  }
+}
+
+/**
+ * The stop for a run, with its smoke platform resolved: a `--web` caller gets the project's default.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+ * Beside a server that serves, the stop reads the plan this run would make. It binds no device and
+ * records no request.
+ */
 export async function devServerRunningStopAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
-  platform: PlanPlatform,
-  { eas = false }: { eas?: boolean } = {}
+  options: DevOptions
 ): Promise<CommandError> {
-  const running = await runningDevServerAsync(projectRoot, lock);
+  const eas = options.deviceBackend === 'eas';
+  const running = await runningDevServerAsync(projectRoot, lock, async () => {
+    if (eas || options.platform === 'web') return 'none';
+    const state = await probeProjectStateAsync(projectRoot, {
+      fingerprintCache: options.fingerprintCache,
+    });
+    const { plan } = await resolveStartPlanAsync(
+      projectRoot,
+      state,
+      devPlanRequest(projectRoot, options)
+    );
+    return readRebuildNeedAsync(projectRoot, options.platform, plan, options);
+  });
   const smokePlatform =
-    platform === 'web' ? await defaultSmokePlatformAsync(projectRoot) : platform;
-  return devServerRunningError(running, smokePlatform, { eas });
+    options.platform === 'web' ? await defaultSmokePlatformAsync(projectRoot) : options.platform;
+  return devServerRunningError(running, smokePlatform, {
+    eas,
+    devCommand: rerunDevCommand(options.platform, options.callerArgv),
+  });
 }
 
 /** One sentence for the plan's `Why` list, when the run stops instead of starting a second server. */
-export function devServerRunningReason({ lock, phase }: RunningDevServer): string {
+export function devServerRunningReason({ lock, phase, rebuild }: RunningDevServer): string {
   const row = RUN_PHASE[phase];
-  return `${row.state(lock)}; the run stops instead of starting a second ${row.second}.`;
+  return `${row.state(lock)}; the run stops instead of starting a second ${row.second}.${
+    rebuild === 'none' ? '' : ' The plan must build, and no build runs beside that dev server.'
+  }`;
 }
 
 /**
@@ -58,15 +113,19 @@ export function devServerRunningReason({ lock, phase }: RunningDevServer): strin
  * place until the running server is stopped.
  */
 export function devServerRunningError(
-  { lock, phase }: RunningDevServer,
+  running: RunningDevServer,
   smokePlatform: NativePlatform,
-  { eas = false }: { eas?: boolean } = {}
+  {
+    eas = false,
+    devCommand = `${PROGRAM_PREFIX} dev --${smokePlatform} --detach --wait-ready`,
+  }: { eas?: boolean; devCommand?: string } = {}
 ): CommandError {
+  const { lock, phase, rebuild } = running;
   const { port, pid } = lock;
   // A run whose device is on EAS reads the running server on the session.
   const smoke = `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`;
   const navigate = `${PROGRAM_PREFIX} navigate /${eas ? ' --eas' : ''}`;
-  const row = RUN_PHASE[phase];
+  const row = runningRow(running, devCommand);
   const error = new CommandError(
     'DEV_SERVER_RUNNING',
     [
@@ -77,6 +136,6 @@ export function devServerRunningError(
   );
   error.suggestedCommand = row.command ?? smoke;
   error.exitCode = EXIT_OUTCOME_FAILED;
-  error.data = { port, pid, phase };
+  error.data = { port, pid, phase, rebuild };
   return error;
 }
