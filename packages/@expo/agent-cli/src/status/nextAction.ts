@@ -11,9 +11,9 @@ import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
 import type { CheckStatus } from '../installedApp/installedAppAsync';
 import type { LastBuildRecord } from '../plan/lastBuild';
-import { rebuildNeed, type RebuildNeed } from '../plan/rebuildNeed';
+import { rebuildNeed } from '../plan/rebuildNeed';
 import { rerunDevCommand, savedRequestArgs } from '../plan/rerun';
-import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
+import type { DeviceBackend, NativePlatform, PlanPlatform, RebuildNeed } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { ProjectState, StartPlan } from '../project/types';
 import { buildNextActionStatus, resolveDefaultPlatform } from './sections';
@@ -191,7 +191,8 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
-  const rebuild = rebuildBesideOwnServer(facts, ownServer, devNext);
+  // A recorded EAS session is the device, and a restart would build for a local one.
+  const rebuild = cloud.length ? 'none' : rebuildBesideOwnServer(facts, ownServer, devNext);
   const { backend, devArgs, devCommand } = devRerun(platform, request, recoveryPort, devNext);
   if ((request || recoveryPort != null) && next.command.startsWith(`${PROGRAM_PREFIX} dev `))
     next.command =

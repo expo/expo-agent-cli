@@ -28,7 +28,6 @@ describe(rebuildNeed, () => {
     ['the plan builds and the app carries the project fingerprint', builds, 'up-to-date', 'none'],
     ['the plan only serves and the app is stale', serves, 'rebuild-required', 'none'],
     ['the plan builds on EAS by detection alone', implicitEas, 'rebuild-required', 'none'],
-    ['no plan could be made', null, 'rebuild-required', 'none'],
   ] as const)(`%s`, (_name, plan, installed, need) => {
     expect(rebuildNeed(plan, installed)).toBe(need);
   });

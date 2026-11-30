@@ -532,6 +532,16 @@ describe(chooseNextAction, () => {
       why: expect.stringContaining('instead of starting a second server'),
     },
     {
+      name: 'never stops a local server for a rebuild while an EAS session is the device',
+      facts: {
+        ...staleBesideOwnServer('ios'),
+        bindings: [binding({ backend: 'cloud', id: 'sess-live' })],
+        installed: 'rebuild-required',
+      },
+      command: expect.not.stringContaining('dev:stop'),
+      why: expect.any(String),
+    },
+    {
       name: 'binds an expired session again before a rebuild beside an own server',
       facts: {
         ...staleBesideOwnServer('ios'),

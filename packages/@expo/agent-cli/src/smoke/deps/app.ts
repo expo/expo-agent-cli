@@ -16,7 +16,7 @@ import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
 import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
-import type { SmokeDeps } from '../contract';
+import type { SmokeAppFit, SmokeDeps } from '../contract';
 import { expoGoVersionMismatch } from './device';
 import type { SmokeDepsContext } from './shared';
 
@@ -95,10 +95,7 @@ async function checkAppFitsProject(
 }
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
-// Only a proven need blocks the pass.
-async function staleBuildMismatch(
-  ctx: SmokeDepsContext
-): Promise<Awaited<ReturnType<SmokeDeps['checkAppFitsProject']>> | null> {
+async function staleBuildMismatch(ctx: SmokeDepsContext): Promise<SmokeAppFit | null> {
   const { projectRoot, options } = ctx;
   if (ctx.cloudRoute.current === 'required') return null;
   // The installed check reads the device bound to this worktree, so the run must read that device.
@@ -111,7 +108,7 @@ async function staleBuildMismatch(
   return {
     mismatch:
       "the app that answered was built before a native change: its fingerprint is not the project's, so this window is about the old build",
-    kind: 'stale-build' as const,
+    kind: 'stale-build',
     note: null,
   };
 }

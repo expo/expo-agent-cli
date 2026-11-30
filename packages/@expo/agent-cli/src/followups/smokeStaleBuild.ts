@@ -9,7 +9,6 @@ export function staleBuildFollowUps(
   platform: 'ios' | 'android',
   /** The saved request's flags and the port, so the re-run takes the route the server took. */
   devArgs: readonly string[],
-  /** Nothing is left to stop. */
   serverStopped: boolean
 ): FollowUp[] {
   const dev = rerunDevCommand(platform, devArgs);

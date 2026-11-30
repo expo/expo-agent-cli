@@ -62,7 +62,12 @@ import {
 } from './freshness';
 import { formatStatusReport } from './format';
 import { readInstalledStatusAsync, withCloudSessions } from './installed';
-import { chooseNextAction, cloudBindings, resolveNextTarget } from './nextAction';
+import {
+  chooseNextAction,
+  cloudBindings,
+  resolveNextTarget,
+  type NextActionFacts,
+} from './nextAction';
 import {
   applyEasFreshness,
   applyOpenUrls,
@@ -81,9 +86,7 @@ import type {
   BuildLookupState,
   DevServerStatus,
   FreshnessState,
-  InstalledStatus,
   LocalDeviceStatus,
-  NextActionStatus,
   OrphanSessionStatus,
   SkillsStatus,
   StatusReport,
@@ -329,7 +332,7 @@ export async function collectStatusReportAsync(
     errors,
   };
 
-  let chooseNext: ((installed: InstalledStatus | null) => NextActionStatus) | null = null;
+  let nextFacts: Omit<NextActionFacts, 'installed'> | null = null;
   if ('error' in binding) errors.binding = binding.error;
   try {
     // Plain `dev:stop` reaps them and keeps this worktree's sessions, but it also reaches this
@@ -441,35 +444,30 @@ export async function collectStatusReportAsync(
     if (report.devServer && (await leftByKilledRunAsync(projectRoot, ownLock, report.devServer))) {
       report.devServer.ownerEnded = true;
     }
-    // After the installed read below: a stale app beside a running server changes the next step.
-    chooseNext = (installed) =>
-      chooseNextAction({
-        state,
-        record,
-        platform,
-        recoveryPort,
-        devServer: report.devServer,
-        device: report.device,
-        devBuildScheme,
-        bindings: 'value' in binding ? bindings : null,
-        ownLock,
-        request,
-        deviceBackend,
-        plan,
-        // `--device` reads another device than the bound one, which a restart builds for.
-        installed: options.device
-          ? null
-          : (installed?.platforms.find((entry) => entry.platform === platform)?.status ?? null),
-        host: {
-          now: Date.now(),
-          devicesDisabled: devicesDisabled(),
-          bindsPlatform: hostBindsPlatform,
-          childStartsSession: (lock, lockPlatform) =>
-            childStartsSessionSync(projectRoot, lock, lockPlatform),
-          unreadableBindingFile: (bindingPlatform) =>
-            unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
-        },
-      });
+    // Chosen after the installed read: a stale app beside a running server changes the next step.
+    nextFacts = {
+      state,
+      record,
+      platform,
+      recoveryPort,
+      devServer: report.devServer,
+      device: report.device,
+      devBuildScheme,
+      bindings: 'value' in binding ? bindings : null,
+      ownLock,
+      request,
+      deviceBackend,
+      plan,
+      host: {
+        now: Date.now(),
+        devicesDisabled: devicesDisabled(),
+        bindsPlatform: hostBindsPlatform,
+        childStartsSession: (lock, lockPlatform) =>
+          childStartsSessionSync(projectRoot, lock, lockPlatform),
+        unreadableBindingFile: (bindingPlatform) =>
+          unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
+      },
+    };
   } else {
     // One cause, one note. The other three sections are left null, and the project line says why.
     errors.project = project.error;
@@ -529,7 +527,11 @@ export async function collectStatusReportAsync(
   } else if (installed) {
     errors.installed = installed.error;
   }
-  report.next = chooseNext?.(report.installed) ?? null;
+  // `--device` reads another device than the bound one, which a restart builds for.
+  const installedStatus = options.device
+    ? null
+    : report.installed?.platforms.find((entry) => entry.platform === nextFacts?.platform)?.status;
+  report.next = nextFacts && chooseNextAction({ ...nextFacts, installed: installedStatus ?? null });
 
   if ('value' in builds) {
     report.builds = builds.value;

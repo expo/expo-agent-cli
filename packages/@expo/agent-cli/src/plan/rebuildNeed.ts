@@ -7,8 +7,6 @@ import type { StartPlan } from '../project/types';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import type { NativePlatform, PlanPlatform, RebuildNeed } from './types';
 
-export type { RebuildNeed };
-
 const INSTALLED_READ_TIMEOUT_MS = 15_000;
 
 /**

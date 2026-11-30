@@ -4,10 +4,10 @@
 
 import type { DevServerLockInfo } from '../devLock';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
-import { readRebuildNeedAsync, type RebuildNeed } from '../plan/rebuildNeed';
+import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
-import type { NativePlatform } from '../plan/types';
+import type { NativePlatform, RebuildNeed } from '../plan/types';
 import { probeProjectStateAsync } from '../project/probe';
 import type { RunningDevServerPhase } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';

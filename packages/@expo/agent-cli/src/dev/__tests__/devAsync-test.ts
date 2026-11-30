@@ -433,17 +433,16 @@ describe(devAsync, () => {
   // One dev server per project. A run stops on the lock, before the port is probed, a device is
   // bound or a step runs.
   describe('a dev server this project already runs', () => {
-    const smoke = 'npx @expo/agent-cli smoke --ios';
     it.each([
-      ['an Expo Go run', ['--ios'], mockProjectState, smoke],
-      ['a run that names the running port', ['--ios', '--port', '8081'], mockProjectState, smoke],
-    ])(`should stop %s and name the next command`, async (_case, argv, arrange, command) => {
-      arrange();
+      ['an Expo Go run', ['--ios']],
+      ['a run that names the running port', ['--ios', '--port', '8081']],
+    ])(`should stop %s and name the next command`, async (_case, argv) => {
+      mockProjectState();
       mockRunning();
 
       await expect(devAsync(projectRoot, resolveDevOptions(argv))).rejects.toMatchObject({
         code: 'DEV_SERVER_RUNNING',
-        suggestedCommand: command,
+        suggestedCommand: 'npx @expo/agent-cli smoke --ios',
       });
 
       expect(resolvePlannedPortAsync).not.toHaveBeenCalled();
