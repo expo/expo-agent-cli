@@ -202,10 +202,10 @@ async function followRunningAsync(
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
   });
-  // A run that took the lock after the followed one ended is another run, with its own flags. A
-  // busy-port retry can move the followed run off the port this run named.
+  // A run that took the lock after the followed one ended is another run, with its own flags, even
+  // when the followed one ended in its build. A busy-port retry can move the followed run off the
+  // port this run named.
   if (
-    wait.kind !== 'build-ended' &&
     'lock' in wait &&
     (wait.lock.pid !== lock.pid ||
       (context.onRunning === 'follow-build' &&

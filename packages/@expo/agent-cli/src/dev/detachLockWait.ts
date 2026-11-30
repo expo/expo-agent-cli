@@ -74,7 +74,7 @@ async function waitForLockAsync(
 /**
  * Whether a local `dev --wait-ready` follows this lock: only a build that opens its app on this
  * run's platform, so the app wait has an app, and on the port this run named, if it named one.
- * A follower takes the owner's device and other flags.
+ * A follower takes the owner's device.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
