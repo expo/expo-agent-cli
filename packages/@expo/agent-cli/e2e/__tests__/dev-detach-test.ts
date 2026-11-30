@@ -588,11 +588,21 @@ describe('@expo/agent-cli dev --detach', () => {
             suggestedCommand: rerunDevCommand(platform, follow),
           });
 
-          const followed = await executeAgentCliAsync(projectRoot, ['dev', ...follow], {
-            env,
-            reject: false,
-          });
+          // A follower that names the planned port passes the first check, and is refused when
+          // the busy-port retry moves the run off that port.
+          const [followed, portMoved] = await Promise.all([
+            executeAgentCliAsync(projectRoot, ['dev', ...follow], { env, reject: false }),
+            executeAgentCliAsync(projectRoot, ['dev', ...follow, '--port', '8473'], {
+              env,
+              reject: false,
+            }),
+          ]);
           expect(followed.exitCode, followed.all).toBe(0);
+          expect(portMoved.exitCode, portMoved.all).toBe(20);
+          expect(JSON.parse(portMoved.stdout).error).toMatchObject({
+            code: 'DEV_SERVER_RUNNING',
+            data: { phase: 'serving', port: JSON.parse(followed.stdout).port },
+          });
           const report = JSON.parse(followed.stdout);
           expect(report).toMatchObject({
             phase: 'serving',

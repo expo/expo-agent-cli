@@ -183,18 +183,24 @@ if (
 const askedRunPort = args.includes('--port') ? args[args.indexOf('--port') + 1] : null;
 // With an explicit `--port` the real CLI asks nothing: it builds, then finds the port taken
 // (`ensurePortAvailabilityAsync`) and exits 1.
-if (
+const runPortBusy =
   (args[0] === 'run:ios' || args[0] === 'run:android') &&
   process.env.STUB_EXPO_PORT_BUSY &&
-  askedRunPort === process.env.STUB_EXPO_PORT_BUSY
-) {
-  process.stdout.write(
-    (args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s') + '\n'
+  askedRunPort === process.env.STUB_EXPO_PORT_BUSY;
+if (runPortBusy) {
+  // The port check comes after the build, so a busy port costs the build time first.
+  setTimeout(
+    () => {
+      process.stdout.write(
+        (args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s') + '\n'
+      );
+      process.stderr.write(
+        `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
+      );
+      process.exit(1);
+    },
+    Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
   );
-  process.stderr.write(
-    `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
-  );
-  process.exit(1);
 }
 
 if (
@@ -221,7 +227,11 @@ if (
 // the compiler finished and the step moved on to serving (`appReachedDevice`) — then the same dev
 // server the `start` path binds. This is the shape the F140 grace-window e2e needs: a run step
 // whose launch dies *after* the bundler has answered.
-if ((args[0] === 'run:ios' || args[0] === 'run:android') && process.env.STUB_EXPO_LISTEN) {
+if (
+  !runPortBusy &&
+  (args[0] === 'run:ios' || args[0] === 'run:android') &&
+  process.env.STUB_EXPO_LISTEN
+) {
   setTimeout(serveAfterRunBuild, Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0));
 }
 
@@ -443,7 +453,9 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-if (delayMs > 0) {
+if (runPortBusy) {
+  // Its own timer ends it, after the build.
+} else if (delayMs > 0) {
   setTimeout(exit, delayMs);
 } else {
   exit();
