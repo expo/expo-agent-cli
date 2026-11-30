@@ -885,8 +885,7 @@ describe('@expo/agent-cli dev --detach', () => {
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
-  // The fixture has no recorded build, so its plan builds. `smoke` would read the app that is on
-  // the device, so the refusal and `status` both name the stop and then `dev`.
+  // The fixture has no recorded build, so its plan builds.
   it('names dev:stop and then dev, not smoke, when the plan must build beside the server', async () => {
     const projectRoot = await setupFixtureAsync('dev-client-app');
     const port = await freePortAsync();

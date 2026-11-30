@@ -88,10 +88,11 @@ export function restartCommand(devCommand: string): string {
 }
 
 /** The `serving` row when the plan must build. @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server */
-export function rebuildRow(devCommand: string): RunPhase & { command: string } {
+export function rebuildRow(devCommand: string): RunPhase & { command: string; restarts: true } {
   const command = restartCommand(devCommand);
   return {
     ...RUN_PHASE.serving,
+    restarts: true,
     command,
     does: 'This stops the dev server, then runs the plan, which builds the app. No build runs beside a dev server.',
     why: () =>
@@ -104,6 +105,6 @@ export function rebuildRow(devCommand: string): RunPhase & { command: string } {
 export function runningRow(
   { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
   devCommand: string
-): RunPhase {
+): RunPhase & { restarts?: true } {
   return phase === 'serving' && rebuild !== 'none' ? rebuildRow(devCommand) : RUN_PHASE[phase];
 }

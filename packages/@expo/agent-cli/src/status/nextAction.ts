@@ -5,13 +5,13 @@
 import type { DevServerLockInfo } from '../devLock';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
-import { restartCommand, RUN_PHASE } from '../dev/runPhase';
+import { RUN_PHASE } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
 import type { CheckStatus } from '../installedApp/installedAppAsync';
 import type { LastBuildRecord } from '../plan/lastBuild';
-import { rebuildNeed } from '../plan/rebuildNeed';
+import { rebuildNeed, type RebuildNeed } from '../plan/rebuildNeed';
 import { rerunDevCommand, savedRequestArgs } from '../plan/rerun';
 import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
@@ -191,8 +191,7 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
-  const rebuild = expiredSession ? null : rebuildBesideOwnServer(facts, ownServer, devNext);
-  if (rebuild) return rebuild;
+  const rebuild = rebuildBesideOwnServer(facts, ownServer, devNext);
   const { backend, devArgs, devCommand } = devRerun(platform, request, recoveryPort, devNext);
   if ((request || recoveryPort != null) && next.command.startsWith(`${PROGRAM_PREFIX} dev `))
     next.command =
@@ -210,20 +209,21 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     };
   } else if (
     platform !== 'web' &&
-    bindings &&
-    !liveBound &&
-    // An app on an own EAS server can load from Metro while the session is not bound.
-    !(
-      devServer?.running &&
-      devServer.appsConnected > 0 &&
-      devServer.projectRootMatched !== false &&
-      ownServer?.easPlatform !== platform
-    ) &&
-    cloud.length === 0 &&
-    // `dev --eas` binds a cloud session and needs no local device tools. A project whose
-    // config puts this platform on EAS gets no local-device step.
-    (easServer != null ||
-      (deviceBackend !== 'eas' && !host.devicesDisabled && host.bindsPlatform(platform)))
+    (rebuild !== 'none' ||
+      (bindings &&
+        !liveBound &&
+        // An app on an own EAS server can load from Metro while the session is not bound.
+        !(
+          devServer?.running &&
+          devServer.appsConnected > 0 &&
+          devServer.projectRootMatched !== false &&
+          ownServer?.easPlatform !== platform
+        ) &&
+        cloud.length === 0 &&
+        // `dev --eas` binds a cloud session and needs no local device tools. A project whose
+        // config puts this platform on EAS gets no local-device step.
+        (easServer != null ||
+          (deviceBackend !== 'eas' && !host.devicesDisabled && host.bindsPlatform(platform)))))
   ) {
     // @ref llp/0021-honest-reports.rfc.md §How they show up
     const restart = ownServer != null && easServer == null ? restartStop(ownServer) : null;
@@ -242,6 +242,7 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
         (unreadable
           ? `The binding file ${unreadable} does not parse; a newer CLI may have written it.`
           : (easWhy ??
+            REBUILD_WHY[rebuild]?.(platform) ??
             (bound.length
               ? `The lease on the bound ${platform} device expired.`
               : `No ${platform} device is bound to this worktree.${restart ? ' The running dev server must restart to bind one.' : ''}`))) +
@@ -251,17 +252,25 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
   return next;
 }
 
+const MUST_STOP = 'The plan builds, and the running dev server must stop first.';
+const REBUILD_WHY: Partial<Record<RebuildNeed, (platform: NativePlatform) => string>> = {
+  proven: (platform) =>
+    `The ${platform} app on the device was built before a native change. ${MUST_STOP}`,
+  likely: (platform) =>
+    `No recorded ${platform} build matches the project, and the device did not say what it has. ${MUST_STOP}`,
+};
+
 /**
- * The restart beside an own server whose plan must build, or null. A server with an EAS session is
- * left alone, because its stop ends the session.
+ * The rebuild need beside an own server. A server with an EAS session is left alone, because its
+ * stop ends the session.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
  */
 function rebuildBesideOwnServer(
-  { platform, deviceBackend, devServer, installed, request, recoveryPort, host }: NextActionFacts,
+  { platform, deviceBackend, devServer, installed }: NextActionFacts,
   ownServer: DevServerLockInfo | null,
   devNext: NextActionStatus
-): NextActionStatus | null {
+): RebuildNeed {
   const beside =
     platform !== 'web' &&
     deviceBackend !== 'eas' &&
@@ -269,18 +278,7 @@ function rebuildBesideOwnServer(
     devServer?.running &&
     devServer.projectRootMatched !== false &&
     localPortOf(devServer.url) === ownServer.port;
-  const need = beside ? rebuildNeed(devNext, installed) : 'none';
-  // A restart does not mend a binding file, so that repair keeps its own next step.
-  if (need === 'none' || platform === 'web' || host.unreadableBindingFile(platform)) return null;
-  return {
-    ...devNext,
-    command: restartCommand(devRerun(platform, request, recoveryPort, devNext).devCommand),
-    why: `${
-      need === 'proven'
-        ? `The ${platform} app on the device was built before a native change.`
-        : `No recorded ${platform} build matches the project, and the device did not say what it has.`
-    } The plan builds, and the running dev server must stop first.`,
-  };
+  return beside ? rebuildNeed(devNext, installed) : 'none';
 }
 
 /** Why `dev --eas` is the next step beside this platform's own EAS server. */
