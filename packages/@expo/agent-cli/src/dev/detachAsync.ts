@@ -201,19 +201,14 @@ async function followRunningAsync(
     startedAt,
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
+    // A run that took the lock after this one is another run, with its own flags. A busy-port
+    // retry can move this run off the port the follower named.
+    follows: {
+      pid: lock.pid,
+      port: context.onRunning === 'follow-build' ? options.port : null,
+    },
   });
-  // A run that took the lock after the followed one ended is another run, with its own flags, even
-  // when the followed one ended in its build. A busy-port retry can move the followed run off the
-  // port this run named.
-  if (
-    'lock' in wait &&
-    (wait.lock.pid !== lock.pid ||
-      (context.onRunning === 'follow-build' &&
-        options.port != null &&
-        wait.lock.port !== options.port))
-  ) {
-    throw await runningStopAsync(projectRoot, options, wait.lock);
-  }
+  if (wait.kind === 'not-followed') throw await runningStopAsync(projectRoot, options, wait.lock);
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, true);
   if (wait.kind === 'build-ended' || wait.kind === 'unobserved') {
     // A foreground run writes no detached log, so an older child's verdict is not this run's.
