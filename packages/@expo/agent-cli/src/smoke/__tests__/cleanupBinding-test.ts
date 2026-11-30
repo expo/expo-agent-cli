@@ -225,27 +225,34 @@ it('a device that dev:stop could not release does not mark the dev server as sti
   expect(result.devices).toEqual([device]);
 });
 
-it('a child this run spawned that lost the lock to another run is stopped at cleanup', async () => {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-  onTestFinished(() => {
-    child.kill('SIGKILL');
-  });
-  const exited = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
-  vi.mocked(devDetachAsync).mockImplementationOnce(async (_root, _options, hooks) => {
-    hooks?.onSpawn?.(child.pid!);
-    throw new Error('another run holds the lock');
-  });
-  vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
-  const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
-  expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: true });
-  expect(await deps.stopDevServer()).toEqual({
-    ok: true,
-    target: `dev child ${child.pid}`,
-    reason: null,
-  });
-  expect(await exited).toBe('SIGTERM');
-  expect(devStopAsync).not.toHaveBeenCalled();
-});
+// POSIX only: on Windows, signalProcessAsync stops the child with taskkill through the mocked
+// child_process, and the child does not exit on SIGTERM.
+it.skipIf(process.platform === 'win32')(
+  'a child this run spawned that lost the lock to another run is stopped at cleanup',
+  async () => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: 'ignore',
+    });
+    onTestFinished(() => {
+      child.kill('SIGKILL');
+    });
+    const exited = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
+    vi.mocked(devDetachAsync).mockImplementationOnce(async (_root, _options, hooks) => {
+      hooks?.onSpawn?.(child.pid!);
+      throw new Error('another run holds the lock');
+    });
+    vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
+    const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
+    expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: true });
+    expect(await deps.stopDevServer()).toEqual({
+      ok: true,
+      target: `dev child ${child.pid}`,
+      reason: null,
+    });
+    expect(await exited).toBe('SIGTERM');
+    expect(devStopAsync).not.toHaveBeenCalled();
+  }
+);
 
 it('a start that followed another run and spawned nothing signals nothing at cleanup', async () => {
   const kill = vi.spyOn(process, 'kill');
