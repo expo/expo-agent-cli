@@ -4,6 +4,7 @@
 // connection — so these tests bind a real address in a real temporary project.
 
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 
 import { lockAddressFor } from '../address';
@@ -41,6 +42,7 @@ async function acquireAsync(info: DevServerLockInfo) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const lock of acquired.splice(0)) {
     lock.release();
   }
@@ -174,6 +176,24 @@ describe('dev server lock', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(first);
   });
 
+  // macOS answers a bind that lost a simultaneous bind with EEXIST. One process cannot race
+  // itself, so the kernel's answer is put in place of the listen.
+  it(`refuses a lock that another process bound at the same moment`, async () => {
+    const projectRoot = makeProjectRoot();
+    const first = lockInfo(projectRoot, 8089);
+    await acquireAsync(first);
+    vi.spyOn(net.Server.prototype, 'listen').mockImplementationOnce(function (this: net.Server) {
+      const error = Object.assign(new Error('listen EEXIST'), { code: 'EEXIST' });
+      queueMicrotask(() => this.emit('error', error));
+      return this;
+    });
+
+    const second = await acquireAsync(lockInfo(projectRoot, 8090));
+
+    expect(second).toMatchObject({ status: 'in-use', holder: first });
+    expect(await readDevServerLockAsync(projectRoot)).toEqual(first);
+  });
+
   it(`locks two projects independently`, async () => {
     const one = makeProjectRoot();
     const other = makeProjectRoot();
@@ -223,6 +243,20 @@ describe('dev server lock — a stale address', () => {
       expect(result.lock.replacedStale).toBe(true);
     }
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
+  });
+
+  // Without a guard, the second removal takes the first take's live socket.
+  posixOnly(`is replaced by one of the takes that find it at the same moment`, async () => {
+    const projectRoot = makeProjectRoot();
+    const { address } = lockAddressFor(projectRoot);
+    fs.writeFileSync(address, '');
+    const infos = [8097, 8098, 8099].map((port) => lockInfo(projectRoot, port));
+
+    const results = await Promise.all(infos.map((info) => acquireAsync(info)));
+
+    const winners = results.filter((result) => result.status === 'acquired');
+    expect(results.map((result) => result.status).sort()).toEqual(['acquired', 'in-use', 'in-use']);
+    expect(await readDevServerLockAsync(projectRoot)).toEqual(winners[0]?.lock.info);
   });
 
   posixOnly(`is removed on release, so nothing outlives the process`, async () => {

@@ -2,7 +2,13 @@
 // One dev server per project. A foreground `dev` whose plan serves stops on this project's live
 // lock: a second server could not hold it, so `status` and `dev:stop` could not see it.
 
-import type { DevServerLockInfo } from '../devLock';
+import {
+  publishPlannedPortAsync,
+  readDevServerLockAsync,
+  type DevServerLockInfo,
+  type RunLock,
+} from '../devLock';
+import { isHeld } from '../devLock/runState';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
@@ -128,5 +134,40 @@ export function devServerRunningError(
   error.suggestedCommand = row.command ?? smoke;
   error.exitCode = EXIT_OUTCOME_FAILED;
   error.data = { port, pid, phase, rebuild };
+  return error;
+}
+
+/**
+ * Take the run's lock before a step that serves, or throw the stop of a run that lost it.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
+ */
+export async function takeRunLockAsync(
+  lock: RunLock,
+  projectRoot: string,
+  planned: Parameters<typeof publishPlannedPortAsync>[2],
+  options: DevOptions
+): Promise<void> {
+  if (isHeld(lock.state)) return;
+  const outcome = await publishPlannedPortAsync(lock, projectRoot, planned);
+  if (outcome.status !== 'in-use') return;
+  const holder = outcome.holder ?? (await readDevServerLockAsync(projectRoot));
+  if (!holder) throw lockHeldError();
+  throw await devServerRunningStopAsync(projectRoot, holder, options);
+}
+
+/** The stop on a lock whose holder answered nothing about its run. */
+function lockHeldError(): CommandError {
+  const status = `${PROGRAM_PREFIX} status`;
+  const error = new CommandError(
+    'DEV_LOCK_HELD',
+    [
+      `Another process holds this project's dev-server lock, so nothing was started.`,
+      `Why: one project has one dev run. The holder did not say which run it is, so this run cannot name it, and a second run could not hold the lock.`,
+      `How: run "${status}" to see the dev run, then run this command again, or stop it with "${PROGRAM_PREFIX} dev:stop".`,
+    ].join('\n')
+  );
+  error.suggestedCommand = status;
+  error.exitCode = EXIT_OUTCOME_FAILED;
   return error;
 }

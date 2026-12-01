@@ -31,6 +31,7 @@ import {
   requestedOpenPlatform,
   type DevOptions,
 } from './resolveOptions';
+import { takeRunLockAsync } from './runningDevServer';
 import type { RunSteps } from './runSteps';
 
 type RunScope = { lock: RunLock; steps: RunSteps };
@@ -114,6 +115,12 @@ export class DevServerStepRunner {
     const { projectRoot, plan, options, acquired, output } = this;
     // `expo run:*` installs and launches the app itself.
     const openPlatform = step.argv[1] === 'start' ? this.openPlatform : null;
+    const phase = buildsBeforeServing(step.argv[1]) ? ('building' as const) : ('serving' as const);
+    const port = readPortArg(args);
+    if (port != null) {
+      const planned = { port, phase, easPlatform: openPlatform ? this.easPlatform : null };
+      await takeRunLockAsync(lock, projectRoot, planned, options);
+    }
     const spawnedAt = Date.now();
     // Session cleanup stays inside the active step so interruption waits for it.
     const result = await steps.stepAsync(async (signal) => {
@@ -134,7 +141,7 @@ export class DevServerStepRunner {
         output,
         signal,
         lock,
-        phase: buildsBeforeServing(step.argv[1]) ? 'building' : 'serving',
+        phase,
         // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
         easPlatform: eas?.platform ?? null,
         onDevServer: openPlatform

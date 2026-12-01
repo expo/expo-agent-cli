@@ -85,6 +85,7 @@ export async function executeDevPlanAsync(
   const outcome = await withRunAsync(
     projectRoot,
     plan,
+    options,
     server.easPlatform,
     localOpenPlatform(options),
     (lock, steps) =>

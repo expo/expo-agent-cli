@@ -155,11 +155,11 @@ export function relayedDeviceError(verdict: DetachedChildVerdict | null): Comman
 }
 
 /**
- * A spawned child's own refusal: a device refusal, or `DEV_SERVER_RUNNING` on a lock another run
- * took after this run read it. Only a spawn reads it, so an earlier run's log never names this one.
+ * A spawned child's own refusal: a device refusal, or a lock another run took after this run's
+ * read. Only a spawn reads it, so an earlier run's log never names this one.
  */
 export function relayedSpawnRefusal(verdict: DetachedChildVerdict | null): CommandError | null {
-  return verdict?.code === 'DEV_SERVER_RUNNING'
+  return verdict?.code === 'DEV_SERVER_RUNNING' || verdict?.code === 'DEV_LOCK_HELD'
     ? rebuiltChildError(verdict, verdict.code)
     : relayedDeviceError(verdict);
 }

@@ -64,6 +64,7 @@ export async function acquireDevServerLockAsync(
   let error = await listenAsync(server, address);
   let replacedStale = false;
 
+  if (error?.code === 'EEXIST') return await lostBindRaceAsync(server, address);
   if (error?.code === 'EADDRINUSE') {
     if (kind === 'pipe') {
       // A Windows named pipe exists only while the process that created it does, so an address
@@ -84,17 +85,30 @@ export async function acquireDevServerLockAsync(
     // Nothing accepted the connection, so the file is an orphan of a dead dev server. Removing it
     // can only lose an orphan: a socket file carries no state, and connecting to it is the only
     // way to reach whatever created it. What it says is never read — it was already ignored.
-    try {
-      fs.unlinkSync(address);
-    } catch {
-      // Another process got there first; the listen below decides who owns the address.
-    }
-    error = await listenAsync(server, address);
-    if (error?.code === 'EADDRINUSE') {
-      // Lost the race to another `@expo/agent-cli` that bound the freed address in between. It owns it.
-      const { info: holder } = await probeDevServerLockAsync(address);
+    // One take at a time removes it: a second removal would take the first take's live socket.
+    const guard = takeReplaceGuard(address);
+    if (guard === 'held') return await lostBindRaceAsync(server, address);
+    if (guard instanceof Error) {
       closeQuietly(server);
-      return { status: 'in-use', address, holder };
+      return { status: 'failed', address, error: guard };
+    }
+    try {
+      // Another take may have replaced the orphan since the probe above.
+      if ((await probeDevServerLockAsync(address)).connected) {
+        return await lostBindRaceAsync(server, address);
+      }
+      try {
+        fs.unlinkSync(address);
+      } catch {
+        // Already gone; the listen below decides who owns the address.
+      }
+      error = await listenAsync(server, address);
+    } finally {
+      guard.release();
+    }
+    // A take that bound the freed address in between owns it.
+    if (error?.code === 'EADDRINUSE' || error?.code === 'EEXIST') {
+      return await lostBindRaceAsync(server, address);
     }
     replacedStale = error == null;
   }
@@ -117,6 +131,48 @@ export async function acquireDevServerLockAsync(
     status: 'acquired',
     lock: createHandle(server, kind, address, replacedStale, update, () => current),
   };
+}
+
+/**
+ * Another process holds the address, or takes it now: macOS answers a bind that lost a
+ * simultaneous bind with EEXIST. The winner may not listen yet, so the connection gets a few tries.
+ */
+async function lostBindRaceAsync(
+  server: net.Server,
+  address: string
+): Promise<DevServerLockResult> {
+  closeQuietly(server);
+  for (let tries = 0; ; tries++) {
+    const probe = await probeDevServerLockAsync(address);
+    if (probe.connected || tries === 5) return { status: 'in-use', address, holder: probe.info };
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** A guard older than this belongs to a take that died while it held it. */
+const REPLACE_GUARD_STALE_MS = 10_000;
+
+/** The right to replace an orphan socket file: a directory that only one process can create. */
+function takeReplaceGuard(address: string): { release(): void } | 'held' | NodeJS.ErrnoException {
+  const guard = `${address}.replace`;
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.mkdirSync(guard);
+      return { release: () => fs.rmSync(guard, { recursive: true, force: true }) };
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return error as NodeJS.ErrnoException;
+      if (tries > 0 || !isOlderThan(guard, REPLACE_GUARD_STALE_MS)) return 'held';
+      fs.rmSync(guard, { recursive: true, force: true });
+    }
+  }
+}
+
+function isOlderThan(file: string, ms: number): boolean {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs > ms;
+  } catch {
+    return false;
+  }
 }
 
 /** Wrap the listening server in the handle its holder releases. */

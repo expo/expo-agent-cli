@@ -11,12 +11,22 @@ import type { DevServerLockHandle, DevServerLockInfo } from './types';
 type Published = Extract<RunEvent, { type: 'published' }>;
 
 /**
+ * What a `published` event came to. `in-use`: another live process holds this project's lock;
+ * `holder` is its answer, or null when it answered nothing. `settled` is every other end.
+ */
+export type PublishOutcome =
+  | { status: 'settled' }
+  | { status: 'in-use'; holder: DevServerLockInfo | null };
+
+const SETTLED: PublishOutcome = { status: 'settled' };
+
+/**
  * A run's dev-server lock. Every change goes through {@link nextRunState}; this class does the
  * socket work the new state needs: take, answer, or release. Only a take is async, so
  * `published` has its own entry, {@link RunLock.publishAsync}.
  *
- * Best effort by contract: the dev server is the product and the lock is a convenience, so no
- * method throws, and an illegal event changes nothing.
+ * No method throws, and an illegal event changes nothing. A take that another process won is the
+ * one failure a caller hears of ({@link PublishOutcome}).
  */
 export class RunLock {
   readonly #projectRoot: string;
@@ -37,26 +47,31 @@ export class RunLock {
   }
 
   /** The `published` event. Takes the lock first when the run holds none. */
-  async publishAsync(published: Published): Promise<void> {
+  async publishAsync(published: Published): Promise<PublishOutcome> {
     const next = nextRunState(this.#state, published);
-    if (this.#handle || !next || !isHeld(next)) return this.#commit(published);
-    const handle = await acquireAsync(
+    if (this.#handle || !next || !isHeld(next)) {
+      this.#commit(published);
+      return SETTLED;
+    }
+    const take = await acquireAsync(
       this.#projectRoot,
       lockInfo(this.#projectRoot, this.#localOpenPlatform, next),
       published.source
     );
-    if (!handle) return;
+    if (take.status !== 'acquired') return take;
+    const handle = take.lock;
     // The run ended while the take ran: the lock has nothing left to answer for.
-    if (this.#state.phase === 'released') return handle.release();
+    if (this.#state.phase === 'released') {
+      handle.release();
+      return SETTLED;
+    }
     // Again from the state now: an EAS open can start while the take runs. A state the publish
     // no longer holds the lock in keeps no socket.
     const now = nextRunState(this.#state, published);
-    if (!now || !isHeld(now)) {
-      handle.release();
-      return this.#commit(published);
-    }
-    this.#handle = handle;
+    if (now && isHeld(now)) this.#handle = handle;
+    else handle.release();
     this.#commit(published);
+    return SETTLED;
   }
 
   /**
@@ -138,12 +153,12 @@ function lockInfo(
   };
 }
 
-/** Take the lock for a dev server on the published port. Null when it cannot be taken. */
+/** Take the lock for a dev server on the published port. */
 async function acquireAsync(
   projectRoot: string,
   info: DevServerLockInfo,
   source: Published['source']
-): Promise<DevServerLockHandle | null> {
+): Promise<{ status: 'acquired'; lock: DevServerLockHandle } | PublishOutcome> {
   const address = lockAddressOrEmpty(projectRoot);
   try {
     const result = await acquireDevServerLockAsync(info);
@@ -159,20 +174,18 @@ async function acquireAsync(
           portSource: source,
           pid: process.pid,
         });
-        return result.lock;
+        return result;
       }
 
       case 'in-use':
-        // Two dev servers for one project is a thing people do on purpose, and `expo start` says
-        // which port it took, so this is reported on the event stream and nowhere else: a warning
-        // here would land in the middle of the bundler's output for a situation that is fine.
+        // No warning: `dev` stops with its own error, and `start` allows a second server.
         event('dev_lock_skipped', {
           address: result.address,
           reason: 'in-use',
           holderUrl: result.holder?.url ?? null,
           holderPid: result.holder?.pid ?? null,
         });
-        return null;
+        return { status: 'in-use', holder: result.holder };
 
       case 'failed':
         event('dev_lock_skipped', {
@@ -183,15 +196,15 @@ async function acquireAsync(
         Log.warn(
           `Could not publish the dev server port for this project (${result.error.message}). The dev server is unaffected; other ${PROGRAM_NAME} commands may have to scan for its port. Pass --dev-server-url to name it instead.`
         );
-        return null;
+        return SETTLED;
     }
   } catch (error: unknown) {
-    // The lock must never be the reason a dev server run reports a problem.
+    // A take that threw names no holder, so the run goes on without a lock.
     debugEvent('dev_lock_skipped', {
       address,
       reason: 'error',
       error: debugEvent.error(error as Error),
     });
-    return null;
+    return SETTLED;
   }
 }
