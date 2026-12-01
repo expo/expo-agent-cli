@@ -1,10 +1,9 @@
 // @ref llp/0027-everything-on-eas.rfc.md §The open is a session
 // @ref llp/0035-one-device-per-worktree.rfc.md §Session binding
 //
-// A foreground `dev --eas` opens the app in the same process as the dev server, so what the open
-// could not do is said on stderr and the server stays up. Each case runs `go-app` with a 5 s stub
-// dev server and the stub `eas`; each has its own fixture copy, port and stub log, so they run
-// concurrently. `dev-eas-test.ts` covers the steps and the open that succeeds.
+// A foreground `dev --eas` opens the app in the process of the dev server, so what the open could
+// not do is said on stderr and the server stays up. Each case has its own fixture, port and stub
+// log, so the cases run concurrently.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -59,7 +58,6 @@ async function foregroundOpenAsync(
 }
 
 describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends', () => {
-  // Each row is one way the open ends without the app on a session.
   it.each<{
     port: number;
     name: string;
