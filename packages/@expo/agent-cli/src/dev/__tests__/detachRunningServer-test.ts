@@ -51,15 +51,13 @@ const CHILD_PID = 4242;
 const OTHER_PID = 9999;
 
 function lock(pid: number, phase: DevServerLockInfo['phase'] = 'serving'): DevServerLockInfo {
-  return {
-    ...lockInfo({ phase }),
+  return lockInfo({
     url: 'http://127.0.0.1:8393',
     port: 8393,
     pid,
-    projectRoot,
-    portReported: true,
+    phase,
     startedAt: new Date(Date.now()).toISOString(),
-  };
+  });
 }
 
 /** A spawned child that writes `log` and exits with `code`; null keeps it running. */
@@ -137,40 +135,33 @@ describe('a lock another run takes after the spawn', () => {
       devServerRunningError({ lock: lock(OTHER_PID), phase: 'serving', rebuild: 'none' }, 'ios')
     );
 
-  it("relays the child's DEV_SERVER_RUNNING to a local run", async () => {
-    spawnChild(childRefusal(), 20);
+  it.each([
+    [
+      "the child's DEV_SERVER_RUNNING",
+      childRefusal,
+      20,
+      { code: 'DEV_SERVER_RUNNING', exitCode: 20, data: { pid: OTHER_PID, phase: 'serving' } },
+    ],
+    [
+      'a refusal built from the lock when the child exits 20 with an empty log',
+      () => [],
+      20,
+      { code: 'DEV_SERVER_RUNNING', exitCode: 20, data: { pid: OTHER_PID, phase: 'serving' } },
+    ],
+    [
+      "the child's device refusal unchanged",
+      () => childLogOf(deviceUnavailableError('no-ios-runtime', { platform: 'ios' })),
+      7,
+      { code: 'DEVICE_UNAVAILABLE' },
+    ],
+  ])('relays %s to a local run', async (_name, log, exitCode, expected) => {
+    spawnChild(log(), exitCode);
 
     const result = run(['--local']);
     await vi.runAllTimersAsync();
 
-    expect(await result).toMatchObject({
-      code: 'DEV_SERVER_RUNNING',
-      exitCode: 20,
-      data: { pid: OTHER_PID, phase: 'serving' },
-    });
+    expect(await result).toMatchObject(expected);
     expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
-  });
-
-  it('builds the refusal from the lock when the child exits 20 with an empty log', async () => {
-    spawnChild([], 20);
-
-    const result = run(['--local']);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({
-      code: 'DEV_SERVER_RUNNING',
-      exitCode: 20,
-      data: { pid: OTHER_PID },
-    });
-  });
-
-  it('relays a device refusal of the child unchanged', async () => {
-    spawnChild(childLogOf(deviceUnavailableError('no-ios-runtime', { platform: 'ios' })), 7);
-
-    const result = run(['--local']);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 'DEVICE_UNAVAILABLE' });
   });
 
   it('names no server of another run while the child still runs', async () => {
@@ -190,7 +181,6 @@ describe('a lock another run takes after the spawn', () => {
     const result = run(['--local', '--wait-ready'], { reuseRunning: true });
     await vi.runAllTimersAsync();
 
-    // The spawned child refused, so the run is the other one's, not this call's to stop.
     expect(await result).toEqual({ code: 0, run: 'followed', pid: OTHER_PID });
     expect(cliEvent).toHaveBeenCalledWith(
       'dev_detach',

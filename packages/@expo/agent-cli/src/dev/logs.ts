@@ -46,11 +46,10 @@ export const agentCliDevLogs: Command = async (argv) => {
     },
     {
       argv,
-      // The remaining options are resolved by `resolveDevLogsOptions`, which owns their errors.
+      // `resolveDevLogsOptions` owns the other options and rejects a stray argument.
+      // @see llp/0010-agent-conventions.rfc.md §Registry rules, rule d
       permissive: true,
       command: 'dev:logs',
-      // The permissive parse puts unrecognized options into `_`, so this command's own resolver is
-      // what rejects a stray argument (llp/0010 §Registry rules, rule d).
       positionalArgs: 'own',
     }
   );
@@ -67,7 +66,6 @@ export const agentCliDevLogs: Command = async (argv) => {
 
   return (async () => {
     const options = resolveDevLogsOptions(argv ?? []);
-    // Asserting: the log lives inside the project, so there is no reading one from outside.
     const projectRoot = findUpProjectRootOrAssert(process.cwd());
 
     const { devLogsAsync } = require('./logsAsync') as typeof import('./logsAsync');

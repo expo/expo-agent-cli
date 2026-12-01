@@ -35,12 +35,14 @@ const BOUND_EMULATOR: BoundDevice = {
   origin: { kind: 'spawned', avd: 'Pixel_9', port: 5554, emulatorPid: 4242 },
 };
 
-function mockOpenOk() {
-  vi.mocked(openRouteAsync).mockResolvedValue({
-    exitCode: 0,
-    command: 'xcrun simctl openurl',
-  } as any);
-}
+const open = (options: Partial<Parameters<typeof openAppOnDeviceAsync>[1]> = {}) =>
+  openAppOnDeviceAsync(projectRoot, {
+    platform: 'ios',
+    expoGo: true,
+    devServerUrl: DEV_SERVER,
+    device: BOUND,
+    ...options,
+  });
 
 beforeEach(() => {
   vi.mocked(simulatorHasAppAsync).mockResolvedValue(true);
@@ -51,7 +53,10 @@ beforeEach(() => {
     replaced: null,
     reason: null,
   });
-  mockOpenOk();
+  vi.mocked(openRouteAsync).mockResolvedValue({
+    exitCode: 0,
+    command: 'xcrun simctl openurl',
+  } as any);
 });
 
 afterEach(() => {
@@ -60,14 +65,12 @@ afterEach(() => {
 
 describe(openAppOnDeviceAsync, () => {
   it(`opens on the bound simulator, probes nothing and boots nothing`, async () => {
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
+    expect(await open()).toMatchObject({
+      opened: true,
+      deviceId: 'UDID-1',
+      booted: false,
+      reason: null,
     });
-
-    expect(report).toMatchObject({ opened: true, deviceId: 'UDID-1', booted: false, reason: null });
     expect(openRouteAsync).toHaveBeenCalledWith(
       projectRoot,
       expect.objectContaining({
@@ -80,42 +83,21 @@ describe(openAppOnDeviceAsync, () => {
     );
   });
 
-  it(`reports the boot the registry did`, async () => {
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-      justBooted: true,
-    });
-
-    expect(report).toMatchObject({ opened: true, booted: true });
-  });
-
   it.each([
     ['ios', 'iOS simulator'],
     ['android', 'Android emulator instance'],
   ] as const)(`stops on %s with no bound device`, async (platform, noun) => {
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform,
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
+    expect(await open({ platform, device: undefined })).toMatchObject({
+      opened: false,
+      reason: `no ${noun} is bound to this worktree`,
     });
-
-    expect(report).toMatchObject({ opened: false, reason: `no ${noun} is bound to this worktree` });
     expect(openRouteAsync).not.toHaveBeenCalled();
   });
 
   it(`opens on the bound emulator instance, asking adb through the same door`, async () => {
     vi.mocked(androidHasAppAsync).mockResolvedValue(true);
 
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'android',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND_EMULATOR,
-      justBooted: true,
-    });
+    const report = await open({ platform: 'android', device: BOUND_EMULATOR, justBooted: true });
 
     expect(report).toMatchObject({ opened: true, deviceId: 'emulator-5554', booted: true });
     expect(androidHasAppAsync).toHaveBeenCalledWith('emulator-5554', 'host.exp.exponent');
@@ -125,41 +107,21 @@ describe(openAppOnDeviceAsync, () => {
     );
   });
 
-  it(`installs Expo Go when the device has not got it`, async () => {
-    vi.mocked(simulatorHasAppAsync).mockResolvedValue(false);
+  it.each([
+    ['the device has not got it', () => vi.mocked(simulatorHasAppAsync).mockResolvedValue(false)],
+    [
+      "its version does not match the SDK's release",
+      () => vi.mocked(checkExpoGoVersionAsync).mockResolvedValue({ verdict: 'mismatch' } as any),
+    ],
+  ])(`installs Expo Go when %s`, async (_case, arrange) => {
+    arrange();
 
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-    });
-
+    expect(await open()).toMatchObject({ opened: true, installedExpoGo: true });
     expect(installExpoGoAsync).toHaveBeenCalledWith('UDID-1', 'ios', '54.0.0');
-    expect(report).toMatchObject({ opened: true, installedExpoGo: true });
-  });
-
-  it(`replaces an Expo Go whose version does not match the SDK's release`, async () => {
-    vi.mocked(checkExpoGoVersionAsync).mockResolvedValue({ verdict: 'mismatch' } as any);
-
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-    });
-
-    expect(installExpoGoAsync).toHaveBeenCalled();
-    expect(report.opened).toBe(true);
   });
 
   it(`installs nothing for a development build, whose install is a build`, async () => {
-    await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: false,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-    });
+    await open({ expoGo: false });
 
     expect(simulatorHasAppAsync).not.toHaveBeenCalled();
     expect(installExpoGoAsync).not.toHaveBeenCalled();
@@ -167,49 +129,37 @@ describe(openAppOnDeviceAsync, () => {
   });
 
   it(`goes no further once the dev server is gone`, async () => {
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-      stillWanted: () => false,
-    });
+    const report = await open({ stillWanted: () => false });
 
-    expect(report.opened).toBe(false);
-    expect(report.reason).toContain('dev server stopped');
+    expect(report).toMatchObject({
+      opened: false,
+      reason: expect.stringContaining('dev server stopped'),
+    });
     expect(openRouteAsync).not.toHaveBeenCalled();
   });
 
-  it(`reports a refused deep link instead of throwing`, async () => {
-    vi.mocked(openRouteAsync).mockResolvedValue({
-      exitCode: 1,
-      command: 'xcrun simctl openurl',
-    } as any);
+  it.each([
+    [
+      'a refused deep link',
+      () =>
+        vi
+          .mocked(openRouteAsync)
+          .mockResolvedValue({ exitCode: 1, command: 'xcrun simctl openurl' } as any),
+      'refused the deep link',
+    ],
+    [
+      'a thrown open',
+      () =>
+        vi
+          .mocked(openRouteAsync)
+          .mockRejectedValue(
+            new CommandError('NO_BOUND_DEVICE', 'The bound ios device is gone.\nWhy: gone.')
+          ),
+      'The bound ios device is gone',
+    ],
+  ])(`turns %s into a reason, never a rejection`, async (_case, arrange, reason) => {
+    arrange();
 
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-    });
-
-    expect(report.opened).toBe(false);
-    expect(report.reason).toContain('refused the deep link');
-  });
-
-  it(`turns a thrown open into a reason, never a rejection`, async () => {
-    vi.mocked(openRouteAsync).mockRejectedValue(
-      new CommandError('NO_BOUND_DEVICE', 'The bound ios device is gone.\nWhy: gone.')
-    );
-
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      device: BOUND,
-    });
-
-    expect(report.opened).toBe(false);
-    expect(report.reason).toContain('The bound ios device is gone');
+    expect(await open()).toMatchObject({ opened: false, reason: expect.stringContaining(reason) });
   });
 });

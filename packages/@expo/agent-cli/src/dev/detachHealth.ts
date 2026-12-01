@@ -26,7 +26,7 @@ import { RUN_PHASE } from './runPhase';
  * Time to catch an app-open failure after the bundler starts answering. Expo CLI has no
  * app-open success signal, so a later failure can still land after the deadline.
  *
- * @ref llp/0021-honest-reports.rfc.md §The rules — F140
+ * @ref llp/0021-honest-reports.rfc.md §The rules
  */
 export const OPEN_PLATFORM_GRACE_MS = 1500;
 
@@ -146,8 +146,7 @@ export async function waitForChildVerdictAsync(
 /**
  * A device refusal the child raised, rebuilt as the child raised it: code, exit and How line.
  *
- * @ref llp/0035-one-device-per-worktree.rfc.md §Output and errors — the agent's recovery is the
- * child's own `dev` or `dev:stop` command, not `dev:logs`.
+ * @ref llp/0035-one-device-per-worktree.rfc.md §Output and errors
  */
 export function relayedDeviceError(verdict: DetachedChildVerdict | null): CommandError | null {
   return verdict != null && isRelayedDeviceCode(verdict.code)
@@ -181,7 +180,7 @@ function rebuiltChildError(verdict: DetachedChildVerdict, code: string): Command
  * Let the child's handoff or exit explain a failed readiness wait. Missing status alone
  * can mean a cold build is still in progress.
  *
- * @ref llp/0021-honest-reports.rfc.md §The rules — F153
+ * @ref llp/0021-honest-reports.rfc.md §The rules
  */
 export async function waitFailureAsync(
   projectRoot: string,
@@ -195,26 +194,22 @@ export async function waitFailureAsync(
   return failure ? { failure, verdict } : null;
 }
 
-/** Why a detached run that had come up is not something this command may report success for. */
+/** Why this command may not report success for a detached run that had come up. */
 export type DetachFailureKind =
-  /** The child stopped at a step only a person can complete, and said which. */
+  /** The child stopped at a step only a person can complete. */
   | 'needs-human'
   /** The child is gone, and its log holds no handoff. */
   | 'child-exited'
-  /** The child is alive and the bundler that had answered `/status` no longer does. */
+  /** The child is alive and its bundler no longer answers `/status`. */
   | 'not-answering';
 
-/** What the checks said at the moment the report was about to be printed. */
+/** What the checks said just before the report. */
 export interface DetachCheck {
-  /** The child process this run spawned has exited. */
   exited: boolean;
-  /** The child's own conclusion, read out of its log. */
   verdict: DetachedChildVerdict | null;
   /**
-   * Whether `/status` still answered.
-   *
-   * Null when readiness was never established — a run without `--wait-ready` claims nothing about
-   * the bundler, so a bundler that is still working is not a failure of this run.
+   * Whether `/status` still answered. Null when readiness was never established: a run without
+   * `--wait-ready` claims nothing about the bundler, so a busy bundler is not a failure.
    */
   statusAnswering: boolean | null;
 }
@@ -224,8 +219,7 @@ export function resolveDetachFailure({
   verdict,
   statusAnswering,
 }: DetachCheck): DetachFailureKind | null {
-  // The handoff block is written by `reportCmdError` and by nothing else, so a log that has one is the
-  // log of a process on its way out — conclusive whether or not its exit has been observed yet.
+  // Only a process on its way out writes the handoff, so it is conclusive before the exit is seen.
   if (verdict?.scenario != null) {
     return 'needs-human';
   }
@@ -242,8 +236,8 @@ export function readChildVerdictSync(
   projectRoot: string,
   since?: number
 ): DetachedChildVerdict | null {
-  // A reused foreground server can have an earlier detached run's log beside it. Use the same
-  // freshness rule as resolveDevServerReach, rechecking on each read for a newly written handoff.
+  // A reused foreground server can have an earlier detached run's log beside it. Keep this
+  // freshness rule the same as resolveDevServerReach's, and recheck it on each read.
   if (since != null) {
     try {
       if (fs.statSync(detachedLogPath(projectRoot)).mtimeMs < since) return null;
@@ -347,8 +341,7 @@ export function lostDevServerError(lock: DevServerLockInfo, logFile: string): Co
 /**
  * The error for a detached run whose lock still says `building` when the wait ends.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — exit 22: the run is alive,
- * and the same command follows it.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 export function stillBuildingOnLockError(
   lock: DevServerLockInfo,
@@ -379,8 +372,7 @@ export function stillBuildingOnLockError(
 /**
  * The error for a detached run that held a `building` lock and ended before it served.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the run is gone, so the
- * build failed or was stopped: the log says which.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 export function buildEndedError(lock: DevServerLockInfo, exitCode: number | null): CommandError {
   const logFile = detachedLogPath(lock.projectRoot);

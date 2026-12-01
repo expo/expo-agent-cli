@@ -9,7 +9,6 @@ import { isProcessRunning } from './processLiveness';
 import { signalAndWaitAsync, type SignalOutcome } from './processStop';
 import type { DevStopOptions } from './resolveStopOptions';
 
-/** How long the ownership read may take. */
 const OWNERSHIP_READ_TIMEOUT_MS = 1500;
 
 export interface UntrackedDevServer {
@@ -22,15 +21,6 @@ export interface UntrackedDevServer {
 }
 
 /**
- * What the record of a dead run proves about its port now.
- * - `orphan`: the run's own dev server still serves there.
- * - `stale`: another process, another project, or nothing answers there; the record is spent.
- */
-export type EndedRunVerdict =
-  | { kind: 'orphan'; server: UntrackedDevServer }
-  | { kind: 'stale'; runPid: number };
-
-/**
  * The record of this project's last run when that run died without its cleanup: the record is
  * still there and its pid is gone. Callers read the lock first; a live holder's record is null here.
  */
@@ -40,16 +30,16 @@ export function readEndedDevRun(projectRoot: string): DevRunRecord | null {
 }
 
 /**
- * Judge the port of a dead run by four proofs: no live holder (the record's pid is gone), the
- * record names the pid the run saw listen once its dev server reported the port, that pid is the
- * one process listening there now, and its `/status` names this project. A dev server started by hand (`npx expo start`)
- * is another process, even on a port an earlier run used, so it is never an orphan.
- *
- * Reads only. Null when no dead run left a record, or when nothing was proved: the read ran out of
- * time, this machine would not name the listener, or the recorded pid still listens but the rest
- * of the proof failed (another listener beside it, a `/status` that did not name this project).
+ * Judge the port of a dead run by the four proofs of llp/0004 §Daemonization. Reads only.
+ * - `orphan`: the run's own dev server still serves there.
+ * - `stale`: another process, another project, or nothing answers there; the record is spent.
+ * - null: no dead run left a record, or nothing was proved either way.
  */
-export async function judgeEndedRunAsync(projectRoot: string): Promise<EndedRunVerdict | null> {
+export async function judgeEndedRunAsync(
+  projectRoot: string
+): Promise<
+  { kind: 'orphan'; server: UntrackedDevServer } | { kind: 'stale'; runPid: number } | null
+> {
   const run = readEndedDevRun(projectRoot);
   if (run == null) {
     return null;
@@ -81,15 +71,14 @@ export async function claimEndedRunAsync(projectRoot: string): Promise<Untracked
   return verdict?.kind === 'orphan' ? verdict.server : null;
 }
 
-/** Whether a command aimed at `port` (none: this project's dev server) is aimed at `server`. */
+/** Whether a command aimed at `port` (null: this project's dev server) is aimed at `server`. */
 export function servesPortOf(server: UntrackedDevServer, port: number | null): boolean {
   return port == null || port === server.port;
 }
 
 /**
- * Stop the dev server a killed run left: signal the pid its record names and wait for it to go.
- * The record and `/status` are the proof a lock would have given, so no `--force` is asked for.
- * The dev server only: no lock is read and no device is touched.
+ * Stop the dev server a killed run left. The record and `/status` are the proof a lock would give,
+ * so no `--force` is asked for. No lock is read and no device is touched.
  */
 export async function stopUntrackedDevServerAsync(
   projectRoot: string,
@@ -104,7 +93,6 @@ export async function stopUntrackedDevServerAsync(
   return outcome;
 }
 
-/** One sentence that names the server and why no run owns it. */
 export function untrackedDevServerClause({ port, listener }: UntrackedDevServer): string {
   return `This project's dev server on port ${port} (pid ${listener.pid}) has no lock: the run that started it was killed`;
 }

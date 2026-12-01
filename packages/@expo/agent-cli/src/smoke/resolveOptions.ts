@@ -27,7 +27,11 @@ export function coldWaitMs(defaultMs: number): number {
 export interface SmokeOptions {
   route: string | null;
   platform: 'ios' | 'android';
-  /** @see llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */
+  /**
+   * Resolved like `navigate`, because the route phase is `navigate`. A different rule would
+   * screenshot another device than the one the route opened.
+   * @see llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
+   */
   readonly cloud: CloudPreference;
   /** Read only when the run starts its own dev server (llp/0015 §The device backend). */
   configuredEas: boolean;

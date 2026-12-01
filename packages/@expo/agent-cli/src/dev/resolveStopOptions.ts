@@ -1,48 +1,27 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-// Argument resolution for `@expo/agent-cli dev:stop`. Pure: argv in, options out, `CommandError` for
-// anything a user can get wrong.
 
 import { PROGRAM_PREFIX } from '../programName';
 import { parseArgsOrThrow, resolveDuration, strayArgumentError } from '../utils/args';
 import { CommandError } from '../utils/errors';
 
-/** How long to wait for the dev server to go, when `--timeout` says nothing. */
 export const DEFAULT_DEV_STOP_TIMEOUT_MS = 10_000;
 
-/** The signal `dev:stop` sends when `--signal` says nothing: it lets the dev server shut its bundler down. */
 export const DEFAULT_DEV_STOP_SIGNAL: NodeJS.Signals = 'SIGTERM';
 
-/**
- * Signals this command will send.
- *
- * A closed list, not an arbitrary string: the point of the command is that the caller does not
- * have to compose a `kill` invocation, and accepting `SIGHUP` or `SIGUSR2` here would put them
- * back in the business of knowing what a dev server does with one.
- */
+/** A closed list: with `SIGHUP` or `SIGUSR2` the caller would have to know what a dev server does with one. */
 export const DEV_STOP_SIGNALS: NodeJS.Signals[] = ['SIGTERM', 'SIGINT', 'SIGKILL'];
 
 export interface DevStopOptions {
   /**
-   * `--eas`: also end this project's EAS Simulator session, the one `dev --eas` opened the app on.
-   *
+   * `--eas`: also end this project's EAS Simulator session.
    * @ref llp/0027-everything-on-eas.rfc.md §dev:stop
-   * Named rather than implied: a session bills, and stopping one somebody else is driving is the
-   * one thing a stop must not do by accident. The session is found the way every `--eas` command
-   * finds it, and stopped by id.
    */
   eas: boolean;
   release?: boolean;
   /** Internal: smoke releases only the platform it used. */
   platform?: 'ios' | 'android';
-  /**
-   * Port to look at when no lock answers, or null to look at none.
-   *
-   * Null rather than 8081: without a lock this command has not been *told* which dev server the
-   * caller means, and guessing 8081 is how a command ends up reporting on — or killing — another
-   * project's. Naming the port is the caller saying which one they mean.
-   */
+  /** Port to look at when no lock answers, or null to look at none (llp/0005 §Stopping the app rejects 8081). */
   port: number | null;
-  /** Signal to send. */
   signal: NodeJS.Signals;
   /** Stop a dev server on `--port` that no lock answers for. */
   force: boolean;
@@ -66,12 +45,7 @@ const DEV_STOP_ARGS = {
   '-p': '--port',
 };
 
-/**
- * Resolve the arguments of `@expo/agent-cli dev:stop`.
- *
- * @throws {CommandError} `BAD_ARGS` for an unusable port, a signal this command does not send, an
- * unusable timeout, or a positional argument it has no place for.
- */
+/** @throws {CommandError} `BAD_ARGS` for an unusable port, signal, timeout, or a positional argument. */
 export function resolveDevStopOptions(argv: string[]): DevStopOptions {
   const args = parseArgsOrThrow(DEV_STOP_ARGS, argv, 'dev:stop');
 
@@ -104,7 +78,6 @@ export function resolveDevStopOptions(argv: string[]): DevStopOptions {
   };
 }
 
-/** Read `--port` as a TCP port. */
 function parsePort(value: unknown): number {
   const port = Number(String(value).trim());
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {

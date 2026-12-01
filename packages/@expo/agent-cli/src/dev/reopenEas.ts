@@ -1,4 +1,4 @@
-// @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — an existing Metro can get a fresh session.
+// @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import { readLastBuildRecord } from '../plan/lastBuild';
 import { probeProjectStateAsync } from '../project/probe';
@@ -7,29 +7,13 @@ import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync } from './openAppEas';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 
-/** The session a reopen used, and the targets that the open replaces. */
-export interface EasReopen {
-  sessionId: string | null;
-  /**
-   * Targets listed right before the open, when the open reloads the app. A development build gets
-   * the launcher URL, which loads the app again. Expo Go gets its route link, which only moves an
-   * app that is already loaded: its target stays, so none is stale.
-   */
-  staleTargetIds: string[];
-}
-
-/**
- * Open the app on this worktree's EAS session for a running Metro. Null when the run opens
- * nothing. Throws the refusal of the open.
- *
- * @param tunnelUrl the running Metro's current tunnel, or null when it has none.
- */
+/** Null when the run opens nothing. Throws the refusal of the open. */
 export async function reopenEasAsync(
   projectRoot: string,
   options: DevOptions,
   devServerUrl: string,
   tunnelUrl: string | null
-): Promise<EasReopen | null> {
+): Promise<{ sessionId: string | null; staleTargetIds: string[] } | null> {
   const platform = easOpenPlatform(options);
   if (!platform) return null;
   if (!tunnelUrl) throw noTunnelError(platform);
@@ -60,6 +44,7 @@ export async function reopenEasAsync(
   if (!result.opened) throw reopenFailedError(platform, result.sessionId, result.reason);
   return {
     sessionId: result.sessionId,
+    // Expo Go's route link only moves the loaded app, so its target stays and none is stale.
     staleTargetIds: expoGo ? [] : (result.targetsBeforeOpen ?? []),
   };
 }
@@ -81,7 +66,6 @@ function reopenFailedError(
   return error;
 }
 
-/** A Metro with no tunnel cannot serve an EAS session, which runs off this machine. */
 function noTunnelError(platform: 'ios' | 'android'): CommandError {
   const error = new CommandError(
     'DEVICE_UNAVAILABLE',

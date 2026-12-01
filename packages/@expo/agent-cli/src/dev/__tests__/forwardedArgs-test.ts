@@ -1,6 +1,4 @@
 // @ref llp/0015-backend-selection-and-config.rfc.md §The plan approved is the plan run
-// Friction run 7's F71 and the 2026-08-26 live run's S5: `dev --plan --tunnel` printed a command
-// that was not the command the run executed.
 
 import type { PlanStep, StartPlan } from '../../project/types';
 import {
@@ -21,34 +19,37 @@ function plan(...steps: PlanStep[]): StartPlan {
 }
 
 describe(forwardedStepArgs, () => {
-  it(`should add the caller's options to the expo start step`, () => {
-    expect(
-      forwardedStepArgs(step('start', ['expo', 'start', '--go']), ['--tunnel'], { isLast: true })
-    ).toEqual({ args: ['start', '--go', '--tunnel'], dropped: [] });
-  });
-
-  // The plan already sets the flags it needs, and a flag twice on one command line is a command
-  // nobody wrote.
-  it(`should not add a flag the plan already sets`, () => {
-    expect(
-      forwardedStepArgs(step('start', ['expo', 'start', '--go']), ['--go', '--tunnel'], {
-        isLast: true,
-      }).args
-    ).toEqual(['start', '--go', '--tunnel']);
-  });
-
-  it(`should leave an earlier step alone`, () => {
-    expect(
-      forwardedStepArgs(step('prebuild', ['expo', 'prebuild']), ['--tunnel'], { isLast: false })
-    ).toEqual({ args: ['prebuild'], dropped: [] });
-  });
-
-  // A plan that ends in `expo run:*` has nothing to forward to, and a dropped flag has to be said
-  // out loud (friction run 5, F48-3).
-  it(`should report what a non-start step cannot receive`, () => {
-    expect(
-      forwardedStepArgs(step('run', ['expo', 'run:ios']), ['--ios', '--tunnel'], { isLast: true })
-    ).toEqual({ args: ['run:ios'], dropped: ['--tunnel'] });
+  it.each([
+    [
+      'adds the options to the expo start step',
+      step('start', ['expo', 'start', '--go']),
+      ['--tunnel'],
+      true,
+      { args: ['start', '--go', '--tunnel'], dropped: [] },
+    ],
+    [
+      'adds no flag the plan already sets',
+      step('start', ['expo', 'start', '--go']),
+      ['--go', '--tunnel'],
+      true,
+      { args: ['start', '--go', '--tunnel'], dropped: [] },
+    ],
+    [
+      'leaves an earlier step alone',
+      step('prebuild', ['expo', 'prebuild']),
+      ['--tunnel'],
+      false,
+      { args: ['prebuild'], dropped: [] },
+    ],
+    [
+      'reports what a non-start step cannot receive',
+      step('run', ['expo', 'run:ios']),
+      ['--ios', '--tunnel'],
+      true,
+      { args: ['run:ios'], dropped: ['--tunnel'] },
+    ],
+  ])(`%s`, (_case, one, forwarded, isLast, expected) => {
+    expect(forwardedStepArgs(one, forwarded, { isLast })).toEqual(expected);
   });
 });
 
@@ -82,49 +83,39 @@ describe(withForwardedExpoArgs, () => {
 
 describe(withoutPortArgs, () => {
   it.each([
-    [['--port', '8190', '--tunnel']],
-    [['-p', '8190', '--tunnel']],
-    [['--port=8190', '--tunnel']],
-    [['-p=8190', '--tunnel']],
-  ])(`should drop the port from %j`, (args) => {
-    expect(withoutPortArgs(args)).toEqual(['--tunnel']);
-  });
-
-  it(`should keep a port after the -- separator, which is another tool's`, () => {
-    expect(withoutPortArgs(['--go', '--port', '8190', '--', 'foo', '--port', '9000'])).toEqual([
-      '--go',
-      '--',
-      'foo',
-      '--port',
-      '9000',
-    ]);
+    [['--port', '8190', '--tunnel'], ['--tunnel']],
+    [['-p', '8190', '--tunnel'], ['--tunnel']],
+    [['--port=8190', '--tunnel'], ['--tunnel']],
+    [['-p=8190', '--tunnel'], ['--tunnel']],
+    [
+      ['--go', '--', 'foo'],
+      ['--go', '--', 'foo'],
+    ],
+    [
+      ['--go', '--port', '8190', '--', 'foo', '--port', '9000'],
+      ['--go', '--', 'foo', '--port', '9000'],
+    ],
+  ])(`should turn %j into %j`, (args, expected) => {
+    expect(withoutPortArgs(args)).toEqual(expected);
   });
 });
 
 describe(withPortArg, () => {
-  it(`should replace the port the arguments already name`, () => {
-    expect(withPortArg(['start', '--go', '--port', '8081'], 8082)).toEqual([
-      'start',
-      '--go',
-      '--port',
-      '8082',
-    ]);
-  });
-
-  it(`should put the port before the -- separator`, () => {
-    expect(withPortArg(['--go', '--', 'foo'], 8082)).toEqual([
-      '--go',
-      '--port',
-      '8082',
-      '--',
-      'foo',
-    ]);
-    expect(withoutPortArgs(['--go', '--', 'foo'])).toEqual(['--go', '--', 'foo']);
+  it.each([
+    [
+      ['start', '--go', '--port', '8081'],
+      ['start', '--go', '--port', '8082'],
+    ],
+    [
+      ['--go', '--', 'foo'],
+      ['--go', '--port', '8082', '--', 'foo'],
+    ],
+  ])(`should turn %j into %j`, (args, expected) => {
+    expect(withPortArg(args, 8082)).toEqual(expected);
   });
 });
 
-// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port —
-// every step that serves or compiles the port in gets the one the plan picked.
+// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
 describe(withDevServerPort, () => {
   it(`should put the port on run:* and start, and leave the rest alone`, () => {
     const result = withDevServerPort(
@@ -148,8 +139,7 @@ describe(withDevServerPort, () => {
   });
 });
 
-// @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — withDevice-after-forwarded-args: the
-// bound device replaces any `--device` a step carries, on the steps that build or install only.
+// @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it
 describe(withDevice, () => {
   it(`should pin run and install to the device, replacing one already named`, () => {
     const result = withDevice(

@@ -6,27 +6,17 @@ import { isProcessAlive } from './processLiveness';
 import type { DevOptions } from './resolveOptions';
 import { stillBuildingOnLockError } from './detachHealth';
 
-/** How often the lock is asked while the parent waits for it. */
 const LOCK_POLL_INTERVAL_MS = 200;
 
-/** A lock answer, and the deadline of the waits after it. */
-interface LockWait {
-  lock: DevServerLockInfo | null;
-  readyBy: number;
-}
-
 /**
- * A serving lock is confirmed by a port report or the port-watch deadline. Without
- * --wait-ready, a building lock can be reported immediately. Read before checking exit:
- * an exited child may still have a lock answer. Only exit recovers the last building lock;
- * a deadline uses the current answer, even when it is null.
+ * A serving lock is confirmed by a port report or the port-watch deadline. Only exit recovers the
+ * last building lock; a deadline uses the current answer, even when it is null.
  *
- * While the lock says `building`, the deadline is the build budget, counted from the first
- * `building` read. Each `building` read moves `readyBy` to `timeoutMs` from that read, so a long
- * build leaves the dev server its full wait.
+ * While the lock says `building`, the deadline is the build budget. Each `building` read moves
+ * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait.
  *
  * With `follows`, a lock of another pid, or on another port than a named one, ends the wait at
- * once: the run this caller followed is not the one it asked for any more.
+ * once: the followed run is not the one the caller asked for any more.
  */
 async function waitForLockAsync(
   projectRoot: string,
@@ -45,7 +35,7 @@ async function waitForLockAsync(
     acceptBuilding: boolean;
     follows: Follows | null;
   }
-): Promise<LockWait> {
+): Promise<{ lock: DevServerLockInfo | null; readyBy: number }> {
   let buildBy: number | null = null;
   let readyBy = initialReadyBy;
   // A run that ends in its build lets go of its lock; its last `building` answer says it built.
@@ -58,7 +48,6 @@ async function waitForLockAsync(
       buildBy ??= Date.now() + buildTimeoutMs;
       readyBy = Date.now() + timeoutMs;
     }
-    // A `building` lock has no dev server yet. It ends the wait only for a caller that reports it.
     if (lock?.phase === 'building' && acceptBuilding) return { lock, readyBy };
     if (lock && lock.phase !== 'building') {
       const spawnedAt = Date.parse(lock.startedAt);
@@ -66,8 +55,7 @@ async function waitForLockAsync(
         return { lock, readyBy };
       }
     }
-    // Checked after the read, not before: a child that started the dev server and exited in the
-    // same instant still published a lock, and that lock is the answer.
+    // Check exit after the read: a child that exited in the same instant still published a lock.
     if (hasExited()) {
       return { lock: lock ?? building, readyBy };
     }
@@ -105,24 +93,10 @@ export function followsBuild(options: DevOptions, lock: DevServerLockInfo): bool
 }
 
 /**
- * What a wait for this project's lock came to, for a run that may still build. `readyBy` is the
- * deadline of the dev-server and app waits after it.
- */
-type DetachedStartup = { readyBy: number } & (
-  | {
-      kind: 'building' | 'serving' | 'finishing' | 'build-ended' | 'not-followed';
-      lock: DevServerLockInfo;
-    }
-  | { kind: 'unobserved' }
-);
-
-/**
- * Wait for this project's lock, past a run that builds.
+ * Wait for this project's lock, past a run that builds. `readyBy` is the deadline of the
+ * dev-server and app waits after it.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — without --wait-ready a run
- * that builds is reported at once (`building`). With it the wait goes on for the build budget, and
- * a run still building at that deadline is exit 22. A build that ended differs from a run with no
- * observed lock.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 export async function waitForDetachedStartupAsync(
   projectRoot: string,
@@ -133,7 +107,15 @@ export async function waitForDetachedStartupAsync(
     hasExited,
     follows = null,
   }: { startedAt: number; readyBy: number; hasExited: () => boolean; follows?: Follows | null }
-): Promise<DetachedStartup> {
+): Promise<
+  { readyBy: number } & (
+    | {
+        kind: 'building' | 'serving' | 'finishing' | 'build-ended' | 'not-followed';
+        lock: DevServerLockInfo;
+      }
+    | { kind: 'unobserved' }
+  )
+> {
   const wait = await waitForLockAsync(projectRoot, {
     readyBy,
     timeoutMs: options.detachTimeoutMs,

@@ -1,8 +1,5 @@
-// What only a unit test can reach in `devAsync`: a person at a terminal, a host that is not the
-// one running the suite, an iOS device binding, an EAS session, port races the stub `expo` cannot
-// stage, and a dev server that reports a port other than the one it was given. Everything a
-// subprocess can show is in `e2e/__tests__/dev-test.ts`, `dev-device-test.ts`, `dev-detach-test.ts`
-// and `plan-test.ts`.
+// The e2e tier (`e2e/__tests__/dev-*.ts`, `plan-test.ts`) covers what a subprocess shows. This
+// file covers a terminal, another host, an iOS binding, an EAS session and staged port races.
 import { vol } from 'memfs';
 import os from 'os';
 
@@ -53,16 +50,13 @@ vi.mock('../portCollision', async (importOriginal) => {
   };
 });
 vi.mock('../../needsHuman/easProject', () => ({ assertEasProjectConfiguredAsync: vi.fn() }));
-vi.mock('../openAppEas', () => ({
-  easRunLifecycle: vi.fn(),
-}));
+vi.mock('../openAppEas', () => ({ easRunLifecycle: vi.fn() }));
 vi.mock('../../plan/emit', () => ({ emitStartPlan: vi.fn() }));
 vi.mock('../../plan/events', () => ({ event: vi.fn(), debugEvent: vi.fn() }));
 vi.mock('../../plan/lastBuild', () => ({
   readLastBuildRecord: vi.fn(() => ({})),
   recordLastBuildFingerprint: vi.fn(),
 }));
-// The real resolver, watched: a run that stops on the running dev server never reaches it.
 vi.mock('../../plan/resolveAsync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../plan/resolveAsync')>();
   return { ...actual, resolveStartPlanAsync: vi.fn(actual.resolveStartPlanAsync) };
@@ -75,7 +69,6 @@ vi.mock('../../devLock/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock/client')>()),
   readDevServerLockAsync: vi.fn(async () => null),
 }));
-// The running-server stop probes the lock's URL for its wording; a unit test must not reach one.
 vi.mock('../../runtime/bundlerStatus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../runtime/bundlerStatus')>()),
   probeBundlerAsync: vi.fn(),
@@ -85,9 +78,8 @@ vi.mock('../../deviceBinding/renew', () => ({
 }));
 // A person at a terminal by default, which no e2e case can be: `spawnAgentCli` pipes stdout.
 vi.mock('../../utils/interactive', () => ({ isInteractive: vi.fn(() => true) }));
-// @ref llp/0015-backend-selection-and-config.rfc.md §The selection
-// A unit test must not depend on whether the machine running it has Xcode or an Android SDK: that
-// fact decides which *steps* a building plan contains. The tests that care stub this themselves.
+// @ref llp/0015-backend-selection-and-config.rfc.md §The selection — the host's toolchain decides
+// which steps a building plan contains.
 vi.mock('../../toolchain', async () => {
   const actual = await vi.importActual('../../toolchain');
   return {
@@ -102,21 +94,15 @@ vi.mock('../../toolchain', async () => {
     })),
   };
 });
-// A unit test must not depend on whether the machine running it has a simulator booted
-// (llp/0009 §Device-aware ladders); `unknown` leaves every rung of the ladder as it was.
 vi.mock('../../device/localDevice', () => ({
   probeLocalDeviceAsync: vi.fn(async () => ({ state: 'unknown', device: null, reason: null })),
 }));
-// The registry is off by default, as in the e2e harness; the rows about the binding turn it on
-// and script what `acquire` answers (llp/0035 §How `dev` uses it).
 vi.mock('../../deviceBinding', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../deviceBinding')>()),
   devicesDisabled: vi.fn(() => true),
   acquireDeviceAsync: vi.fn(),
   inspectBindingAsync: vi.fn(),
 }));
-// The busy-port stop names the process on the port and probes it as a dev server; a unit test
-// must not read this machine's listeners.
 vi.mock('../portListener', async () => ({
   ...(await vi.importActual<typeof import('../portListener')>('../portListener')),
   findPortListenerAsync: vi.fn(async () => null),
@@ -126,8 +112,6 @@ vi.mock('../stopAsync', async () => ({
   ...(await vi.importActual<typeof import('../stopAsync')>('../stopAsync')),
   isExpoDevServerAsync: vi.fn(async () => false),
 }));
-// The follow-ups of a run are reported rather than embedded in the emitted plan, so this is where
-// a test reads them.
 vi.mock('../../followups', async () => {
   const actual = await vi.importActual<typeof import('../../followups')>('../../followups');
   return {
@@ -139,12 +123,10 @@ vi.mock('../../followups', async () => {
   };
 });
 
-/** Every list of follow-ups the run reported, in order. */
 const mockReported: any[][] = [];
 
 const projectRoot = '/project';
 
-/** What one dev-server run answers with, as `runDevServerAsync` reports it. */
 function devServerRun(overrides: Partial<DevServerRun> = {}): DevServerRun {
   return { exitCode: 0, stdout: '', stderr: '', port: null, ...overrides };
 }
@@ -155,7 +137,6 @@ function mockProjectState(overrides: Partial<ProjectState> = {}): ProjectState {
   return state;
 }
 
-/** The state of a managed project that needs a new development build. */
 function mockStaleDevClientState(overrides: Partial<ProjectState> = {}): ProjectState {
   return mockProjectState({
     usesDevClient: true,
@@ -167,14 +148,12 @@ function mockStaleDevClientState(overrides: Partial<ProjectState> = {}): Project
   });
 }
 
-/** The follow-ups the run reported, which are the ones a caller sees. */
 function emittedFollowUps(): FollowUp[] {
   return mockReported.at(-1) ?? [];
 }
 
 const notAnswering = { answering: false, projectRootMatched: null, reportedProjectRoot: null };
 
-/** This project's dev server holds its lock on `port`, and its `/status` answers. */
 function mockRunning(port = 8081): DevServerLockInfo {
   const lock: DevServerLockInfo = lockInfo({
     url: `http://127.0.0.1:${port}`,
@@ -192,7 +171,6 @@ function mockRunning(port = 8081): DevServerLockInfo {
   return lock;
 }
 
-/** The `expo start` that stopped on a busy port, naming the port it was given. */
 function portTakenOn(port: number): DevServerRun {
   return devServerRun({
     exitCode: 1,
@@ -205,19 +183,56 @@ function portTakenOn(port: number): DevServerRun {
   });
 }
 
-/** Every `expo start` is refused on whatever port it was given. */
+/** What `expo run:*` printed when another project's Metro held the port, before it exited 0. */
+function skippedDevServerOn(port: number): DevServerRun {
+  return devServerRun({
+    stdout: [
+      `› Port ${port} is being used by another process`,
+      "Input is required, but 'npx expo' is in non-interactive mode.",
+      `› Use port ${port + 1} instead?`,
+      '› Skipping dev server',
+    ].join('\n'),
+  });
+}
+
 function mockEveryPortTaken() {
   vi.mocked(runDevServerAsync).mockImplementation(async (_root, args) =>
     portTakenOn(args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : 8081)
   );
 }
 
-/** The error `devAsync` rejected with. */
 async function failureOf(argv: string[]): Promise<any> {
   return await devAsync(projectRoot, resolveDevOptions(argv)).then(
     () => null,
     (thrown) => thrown
   );
+}
+
+/** Run 4242 died and left its record; its listener 777 answers as this project's dev server. */
+function mockOrphan(kill: (pid: number, signal: string | number) => true) {
+  vol.mkdirSync(projectRoot, { recursive: true });
+  writeDevRunRecord(projectRoot, { pid: 4242, port: 8081, serverPid: 777 });
+  vi.spyOn(process, 'kill').mockImplementation(kill as never);
+  vi.mocked(findPortListenersAsync).mockResolvedValueOnce([{ pid: 777, command: 'node' }]);
+  vi.spyOn(globalThis, 'fetch').mockImplementation(
+    async () => new Response(null, { headers: { 'x-react-native-project-root': projectRoot } })
+  );
+}
+
+function esrch(): never {
+  throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+}
+
+async function mockNoXcode() {
+  const { detectToolchainAsync } = await import('../../toolchain');
+  vi.mocked(detectToolchainAsync).mockResolvedValue({
+    platform: 'ios',
+    status: 'missing',
+    detail: 'no Xcode',
+    requirement: 'Xcode',
+    caveats: [],
+    impossible: true,
+  });
 }
 
 beforeEach(() => {
@@ -240,10 +255,10 @@ afterEach(() => {
 });
 
 describe(devAsync, () => {
-  // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated — the terminal half of
-  // `dev-test.ts` "runs a plan that builds, with no terminal watching it go by".
+  // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Lease
   describe('in a terminal', () => {
-    it(`should run every step of a plan that builds with the terminal's own stdio, asking nothing`, async () => {
+    it(`should run every step of a plan that builds with the terminal's own stdio, asking nothing, and renew the device lease around the build`, async () => {
       mockStaleDevClientState();
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
@@ -260,25 +275,14 @@ describe(devAsync, () => {
         lock: expect.any(RunLock),
         phase: 'building',
       });
-    });
-
-    // @ref llp/0035-one-device-per-worktree.rfc.md §Lease
-    it(`should renew the worktree's device lease around a build step`, async () => {
-      mockStaleDevClientState();
-
-      await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
-
       expect(withLeaseExtendedAsync).toHaveBeenCalledTimes(1);
       expect(withLeaseExtendedAsync).toHaveBeenCalledWith(projectRoot, expect.any(Function));
     });
   });
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table — F121. The stub `expo`'s
-  // launch failure prints a fixed stderr, never the Automation refusal, and `bare-app`, whose
-  // `run:ios` can die of that refusal, has no fingerprint to record.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table — the stub `expo` never
+  // prints the Automation refusal.
   describe('a build step that failed', () => {
-    // Exit 7, because the launch step is `osascript`, and the Automation refusal is a stop only a
-    // person can clear. The record is written **before** that handoff is thrown.
     it(`should record the build when the step failed at the launch after installing the app`, async () => {
       mockStaleDevClientState();
       vi.mocked(runDevServerAsync).mockResolvedValue(
@@ -301,9 +305,8 @@ describe(devAsync, () => {
     });
   });
 
-  // @ref llp/0009-smart-followups.rfc.md §Examples per command — the `--json` call site. The stub
-  // `expo` of the e2e tier always logs the `--port` it was given, so there the reported port and the
-  // plan's port are one number; only here can they differ.
+  // @ref llp/0009-smart-followups.rfc.md §Examples per command — the stub `expo` always logs the
+  // `--port` it was given, so only here can the reported port differ from the plan's.
   describe('the follow-ups of a --json run', () => {
     beforeEach(() => {
       vi.spyOn(os, 'networkInterfaces').mockReturnValue({
@@ -311,7 +314,6 @@ describe(devAsync, () => {
       } as any);
     });
 
-    /** The follow-ups of a `--json` run whose dev server answered with `port`. */
     async function followUpsOfRunAsync(port: DevServerRun['port']): Promise<FollowUp[]> {
       mockProjectState();
       vi.mocked(runDevServerAsync).mockResolvedValue(devServerRun({ port }));
@@ -328,7 +330,6 @@ describe(devAsync, () => {
       expect(commands).not.toContain('exp://192.168.1.5:8081');
     });
 
-    // Nothing reported a port, so a URL would assume 8081, and that was another project's server.
     it(`should name no URL when nothing reported a port`, async () => {
       const followups = await followUpsOfRunAsync({ port: 8081, source: 'default' });
 
@@ -337,22 +338,11 @@ describe(devAsync, () => {
     });
   });
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — the dev server a killed run
-  // left is replaced, not joined by a second one on the next port.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   describe('the dev server a killed run left', () => {
-    // The e2e "after a SIGKILL of a foreground dev" proves the run's stop; a plan stops nothing.
     it(`should say under --plan that the run stops it and takes its port`, async () => {
       mockStaleDevClientState();
-      // A run 4242 died and left its record; its listener 777 still serves this project.
-      vol.mkdirSync(projectRoot, { recursive: true });
-      writeDevRunRecord(projectRoot, { pid: 4242, port: 8081, serverPid: 777 });
-      vi.spyOn(process, 'kill').mockImplementation(() => {
-        throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
-      });
-      vi.mocked(findPortListenersAsync).mockResolvedValueOnce([{ pid: 777, command: 'node' }]);
-      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-        new Response(null, { headers: { 'x-react-native-project-root': projectRoot } })
-      );
+      mockOrphan(esrch);
 
       await devAsync(projectRoot, resolveDevOptions(['--ios', '--plan']));
 
@@ -364,8 +354,8 @@ describe(devAsync, () => {
       expect(readDevRunRecord(projectRoot)).not.toBeNull();
     });
 
-    // A run on another port goes on, and writes its own record over the orphan's: the warning's
-    // command must work without that record.
+    // A run on another port writes its own record over the orphan's, so the command must work
+    // without it.
     it.each([
       [
         'reached it and did not end it',
@@ -377,19 +367,13 @@ describe(devAsync, () => {
       mockPlatform('darwin');
       vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
       mockStaleDevClientState();
-      vol.mkdirSync(projectRoot, { recursive: true });
-      writeDevRunRecord(projectRoot, { pid: 4242, port: 8081, serverPid: 777 });
-      vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal: string | number) => {
-        if (pid !== 777) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+      mockOrphan((pid, signal) => {
+        if (pid !== 777) esrch();
         if (signal !== 0 && outcome === 'EPERM') {
           throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
         }
         return true;
-      }) as never);
-      vi.mocked(findPortListenersAsync).mockResolvedValueOnce([{ pid: 777, command: 'node' }]);
-      vi.spyOn(globalThis, 'fetch').mockImplementation(
-        async () => new Response(null, { headers: { 'x-react-native-project-root': projectRoot } })
-      );
+      });
 
       const run = failureOf(['--ios', '--port', '9000']);
       await vi.advanceTimersByTimeAsync(11_000);
@@ -399,23 +383,16 @@ describe(devAsync, () => {
       vi.useRealTimers();
     });
 
-    // Its pid went, and something else answers on its port: the port is not this run's to take.
     it(`should not take the port when it still answers after the stop`, async () => {
-      // The signal path under test is `process.kill`; Windows signals with `taskkill`.
+      // Windows signals with `taskkill`, not `process.kill`.
       mockPlatform('darwin');
       mockStaleDevClientState();
-      vol.mkdirSync(projectRoot, { recursive: true });
-      writeDevRunRecord(projectRoot, { pid: 4242, port: 8081, serverPid: 777 });
       const live = new Set([777]);
-      vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal: string | number) => {
-        if (!live.has(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+      mockOrphan((pid, signal) => {
+        if (!live.has(pid)) esrch();
         if (signal !== 0) live.delete(pid);
         return true;
-      }) as never);
-      vi.mocked(findPortListenersAsync).mockResolvedValueOnce([{ pid: 777, command: 'node' }]);
-      vi.spyOn(globalThis, 'fetch').mockImplementation(
-        async () => new Response(null, { headers: { 'x-react-native-project-root': projectRoot } })
-      );
+      });
       vi.mocked(resolvePlannedPortAsync).mockResolvedValueOnce({
         port: 8081,
         movedFrom: null,
@@ -429,38 +406,37 @@ describe(devAsync, () => {
     });
   });
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // One dev server per project. A run stops on the lock, before the port is probed, a device is
-  // bound or a step runs.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a run stops on the lock,
+  // before the port is probed, a device is bound or a step runs.
   describe('a dev server this project already runs', () => {
+    const smoke = {
+      code: 'DEV_SERVER_RUNNING',
+      suggestedCommand: 'npx @expo/agent-cli smoke --ios',
+    };
     it.each([
-      ['an Expo Go run', ['--ios']],
-      ['a run that names the running port', ['--ios', '--port', '8081']],
-    ])(`should stop %s and name the next command`, async (_case, argv) => {
+      ['an Expo Go run', ['--ios'], smoke, []],
+      ['a run that names the running port', ['--ios', '--port', '8081'], smoke, []],
+      [
+        'a run on EAS, before the project or EAS is asked anything',
+        ['--ios', '--eas'],
+        { code: 'DEV_SERVER_RUNNING' },
+        [probeProjectStateAsync, resolveStartPlanAsync],
+      ],
+    ])(`should stop %s`, async (_case, argv, error, alsoNotCalled) => {
       mockProjectState();
       mockRunning();
 
-      await expect(devAsync(projectRoot, resolveDevOptions(argv))).rejects.toMatchObject({
-        code: 'DEV_SERVER_RUNNING',
-        suggestedCommand: 'npx @expo/agent-cli smoke --ios',
-      });
+      await expect(devAsync(projectRoot, resolveDevOptions(argv))).rejects.toMatchObject(error);
 
-      expect(resolvePlannedPortAsync).not.toHaveBeenCalled();
-      expect(acquireDeviceAsync).not.toHaveBeenCalled();
-      expect(runExpoAsync).not.toHaveBeenCalled();
-      expect(runDevServerAsync).not.toHaveBeenCalled();
-    });
-
-    it(`should stop a run on EAS before the project or EAS is asked anything`, async () => {
-      mockProjectState();
-      mockRunning();
-
-      await expect(
-        devAsync(projectRoot, resolveDevOptions(['--ios', '--eas']))
-      ).rejects.toMatchObject({ code: 'DEV_SERVER_RUNNING' });
-
-      expect(probeProjectStateAsync).not.toHaveBeenCalled();
-      expect(resolveStartPlanAsync).not.toHaveBeenCalled();
+      for (const fn of [
+        resolvePlannedPortAsync,
+        acquireDeviceAsync,
+        runExpoAsync,
+        runDevServerAsync,
+        ...alsoNotCalled,
+      ]) {
+        expect(fn).not.toHaveBeenCalled();
+      }
     });
 
     it(`should suggest a device platform to a --web caller`, async () => {
@@ -473,31 +449,18 @@ describe(devAsync, () => {
     });
   });
 
-  // @ref llp/0010-agent-conventions.rfc.md §Needs-human protocol — the port carve-out (F41).
-  // The e2e tier cannot stage a machine with no free port, or `run:*` skipping its dev server with
-  // exit 0 on a `--port` that `dev` named. The retry that loses its port too is in `dev-test.ts`.
+  // @ref llp/0010-agent-conventions.rfc.md §Needs-human protocol — the e2e tier cannot stage a
+  // machine with no free port, or `run:*` skipping its dev server with exit 0.
   describe('a port taken before the dev server bound it', () => {
     beforeEach(() => {
       vi.mocked(isInteractive).mockReturnValue(false);
     });
 
-    // What `expo run:*` printed when another project's Metro held 8081, before it built, installed,
-    // deep-linked the app to that Metro, and exited 0 [observed — live suite, 2026-10-05].
     it(`should retry a run:* step that skipped its dev server and exited 0`, async () => {
       mockStaleDevClientState();
       vi.mocked(runDevServerAsync)
-        .mockResolvedValueOnce(
-          devServerRun({
-            exitCode: 0,
-            stdout: [
-              '› Port 8081 is being used by another process',
-              "Input is required, but 'npx expo' is in non-interactive mode.",
-              '› Use port 8082 instead?',
-              '› Skipping dev server',
-            ].join('\n'),
-          })
-        )
-        .mockResolvedValue(devServerRun({ exitCode: 0 }));
+        .mockResolvedValueOnce(skippedDevServerOn(8081))
+        .mockResolvedValue(devServerRun());
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
 
@@ -510,43 +473,40 @@ describe(devAsync, () => {
     it.each([
       [
         'a step whose output names a collision on another port',
-        devServerRun({ stdout: 'Error: listen EADDRINUSE: address already in use :::3000' }),
         mockProjectState,
+        async () =>
+          devServerRun({ stdout: 'Error: listen EADDRINUSE: address already in use :::3000' }),
       ],
       [
         'a dev server that reported its port',
-        devServerRun({
-          stdout: 'Error: listen EADDRINUSE: address already in use :::8081',
-          port: { port: 8081, source: 'reported' },
-        }),
         mockProjectState,
-      ],
-    ])(`should not retry %s`, async (_case, run, arrange) => {
-      arrange();
-      vi.mocked(runDevServerAsync).mockResolvedValue(run);
-
-      await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
-
-      expect(runDevServerAsync).toHaveBeenCalledTimes(1);
-    });
-
-    // The port watch stops before a long `run:*` build reaches Metro, so the step's port source is
-    // `arg`; the log the dev server wrote after the spawn is what says it bound its port.
-    it(`should not retry a run:* step whose dev server logged its port after the spawn`, async () => {
-      mockStaleDevClientState();
-      vi.mocked(runDevServerAsync).mockImplementation(async () => {
-        vol.fromJSON({
-          '/project/.expo/dev/logs/start.log': JSON.stringify({
-            _e: 'metro:instantiate',
-            _t: Date.now(),
-            port: 8081,
+        async () =>
+          devServerRun({
+            stdout: 'Error: listen EADDRINUSE: address already in use :::8081',
+            port: { port: 8081, source: 'reported' },
           }),
-        });
-        return devServerRun({
-          stdout: 'Error: listen EADDRINUSE: address already in use :::8081',
-          port: { port: 8081, source: 'arg' },
-        });
-      });
+      ],
+      // The port watch stops before a long build reaches Metro, so only the log says the port bound.
+      [
+        'a run:* step whose dev server logged its port after the spawn',
+        mockStaleDevClientState,
+        async () => {
+          vol.fromJSON({
+            '/project/.expo/dev/logs/start.log': JSON.stringify({
+              _e: 'metro:instantiate',
+              _t: Date.now(),
+              port: 8081,
+            }),
+          });
+          return devServerRun({
+            stdout: 'Error: listen EADDRINUSE: address already in use :::8081',
+            port: { port: 8081, source: 'arg' as const },
+          });
+        },
+      ],
+    ])(`should not retry %s`, async (_case, arrange, run) => {
+      arrange();
+      vi.mocked(runDevServerAsync).mockImplementation(run);
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
 
@@ -555,18 +515,9 @@ describe(devAsync, () => {
 
     it(`should fail the plan when the retry skipped its dev server too`, async () => {
       mockStaleDevClientState();
-      vi.mocked(runDevServerAsync).mockImplementation(async (_root, args) => {
-        const port = Number(args[args.indexOf('--port') + 1]);
-        return devServerRun({
-          exitCode: 0,
-          stdout: [
-            `› Port ${port} is being used by another process`,
-            "Input is required, but 'npx expo' is in non-interactive mode.",
-            `› Use port ${port + 1} instead?`,
-            '› Skipping dev server',
-          ].join('\n'),
-        });
-      });
+      vi.mocked(runDevServerAsync).mockImplementation(async (_root, args) =>
+        skippedDevServerOn(Number(args[args.indexOf('--port') + 1]))
+      );
 
       const error = await failureOf(['--ios', '--json']);
 
@@ -575,7 +526,6 @@ describe(devAsync, () => {
       expect(error.message).toContain('exited 0');
       expect(error.message).toContain('asked for port 8081');
       expect(error.message).toContain(`moved it to port ${retryPort}, which a process`);
-      // The port the retry lost is the one probed for its holder.
       expect(findPortListenerAsync).toHaveBeenLastCalledWith(retryPort);
       expect(error.message).toMatch(
         /How: start on a free port with ".* dev --ios --json --port \d+ --detach --wait-ready"\./
@@ -601,14 +551,18 @@ describe(devAsync, () => {
       expect(error.suggestedCommand).toMatch(/ dev --ios --detach --wait-ready --json --port \d+$/);
     });
 
-    // No free port to move to: `dev:stop --force` only when the holder answers as an Expo dev
-    // server and its process looks like one, because that is when the command acts.
-    it(`should suggest the forced stop when no port is free and a dev server holds it`, async () => {
+    /** No free port to move to, and `command` holds 8081. */
+    function mockNoFreePortHeldBy(command: string) {
       mockProjectState();
       vi.mocked(findFreePortAsync).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
-      vi.mocked(findPortListenerAsync).mockResolvedValueOnce({ pid: 4242, command: 'node' });
-      vi.mocked(isExpoDevServerAsync).mockResolvedValueOnce(true);
+      vi.mocked(findPortListenerAsync).mockResolvedValueOnce({ pid: 4242, command });
       vi.mocked(runDevServerAsync).mockResolvedValue(portTakenOn(8081));
+    }
+
+    // `dev:stop --force` acts only on a holder that answers as an Expo dev server.
+    it(`should suggest the forced stop when no port is free and a dev server holds it`, async () => {
+      mockNoFreePortHeldBy('node');
+      vi.mocked(isExpoDevServerAsync).mockResolvedValueOnce(true);
 
       const error = await failureOf(['--ios', '--json']);
 
@@ -621,10 +575,7 @@ describe(devAsync, () => {
     });
 
     it(`should name the holder and suggest nothing when no port is free and it is not a dev server`, async () => {
-      mockProjectState();
-      vi.mocked(findFreePortAsync).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
-      vi.mocked(findPortListenerAsync).mockResolvedValueOnce({ pid: 4242, command: 'python3' });
-      vi.mocked(runDevServerAsync).mockResolvedValue(portTakenOn(8081));
+      mockNoFreePortHeldBy('python3');
 
       const error = await failureOf(['--ios', '--json']);
 
@@ -634,8 +585,8 @@ describe(devAsync, () => {
     });
   });
 
-  // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it
-  // The e2e harness turns devices off, and its iOS binding cases run on macOS only.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the e2e harness turns
+  // devices off, and its iOS binding cases run on macOS only.
   describe('the bound device', () => {
     const device = {
       backend: 'local-ios' as const,
@@ -646,7 +597,6 @@ describe(devAsync, () => {
     };
 
     beforeEach(() => {
-      // These cases model an iOS simulator host, regardless of the machine running the suite.
       mockPlatform('darwin');
       vi.mocked(devicesDisabled).mockReturnValue(false);
       vi.mocked(acquireDeviceAsync).mockResolvedValue({
@@ -665,7 +615,6 @@ describe(devAsync, () => {
       vi.mocked(devicesDisabled).mockReturnValue(true);
     });
 
-    // non-darwin-host-binds-nothing
     it.each(['linux', 'win32'] as const)(
       `acquires nothing for --ios on %s, and pins no step`,
       async (platform) => {
@@ -690,7 +639,6 @@ describe(devAsync, () => {
       expect(probeProjectStateAsync).not.toHaveBeenCalled();
     });
 
-    // The stop comes before any device choice, so neither a binding nor a named device is read.
     it.each([[[]], [['--device', 'SIM-1']], [['--device', 'HUMAN']]])(
       'stops before the binding is read while the server runs: %j',
       async (deviceArgs) => {
@@ -713,15 +661,7 @@ describe(devAsync, () => {
 
     it(`binds nothing for a run that refuses its EAS route`, async () => {
       mockStaleDevClientState();
-      const { detectToolchainAsync } = await import('../../toolchain');
-      vi.mocked(detectToolchainAsync).mockResolvedValue({
-        platform: 'ios',
-        status: 'missing',
-        detail: 'no Xcode',
-        requirement: 'Xcode',
-        caveats: [],
-        impossible: true,
-      });
+      await mockNoXcode();
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).rejects.toMatchObject({
         code: 'EAS_ROUTE_NOT_CHOSEN',
@@ -730,8 +670,6 @@ describe(devAsync, () => {
       expect(acquireDeviceAsync).not.toHaveBeenCalled();
     });
 
-    // The Android rows are in `dev-test.ts` and `dev-device-test.ts`, on the stubs the Linux tier
-    // runs. These need the iOS reason, a device tool that times out, or a host with no Xcode.
     describe('--plan', () => {
       it(`says the run will reuse or create a simulator when none is bound`, async () => {
         mockStaleDevClientState();
@@ -762,15 +700,7 @@ describe(devAsync, () => {
 
       it(`previews no --device for a plan whose EAS route nobody chose, and offers the --eas run without it`, async () => {
         mockStaleDevClientState();
-        const { detectToolchainAsync } = await import('../../toolchain');
-        vi.mocked(detectToolchainAsync).mockResolvedValue({
-          platform: 'ios',
-          status: 'missing',
-          detail: 'no Xcode',
-          requirement: 'Xcode',
-          caveats: [],
-          impossible: true,
-        });
+        await mockNoXcode();
         vi.mocked(previewExplicitDeviceAsync).mockResolvedValueOnce({
           device: { ...device, name: 'My Sim', origin: 'explicit' },
           summary: 'Will bind My Sim (SIM-1).',
@@ -790,9 +720,8 @@ describe(devAsync, () => {
   });
 });
 
-// @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-// The open and the cleanup of a session are in `dev-eas-test.ts`; what the lock and a detached
-// child carry is not observable through the stub `eas`.
+// @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — the stub `eas` cannot show
+// what the lock and a detached child carry.
 describe('EAS session lifecycle of the dev-server step', () => {
   const lifecycle = {
     platform: 'ios' as const,
@@ -872,8 +801,8 @@ describe('EAS session lifecycle of the dev-server step', () => {
     }
   );
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the run lets go of its
-  // lock when its open returns, so a retry after the open started would serve without one.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a retry after the open
+  // started would serve without the lock.
   it(`makes no busy-port retry after its EAS open started`, async () => {
     vi.mocked(resolvePlannedPortAsync).mockResolvedValueOnce({
       port: 8180,

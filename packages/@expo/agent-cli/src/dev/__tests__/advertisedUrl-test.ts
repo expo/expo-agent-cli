@@ -23,16 +23,17 @@ vi.mock('../../devLock', () => ({
 }));
 
 const projectRoot = '/project';
+const TUNNEL_HOST = 'znakdiwe5j2n5o0.boltexpo.dev';
 
-/** The head of a real detached log of a tunnelled run [observed — 2026-08-25, live]. */
+/** The head of a real detached log of a tunnelled run. */
 const TUNNELLED_LOG = [
   'Using src/app as the root directory for Expo Router.',
-  'Waiting on http://znakdiwe5j2n5o0.boltexpo.dev',
+  `Waiting on http://${TUNNEL_HOST}`,
   '',
   'Logs for your project will appear below.',
 ];
 
-/** The same run without a tunnel [observed — 2026-08-24, friction run 3]. */
+/** The same run without a tunnel. */
 const LOCAL_LOG = [
   'Using src/app as the root directory for Expo Router.',
   'Waiting on http://localhost:8210',
@@ -41,123 +42,76 @@ const LOCAL_LOG = [
 ];
 
 describe(classifyDevServerHost, () => {
+  // A public IP literal is somebody's address, not a tunnel: naming it a tunnel would let the
+  // report claim a reconnectable thing where there is only a host.
   it.each([
     ['localhost', 'localhost'],
     ['127.0.0.1', 'localhost'],
     ['::1', 'localhost'],
     ['0.0.0.0', 'localhost'],
-  ])(`reads %s as a host only this machine can use`, (hostname, expected) => {
-    expect(classifyDevServerHost(hostname)).toBe(expected);
-  });
-
-  it.each([
     ['192.168.1.233', 'lan'],
     ['10.0.0.7', 'lan'],
     ['172.16.4.2', 'lan'],
     ['169.254.1.1', 'lan'],
-  ])(`reads %s as a host on this network`, (hostname, expected) => {
-    expect(classifyDevServerHost(hostname)).toBe(expected);
-  });
-
-  it.each([
-    ['znakdiwe5j2n5o0.boltexpo.dev', 'tunnel'],
+    ['93.184.216.34', 'lan'],
+    [TUNNEL_HOST, 'tunnel'],
     ['sample-notes.on.expo.app', 'tunnel'],
     ['abc123.ngrok.io', 'tunnel'],
-  ])(`reads %s as a host anything on the internet can use`, (hostname, expected) => {
+  ])(`reads %s as %s`, (hostname, expected) => {
     expect(classifyDevServerHost(hostname)).toBe(expected);
-  });
-
-  // A public IP literal is somebody's address, not a tunnel: naming it a tunnel would let the
-  // report claim a reconnectable thing where there is only a host.
-  it(`reads a public IP literal as a host on a network rather than a tunnel`, () => {
-    expect(classifyDevServerHost('93.184.216.34')).toBe('lan');
   });
 });
 
 describe(expoGoUrlForHost, () => {
-  it(`keeps the port when the advertised URL has one`, () => {
-    expect(expoGoUrlForHost('localhost:8210')).toBe('exp://localhost:8210');
-  });
-
-  it(`names no port when the tunnel serves the default one`, () => {
-    expect(expoGoUrlForHost('znakdiwe5j2n5o0.boltexpo.dev')).toBe(
-      'exp://znakdiwe5j2n5o0.boltexpo.dev'
-    );
+  it.each([
+    ['localhost:8210', 'exp://localhost:8210'],
+    [TUNNEL_HOST, `exp://${TUNNEL_HOST}`],
+  ])(`keeps the port of %s only when it has one`, (host, expected) => {
+    expect(expoGoUrlForHost(host)).toBe(expected);
   });
 });
 
 describe(readDevServerLog, () => {
-  it(`reads the tunnel host out of the line the dev server printed`, () => {
-    expect(readDevServerLog(TUNNELLED_LOG)).toEqual({
-      advertised: {
-        url: 'http://znakdiwe5j2n5o0.boltexpo.dev',
-        host: 'znakdiwe5j2n5o0.boltexpo.dev',
-        hostType: 'tunnel',
-      },
-    });
-  });
-
-  it(`reads a local run as local, so nothing claims a tunnel that is not there`, () => {
-    expect(readDevServerLog(LOCAL_LOG).advertised).toEqual({
-      url: 'http://localhost:8210',
-      host: 'localhost:8210',
-      hostType: 'localhost',
-    });
-  });
-
-  it(`takes the last line, because a log outlives the run that wrote it`, () => {
-    const lines = [...LOCAL_LOG, ...TUNNELLED_LOG];
-
-    expect(readDevServerLog(lines).advertised?.hostType).toBe('tunnel');
-  });
-
-  it(`answers null for a log that never named a dev server`, () => {
-    expect(readDevServerLog(['Starting Metro Bundler'])).toEqual({ advertised: null });
-  });
-
-  it(`strips the underline escape the CLI wraps the URL in`, () => {
-    const lines = ['Waiting on \u001b[4mhttp://localhost:8081\u001b[24m'];
-
-    expect(readDevServerLog(lines).advertised?.host).toBe('localhost:8081');
-  });
-
-  // @ref llp/0021-honest-reports.rfc.md §The rules — K8.
-  // With the v2 tunnel active, `getDevServerUrl()` builds the URL with no scheme option and picks
-  // up the app's *deep-link* scheme, so the line names the dev server under a scheme no HTTP client
-  // can use. `URL.origin` is the string "null" for every non-special scheme, which is what reached
-  // `tunnelUrl`. Reproduced against this monorepo's own `UrlCreator` on 2026-08-27.
-  describe('a line whose scheme is the app\u2019s, not the dev server\u2019s', () => {
-    it(`keeps the host and rebuilds an origin a client can use`, () => {
-      const lines = ['Waiting on exp+sampleapp://x8fj2.on.expo.app'];
-
-      expect(readDevServerLog(lines).advertised).toEqual({
-        // https, because a tunnel terminates TLS \u2014 the same rule `devClientConnectUrl` applies.
-        url: 'https://x8fj2.on.expo.app',
-        host: 'x8fj2.on.expo.app',
-        hostType: 'tunnel',
-      });
-    });
-
-    it(`never reports the word "null" as a URL`, () => {
-      const lines = ['Waiting on exp+sampleapp://x8fj2.on.expo.app'];
-
-      expect(readDevServerLog(lines).advertised?.url).not.toContain('null');
-    });
-
-    it(`reads an exp:// line as the local dev server it names`, () => {
-      const lines = ['Waiting on exp://192.168.1.5:8081'];
-
-      expect(readDevServerLog(lines).advertised).toEqual({
-        url: 'http://192.168.1.5:8081',
-        host: '192.168.1.5:8081',
-        hostType: 'lan',
-      });
-    });
-
+  it.each([
+    [
+      'the tunnel host out of the line the dev server printed',
+      TUNNELLED_LOG,
+      { url: `http://${TUNNEL_HOST}`, host: TUNNEL_HOST, hostType: 'tunnel' },
+    ],
+    [
+      'a local run as local, so nothing claims a tunnel that is not there',
+      LOCAL_LOG,
+      { url: 'http://localhost:8210', host: 'localhost:8210', hostType: 'localhost' },
+    ],
+    [
+      'the last line, because a log outlives the run that wrote it',
+      [...LOCAL_LOG, ...TUNNELLED_LOG],
+      { url: `http://${TUNNEL_HOST}`, host: TUNNEL_HOST, hostType: 'tunnel' },
+    ],
+    ['null for a log that never named a dev server', ['Starting Metro Bundler'], null],
+    [
+      'past the underline escape the CLI wraps the URL in',
+      ['Waiting on \u001b[4mhttp://localhost:8081\u001b[24m'],
+      { url: 'http://localhost:8081', host: 'localhost:8081', hostType: 'localhost' },
+    ],
+    // @ref llp/0021-honest-reports.rfc.md §The rules — K8.
+    // With the v2 tunnel, the line names the dev server under the app's deep-link scheme, and
+    // `URL.origin` is the string "null" for every non-special scheme. A tunnel terminates TLS, so
+    // the rebuilt origin is https.
+    [
+      "the host of a line under the app's scheme, with an origin a client can use",
+      ['Waiting on exp+sampleapp://x8fj2.on.expo.app'],
+      { url: 'https://x8fj2.on.expo.app', host: 'x8fj2.on.expo.app', hostType: 'tunnel' },
+    ],
+    [
+      'an exp:// line as the local dev server it names',
+      ['Waiting on exp://192.168.1.5:8081'],
+      { url: 'http://192.168.1.5:8081', host: '192.168.1.5:8081', hostType: 'lan' },
+    ],
     // A route link is not a dev server address, and it has no authority to read one from.
-    it(`answers null for a scheme URL with no host`, () => {
-      expect(readDevServerLog(['Waiting on exp+sampleapp:///--/lab']).advertised).toBeNull();
-    });
+    ['null for a scheme URL with no host', ['Waiting on exp+sampleapp:///--/lab'], null],
+  ])(`reads %s`, (_case, lines, advertised) => {
+    expect(readDevServerLog(lines)).toEqual({ advertised });
   });
 });
 
@@ -169,65 +123,68 @@ describe(resolveDevServerReach, () => {
     modifiedAt: number | null = Date.parse(startedAt) + 1000
   ): CapturedDevServerLog => ({ ...readDevServerLog(lines), modifiedAt });
 
-  it(`passes the tunnel through for a log this run wrote`, () => {
-    const reach = resolveDevServerReach(captured(TUNNELLED_LOG), lock);
-
-    expect(reach.advertised?.host).toBe('znakdiwe5j2n5o0.boltexpo.dev');
-    expect(reach.running).toBe(true);
-    expect(isTunnelCurrent(reach)).toBe(true);
-  });
-
-  // The case a stale URL comes from: the dev server that is up was started attached, and the log
-  // on disk is a detached run that ended.
-  it(`refuses a log written before the dev server that is running started`, () => {
-    const reach = resolveDevServerReach(
+  // An earlier log is where a stale URL comes from: the dev server that is up was started
+  // attached, and the log on disk is a detached run that ended.
+  it.each([
+    [
+      'passes the tunnel through for a log this run wrote',
+      captured(TUNNELLED_LOG),
+      lock,
+      expect.objectContaining({
+        advertised: expect.objectContaining({ host: TUNNEL_HOST }),
+        running: true,
+      }),
+      true,
+    ],
+    [
+      'refuses a log written before the dev server that is running started',
       captured(TUNNELLED_LOG, Date.parse(startedAt) - 60_000),
-      lock
-    );
+      lock,
+      expect.objectContaining({ advertised: null, reason: expect.stringContaining('earlier run') }),
+      false,
+    ],
+    [
+      'keeps the URL but calls no tunnel current once the dev server is gone',
+      captured(TUNNELLED_LOG),
+      null,
+      expect.objectContaining({
+        advertised: expect.objectContaining({ host: TUNNEL_HOST }),
+        running: false,
+      }),
+      false,
+    ],
+    ['never calls a localhost run a tunnel', captured(LOCAL_LOG), lock, expect.anything(), false],
+    [
+      'says why an attached dev server has nothing to read',
+      null,
+      lock,
+      {
+        advertised: null,
+        running: true,
+        reason: 'this dev server was started attached, so nothing captured the URL it printed',
+      },
+      false,
+    ],
+    [
+      'says why a project that never detached has nothing to read',
+      null,
+      null,
+      { advertised: null, running: false, reason: 'this project has no detached dev server log' },
+      false,
+    ],
+  ])(`%s`, (_case, log, lockOrNull, expected, tunnelCurrent) => {
+    const reach = resolveDevServerReach(log, lockOrNull);
 
-    expect(reach.advertised).toBeNull();
-    expect(reach.reason).toContain('earlier run');
-    expect(isTunnelCurrent(reach)).toBe(false);
-  });
-
-  it(`keeps the URL but calls no tunnel current once the dev server is gone`, () => {
-    const reach = resolveDevServerReach(captured(TUNNELLED_LOG), null);
-
-    expect(reach.advertised?.host).toBe('znakdiwe5j2n5o0.boltexpo.dev');
-    expect(reach.running).toBe(false);
-    expect(isTunnelCurrent(reach)).toBe(false);
-  });
-
-  it(`says why an attached dev server has nothing to read`, () => {
-    const reach = resolveDevServerReach(null, lock);
-
-    expect(reach).toEqual({
-      advertised: null,
-      running: true,
-      reason: 'this dev server was started attached, so nothing captured the URL it printed',
-    });
-  });
-
-  it(`says why a project that never detached has nothing to read`, () => {
-    expect(resolveDevServerReach(null, null).reason).toBe(
-      'this project has no detached dev server log'
-    );
-  });
-
-  it(`never calls a localhost run a tunnel`, () => {
-    expect(isTunnelCurrent(resolveDevServerReach(captured(LOCAL_LOG), lock))).toBe(false);
+    expect(reach).toEqual(expected);
+    expect(isTunnelCurrent(reach)).toBe(tunnelCurrent);
   });
 });
 
 // @ref llp/0021-honest-reports.rfc.md §The rules — S3, and wave 19.
-//
-// The log is not the only place the host is written, and it is not always the best one. Two live
-// runs made that concrete: a detached `--tunnel` run's log did not carry the tunnel host at all
-// (S3, wave 17), and a dev server serving a **public origin** through a proxy prints
-// `Waiting on http://localhost:<port>` while its manifest names the origin a device can use
-// [observed — 2026-08-27, `EXPO_PACKAGER_PROXY_URL` against a public host]. The manifest is the
-// answer to the question being asked — where a *device* reaches this dev server — so a manifest
-// that names a reachable host wins over a log line that names this machine.
+// Where a device reaches the dev server is the manifest's answer, so a manifest that names a
+// reachable host wins over a log line that names this machine. A dev server behind a proxy prints
+// `Waiting on http://localhost:<port>` while its manifest names the public origin, and a detached
+// `--tunnel` log may never name the tunnel host.
 describe('resolveDevServerReachAsync', () => {
   const lockUrl = 'http://127.0.0.1:8309';
   const startedAt = '2026-08-27T09:00:00.000Z';
@@ -252,13 +209,7 @@ describe('resolveDevServerReachAsync', () => {
       ...(lines ? { [detachedLogPath(projectRoot)]: lines.join('\n') + '\n' } : {}),
     });
     vi.mocked(readDevServerLockAsync).mockResolvedValue(
-      lockInfo({
-        url: lockUrl,
-        port: 8309,
-        pid: 1,
-        startedAt,
-        projectRoot,
-      })
+      lockInfo({ url: lockUrl, port: 8309, pid: 1, startedAt, projectRoot })
     );
   }
 
@@ -266,49 +217,55 @@ describe('resolveDevServerReachAsync', () => {
     vol.reset();
   });
 
-  it(`prefers the manifest's host over a log line that names this machine`, async () => {
-    writeProject(LOCAL_LOG);
-    mockManifest('https://wave19reload.tuft.host');
+  it.each([
+    [
+      "prefers the manifest's host over a log line that names this machine",
+      LOCAL_LOG,
+      'https://wave19reload.tuft.host',
+      { advertised: { host: 'wave19reload.tuft.host', hostType: 'tunnel' }, running: true },
+    ],
+    // Replacing a LAN address with `localhost` would hand back a URL a phone cannot use.
+    [
+      "keeps the log's own reading when the manifest is local too",
+      LOCAL_LOG,
+      'http://127.0.0.1:8309',
+      { advertised: { host: 'localhost:8210' } },
+    ],
+    [
+      'still answers from the manifest when the log named nothing (S3)',
+      ['Starting Metro Bundler'],
+      'https://chx3ba8-alice-8303.exp.direct',
+      { advertised: { host: 'chx3ba8-alice-8303.exp.direct', hostType: 'tunnel' } },
+    ],
+  ])(`%s`, async (_case, lines, origin, expected) => {
+    writeProject(lines);
+    mockManifest(origin);
 
-    await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject({
-      advertised: { host: 'wave19reload.tuft.host', hostType: 'tunnel' },
-      running: true,
-    });
+    await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject(expected);
   });
 
-  // The log wins when it already names a host a device can use: it is the dev server's own account
-  // of the run, and a second request cannot improve on it.
+  // The log is the dev server's own account of the run, and a second request cannot improve on it.
   it(`keeps a tunnel host the log named, and asks no manifest for it`, async () => {
     writeProject(TUNNELLED_LOG);
     const fetched = vi.fn();
     globalThis.fetch = fetched as unknown as typeof fetch;
 
     await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject({
-      advertised: { host: 'znakdiwe5j2n5o0.boltexpo.dev' },
+      advertised: { host: TUNNEL_HOST },
     });
     expect(fetched).not.toHaveBeenCalled();
-  });
-
-  // A manifest that names this machine is no better than a log that does, and replacing a LAN
-  // address with `localhost` would take a URL a phone can use and hand back one it cannot.
-  it(`keeps the log's own reading when the manifest is local too`, async () => {
-    writeProject(LOCAL_LOG);
-    mockManifest('http://127.0.0.1:8309');
-
-    await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject({
-      advertised: { host: 'localhost:8210' },
-    });
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status — with no lock, the log
   // may be an earlier run's. Only the running dev server's own manifest confirms its tunnel.
   describe('no lock answers', () => {
-    beforeEach(() => {
-      writeProject(TUNNELLED_LOG);
+    it.each([
+      ['names a tunnel', TUNNELLED_LOG],
+      ['names this machine', LOCAL_LOG],
+      ['is missing', null],
+    ])(`takes the manifest's tunnel when the captured log %s`, async (_, lines) => {
+      writeProject(lines);
       vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
-    });
-
-    it(`takes the tunnel from the manifest of the dev server that answered`, async () => {
       mockManifest('https://real-orphan.on.expo.app');
 
       const reach = await resolveDevServerReachAsync(projectRoot, lockUrl);
@@ -319,36 +276,15 @@ describe('resolveDevServerReachAsync', () => {
       expect(reach.tunnelUnconfirmed).toBeUndefined();
     });
 
-    // A detached `--tunnel` log often never prints the tunnel host (S3, above).
-    it.each([
-      ['names this machine', LOCAL_LOG],
-      ['is missing', null],
-    ])(`takes the manifest's tunnel when the captured log %s`, async (_, lines) => {
-      writeProject(lines);
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
-      mockManifest('https://real-orphan.on.expo.app');
-
-      const reach = await resolveDevServerReachAsync(projectRoot, lockUrl);
-      expect(reach.advertised).toMatchObject({ hostType: 'tunnel' });
-      expect(reach.tunnelUnconfirmed).toBeUndefined();
-    });
-
     it(`marks the log's tunnel unconfirmed when the manifest does not name one`, async () => {
+      writeProject(TUNNELLED_LOG);
+      vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
       mockManifest(null);
 
       await expect(resolveDevServerReachAsync(projectRoot, lockUrl)).resolves.toMatchObject({
         advertised: { hostType: 'tunnel' },
         tunnelUnconfirmed: true,
       });
-    });
-  });
-
-  it(`still answers from the manifest when the log named nothing (S3)`, async () => {
-    writeProject(['Starting Metro Bundler']);
-    mockManifest('https://chx3ba8-alice-8303.exp.direct');
-
-    await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject({
-      advertised: { host: 'chx3ba8-alice-8303.exp.direct', hostType: 'tunnel' },
     });
   });
 });

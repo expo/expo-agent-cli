@@ -1,13 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-// @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 //
-// `@expo/agent-cli dev --detach` through the published bin. Everything worth pinning here is what a unit
-// test cannot see: the parent process **returns** while a dev server it started is still running,
-// that server survives the parent's exit, its output lands in a file, and `dev:stop` takes the
-// whole tree down again.
-//
-// The dev server is the stub `expo` bin, which holds the lock exactly as the real one does — the
-// wrapper is what takes the lock, and the wrapper is real here.
+// `dev --detach` through the published bin: the parent returns while the dev server it started
+// runs on, that server's output lands in a file, and `dev:stop` takes the whole tree down.
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -46,7 +40,6 @@ import {
   stubEmulatorStatePath,
 } from './installedAppStubs';
 
-/** Whether a pid is still alive, without signalling it. */
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -56,32 +49,47 @@ function isAlive(pid: number): boolean {
   }
 }
 
+const LAST_REQUEST = path.join('.expo', 'agent-cli-last-dev.json');
+
+/** A stub dev server that serves and stays up. */
+function servingEnv(projectRoot: string): Record<string, string> {
+  return { ...stubExpoEnv(projectRoot), STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: STUB_ALIVE_MS };
+}
+
+/** Hold a lock for this test process, as a dev server of this project on `port` would. */
+function holdLockAsync(projectRoot: string, port: number, fields: Record<string, unknown> = {}) {
+  return holdDevLockAsync(projectRoot, {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    pid: process.pid,
+    projectRoot,
+    startedAt: new Date().toISOString(),
+    ...fields,
+  });
+}
+
 describe('@expo/agent-cli dev --detach', () => {
   it('retains the Android request for status after stopping its server', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const port = await freePortAsync();
     const env = { ...detachEnv(projectRoot, port), STUB_EXPO_LISTEN: '1' };
+    const args = [
+      '--android',
+      '--local',
+      '--go',
+      '--port',
+      String(port),
+      '--detach',
+      '--wait-ready',
+    ];
     try {
-      const started = await executeAgentCliAsync(
-        projectRoot,
-        [
-          'dev',
-          '--android',
-          '--local',
-          '--go',
-          '--port',
-          String(port),
-          '--detach',
-          '--wait-ready',
-          '--json',
-        ],
-        { env, reject: false }
-      );
+      const started = await executeAgentCliAsync(projectRoot, ['dev', ...args, '--json'], {
+        env,
+        reject: false,
+      });
       expect(started.exitCode, started.all).toBe(0);
       expect(
-        JSON.parse(
-          fs.readFileSync(path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'), 'utf8')
-        )
+        JSON.parse(fs.readFileSync(path.join(projectRoot, LAST_REQUEST), 'utf8'))
       ).toMatchObject({ platform: 'android', port, buildBackend: 'local', runTarget: 'expo-go' });
       await cleanUpDetachedAsync(projectRoot);
       const status = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
@@ -90,9 +98,7 @@ describe('@expo/agent-cli dev --detach', () => {
       });
       expect(status.exitCode, status.all).toBe(0);
       const report = JSON.parse(status.stdout);
-      expect(report.next.command).toBe(
-        `npx @expo/agent-cli dev --android --local --go --port ${port} --detach --wait-ready`
-      );
+      expect(report.next.command).toBe(`npx @expo/agent-cli dev ${args.join(' ')}`);
       expect(report.devServer).toMatchObject({
         url: `http://127.0.0.1:${port}`,
         running: false,
@@ -102,6 +108,7 @@ describe('@expo/agent-cli dev --detach', () => {
       await cleanUpDetachedAsync(projectRoot);
     }
   });
+
   it.each(['foreign', 'hanging'] as const)(
     'refuses a repeat at once beside a %s status endpoint',
     async (answer) => {
@@ -120,13 +127,7 @@ describe('@expo/agent-cli dev --detach', () => {
       });
       await new Promise<void>((resolve) => previous.listen(0, '127.0.0.1', resolve));
       const port = (previous.address() as net.AddressInfo).port;
-      const release = await holdDevLockAsync(projectRoot, {
-        url: `http://127.0.0.1:${port}`,
-        port,
-        pid: process.pid,
-        projectRoot,
-        startedAt: new Date().toISOString(),
-      });
+      const release = await holdLockAsync(projectRoot, port);
       try {
         const result = await executeAgentCliAsync(
           projectRoot,
@@ -150,8 +151,7 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   );
 
-  // The whole finding, in one assertion: the command returns, and a dev server is running.
-  it('returns while the dev server it started keeps running', async () => {
+  it('returns while the dev server it started keeps running, and dev:stop takes the whole tree', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
 
     try {
@@ -163,31 +163,61 @@ describe('@expo/agent-cli dev --detach', () => {
 
       expect(result.exitCode).toBe(0);
       const report = JSON.parse(result.stdout);
+      expect(Object.keys(report).sort()).toEqual([
+        'alreadyRunning',
+        'app',
+        'device',
+        'eas',
+        'followups',
+        'logFile',
+        'phase',
+        'pid',
+        'port',
+        'portMoved',
+        'projectRootMatched',
+        'ready',
+        'tunnelUrl',
+        'url',
+        'waitedMs',
+      ]);
       expect(report).toMatchObject({
         url: 'http://127.0.0.1:8399',
         port: 8399,
+        portMoved: null,
         alreadyRunning: false,
         // `--wait-ready` was not asked for, so readiness is unknown rather than false.
         ready: null,
       });
       expect(report.pid).toBeGreaterThan(0);
       expect(report.logFile).toContain(DETACHED_LOG_PATH);
-      // Line 1 of the child's log names the child, before its plan, so a re-run can tell who wrote it.
+      // Line 1 of the child's log names the child, so a re-run can tell who wrote it.
       const log = await fs.promises.readFile(path.join(projectRoot, DETACHED_LOG_PATH), 'utf8');
       expect(log.split('\n')[0]).toBe(`Detached dev run, pid ${report.pid}.`);
-
-      // The parent has exited — this test is running — and the child has not.
       expect(isAlive(report.pid)).toBe(true);
       expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: 8399, pid: report.pid });
+
+      const stopped = await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
+        env: stubExpoEnv(projectRoot),
+      });
+
+      expect(stopped.exitCode).toBe(0);
+      expect(JSON.parse(stopped.stdout)).toMatchObject({
+        stopped: true,
+        pid: report.pid,
+        port: 8399,
+        lockHeld: true,
+        signal: 'SIGTERM',
+      });
+      expect(await waitForAsync(() => !isAlive(report.pid), 5000)).toBe(true);
+      expect(await readDevLockAsync(projectRoot)).toBeNull();
     } finally {
       await cleanUpDetachedAsync(projectRoot);
     }
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-  // `@expo/cli` 58 reports its port only through `2g`. The detached run owns a `2g` session that
-  // outlives this command, and the command returns once that report reaches the lock, not after
-  // the `PORT_WATCH_TIMEOUT_MS` fallback.
+  // `@expo/cli` 58 reports its port only through `2g`. The command returns once that report
+  // reaches the lock, not after the `PORT_WATCH_TIMEOUT_MS` fallback.
   it.each(['a 2g session of its own', 'the LOG_EVENTS file of the caller'] as const)(
     'returns once the dev server reports its port through 2g, and keeps its events in %s',
     async (destination) => {
@@ -228,42 +258,9 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   );
 
-  it('prints one JSON object with a stable set of keys', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--detach', '--json'],
-        { env: detachEnv(projectRoot, 8398) }
-      );
-
-      expect(Object.keys(JSON.parse(result.stdout)).sort()).toEqual([
-        'alreadyRunning',
-        'app',
-        'device',
-        'eas',
-        'followups',
-        'logFile',
-        'phase',
-        'pid',
-        'port',
-        'portMoved',
-        'projectRootMatched',
-        'ready',
-        'tunnelUrl',
-        'url',
-        'waitedMs',
-      ]);
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
-    }
-  });
-
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-  // `bare-app`, whose plan is the single step `expo run:ios` (`plan-test.ts`), and a stub that
-  // stays alive without ever serving, which is what a compiler looks like from here. The run's lock
-  // says `building`, so the detach reports the run at once, with the port the dev server will take.
+  // `bare-app`'s plan is the single step `expo run:ios`, and a stub that never serves looks like a
+  // compiler. The lock says `building`, so the detach reports at once, with the port to come.
   it('says the plan is building rather than that a dev server started', async () => {
     const projectRoot = await setupFixtureAsync('bare-app');
     await installStubFingerprintAsync(projectRoot);
@@ -273,23 +270,16 @@ describe('@expo/agent-cli dev --detach', () => {
       const result = await executeAgentCliAsync(
         projectRoot,
         ['dev', '--detach', '--ios', '--local', '--json', '--port', String(port)],
-        {
-          env: {
-            ...stubExpoEnv(projectRoot),
-            // Longer than the port watch, so the step is still running when the lock is published:
-            // a build holds the lock for minutes after it appears.
-            STUB_EXPO_DELAY_MS: '45000',
-          },
-        }
+        // Longer than the port watch, so the step still runs when the lock is published.
+        { env: { ...stubExpoEnv(projectRoot), STUB_EXPO_DELAY_MS: '45000' } }
       );
 
       expect(result.exitCode).toBe(0);
-      const report = JSON.parse(result.stdout);
-      expect(report.phase).toBe('building');
-      // The port is still reported — it is where the dev server will be — and it is not claimed to
-      // be one: `ready` was never asked for, and nothing here says a dev server started.
-      expect(report.ready).toBeNull();
-      expect(report.url).toBe(`http://127.0.0.1:${port}`);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        phase: 'building',
+        ready: null,
+        url: `http://127.0.0.1:${port}`,
+      });
     } finally {
       await cleanUpDetachedAsync(projectRoot);
     }
@@ -320,79 +310,58 @@ describe('@expo/agent-cli dev --detach', () => {
   );
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // can complete — friction run 5, F48-4. The retry happens in the child, whose stderr goes to a
-  // log file, so the move was announced on a stream nobody was watching: the parent printed the
-  // port it landed on and never said it was not the port that was asked for.
-  it('says on stdout when a busy port moved the dev server', async () => {
+  // The retry happens in the child, whose stderr goes to a log file, so the parent's report has
+  // to say that the port moved.
+  it('says on stdout, as JSON and as text, when a busy port moved the dev server', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
+    const env = {
+      ...stubExpoEnv(projectRoot),
+      STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
+      // The port the plan picks, which the stub then refuses: the race the retry covers.
+      RCT_METRO_PORT: '8180',
+      STUB_EXPO_PORT_BUSY: '8180',
+    };
 
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
         ['dev', '--ios', '--detach', '--json'],
         {
-          env: {
-            ...stubExpoEnv(projectRoot),
-            STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
-            // The port the plan picks, which the stub then refuses: the race the retry covers.
-            RCT_METRO_PORT: '8180',
-            STUB_EXPO_PORT_BUSY: '8180',
-          },
+          env,
           reject: false,
         }
       );
 
       expect(result.exitCode).toBe(0);
       const report = JSON.parse(result.stdout);
-      // The port that was busy, and the one the dev server is actually on — which is the port the
-      // lock names, so the report agrees with what every other command will find.
       expect(report.portMoved).toEqual({ from: 8180, to: report.port });
       expect(report.port).not.toBe(8180);
       expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
-    } finally {
       await cleanUpDetachedAsync(projectRoot);
-    }
-  });
 
-  it('prints the move in the human report too', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    try {
-      const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--detach'], {
-        env: {
-          ...stubExpoEnv(projectRoot),
-          STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
-          RCT_METRO_PORT: '8180',
-          STUB_EXPO_PORT_BUSY: '8180',
-        },
+      const text = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--detach'], {
+        env,
         reject: false,
       });
 
-      expect(result.stdout).toContain('moved · 8180 was busy, so it took');
+      expect(text.stdout).toContain('moved · 8180 was busy, so it took');
     } finally {
       await cleanUpDetachedAsync(projectRoot);
     }
   });
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port.
-  // Another project's Metro held `*:8081`, and `expo run:ios` with no terminal skipped its
-  // dev server, deep-linked the app to that Metro, and exited 0, so the detached run failed with no
-  // lock [observed — live suite, 2026-10-05]. The port is picked before the plan runs and passed
-  // as `--port` to every step that serves.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
+  // The port is picked before the plan runs and passed as `--port` to every step that serves.
   describe('a port another project holds', () => {
     /**
-     * Hold a port on the unspecified address, dual-stack, the way Metro does.
-     *
-     * Every connection is dropped. A probe of the port from anything else on the machine sends a
-     * request this server never reads, and an unread socket never closes, so `close()` would never
-     * return.
+     * Hold a port on the unspecified address, dual-stack, the way Metro does. Every connection is
+     * dropped: an unread socket never closes, so `close()` would never return.
      */
     async function holdDualStackAsync(port: number): Promise<net.Server | null> {
       const server = net.createServer((socket) => socket.destroy());
       return await new Promise((resolve) => {
         server.once('error', (error: NodeJS.ErrnoException) => {
           if (error.code === 'EAFNOSUPPORT') {
-            // No IPv6 on this machine: the IPv4 unspecified address is the same shape of listener.
             server.once('error', () => resolve(null));
             server.listen({ port, host: '0.0.0.0' }, () => resolve(server));
             return;
@@ -404,40 +373,30 @@ describe('@expo/agent-cli dev --detach', () => {
       });
     }
 
-    function servingEnv(projectRoot: string): Record<string, string> {
-      return {
-        ...stubExpoEnv(projectRoot),
-        STUB_EXPO_LISTEN: '1',
-        STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
-      };
-    }
-
     it('runs the plan on the next free port and publishes that port', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
       const held = await holdDualStackAsync(8081);
+      const plan = async (...extra: string[]) =>
+        JSON.parse(
+          (
+            await executeAgentCliAsync(
+              projectRoot,
+              ['dev', '--ios', '--local', '--plan', '--json', ...extra],
+              { env: stubExpoEnv(projectRoot) }
+            )
+          ).stdout
+        );
 
       try {
-        const planned = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', '--ios', '--local', '--plan', '--json'],
-          { env: stubExpoEnv(projectRoot) }
-        );
-        const plan = JSON.parse(planned.stdout);
-        expect(plan.devServerPort).toEqual({
+        expect((await plan()).devServerPort).toEqual({
           port: expect.any(Number),
           movedFrom: 8081,
           state: 'picked',
         });
 
-        // A named port is a requirement: the plan says it is taken, and the run refuses it before
-        // any step.
-        const namedPlan = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', '--ios', '--local', '--plan', '--json', '--port', '8081'],
-          { env: stubExpoEnv(projectRoot) }
-        );
-        expect(JSON.parse(namedPlan.stdout)).toMatchObject({
+        // A named port is a requirement: the plan says it is taken, and the run refuses it.
+        expect(await plan('--port', '8081')).toMatchObject({
           devServerPort: { port: 8081, movedFrom: null, state: 'named', taken: true },
           reasons: expect.not.arrayContaining([
             'The dev server port is picked again when the plan runs.',
@@ -475,8 +434,7 @@ describe('@expo/agent-cli dev --detach', () => {
       }
     });
 
-    // Two moves: the plan moved off the held port, and the port it picked was taken before Metro
-    // bound it. The report names the port the caller expected, not the one the plan picked.
+    // The plan moved off the held port, and the port it picked was taken before Metro bound it.
     it('reports the move from the port the caller expected when the plan moved and the retry moved again', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       const held = await holdDualStackAsync(8481);
@@ -509,8 +467,7 @@ describe('@expo/agent-cli dev --detach', () => {
       }
     });
 
-    // The race the probe cannot close: the port it picked is taken while `expo run:ios` compiles,
-    // and the Expo CLI stops with "became busy" and exit 1.
+    // The race the probe cannot close: the port is taken while `expo run:ios` compiles.
     it('retries a run:* step whose port became busy while it compiled', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
@@ -543,14 +500,7 @@ describe('@expo/agent-cli dev --detach', () => {
       }
     });
 
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a plain detach of a run
-    // that builds reports at once, so its port is the plan's, not the one a busy-port retry takes
-    // later. A --wait-ready repeat that runs out of build budget exits 22, and its next step, the
-    // same command, follows that run to the port it serves on.
-    /**
-     * Devices on, with this worktree bound to a stub device of `platform`, so the owner publishes
-     * a local open and a follower waits for the app on that device.
-     */
+    /** Devices on, with this worktree bound to a stub device of `platform`. */
     async function devicesOnAsync(
       projectRoot: string,
       platform: 'ios' | 'android'
@@ -571,6 +521,9 @@ describe('@expo/agent-cli dev --detach', () => {
       return { ...adb.env, AGENT_CLI_NO_DEVICE: '0' };
     }
 
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+    // A plain detach of a run that builds reports at once, with the plan's port. A --wait-ready
+    // repeat that runs out of build budget exits 22, and its next step follows the run.
     it.each(
       (
         [
@@ -583,7 +536,6 @@ describe('@expo/agent-cli dev --detach', () => {
       async (platform, other) => {
         const projectRoot = await setupFixtureAsync('bare-app');
         await installStubFingerprintAsync(projectRoot);
-        // The app on the bound device, which the follower waits for as the owner would.
         const runtime = await startStubDevServerAsync({
           projectRoot,
           targets: [],
@@ -615,8 +567,6 @@ describe('@expo/agent-cli dev --detach', () => {
           expect(first.exitCode, first.all).toBe(0);
           expect(JSON.parse(first.stdout)).toMatchObject({ phase: 'building', ready: null });
 
-          // A plain repeat, and a --wait-ready repeat for another platform or port, are refused,
-          // not reported as the run they found.
           for (const args of [
             [`--${platform}`, '--local', '--detach', '--json'],
             [`--${other}`, '--local', '--detach', '--wait-ready', '--json'],
@@ -645,7 +595,7 @@ describe('@expo/agent-cli dev --detach', () => {
           });
 
           // A follower that names the planned port passes the first check, and is refused as soon
-          // as the busy-port retry moves the run off that port, while the retry still builds.
+          // as the busy-port retry moves the run off that port.
           const [followed, portMoved] = await Promise.all([
             executeAgentCliAsync(projectRoot, ['dev', ...follow], { env, reject: false }),
             executeAgentCliAsync(projectRoot, ['dev', ...follow, '--port', '8473'], {
@@ -687,8 +637,7 @@ describe('@expo/agent-cli dev --detach', () => {
     );
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes
-    // first. A run with --no-open publishes no local open, so its retry would not follow, and the
-    // 22 names dev:logs.
+    // first. A --no-open run publishes no local open, so its retry would not follow.
     it('names its log while it waits, and dev:logs, not a retry, when a --no-open run is still building at its deadline', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
@@ -729,20 +678,13 @@ describe('@expo/agent-cli dev --detach', () => {
     ['names no log beside a foreground build, whose run wrote none', 'other', false],
   ] as const)('%s', async (_name, logPid, named) => {
     const projectRoot = await setupFixtureAsync('bare-app');
-    const lockPid = process.pid;
     const logFile = path.join(projectRoot, DETACHED_LOG_PATH);
     await fs.promises.mkdir(path.dirname(logFile), { recursive: true });
     await fs.promises.writeFile(
       logFile,
-      `Detached dev run, pid ${logPid === 'own' ? lockPid : lockPid + 1}.\n`
+      `Detached dev run, pid ${logPid === 'own' ? process.pid : process.pid + 1}.\n`
     );
-    const port = await freePortAsync();
-    const release = await holdDevLockAsync(projectRoot, {
-      url: `http://127.0.0.1:${port}`,
-      port,
-      pid: lockPid,
-      projectRoot,
-      startedAt: new Date().toISOString(),
+    const release = await holdLockAsync(projectRoot, await freePortAsync(), {
       phase: 'building',
       localOpenPlatform: 'android',
     });
@@ -764,25 +706,14 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   });
 
-  it('reports no move when the dev server took the port it was asked for', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--detach', '--json'],
-        { env: detachEnv(projectRoot, 8393) }
-      );
-
-      expect(JSON.parse(result.stdout)).toMatchObject({ port: 8393, portMoved: null });
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
-    }
-  });
-
-  it.each(['ios', 'android'] as const)(
-    'refuses equivalent and changed %s repeats beside a ready local server',
-    async (platform) => {
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
+  // A second dev server could not hold the lock, so `status` and `dev:stop` could not see it.
+  it.each([
+    ['ios', 'android'],
+    ['android', 'ios'],
+  ] as const)(
+    'refuses equivalent, changed and foreground repeats beside a ready local %s server, and plans no steps',
+    async (platform, other) => {
       const projectRoot = await setupFixtureAsync('go-app');
       const port = await freePortAsync();
       const env = { ...detachEnv(projectRoot, port), STUB_EXPO_LISTEN: '1' };
@@ -793,16 +724,17 @@ describe('@expo/agent-cli dev --detach', () => {
         });
         const { pid } = JSON.parse(first.stdout);
         expect(JSON.parse(first.stdout)).toMatchObject({ ready: true, port });
-        const lastRequest = path.join(projectRoot, '.expo', 'agent-cli-last-dev.json');
-        const startedBy = fs.readFileSync(lastRequest, 'utf8');
+        const startedBy = fs.readFileSync(path.join(projectRoot, LAST_REQUEST), 'utf8');
 
-        for (const extra of [
-          [],
-          ['--wait-ready'],
-          ['--port', String(await freePortAsync()), '--', '--host', 'lan'],
-        ]) {
-          const repeatedArgs = [...args, ...extra];
-          const repeated = await executeAgentCliAsync(projectRoot, ['dev', ...repeatedArgs], {
+        // The suggested check is the caller's own platform, not the running server's.
+        for (const [repeatPlatform, repeatArgs] of [
+          [platform, args],
+          [platform, [...args, '--wait-ready']],
+          [platform, [...args, '--port', String(await freePortAsync()), '--', '--host', 'lan']],
+          [platform, [`--${platform}`, '--json']],
+          [other, [`--${other}`, '--json']],
+        ] as const) {
+          const repeated = await executeAgentCliAsync(projectRoot, ['dev', ...repeatArgs], {
             env,
             reject: false,
           });
@@ -810,79 +742,39 @@ describe('@expo/agent-cli dev --detach', () => {
           expect(JSON.parse(repeated.stdout).error).toMatchObject({
             code: 'DEV_SERVER_RUNNING',
             data: { port, pid, phase: 'serving' },
-            suggestedCommand: `npx @expo/agent-cli smoke --${platform}`,
+            suggestedCommand: `npx @expo/agent-cli smoke --${repeatPlatform}`,
           });
         }
         expect(
           readStubExpoInvocations(projectRoot).filter(({ args }) => args[0] === 'start')
         ).toHaveLength(1);
-        expect(fs.readFileSync(lastRequest, 'utf8')).toBe(startedBy);
+        // The recovery `status` reads is the request that started the running server.
+        expect(fs.readFileSync(path.join(projectRoot, LAST_REQUEST), 'utf8')).toBe(startedBy);
+
+        // Whatever the forwarded options make of the last step, the plan does none of them.
+        const planned = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--plan', '--json', '--', '--no-bundler'],
+          { env: stubExpoEnv(projectRoot) }
+        );
+
+        expect(planned.exitCode).toBe(0);
+        const plan = JSON.parse(planned.stdout);
+        expect(plan).toMatchObject({
+          steps: [],
+          devServerPort: { port, state: 'running', phase: 'serving' },
+        });
+        expect(plan.reasons).toContainEqual(
+          `This project's dev server is already running on port ${port} (pid ${pid}); the run stops instead of starting a second one.`
+        );
+        expect(plan.followups.map((followup: { id: string }) => followup.id)).toEqual([
+          'dev-server-running',
+        ]);
       } finally {
         await cleanUpDetachedAsync(projectRoot);
       }
     }
   );
-
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // A second foreground server could not hold the lock, so `status` and `dev:stop` could not see it.
-  it('stops a foreground dev, and lists no steps under --plan, while the server runs', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const port = await freePortAsync();
-
-    try {
-      const first = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--detach', '--wait-ready', '--json'],
-        { env: { ...detachEnv(projectRoot, port), STUB_EXPO_LISTEN: '1' } }
-      );
-      const { pid } = JSON.parse(first.stdout);
-      const lastRequest = path.join(projectRoot, '.expo', 'agent-cli-last-dev.json');
-      const startedBy = fs.readFileSync(lastRequest, 'utf8');
-
-      // Both platforms, so the check suggested is the caller's own; the second is not the one
-      // that started the server, so a refused request that replaced the record would show.
-      for (const platform of ['ios', 'android']) {
-        const foreground = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', `--${platform}`, '--json'],
-          { env: stubExpoEnv(projectRoot), reject: false }
-        );
-
-        expect(foreground.exitCode, foreground.all).toBe(20);
-        expect(JSON.parse(foreground.stdout).error).toMatchObject({
-          code: 'DEV_SERVER_RUNNING',
-          data: { port, pid, phase: 'serving' },
-          suggestedCommand: `npx @expo/agent-cli smoke --${platform}`,
-        });
-      }
-      const starts = readStubExpoInvocations(projectRoot).filter(({ args }) => args[0] === 'start');
-      expect(starts).toHaveLength(1);
-      // The recovery `status` reads is the request that started the running server.
-      expect(fs.readFileSync(lastRequest, 'utf8')).toBe(startedBy);
-
-      // Whatever the forwarded options make of the last step, the plan does none of them.
-      const planned = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--plan', '--json', '--', '--no-bundler'],
-        { env: stubExpoEnv(projectRoot) }
-      );
-
-      expect(planned.exitCode).toBe(0);
-      const plan = JSON.parse(planned.stdout);
-      expect(plan).toMatchObject({
-        steps: [],
-        devServerPort: { port, state: 'running', phase: 'serving' },
-      });
-      expect(plan.reasons).toContainEqual(
-        `This project's dev server is already running on port ${port} (pid ${pid}); the run stops instead of starting a second one.`
-      );
-      expect(plan.followups.map((followup: { id: string }) => followup.id)).toEqual([
-        'dev-server-running',
-      ]);
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
-    }
-  });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
   // The fixture has no recorded build, so its plan builds.
@@ -893,8 +785,6 @@ describe('@expo/agent-cli dev --detach', () => {
     const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
       env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
     });
-    const restart = (platform: string) =>
-      `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --local --json --detach --wait-ready`;
 
     try {
       expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
@@ -911,7 +801,7 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(error).toMatchObject({
           code: 'DEV_SERVER_RUNNING',
           data: { port, phase: 'serving', rebuild: 'likely' },
-          suggestedCommand: restart(platform),
+          suggestedCommand: `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --local --json --detach --wait-ready`,
         });
         expect(error.message).not.toContain('smoke --');
       }
@@ -920,173 +810,94 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   });
 
-  // The counterpart of the finding: `dev:stop` has to reach a process this shell never owned.
-  it('is stopped by dev:stop, which takes the whole tree with it', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const started = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--detach', '--json'],
-      {
-        env: detachEnv(projectRoot, 8395),
-      }
-    );
-    const { pid } = JSON.parse(started.stdout);
-
-    const result = await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
-      env: stubExpoEnv(projectRoot),
-    });
-
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      stopped: true,
-      pid,
-      port: 8395,
-      lockHeld: true,
-      signal: 'SIGTERM',
-    });
-    // The wrapper is gone, and so is the lock it held — the two halves of "no orphan".
-    expect(await waitForAsync(() => !isAlive(pid), 5000)).toBe(true);
-    expect(await readDevLockAsync(projectRoot)).toBeNull();
-  });
-
   // @ref llp/0021-honest-reports.rfc.md §The rules
-  //
-  // Friction run 7's F61 and the 2026-08-26 live run's S4, which are one finding: the child had
-  // already classified the stop, written the scenario and the what/why/how into its log, and
-  // exited — while
-  // the parent, the only process the caller is reading, printed `Bundler ready` and exit 0. The
-  // verdict was never missing. It was in the wrong process.
-  it('hands on the child’s own verdict instead of reporting a dev server that has gone', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        // `--tunnel`, because that is the wait the child died inside of: the parent is still
-        // waiting for a tunnel host when the process that would print one exits.
-        ['dev', '--ios', '--detach', '--tunnel', '--json'],
-        {
-          env: {
-            ...stubExpoEnv(projectRoot),
-            STUB_EXPO_DEV_SERVER_PORT: '8397',
-            // Long enough for the lock to be published and read, short enough that the death
-            // lands inside the parent's tunnel wait rather than after it.
-            STUB_EXPO_DELAY_MS: '2500',
-            STUB_EXPO_EXIT_CODE: '1',
-            STUB_EXPO_STDERR: "Input is required, but 'npx expo' is in non-interactive mode.",
-          },
-          reject: false,
-        }
-      );
-
-      // 7, not 0 and not 1: the CLI worked, and what is left is a step only a person can finish.
-      expect(result.exitCode).toBe(7);
-      const { error } = JSON.parse(result.stdout);
-      expect(error.needsHuman).toMatchObject({
-        scenario: 'expo-prompt',
-        // Relayed rather than seen: this parent never ran the Expo CLI.
-        detectedBy: 'detached-child-log',
-      });
-      // The two words the finding is about, on neither stream.
-      expect(result.stdout).not.toContain('"ready": true');
-      expect(result.all).not.toContain('Bundler      ready');
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
-    }
-  });
-
-  // @ref llp/0021-honest-reports.rfc.md §The rules — **F140**, the hole the
-  // section above left open and this wave closes.
-  //
-  // The acceptance walk ran `dev --detach --wait-ready --ios` and was told `Bundler ready`, exit 0,
-  // for a dev server that was already on its way out — three times in a row, and then honestly on a
-  // fourth identical run, because it is a race. Both halves of it are true at once: the bundler
-  // *did* answer, and `expo start --ios` was *about* to be refused permission to drive
-  // Simulator.app. The rejection is an un-awaited promise inside the same process, so it lands after
-  // the dev server is up and after every check the parent makes [measured 215–263ms later].
-  //
-  // The stub reproduces exactly that ordering without a simulator, an AppleScript or a race: it
-  // binds the port, answers `/status` — which is the readiness probe itself — and dies a fixed time
-  // after that answer.
-  //
-  // The step under test is `expo run:ios` now (`bare-app`'s one-step plan): a plain `expo start`
-  // cannot die of the Automation refusal any more, because `dev` keeps the platform flag away from
-  // it and opens the app itself (llp/0026). `run:*` still launches through AppleScript, so it is
-  // the step the grace window still exists for.
-  describe('a dev server that dies just after its bundler answered', () => {
-    /** Environment for a stub that comes up, answers `/status`, and then dies the way a launch does. */
-    function diesAfterReadyEnv(projectRoot: string, port: number): Record<string, string> {
-      return {
-        ...stubExpoEnv(projectRoot),
-        STUB_EXPO_DEV_SERVER_PORT: String(port),
+  // The child classified its stop and exited, so the parent relays the child's verdict, not ready.
+  it.each([
+    {
+      // The child dies inside the parent's tunnel wait.
+      name: 'an Expo CLI prompt during the tunnel wait',
+      fixture: 'go-app',
+      flags: ['--tunnel'],
+      env: {
+        STUB_EXPO_DEV_SERVER_PORT: '8397',
+        STUB_EXPO_DELAY_MS: '2500',
+        STUB_EXPO_EXIT_CODE: '1',
+        STUB_EXPO_STDERR: "Input is required, but 'npx expo' is in non-interactive mode.",
+      },
+      scenario: 'expo-prompt',
+    },
+    {
+      // `run:ios` still launches through AppleScript, and the refusal lands just after `/status`
+      // answered, inside the grace window.
+      name: 'a launch that dies just after its bundler answered',
+      fixture: 'bare-app',
+      flags: ['--wait-ready', '--local'],
+      env: {
+        STUB_EXPO_DEV_SERVER_PORT: '8393',
         STUB_EXPO_LISTEN: '1',
         STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
-        // Comfortably inside the grace window, and after the readiness claim rather than racing it:
-        // the answer that starts this clock is the claim.
         STUB_EXPO_DIE_AFTER_STATUS_MS: '400',
-      };
-    }
-
-    it('refuses to report ready for a child that is about to be gone', async () => {
-      const projectRoot = await setupFixtureAsync('bare-app');
+      },
+      scenario: 'macos-automation',
+    },
+  ])(
+    'hands on the child’s own verdict instead of reporting a dev server that has gone: $name',
+    async ({ fixture, flags, env, scenario }) => {
+      const projectRoot = await setupFixtureAsync(fixture);
       await installStubFingerprintAsync(projectRoot);
 
       try {
         const result = await executeAgentCliAsync(
           projectRoot,
-          ['dev', '--detach', '--wait-ready', '--ios', '--local', '--json'],
-          { env: diesAfterReadyEnv(projectRoot, 8393), reject: false }
+          ['dev', '--ios', '--detach', ...flags, '--json'],
+          { env: { ...stubExpoEnv(projectRoot), ...env }, reject: false }
         );
 
-        // 7, not 0: the CLI worked, and the macOS Automation grant the stub's stderr names is a
-        // step only a person can complete. The child classified it and this parent relayed it.
+        // 7: the CLI worked, and what is left is a step only a person can finish.
         expect(
           result.exitCode,
           `${result.all}\nDetached child log:\n${await fs.promises
             .readFile(path.join(projectRoot, DETACHED_LOG_PATH), 'utf8')
             .catch(() => '(unavailable)')}`
         ).toBe(7);
-        const { error } = JSON.parse(result.stdout);
-        expect(error.needsHuman).toMatchObject({
-          scenario: 'macos-automation',
+        expect(JSON.parse(result.stdout).error.needsHuman).toMatchObject({
+          scenario,
           detectedBy: 'detached-child-log',
         });
-        // The two words the finding is about, on neither stream.
         expect(result.stdout).not.toContain('"ready": true');
         expect(result.all).not.toContain('Bundler      ready');
       } finally {
         await cleanUpDetachedAsync(projectRoot);
       }
-    });
+    }
+  );
 
-    // The other half, and the one that keeps the grace honest: a `--ios` run whose dev server stays
-    // up still reports ready and still exits 0. A check that failed both would only have moved the
-    // dishonesty to the other side.
-    it('still reports ready for a child that stays up', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
+  // The control for the grace window: a dev server that stays up still reports ready.
+  it('still reports ready for a child that stays up', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
 
-      try {
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', '--detach', '--wait-ready', '--ios', '--json'],
-          {
-            env: {
-              ...diesAfterReadyEnv(projectRoot, 8392),
-              STUB_EXPO_DIE_AFTER_STATUS_MS: '0',
-            },
-          }
-        );
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--detach', '--wait-ready', '--ios', '--json'],
+        {
+          env: {
+            ...servingEnv(projectRoot),
+            STUB_EXPO_DEV_SERVER_PORT: '8392',
+            STUB_EXPO_DIE_AFTER_STATUS_MS: '0',
+          },
+        }
+      );
 
-        expect(result.exitCode).toBe(0);
-        expect(JSON.parse(result.stdout)).toMatchObject({
-          port: 8392,
-          ready: true,
-          phase: 'serving',
-        });
-      } finally {
-        await cleanUpDetachedAsync(projectRoot);
-      }
-    });
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        port: 8392,
+        ready: true,
+        phase: 'serving',
+      });
+    } finally {
+      await cleanUpDetachedAsync(projectRoot);
+    }
   });
 
   it('rejects --wait-ready on its own, which would wait for nothing', async () => {

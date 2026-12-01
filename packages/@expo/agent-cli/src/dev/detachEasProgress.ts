@@ -1,6 +1,4 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-// The session start of a detached `dev --eas`, as its parent sees it: it runs after the bundler
-// answers, and the binding registry decides that a session is up.
 
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { live, readCloudBindings } from '../deviceBinding/cloud';
@@ -19,13 +17,12 @@ import { isProcessAlive } from './processLiveness';
 
 const WHOLE_LOG = Number.MAX_SAFE_INTEGER;
 
-/** How often the binding registry is read while the session starts. */
 const EAS_SESSION_POLL_MS = 1_000;
 
 /**
- * The id of this run's live session binding for the platform: one bound at or after `since`, or
- * `knownId`, the binding that was live before the run and that the child reused. The caller passes
- * `knownId` only after the child's open finished: before that, the child may still find it ended.
+ * The id of this run's live session binding: one bound at or after `since`, or `knownId`, the
+ * binding the child reused. Pass `knownId` only after the child's open finished: before that, the
+ * child may still find it ended.
  */
 function boundSessionIdSync(
   projectRoot: string,
@@ -40,8 +37,8 @@ function boundSessionIdSync(
 }
 
 /**
- * The id of this worktree's cloud binding for the platform at any age, expired or not: the session
- * a child's open reuses, and renews in place when its lease ended. The wait takes it as `knownId`.
+ * The id of this worktree's cloud binding for the platform, expired or not: the session a child's
+ * open reuses and renews. The wait takes it as `knownId`.
  */
 export function knownSessionIdSync(projectRoot: string, platform: NativePlatform): string | null {
   const binding = readCloudBindings(projectRoot).bindings.find(
@@ -52,12 +49,10 @@ export function knownSessionIdSync(projectRoot: string, platform: NativePlatform
 
 /**
  * Whether the detached child that holds this lock is still starting its session, so a re-run
- * follows it instead of reopening: its lock names the platform and does not say that its EAS open
- * finished, line 1 of the log names its pid, it is alive and inside its start window, and no
- * binding of the platform is live or made since its lock. A finished open, bound or failed, ends
- * the start, also when its binding file is gone: the reopen binds the session again. A binding
- * that the child made ends the start, also when its lease expired: the reopen renews it. The lock
- * of an older child names no flag, so the other checks decide.
+ * follows it instead of reopening. A finished open ends the start even when its binding file is
+ * gone: the reopen binds the session again. A binding the child made ends the start even when its
+ * lease expired: the reopen renews it. The lock of an older child names no flag, so the other
+ * checks decide.
  */
 export function childStartsSessionSync(
   projectRoot: string,
@@ -65,7 +60,6 @@ export function childStartsSessionSync(
   platform: NativePlatform
 ): boolean {
   if (lock.easPlatform !== platform || lock.easOpenFinished) return false;
-  // The child's own bounds: the tunnel wait, then the session start.
   const startWindowMs = EAS_TUNNEL_WAIT_MS + EAS_SESSION_START_TIMEOUT_MS;
   if (Date.now() - Date.parse(lock.startedAt) >= startWindowMs) return false;
   const log = readDetachedLogSync(projectRoot, WHOLE_LOG);
@@ -109,7 +103,6 @@ export async function waitForEasSessionAsync(
     timeoutMs?: number;
   }
 ): Promise<string | null> {
-  // The kept binding counts once the child's lock says its open finished, bound or failed.
   const check = async () => {
     const current = await readDevServerLockAsync(projectRoot);
     const openFinished = current?.pid === lock.pid && current.easOpenFinished === true;
@@ -132,8 +125,7 @@ export async function waitForEasSessionAsync(
     await new Promise((resolve) =>
       setTimeout(resolve, Math.max(0, Math.min(EAS_SESSION_POLL_MS, deadline - Date.now())))
     );
-    // The child binds inside its open, before it sets the flag: a finished open without a binding
-    // binds none later.
+    // The child binds before it sets the flag: a finished open with no binding binds none later.
     const { id, openFinished } = await check();
     if (id) {
       Log.progress(`EAS Simulator session ${id} is bound to this worktree.`);

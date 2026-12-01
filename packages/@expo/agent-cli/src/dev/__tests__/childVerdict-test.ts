@@ -4,13 +4,7 @@ import { needsHumanError } from '../../needsHuman/error';
 import { formatStartPlan } from '../../plan/format';
 import type { StartPlan } from '../../project/types';
 import { noBoundDeviceError } from '../../deviceBinding/errors';
-import * as Log from '../../log';
-import {
-  formatErrorCodeRow,
-  formatNeedsHumanBlock,
-  reportCmdError,
-  type CommandError,
-} from '../../utils/errors';
+import { formatErrorCodeRow, formatNeedsHumanBlock } from '../../utils/errors';
 import {
   detachedPidLine,
   childOpensPlatform,
@@ -18,36 +12,12 @@ import {
   parseDetachedChildPort,
   parseDetachedChildVerdict,
 } from '../childVerdict';
+import { childLogOf } from './childLog';
 
 vi.mock('../../log');
 vi.mock('../../events', () => ({ event: vi.fn() }));
 
-/**
- * The log a detached child writes for a failure, produced by `reportCmdError` itself under
- * `__EXPO_AGENT_CLI_DETACHED=1` and captured off the log module, line by line.
- */
-function childLogOf(error: CommandError): string[] {
-  vi.mocked(Log.exception).mockClear();
-  vi.mocked(Log.warn).mockClear();
-  process.env.__EXPO_AGENT_CLI_DETACHED = '1';
-  try {
-    void reportCmdError(error);
-  } finally {
-    delete process.env.__EXPO_AGENT_CLI_DETACHED;
-  }
-  return [
-    ...vi.mocked(Log.exception).mock.calls.map(([printed]) => String(printed)),
-    ...vi.mocked(Log.warn).mock.calls.map((args) => args.join(' ')),
-  ];
-}
-
-/**
- * The log a child writes when it fails, built out of the functions that write it.
- *
- * This is the round trip the parser depends on: `Log.exception` prints `Error.toString()` and
- * `reportCmdError` prints the handoff block under it, so a log is assembled here from those two rather
- * than from a string somebody typed. The pair drifts, this test fails.
- */
+/** A failing child's log: `Error.toString()`, then the handoff block `reportCmdError` prints. */
 function childLog(error: Error, needsHuman: ReturnType<typeof formatNeedsHumanBlock> | null) {
   return [
     'Starting project at /project',
@@ -71,8 +41,7 @@ describe(parseDetachedChildVerdict, () => {
 
     expect(verdict?.scenario).toBe('macos-automation');
     expect(verdict?.message).toContain('macOS refused');
-    // The block is re-rendered by the parent from the registry, so quoting the child's copy would
-    // print the same three lines twice.
+    // The parent renders the block again from the registry.
     expect(verdict?.message).not.toContain('Needs a human');
   });
 
@@ -93,9 +62,7 @@ describe(parseDetachedChildVerdict, () => {
     });
   });
 
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Output and errors — the row `reportCmdError`
-  // writes for a detached child alone, read back with the `Try:` line, so a device refusal
-  // reaches the parent's caller as the child raised it.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Output and errors
   it(`should read the code, the exit, the data and the Try line of a device refusal`, () => {
     const refusal = noBoundDeviceError('none', { platform: 'ios' });
     const verdict = parseDetachedChildVerdict(childLogOf(refusal));
@@ -132,24 +99,22 @@ describe(parseDetachedChildVerdict, () => {
     expect(verdict?.message).toBe('CommandError: the one it stopped on');
   });
 
-  it(`should answer null for the log of a healthy run`, () => {
-    expect(
-      parseDetachedChildVerdict([
+  it.each([
+    [
+      'the log of a healthy run',
+      [
         'Starting project at /project',
         'Waiting on http://127.0.0.1:8081',
         ' ERROR  [Error: boom from HomeScreen]',
         'Android Bundled 1200ms',
-      ])
-    ).toBeNull();
-  });
-
-  it(`should answer null for an empty log`, () => {
-    expect(parseDetachedChildVerdict([])).toBeNull();
+      ],
+    ],
+    ['an empty log', []],
+  ])(`should answer null for %s`, (_name, lines) => {
+    expect(parseDetachedChildVerdict(lines)).toBeNull();
   });
 });
 
-// The plan table is a format of this CLI's own (`src/plan/format.ts`), so it round-trips the same
-// way the verdict does: the log is built by `formatStartPlan` and read back here.
 describe(childOpensPlatform, () => {
   /** The child's log, as `formatStartPlan` writes it, for a plan of the given steps. */
   function planLog(steps: { argv: string[]; reason: string }[], ...after: string[]): string[] {
@@ -177,9 +142,8 @@ describe(childOpensPlatform, () => {
     reason: 'Serves the project and opens it on a booted iOS simulator.',
   };
 
-  // @ref llp/0021-honest-reports.rfc.md §The rules — F140. The step that opens the app is the step
-  // that can kill the dev server after it has answered `/status`. An `expo start` step opens nothing
-  // any more: `dev` performs the open itself, from its own process (llp/0026).
+  // @ref llp/0021-honest-reports.rfc.md §The rules
+  // An `expo start` step opens nothing: `dev` opens the app itself (llp/0026).
   it.each([
     ['a plan that serves from its build step', planLog([PREBUILD, RUN_ANDROID]), true],
     [
@@ -202,22 +166,19 @@ describe(childOpensPlatform, () => {
   });
 });
 
-describe('parseDetachedChildPid', () => {
-  it(`reads the pid the child printed on line 1`, () => {
-    expect(parseDetachedChildPid([detachedPidLine(4242), 'Smart start plan'])).toBe(4242);
-  });
-
+describe(parseDetachedChildPid, () => {
   // App output reaches the same log after Metro starts, so only line 1 counts.
-  it(`ignores a pid line anywhere but line 1`, () => {
-    expect(parseDetachedChildPid(['Smart start plan', detachedPidLine(4242)])).toBeNull();
-    expect(parseDetachedChildPid([])).toBeNull();
+  it.each([
+    [[detachedPidLine(4242), 'Smart start plan'], 4242],
+    [['Smart start plan', detachedPidLine(4242)], null],
+    [[], null],
+  ])(`reads %j as %s`, (lines, pid) => {
+    expect(parseDetachedChildPid(lines)).toBe(pid);
   });
 });
 
-// @ref llp/0021-honest-reports.rfc.md §The rules — F140. Which dev-server
-// steps carry work that can end the process *after* the bundler has answered.
-// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port —
-// the `--detach` parent computes the move from this row and the lock.
+// @ref llp/0021-honest-reports.rfc.md §The rules
+// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
 describe(parseDetachedChildPort, () => {
   function portLog(devServerPort: StartPlan['devServerPort']): string[] {
     const plan: StartPlan = {
@@ -233,32 +194,25 @@ describe(parseDetachedChildPort, () => {
     return [...stripVTControlCharacters(formatStartPlan(plan)).split('\n'), 'Waiting on 8083'];
   }
 
-  it(`should read the planned port and the busy port it moved from`, () => {
-    expect(
-      parseDetachedChildPort(portLog({ port: 8082, movedFrom: 8081, state: 'picked' }))
-    ).toEqual({
-      port: 8082,
-      movedFrom: 8081,
-    });
-  });
-
-  it(`should read a plan that did not move`, () => {
-    expect(
-      parseDetachedChildPort(portLog({ port: 8082, movedFrom: null, state: 'picked' }))
-    ).toEqual({
-      port: 8082,
-      movedFrom: null,
-    });
-    expect(
-      parseDetachedChildPort(portLog({ port: 8180, movedFrom: null, state: 'named', taken: true }))
-    ).toEqual({
-      port: 8180,
-      movedFrom: null,
-    });
-  });
-
-  it(`should answer null for a log with no dev-server port`, () => {
-    expect(parseDetachedChildPort(portLog(undefined))).toBeNull();
-    expect(parseDetachedChildPort([])).toBeNull();
+  it.each([
+    [
+      'a moved plan',
+      portLog({ port: 8082, movedFrom: 8081, state: 'picked' }),
+      { port: 8082, movedFrom: 8081 },
+    ],
+    [
+      'a picked port',
+      portLog({ port: 8082, movedFrom: null, state: 'picked' }),
+      { port: 8082, movedFrom: null },
+    ],
+    [
+      'a named port that was taken',
+      portLog({ port: 8180, movedFrom: null, state: 'named', taken: true }),
+      { port: 8180, movedFrom: null },
+    ],
+    ['a plan with no dev-server port', portLog(undefined), null],
+    ['an empty log', [], null],
+  ])(`should read %s`, (_name, lines, expected) => {
+    expect(parseDetachedChildPort(lines)).toEqual(expected);
   });
 });

@@ -20,10 +20,8 @@ import { withoutPortArgs } from './forwardedArgs';
 import { assertKnownDevFlags } from './knownFlags';
 
 /**
- * Flags that `@expo/agent-cli dev` handles itself and does not forward to the `expo` CLI.
- *
- * The same list `DEV_OWN_FLAGS` names, minus `--help`/`-h`, which never reach this resolver: the
- * command module answers them and exits before it is called.
+ * `DEV_OWN_FLAGS` without `--device`, which `withoutDeviceArgs` strips with its value, and without
+ * `--help`/`-h`, which never reach this resolver.
  */
 const AGENT_CLI_ONLY_FLAGS = [
   '--eas',
@@ -38,115 +36,54 @@ const AGENT_CLI_ONLY_FLAGS = [
   '--wait-ready',
 ];
 
-/**
- * What `@expo/agent-cli dev` does with the project.
- *
- * @see llp/0004-smart-start-and-project-state.rfc.md §Plan contract
- */
-export type DevMode =
-  /** Emit the plan, then run its steps. The default. */
-  | 'run'
-  /** Emit the plan of what must run, then exit without running it (`--plan`). */
-  | 'plan';
-
 export interface DevOptions {
-  mode: DevMode;
+  /**
+   * `plan` (`--plan`) emits the plan and exits without running it.
+   *
+   * @see llp/0004-smart-start-and-project-state.rfc.md §Plan contract
+   */
+  mode: 'run' | 'plan';
   device?: string;
   /** Arguments to append after the plan's own, when spawning the `expo` CLI. */
   expoArgs: string[];
   /** Sync skills shortly after the dev server starts, cleared by `--no-agent-skills`. */
   agentSkills: boolean;
-  /**
-   * Platform asked for on the command line, which the plan engine targets.
-   *
-   * Required, like `smoke`'s: the plan differs per platform — what gets built, which device the
-   * app lands on — and the old host-based guess was wrong on any Mac developing for Android.
-   *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
-   */
+  /** @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say */
   platform: PlanPlatform;
-  /**
-   * Where the caller asked the native build to run (`--eas`, `--local`), or null when neither.
-   *
-   * The top of the precedence ladder: a flag beats the project's `@expo/agent-cli` config, which beats
-   * what the toolchain probe found (llp/0015 §The selection).
-   */
+  /** `--eas` or `--local`. A flag beats the config, which beats the probe (llp/0015 §The selection). */
   buildBackend: BuildBackend | null;
   /**
-   * Where the app runs: a device on this machine, or an EAS Simulator session.
-   *
    * @ref llp/0027-everything-on-eas.rfc.md
-   * `eas` when `--eas` was passed, or when the config says `deviceBackend: "eas"` and no flag
-   * overrides it (llp/0015 §The device backend). It also implies `--tunnel`, because a session on
-   * EAS cannot reach this machine's loopback.
+   * `eas` from `--eas`, or from the config with no flag (llp/0015 §The device backend).
    */
   deviceBackend: DeviceBackend;
-  /** Whether {@link deviceBackend} came from a flag, from the config, or from neither. */
   deviceBackendSource: 'flag' | 'config' | 'default';
-  /**
-   * Which app the caller asked the plan to aim at (`--go`, `--dev-client`), or null when neither.
-   *
-   * Both are `expo start` flags this command also reads, so asking for a development build on a
-   * project Expo Go could run needs no name of its own.
-   */
+  /** `--go` or `--dev-client`, which `expo start` also takes. */
   runTarget: RunTarget | null;
-  /** Print the plan as JSON instead of a table (`--json`). */
   json: boolean;
-  /** Attach the state-aware next actions to the output, cleared by `--no-followups`. */
   followups: boolean;
-  /**
-   * Whether the probe's fingerprint may be answered out of the project's own `.expo` record
-   * (`--no-fingerprint-cache` clears it).
-   *
-   * @see llp/0023-fingerprint-caching.rfc.md
-   * The hash this command reads decides whether the plan contains a build, so the flag exists here
-   * for the same reason it exists on `status`: a caller who wants the plan decided on a measurement
-   * rather than on a revalidated record can say so.
-   */
+  /** @see llp/0023-fingerprint-caching.rfc.md */
   fingerprintCache: boolean;
   /**
-   * Whether this run opens the app on the platform's device once the dev server is up.
-   * `--no-open` clears it, for a caller that opens the app itself — `smoke` does, and so does an
-   * agent that follows with `navigate`.
-   *
-   * The open is this command's own act (`./openApp.ts`), through the device tools and never
-   * AppleScript, so it works headless and needs no macOS Automation grant.
+   * `--no-open` clears it, for a caller that opens the app itself, like `smoke` or `navigate`.
    *
    * @ref llp/0026-dev-owns-the-open.rfc.md
    */
   open: boolean;
   /**
-   * Port the dev server is asked to listen on (`--port`), or null when the command line names none.
-   *
-   * `dev` owns the port: the flag is not forwarded as typed, and every step that serves gets
-   * `--port` with this port, or with the free one `dev` picked when it is null. Naming it here also
-   * gives the follow-ups a port they can vouch for.
-   *
-   * Naming it also makes the port a **requirement**: a run whose named port is taken fails rather
-   * than moving to a free one (`src/dev/portCollision.ts`).
+   * `--port`, or null. Every step that serves gets this port, or a free one when it is null. A named
+   * port is a requirement: a run whose named port is taken fails (`src/dev/portCollision.ts`).
    */
   port: number | null;
-  /**
-   * Run the dev server in a process of its own and give the terminal back (`--detach`).
-   *
-   * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-   */
+  /** @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization */
   detach: boolean;
-  /** Under `--detach`, also wait for the bundler to answer before reporting (`--wait-ready`). */
   waitReady: boolean;
-  /** How long a detached start may take before the parent gives up on it. */
   detachTimeoutMs: number;
-  /**
-   * The command line to start the detached child with, i.e. this one minus the flags that are the
-   * parent's. Recorded here so the resolver stays the one place that reads argv.
-   */
+  /** The child's command line. The resolver stays the one place that reads argv. */
   detachArgv: string[];
   /** The command line the caller typed, which a How line repeats; a detached child's parent gives it. */
   callerArgv: string[];
-  /**
-   * This run is the child of a `dev --detach`. It keeps the EAS session it starts when Metro exits
-   * (llp/0035 §Preserved sessions).
-   */
+  /** The child of a `dev --detach` keeps its EAS session when Metro exits (llp/0035 §Preserved sessions). */
   detachedChild: boolean;
 }
 
@@ -192,13 +129,6 @@ function callerArgvOf(argv: string[], detachedChild: boolean): string[] {
 }
 
 /**
- * Split `@expo/agent-cli dev` arguments into the `expo start` passthrough, the skill-sync decision, and
- * the plan-engine inputs.
- *
- * Running the plan is the default; `--plan` is the escape hatch that runs nothing at all. The
- * plain `expo start` wrapper is a command of its own now (`@expo/agent-cli start`), so this resolver has
- * no passthrough mode to pick.
- *
  * @see llp/0003-knowledge-tools-and-skills.rfc.md §Skills shipped from Expo modules
  * @see llp/0004-smart-start-and-project-state.rfc.md §Plan contract
  * @throws {CommandError} `BAD_ARGS` when an option belongs to neither CLI, when two options ask
@@ -208,15 +138,11 @@ export function resolveDevOptions(
   argv: string[],
   settings: AgentCliSettings = EMPTY_SETTINGS
 ): DevOptions {
-  // First, and before any of the combination rules below: an option neither this command nor
-  // `expo start` has cannot have a meaningful interaction with one that exists, and it used to be
-  // forwarded — reported by the Expo CLI a step later, or dropped outright by a plan that does not
-  // end in `expo start` [friction run 5, F48-3].
+  // Before the combination rules: an unknown option has no meaningful combination.
   assertKnownDevFlags(argv);
 
-  // For the errors below: the platform the caller named, read leniently, so every message can
-  // quote a command line that would run. The strict read comes last — a caller with two things
-  // wrong should hear about the more specific one first, the way `smoke` orders its errors.
+  // Read leniently, so every error below can quote a command line that runs. The strict read comes
+  // last, so a caller with two mistakes hears the more specific one first.
   const example = resolvePlatformFlag(argv) ?? 'ios';
 
   const detach = argv.includes('--detach');
@@ -251,11 +177,8 @@ export function resolveDevOptions(
   return {
     mode: argv.includes('--plan') ? 'plan' : 'run',
     ...(device === undefined ? {} : { device }),
-    // `--port` is stripped: `dev` owns the port and sets it on every step that serves
-    // (`./portCollision.ts`). A native platform flag is stripped too: it names what the plan is
-    // for, and this command performs the open itself (`./openApp.ts`) — handing it to `expo start`
-    // would open the app a second way, through the osascript that dies without an Automation grant.
-    // `--web` stays: serving the web bundle is `expo start`'s own job.
+    // `dev` sets `--port` on every step that serves. A native platform flag would make `expo start`
+    // open the app a second time (llp/0026).
     expoArgs: [
       ...withoutPortArgs(
         withoutDeviceArgs(argv).filter(
@@ -263,8 +186,6 @@ export function resolveDevOptions(
         )
       ),
       // @ref llp/0027-everything-on-eas.rfc.md §The dev server is tunnelled
-      // Implied, never asked for: an EAS Simulator session is a machine in a datacenter, and
-      // `exp://127.0.0.1:8081` names *its* loopback. A caller who typed `--tunnel` already has it.
       ...(deviceBackend === 'eas' && !namesTunnel(argv) ? ['--tunnel'] : []),
     ],
     agentSkills: !argv.includes('--no-agent-skills'),
@@ -281,8 +202,6 @@ export function resolveDevOptions(
     detach,
     waitReady,
     detachTimeoutMs: env.AGENT_CLI_DETACH_TIMEOUT_MS,
-    // The child's argv is built from the same list, so a flag added to this command reaches the
-    // detached run without a second place to remember.
     detachArgv: argv,
     callerArgv: callerArgvOf(argv, detachedChild),
     detachedChild,
@@ -290,13 +209,6 @@ export function resolveDevOptions(
 }
 
 /**
- * The platform this run is for. Required, and the one flag of this command with no default.
- *
- * It used to default from the host — iOS on a Mac, Android elsewhere — and the guessed platform
- * never reached `expo start`, so the plan opened nothing on a device. `smoke` dropped the same
- * guess for the same reason (llp/0005 §Which platform is the caller's to say); `dev` follows it,
- * with `--web` as a third answer because serving the web bundle is a plan this command owns.
- *
  * @ref llp/0025-dev-requires-platform.rfc.md
  *
  * @throws {CommandError} `BAD_ARGS` for no platform, or for two at once.
@@ -310,8 +222,6 @@ function resolveRequiredPlatform(argv: string[]): PlanPlatform {
     );
   }
   if (named.length === 0) {
-    // One line, like `smoke`'s: a required flag that was not passed is obvious from the command
-    // line, and the reasoning lives here rather than in front of somebody who needs five characters.
     const error = new CommandError(
       'BAD_ARGS',
       `Missing platform. Usage: ${PROGRAM_PREFIX} dev --ios|--android|--web, for example: ${PROGRAM_PREFIX} dev --ios`
@@ -398,11 +308,8 @@ function resolveBuildBackend(argv: readonly string[], example: string): BuildBac
 }
 
 /**
- * Which app the caller asked the plan to aim at, or null when they did not say.
- *
- * `--go` and `--dev-client` are `expo start`'s own flags and keep being forwarded to it. What is
- * new is that this command reads them *first*, as the run target the plan is decided against: a
- * project Expo Go can run is planned as a development build when `--dev-client` says so.
+ * Which app the caller asked the plan to aim at, or null. `--go` and `--dev-client` stay forwarded
+ * to `expo start` too.
  *
  * @throws {CommandError} `BAD_ARGS` when both are passed.
  */
@@ -457,14 +364,7 @@ function detachWithPlan(example: string): CommandError {
   return error;
 }
 
-/**
- * The port `--port` asked for, or null when it was not passed.
- *
- * Only before a `--` separator, which is where `readPortArg` stops too: everything after it is
- * forwarded to something else, and a `--port` there is that tool's. An unusable value is reported
- * here rather than by `expo start` a minute later, which is what every other flag of this command
- * already does.
- */
+/** The port `--port` asked for, or null. Only before `--`, where `readPortArg` stops too. */
 function resolvePort(argv: string[], example: string): number | null {
   const separator = argv.indexOf('--');
   const own = separator >= 0 ? argv.slice(0, separator) : argv;

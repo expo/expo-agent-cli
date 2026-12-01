@@ -1,7 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 //
-// `@expo/agent-cli dev:logs` through the published bin: what a detached dev server printed, read
-// back from its log file.
+// `dev:logs` through the published bin: what a detached dev server printed, read back from its log.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -9,14 +8,14 @@ import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv, waitForAsync } fr
 import { DETACHED_LOG_PATH, cleanUpDetachedAsync, detachEnv } from '../detachUtils';
 
 describe('@expo/agent-cli dev:logs', () => {
-  it('reads what the detached dev server printed', async () => {
+  it('reads what the detached dev server printed, and fences it as untrusted in the human report', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
 
     try {
       await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--detach', '--json'], {
         env: detachEnv(projectRoot, 8394),
       });
-      // The stub prints its start line as soon as it runs; the file is written by the child.
+      // The child writes the file, and the stub prints its start line as soon as it runs.
       await waitForAsync(
         () =>
           (fs.readFileSync(path.join(projectRoot, DETACHED_LOG_PATH), 'utf8') || '').includes(
@@ -34,56 +33,22 @@ describe('@expo/agent-cli dev:logs', () => {
       expect(report.logFile).toContain(DETACHED_LOG_PATH);
       expect(report.lines.join('\n')).toContain('stub_expo_start');
       expect(report.devServer).toMatchObject({ port: 8394 });
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
-    }
-  });
 
-  it('fences the log as untrusted content in the human report', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    try {
-      await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--detach', '--json'], {
-        env: detachEnv(projectRoot, 8393),
-      });
-      await waitForAsync(() => fs.existsSync(path.join(projectRoot, DETACHED_LOG_PATH)), 5000);
-
-      const result = await executeAgentCliAsync(projectRoot, ['dev:logs'], {
+      const human = await executeAgentCliAsync(projectRoot, ['dev:logs'], {
         env: stubExpoEnv(projectRoot),
       });
 
-      expect(result.stdout).toContain('BEGIN UNTRUSTED APP OUTPUT');
-      expect(result.stdout).toContain('END UNTRUSTED APP OUTPUT');
+      expect(human.stdout).toContain('BEGIN UNTRUSTED APP OUTPUT');
+      expect(human.stdout).toContain('END UNTRUSTED APP OUTPUT');
     } finally {
       await cleanUpDetachedAsync(projectRoot);
     }
-  });
-
-  it('caps the read at --tail lines and says how many there are', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const logPath = path.join(projectRoot, DETACHED_LOG_PATH);
-    await fs.promises.mkdir(path.dirname(logPath), { recursive: true });
-    await fs.promises.writeFile(
-      logPath,
-      Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join('\n') + '\n'
-    );
-
-    const result = await executeAgentCliAsync(projectRoot, ['dev:logs', '--tail', '3', '--json']);
-
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      lines: ['line 38', 'line 39', 'line 40'],
-      totalLines: 40,
-      truncated: true,
-      // Nothing is running, so the log is what the last detached run left.
-      devServer: null,
-    });
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Where a device reaches the dev server
   //
-  // The lines are the real ones: `Waiting on <tunnel>` is what `expo start` prints for a tunnelled
-  // run [observed — live, 2026-08-25], and that URL is the only address a device off this machine
-  // can use — `devServer.url` is where it listens here.
+  // `Waiting on <tunnel>` is what `expo start` prints for a tunnelled run [observed — live,
+  // 2026-08-25], and that URL is the only address a device off this machine can use.
   describe('the address a device reaches', () => {
     async function writeLogAsync(projectRoot: string, lines: string[]): Promise<void> {
       const logPath = path.join(projectRoot, DETACHED_LOG_PATH);
@@ -91,40 +56,36 @@ describe('@expo/agent-cli dev:logs', () => {
       await fs.promises.writeFile(logPath, lines.join('\n') + '\n');
     }
 
-    it('names the tunnel a device would use', async () => {
-      const projectRoot = await setupFixtureAsync('go-app');
-      await writeLogAsync(projectRoot, [
-        'Using src/app as the root directory for Expo Router.',
-        'Waiting on http://znakdiwe5j2n5o0.boltexpo.dev',
-      ]);
-
-      const result = await executeAgentCliAsync(projectRoot, ['dev:logs', '--json']);
-
-      expect(JSON.parse(result.stdout).advertised).toEqual({
-        url: 'http://znakdiwe5j2n5o0.boltexpo.dev',
-        hostType: 'tunnel',
-      });
-    });
-
-    // The reason the reading is over the whole file and not the tail that was asked for: the line
-    // is near the top, and a `--tail` that hid it would hide the one address that is useful.
-    it('finds the URL even when the requested tail does not include it', async () => {
+    // The tunnel line is near the top, so the address is read over the whole file, not the tail.
+    it('caps the read at --tail lines, says how many there are, and still names the tunnel above them', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       await writeLogAsync(projectRoot, [
         'Waiting on http://znakdiwe5j2n5o0.boltexpo.dev',
-        ...Array.from({ length: 30 }, (_, index) => `line ${index + 1}`),
+        ...Array.from({ length: 39 }, (_, index) => `line ${index + 2}`),
       ]);
 
       const result = await executeAgentCliAsync(projectRoot, ['dev:logs', '--tail', '3', '--json']);
 
       const report = JSON.parse(result.stdout);
-      expect(report.lines).toEqual(['line 28', 'line 29', 'line 30']);
-      expect(report.advertised?.hostType).toBe('tunnel');
+      expect(report).toMatchObject({
+        lines: ['line 38', 'line 39', 'line 40'],
+        totalLines: 40,
+        truncated: true,
+        // Nothing is running, so the log is what the last detached run left.
+        devServer: null,
+      });
+      expect(report.advertised).toEqual({
+        url: 'http://znakdiwe5j2n5o0.boltexpo.dev',
+        hostType: 'tunnel',
+      });
     });
 
     it('reports a local run as local, so nothing claims a tunnel that is not there', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
-      await writeLogAsync(projectRoot, ['Waiting on http://localhost:8081']);
+      await writeLogAsync(projectRoot, [
+        'Using src/app as the root directory for Expo Router.',
+        'Waiting on http://localhost:8081',
+      ]);
 
       const result = await executeAgentCliAsync(projectRoot, ['dev:logs', '--json']);
 
