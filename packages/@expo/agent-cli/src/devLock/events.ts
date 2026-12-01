@@ -18,9 +18,8 @@ declare module '2g' {
       pid: number;
     };
     /**
-     * No lock was taken. `in-use` means another `@expo/agent-cli` already holds this project's
-     * lock: a `dev` run stops on it, and `start` serves beside it. The other reasons mean the
-     * address could not be taken at all, and the dev server ran anyway.
+     * No lock was taken. `in-use`: another `@expo/agent-cli` holds this project's lock, so `dev`
+     * stops and `start` serves beside it. Other reasons: the dev server ran with no lock.
      */
     'cli:dev_lock_skipped': {
       address: string;

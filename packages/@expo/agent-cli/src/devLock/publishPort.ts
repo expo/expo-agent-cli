@@ -36,8 +36,8 @@ export type PublishDevServerPortOptions = ResolveDevServerPortOptions & {
  * lock then answers with the reported port and `portReported: true`. With no port in the
  * arguments, the lock waits for the report, or for the watch to give up.
  *
- * Never rejects. A take that another process won leaves the step with no lock; a run that must
- * hold one takes it before the step ({@link publishPlannedPortAsync}).
+ * Never rejects. A run that must hold the lock takes it before the step
+ * ({@link publishPlannedPortAsync}).
  */
 export async function publishDevServerPortAsync(
   projectRoot: string,
@@ -121,8 +121,7 @@ async function noteServerPidAsync(
 
 /**
  * Take the run's lock on the port a step will serve on, before that step. Nothing is taken when
- * another project's dev server answers on that port: the dev-server step then publishes what it
- * finds.
+ * another project's dev server answers on that port.
  */
 export async function publishPlannedPortAsync(
   lock: RunLock,

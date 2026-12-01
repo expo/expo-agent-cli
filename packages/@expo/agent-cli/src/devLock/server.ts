@@ -85,8 +85,7 @@ export async function acquireDevServerLockAsync(
     // Nothing accepted the connection, so the file is an orphan of a dead dev server. Removing it
     // can only lose an orphan: a socket file carries no state, and connecting to it is the only
     // way to reach whatever created it. What it says is never read — it was already ignored.
-    // One take at a time removes it: a second take that removed "the orphan" a moment later
-    // would remove the first take's live socket, and both would hold a lock.
+    // One take at a time removes it: a second removal would take the first take's live socket.
     const guard = takeReplaceGuard(address);
     if (guard === 'held') return await lostBindRaceAsync(server, address);
     if (guard instanceof Error) {
@@ -94,7 +93,7 @@ export async function acquireDevServerLockAsync(
       return { status: 'failed', address, error: guard };
     }
     try {
-      // Again under the guard: another take may have replaced the orphan since the probe above.
+      // Another take may have replaced the orphan since the probe above.
       if ((await probeDevServerLockAsync(address)).connected) {
         return await lostBindRaceAsync(server, address);
       }
@@ -107,7 +106,7 @@ export async function acquireDevServerLockAsync(
     } finally {
       guard.release();
     }
-    // Lost the race to a take that bound the freed address in between. It owns it.
+    // A take that bound the freed address in between owns it.
     if (error?.code === 'EADDRINUSE' || error?.code === 'EEXIST') {
       return await lostBindRaceAsync(server, address);
     }
@@ -135,9 +134,8 @@ export async function acquireDevServerLockAsync(
 }
 
 /**
- * Another process holds the address, or takes it at this moment. macOS answers the bind that lost
- * a simultaneous bind with EEXIST. The winner may be bound and not listen yet, so the connection
- * gets a few tries, and its file is never removed.
+ * Another process holds the address, or takes it now: macOS answers a bind that lost a
+ * simultaneous bind with EEXIST. The winner may not listen yet, so the connection gets a few tries.
  */
 async function lostBindRaceAsync(
   server: net.Server,
@@ -151,13 +149,10 @@ async function lostBindRaceAsync(
   }
 }
 
-/** A guard older than this belongs to a take that died between its two lines of work. */
+/** A guard older than this belongs to a take that died while it held it. */
 const REPLACE_GUARD_STALE_MS = 10_000;
 
-/**
- * The right to replace an orphan socket file: a directory beside it, which only one process can
- * create. `held` when another take has it.
- */
+/** The right to replace an orphan socket file: a directory that only one process can create. */
 function takeReplaceGuard(address: string): { release(): void } | 'held' | NodeJS.ErrnoException {
   const guard = `${address}.replace`;
   for (let tries = 0; ; tries++) {

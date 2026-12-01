@@ -176,8 +176,8 @@ describe('dev server lock', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(first);
   });
 
-  // Two binds at the same moment: macOS answers the bind that lost with EEXIST, not EADDRINUSE.
-  // One process cannot race itself, so the kernel's answer is put in place of the listen.
+  // macOS answers a bind that lost a simultaneous bind with EEXIST. One process cannot race
+  // itself, so the kernel's answer is put in place of the listen.
   it(`refuses a lock that another process bound at the same moment`, async () => {
     const projectRoot = makeProjectRoot();
     const first = lockInfo(projectRoot, 8089);
@@ -245,8 +245,7 @@ describe('dev server lock — a stale address', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
   });
 
-  // Each take finds the dead file, and each removes "the dead file": the second removal would
-  // take the first take's live socket, and both would hold a lock.
+  // Without a guard, the second removal takes the first take's live socket.
   posixOnly(`is replaced by one of the takes that find it at the same moment`, async () => {
     const projectRoot = makeProjectRoot();
     const { address } = lockAddressFor(projectRoot);

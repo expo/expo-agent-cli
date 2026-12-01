@@ -1,4 +1,4 @@
-// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — against a real lock address.
+// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
 // The stop on another run's lock is in `e2e/__tests__/dev-lock-race-test.ts`.
 
 import { RunLock, readDevServerLockAsync } from '../../devLock';

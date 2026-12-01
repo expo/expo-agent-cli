@@ -126,8 +126,8 @@ export async function runDevServerAsync(
   }
 
   // The lock is taken at the spawn when the arguments name a port, else when the dev server
-  // reports one. `publishDevServerPortAsync` never rejects; a `dev` run that must hold the lock
-  // took it before this step.
+  // reports one. `publishDevServerPortAsync` swallows every failure: a lock is a convenience, and
+  // the dev server is the command.
   const startedAt = Date.now();
   let running = true;
   let port: ResolvedDevServerPort | null = null;

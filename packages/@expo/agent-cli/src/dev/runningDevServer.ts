@@ -138,11 +138,9 @@ export function devServerRunningError(
 }
 
 /**
- * Take the run's lock before a step that serves on `planned.port`, or throw the stop of a run
- * that lost the lock to another run since its one read.
+ * Take the run's lock before a step that serves, or throw the stop of a run that lost it.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a run with no lock starts no
- * step, so every dev server of this project that `dev` starts has a lock.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
  */
 export async function takeRunLockAsync(
   lock: RunLock,
@@ -158,7 +156,7 @@ export async function takeRunLockAsync(
   throw await devServerRunningStopAsync(projectRoot, holder, options);
 }
 
-/** The stop on a lock whose holder accepted the connection and said nothing about its run. */
+/** The stop on a lock whose holder answered nothing about its run. */
 function lockHeldError(): CommandError {
   const status = `${PROGRAM_PREFIX} status`;
   const error = new CommandError(

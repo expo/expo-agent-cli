@@ -24,9 +24,7 @@ export interface RunSteps {
 /**
  * Run `run` under the run's lock, and stop it between steps on SIGINT or SIGTERM. When a step runs
  * before the dev-server step, the run takes the lock first, with phase `building`. Otherwise the
- * dev-server step takes it.
- *
- * A run that loses the take to another run stops there, with `DEV_SERVER_RUNNING`.
+ * dev-server step takes it. A run that loses the take stops there, with `DEV_SERVER_RUNNING`.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */

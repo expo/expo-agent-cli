@@ -11,10 +11,8 @@ import type { DevServerLockHandle, DevServerLockInfo } from './types';
 type Published = Extract<RunEvent, { type: 'published' }>;
 
 /**
- * What a `published` event came to. `in-use`: another live process holds this project's lock, so
- * this run holds none; `holder` is what that process answered, or null when it answered nothing.
- * `settled` is every other end: the lock answers for the event, the event was illegal, or the
- * address could not be bound at all.
+ * What a `published` event came to. `in-use`: another live process holds this project's lock;
+ * `holder` is its answer, or null when it answered nothing. `settled` is every other end.
  */
 export type PublishOutcome =
   | { status: 'settled' }
@@ -28,7 +26,7 @@ const SETTLED: PublishOutcome = { status: 'settled' };
  * `published` has its own entry, {@link RunLock.publishAsync}.
  *
  * No method throws, and an illegal event changes nothing. A take that another process won is the
- * one failure a caller hears of ({@link PublishOutcome}): what it does then is the caller's rule.
+ * one failure a caller hears of ({@link PublishOutcome}).
  */
 export class RunLock {
   readonly #projectRoot: string;
@@ -180,8 +178,7 @@ async function acquireAsync(
       }
 
       case 'in-use':
-        // No warning here: a `dev` run stops on this with its own error, and the plain `start`
-        // wrapper allows a second server, where a warning would land in the bundler's output.
+        // No warning: `dev` stops with its own error, and `start` allows a second server.
         event('dev_lock_skipped', {
           address: result.address,
           reason: 'in-use',
@@ -202,7 +199,7 @@ async function acquireAsync(
         return SETTLED;
     }
   } catch (error: unknown) {
-    // An address that cannot be bound has no other holder, so the run goes on without a lock.
+    // A take that threw names no holder, so the run goes on without a lock.
     debugEvent('dev_lock_skipped', {
       address,
       reason: 'error',

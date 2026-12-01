@@ -1,8 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-//
-// A `dev` run reads the lock once, then plans. Another run can take the lock while it plans. The
-// run that lost must stop before its first step: a dev server with no lock is one that `status`,
-// `dev:stop` and a detached parent cannot find.
+// A `dev` run reads the lock once, then plans. A run that loses the lock while it plans must stop
+// before its first step.
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -20,10 +18,7 @@ import {
 } from '../utils';
 import { DETACHED_LOG_PATH } from '../detachUtils';
 
-/**
- * A `fingerprint` bin that holds the run in its planning until the test lets it go. The run read
- * the lock before it probed the project, so a lock taken while this waits is taken after the read.
- */
+/** A `fingerprint` bin that holds the run in its planning, after its one lock read. */
 async function gatePlanningAsync(projectRoot: string) {
   const reached = path.join(projectRoot, 'planning-reached');
   const open = path.join(projectRoot, 'planning-open');
@@ -132,7 +127,7 @@ describe('a lock another run takes while a dev run plans', () => {
     expect(servingSteps(projectRoot)).toEqual([]);
   });
 
-  // The parent reads no lock here, so the child's verdict is the only word on why nothing started.
+  // The parent reads no lock here, so only the child's verdict says why nothing started.
   it('relays the stop of a detached child on a holder that answers nothing', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
 
