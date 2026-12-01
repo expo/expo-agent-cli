@@ -64,6 +64,7 @@ export async function acquireDevServerLockAsync(
   let error = await listenAsync(server, address);
   let replacedStale = false;
 
+  if (error?.code === 'EEXIST') return await lostBindRaceAsync(server, address);
   if (error?.code === 'EADDRINUSE') {
     if (kind === 'pipe') {
       // A Windows named pipe exists only while the process that created it does, so an address
@@ -90,11 +91,9 @@ export async function acquireDevServerLockAsync(
       // Another process got there first; the listen below decides who owns the address.
     }
     error = await listenAsync(server, address);
-    if (error?.code === 'EADDRINUSE') {
-      // Lost the race to another `@expo/agent-cli` that bound the freed address in between. It owns it.
-      const { info: holder } = await probeDevServerLockAsync(address);
-      closeQuietly(server);
-      return { status: 'in-use', address, holder };
+    // Lost the race to another `@expo/agent-cli` that bound the freed address in between. It owns it.
+    if (error?.code === 'EADDRINUSE' || error?.code === 'EEXIST') {
+      return await lostBindRaceAsync(server, address);
     }
     replacedStale = error == null;
   }
@@ -117,6 +116,23 @@ export async function acquireDevServerLockAsync(
     status: 'acquired',
     lock: createHandle(server, kind, address, replacedStale, update, () => current),
   };
+}
+
+/**
+ * Another process bound the address at the same moment, so it holds the lock. macOS answers the
+ * bind that lost with EEXIST when both binds found no file. The winner has bound and may not
+ * listen yet, so its answer gets a few tries, and its file is never removed.
+ */
+async function lostBindRaceAsync(
+  server: net.Server,
+  address: string
+): Promise<DevServerLockResult> {
+  closeQuietly(server);
+  for (let tries = 0; ; tries++) {
+    const { info: holder } = await probeDevServerLockAsync(address);
+    if (holder || tries === 5) return { status: 'in-use', address, holder };
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 }
 
 /** Wrap the listening server in the handle its holder releases. */
