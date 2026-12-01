@@ -18,6 +18,7 @@ import { list as listSessions, tap } from '2g/api';
 import { PORT_WATCH_TIMEOUT_MS } from '../../src/devLock/port';
 import { rerunDevCommand } from '../../src/plan/rerun';
 import {
+  collectOutput,
   executeAgentCliAsync,
   freePortAsync,
   holdDevLockAsync,
@@ -26,8 +27,10 @@ import {
   readEvents,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
   waitForAsync,
+  waitForExitAsync,
 } from '../utils';
 import { DETACHED_LOG_PATH, cleanUpDetachedAsync, detachEnv, STUB_ALIVE_MS } from '../detachUtils';
 import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
@@ -649,6 +652,10 @@ describe('@expo/agent-cli dev --detach', () => {
             }),
           ]);
           expect(followed.exitCode, followed.all).toBe(0);
+          // The follower names the log of the build it waits on.
+          expect(followed.stderr).toContain(
+            `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)}`
+          );
           expect(portMoved.exitCode, portMoved.all).toBe(20);
           expect(JSON.parse(portMoved.stdout).error).toMatchObject({
             code: 'DEV_SERVER_RUNNING',
@@ -681,22 +688,32 @@ describe('@expo/agent-cli dev --detach', () => {
       }
     );
 
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a run with --no-open
-    // publishes no local open, so its retry would not follow, and the 22 names dev:logs.
-    it('names dev:logs, not a retry, when a --no-open run is still building at its deadline', async () => {
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes
+    // first. A run with --no-open publishes no local open, so its retry would not follow, and the
+    // 22 names dev:logs.
+    it('names its log while it waits, and dev:logs, not a retry, when a --no-open run is still building at its deadline', async () => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
       const env = {
         ...servingEnv(projectRoot),
         STUB_EXPO_BUILD_DELAY_MS: '15000',
-        AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '1000',
+        AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '5000',
       };
+      const logLine = `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)} (read it with "npx @expo/agent-cli dev:logs")`;
       try {
-        const result = await executeAgentCliAsync(
+        const child = spawnAgentCli(
           projectRoot,
           ['dev', '--ios', '--local', '--no-open', '--detach', '--wait-ready', '--json'],
-          { env, reject: false }
+          { env }
         );
+        const output = collectOutput(child);
+        expect(await waitForAsync(() => output.stderr.includes(logLine), 4000), output.all).toBe(
+          true
+        );
+        expect(child.exitCode).toBeNull();
+        expect(output.stdout).toBe('');
+
+        const result = await waitForExitAsync(child, output);
         expect(result.exitCode, result.all).toBe(22);
         expect(JSON.parse(result.stdout).error).toMatchObject({
           code: 'DEV_DETACH_STILL_BUILDING',

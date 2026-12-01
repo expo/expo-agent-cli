@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 
 import { devDetachAsync } from '../../dev/detachAsync';
+import { printDetachedLogPath } from '../../dev/logFile';
 import type { DetachedRun } from '../../dev/detachReport';
 import { readDevServerLockAsync } from '../../devLock';
 import { resolveDevOptions } from '../../dev/resolveOptions';
@@ -93,6 +94,8 @@ async function startDevServer(
         ].join(' ')
       )
     );
+    // The build runs in a detached child; its log is the only progress during those minutes.
+    printDetachedLogPath(projectRoot);
   }
   const built = target.buildLocation != null;
   if (built) {

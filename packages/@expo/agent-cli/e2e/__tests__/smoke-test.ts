@@ -19,6 +19,7 @@ import {
   holdLockForAsync,
   readEvents,
 } from '../utils';
+import { DETACHED_LOG_PATH } from '../detachUtils';
 import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
 import { appStartedMarkerPath } from './installedAppStubs';
 import {
@@ -132,6 +133,9 @@ describe('@expo/agent-cli smoke', () => {
 
     expect(result.stderr).toContain('Building the ios development build');
     expect(result.stderr).toContain('nothing is stuck');
+    expect(result.stderr).toContain(
+      `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)}`
+    );
     expect(() => JSON.parse(result.stdout)).not.toThrow();
   });
 

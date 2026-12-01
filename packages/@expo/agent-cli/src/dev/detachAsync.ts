@@ -45,7 +45,12 @@ import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
 import { fetchAdvertisedUrlAsync, readDevServerLogSync } from './advertisedUrl';
-import { childOpensPlatform, parseDetachedChildVerdict, VERDICT_LOG_LINES } from './childVerdict';
+import {
+  childOpensPlatform,
+  parseDetachedChildPid,
+  parseDetachedChildVerdict,
+  VERDICT_LOG_LINES,
+} from './childVerdict';
 import {
   childStartsSessionSync,
   knownSessionIdSync,
@@ -56,6 +61,7 @@ import { event } from './events';
 import {
   detachedLogPath,
   openDetachedLogSync,
+  printDetachedLogPath,
   readDetachedLogSync,
   type DetachedLogRead,
 } from './logFile';
@@ -186,7 +192,17 @@ export async function devDetachAsync(
     onRunning,
     onSpawn,
   };
-  return running ? await followRunningAsync(context, running) : await startDetachedAsync(context);
+  if (!running) return await startDetachedAsync(context);
+  if (print && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
+    printDetachedLogPath(projectRoot);
+  }
+  return await followRunningAsync(context, running);
+}
+
+/** Whether the detached log is the one the run with `pid` writes; a foreground run writes none. */
+function logNamesRun(projectRoot: string, pid: number): boolean {
+  const log = readDetachedLogSync(projectRoot, WHOLE_LOG);
+  return log != null && parseDetachedChildPid(log.lines) === pid;
 }
 
 function followsRunning(
@@ -454,6 +470,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   const child = spawnDetachedChild(projectRoot, options);
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { logFile, hasExited } = child;
+  if (print) printDetachedLogPath(projectRoot);
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy,

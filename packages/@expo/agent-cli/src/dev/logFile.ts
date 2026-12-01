@@ -14,6 +14,9 @@ import fs from 'fs';
 import path from 'path';
 import { stripVTControlCharacters } from 'util';
 
+import * as Log from '../log';
+import { PROGRAM_PREFIX } from '../programName';
+
 /** Directory of the per-run logs, as `.expo`'s own README describes it. */
 const DEV_LOGS_DIR = path.join('.expo', 'dev', 'logs');
 
@@ -23,6 +26,15 @@ const DETACHED_LOG_NAME = 'dev-detached.log';
 /** Where this project's detached dev server writes its output. */
 export function detachedLogPath(projectRoot: string): string {
   return path.join(projectRoot, DEV_LOGS_DIR, DETACHED_LOG_NAME);
+}
+
+/**
+ * The stderr line that names the log before a wait, which can last a whole native build.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes first.
+ */
+export function printDetachedLogPath(projectRoot: string): void {
+  Log.progress(`Log: ${detachedLogPath(projectRoot)} (read it with "${PROGRAM_PREFIX} dev:logs")`);
 }
 
 /**
