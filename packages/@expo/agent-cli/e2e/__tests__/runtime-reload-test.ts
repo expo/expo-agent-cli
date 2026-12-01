@@ -391,7 +391,19 @@ describe('@expo/agent-cli runtime:reload', () => {
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['runtime:reload', '--method', 'dev-server', '--timeout', '1s', '--json'],
+        // `--timeout` covers the whole command, so the discovery and device reads before the
+        // bundle check spend it too; on a busy Windows runner they spent all of 1s, and the run
+        // refused on the bundle check instead of reaching the reload this test is about.
+        [
+          'runtime:reload',
+          '--dev-server-url',
+          stub.url,
+          '--method',
+          'dev-server',
+          '--timeout',
+          '2s',
+          '--json',
+        ],
         { env: stubExpoEnv(projectRoot), reject: false }
       );
 
@@ -507,7 +519,19 @@ describe('@expo/agent-cli runtime:reload', () => {
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['runtime:reload', '--method', 'dev-server', '--timeout', '1s', '--json'],
+        // `--timeout` covers the whole command, so the discovery and device reads before the
+        // bundle check spend it too; on a busy Windows runner they spent all of 1s, and the run
+        // refused on the bundle check instead of reaching the reload this test is about.
+        [
+          'runtime:reload',
+          '--dev-server-url',
+          stub.url,
+          '--method',
+          'dev-server',
+          '--timeout',
+          '2s',
+          '--json',
+        ],
         { env: stubExpoEnv(projectRoot), reject: false }
       );
 
