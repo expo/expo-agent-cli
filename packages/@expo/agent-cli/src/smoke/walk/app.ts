@@ -63,7 +63,8 @@ async function openAppAsync(
     };
   }
 
-  // One budget across the open and the wait after it.
+  // One budget across the open and the wait after it. The open already waits for the app to attach,
+  // so two budgets would double a cold run's wait for an app that never comes.
   // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
   const attachDeadline = deps.now() + walk.attachBudget();
   deps.progress('app', Math.max(0, attachDeadline - deps.now()));

@@ -97,7 +97,9 @@ export async function runSmokePhasesAsync(
   }
 }
 
-// Newest first. Never throws: a failed cleanup is reported, not folded into the verdict.
+// Newest first: an app left on a stopped dev server is worse than the reverse.
+// @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
+// Never throws: a failed cleanup is reported, not folded into the verdict.
 async function releaseAsync(
   deps: SmokeDeps,
   cleanups: RegisteredCleanup[],
