@@ -4,7 +4,7 @@ import fs from 'fs';
 import { vol } from 'memfs';
 import path from 'path';
 
-import { readDevServerLockAsync } from '../../devLock';
+import { readDevServerLockAsync, type DevServerLockInfo } from '../../devLock';
 import { devicesDisabled, hostBindsPlatform } from '../../deviceBinding';
 import { deviceUnavailableError } from '../../deviceBinding/errors';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
@@ -16,12 +16,12 @@ import { waitForBundlerReadyAsync, type BundlerReadyResult } from '../../runtime
 import { fetchAdvertisedUrlAsync } from '../advertisedUrl';
 import { otherPlatformSessionAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
-import { devDetachAsync } from '../detachAsync';
+import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
 import { detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
 import { CALLER_ARGV_ENV } from '../deviceOption';
-import { resolveDevOptions } from '../resolveOptions';
+import { resolveDevOptions, type DevOptions } from '../resolveOptions';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { childLogOf } from './childLog';
 
@@ -34,7 +34,6 @@ vi.mock('../../deviceBinding', async (importOriginal) => ({
 }));
 vi.mock('../../runtime/waitReady', () => ({ waitForBundlerReadyAsync: vi.fn() }));
 vi.mock('../reopenEas', () => ({ reopenEasAsync: vi.fn() }));
-// The app wait reads a real dev server; these cases are about the session, so the app is there.
 vi.mock('../waitForDevApp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../waitForDevApp')>()),
   waitForDevAppAsync: vi.fn(async () => ({ attached: true, loaded: true, waitedMs: 0 })),
@@ -54,6 +53,15 @@ vi.mock('../advertisedUrl', async (importOriginal) => ({
 const projectRoot = '/project';
 const logFile = detachedLogPath(projectRoot);
 const servingPlan = '  1. expo run:ios  ~minutes\n› Installing on iPhone\n';
+const HANDOFF = 'Needs a human   macos-automation\n';
+const HANDOFF_ERROR = 'NeedsHumanError: macOS refused Automation permission\n';
+const WAIT = ['--ios', '--detach', '--wait-ready', '--local', '--json'];
+const serving = lockInfo({
+  url: 'http://127.0.0.1:8393',
+  port: 8393,
+  startedAt: new Date(0).toISOString(),
+});
+const iso = (ms: number) => new Date(ms).toISOString();
 
 function readiness(ready = true): BundlerReadyResult {
   return {
@@ -65,26 +73,48 @@ function readiness(ready = true): BundlerReadyResult {
   };
 }
 
+let child: EventEmitter;
+
+/** A spawn that writes `log` and exits with `exitCode` after 50 ms; null keeps it running. */
+function spawnChild(log: string | null, exitCode: number | null = null) {
+  vi.mocked(spawn).mockImplementation(() => {
+    if (log != null) writeLog(log);
+    child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
+    if (exitCode != null) setTimeout(() => child.emit('exit', exitCode, null), 50);
+    return child as unknown as ChildProcess;
+  });
+}
+
+function writeLog(text: string) {
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  fs.writeFileSync(logFile, text);
+}
+
+/** A server that already runs, with the log its child wrote. */
+function besideRunning(lock: DevServerLockInfo = serving, log = servingPlan) {
+  vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(lock);
+  writeLog(log);
+}
+
+function detach(options: string[] | DevOptions = WAIT, hooks: DevDetachOptions = { print: false }) {
+  return devDetachAsync(
+    projectRoot,
+    Array.isArray(options) ? resolveDevOptions(options) : options,
+    hooks
+  );
+}
+
+async function settle(run: Promise<unknown>): Promise<any> {
+  const result = run.catch((error) => error);
+  await vi.runAllTimersAsync();
+  return result;
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(0);
-  vi.mocked(readDevServerLockAsync)
-    .mockResolvedValueOnce(null)
-    .mockResolvedValue({
-      ...lockInfo(),
-      url: 'http://127.0.0.1:8393',
-      port: 8393,
-      pid: 4242,
-      projectRoot,
-      startedAt: new Date(0).toISOString(),
-    });
-  vi.mocked(spawn).mockImplementation(() => {
-    fs.writeFileSync(logFile, servingPlan);
-    return Object.assign(new EventEmitter(), {
-      pid: 4242,
-      unref: vi.fn(),
-    }) as unknown as ChildProcess;
-  });
+  vi.mocked(readDevServerLockAsync).mockResolvedValueOnce(null).mockResolvedValue(serving);
+  spawnChild(servingPlan);
   vi.mocked(isProcessAlive).mockReturnValue(true);
   vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(readiness());
 });
@@ -95,46 +125,23 @@ afterEach(() => {
   vol.reset();
 });
 
-function run() {
-  return devDetachAsync(
-    projectRoot,
-    resolveDevOptions(['--ios', '--detach', '--wait-ready', '--local', '--json']),
-    { print: false }
-  );
-}
-
 it.each(['ios', 'android'] as const)(
   'relays an app-open handoff during grace without claiming readiness on %s',
   async (platform) => {
-    setTimeout(() => {
-      fs.appendFileSync(logFile, 'Needs a human   macos-automation\n');
-    }, 300);
+    setTimeout(() => fs.appendFileSync(logFile, HANDOFF), 300);
 
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions([`--${platform}`, '--detach', '--local', '--json'])
-    ).catch((error) => error);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_NEEDS_HUMAN', exitCode: 7 });
+    expect(
+      await settle(detach([`--${platform}`, '--detach', '--local', '--json'], {}))
+    ).toMatchObject({ code: 'DEV_DETACH_NEEDS_HUMAN', exitCode: 7 });
     expect(waitForBundlerReadyAsync).not.toHaveBeenCalled();
     expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
   }
 );
 
-// @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — Metro exits during the
-// wait and the run still binds its session: the detach reports no dev server, and names the stop.
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
 it.each([false, true])(
   'stops --wait-ready on a lock that turns finishing (reusing=%s)',
   async (reusing) => {
-    const serving = {
-      ...lockInfo(),
-      url: 'http://127.0.0.1:8393',
-      port: 8393,
-      pid: 4242,
-      projectRoot,
-      startedAt: new Date(0).toISOString(),
-    };
     let reads = 0;
     vi.mocked(readDevServerLockAsync)
       .mockReset()
@@ -143,11 +150,7 @@ it.each([false, true])(
         if (!reusing && reads === 1) return null;
         return Date.now() < 30_000 ? serving : { ...serving, phase: 'finishing' };
       });
-    if (reusing) {
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile, servingPlan);
-    }
-    // A bundler that never answers; the wait aborts its request when it gives up.
+    if (reusing) writeLog(servingPlan);
     vi.mocked(waitForBundlerReadyAsync).mockImplementation(
       (_url, options) =>
         new Promise((resolve) =>
@@ -155,11 +158,7 @@ it.each([false, true])(
         )
     );
 
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions(['--ios', '--detach', '--wait-ready', '--local', '--json']),
-      { print: false, reuseRunning: reusing }
-    ).catch((error) => error);
+    const result = detach(WAIT, { print: false, reuseRunning: reusing }).catch((error) => error);
     await vi.advanceTimersByTimeAsync(40_000);
 
     const error = await result;
@@ -176,18 +175,7 @@ it.each([false, true])('detects death during the device probe (reusing=%s)', asy
   vi.mocked(devicesDisabled).mockReturnValue(false);
   vi.mocked(hostBindsPlatform).mockReturnValue(true);
   if (reusing) {
-    vi.mocked(readDevServerLockAsync)
-      .mockReset()
-      .mockResolvedValue({
-        ...lockInfo(),
-        url: 'http://127.0.0.1:8393',
-        port: 8393,
-        pid: 4242,
-        projectRoot,
-        startedAt: new Date(0).toISOString(),
-      });
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    fs.writeFileSync(logFile, servingPlan);
+    besideRunning();
     vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
   }
   vi.spyOn(bindingSummary, 'readBindingSummaryAsync').mockImplementationOnce(async () => {
@@ -196,14 +184,10 @@ it.each([false, true])('detects death during the device probe (reusing=%s)', asy
     return [];
   });
 
-  const result = devDetachAsync(
-    projectRoot,
-    resolveDevOptions(['--ios', '--detach', '--wait-ready', '--local', '--json']),
-    { reuseRunning: reusing }
-  ).catch((error) => error);
-  await vi.runAllTimersAsync();
-
-  expect(await result).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
+  expect(await settle(detach(WAIT, { reuseRunning: reusing }))).toMatchObject({
+    code: 'DEV_DETACH_DIED',
+    exitCode: 20,
+  });
   expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
   expect(Log.log).not.toHaveBeenCalled();
 });
@@ -212,20 +196,14 @@ it.each([false, true])('detects death during the device probe (reusing=%s)', asy
 function diesDuringProbe(check: 'final check' | 'grace', handoffDelay: number | null) {
   const probe = vi.mocked(waitForBundlerReadyAsync);
   probe.mockResolvedValueOnce(readiness());
-  if (check === 'grace') {
-    probe.mockResolvedValueOnce(readiness());
-  }
+  if (check === 'grace') probe.mockResolvedValueOnce(readiness());
   probe.mockImplementationOnce(async () => {
     setTimeout(() => {
-      // The PID is gone even if the parent has not received its exit event yet.
+      // The PID is gone before the parent receives its exit event.
       vi.mocked(isProcessAlive).mockReturnValue(false);
-      fs.appendFileSync(logFile, 'NeedsHumanError: macOS refused Automation permission\n');
+      fs.appendFileSync(logFile, HANDOFF_ERROR);
     }, 400);
-    if (handoffDelay != null) {
-      setTimeout(() => {
-        fs.appendFileSync(logFile, 'Needs a human   macos-automation\n');
-      }, handoffDelay);
-    }
+    if (handoffDelay != null) setTimeout(() => fs.appendFileSync(logFile, HANDOFF), handoffDelay);
     // The production liveness probe may retry for two seconds, outlasting the grace window.
     await new Promise((resolve) => setTimeout(resolve, 2000));
     return readiness(false);
@@ -235,39 +213,23 @@ function diesDuringProbe(check: 'final check' | 'grace', handoffDelay: number | 
 describe.each(['final check', 'grace'] as const)(
   'child exit during the %s status probe',
   (check) => {
-    it('relays the handoff written while the status probe was pending', async () => {
-      diesDuringProbe(check, 500);
+    it.each([
+      ['relays the handoff written while the status probe was pending', 500],
+      ['waits for the handoff when only the error line is readable after the probe', 2200],
+    ])('%s', async (_name, handoffDelay) => {
+      diesDuringProbe(check, handoffDelay);
 
-      const result = run().catch((error) => error);
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({
+      expect(await settle(detach())).toMatchObject({
         code: 'DEV_DETACH_NEEDS_HUMAN',
         exitCode: 7,
         needsHuman: { scenario: 'macos-automation', detectedBy: 'detached-child-log' },
       });
     });
 
-    it('waits for the handoff when only the error line is readable after the probe', async () => {
-      diesDuringProbe(check, 2200);
-
-      const result = run().catch((error) => error);
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({
-        code: 'DEV_DETACH_NEEDS_HUMAN',
-        exitCode: 7,
-        needsHuman: { scenario: 'macos-automation' },
-      });
-    });
-
     it('bounds the extra wait when the child exits without a handoff', async () => {
       diesDuringProbe(check, null);
 
-      const result = run().catch((error) => error);
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
+      expect(await settle(detach())).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
       // One verdict wait after the failed probe, including the first grace poll if needed.
       expect(Date.now()).toBe(check === 'grace' ? 4100 : 4000);
     });
@@ -276,34 +238,21 @@ describe.each(['final check', 'grace'] as const)(
 
 describe('reusing a running server', () => {
   beforeEach(() => {
-    vi.mocked(readDevServerLockAsync)
-      .mockReset()
-      .mockResolvedValue({
-        ...lockInfo(),
-        url: 'http://127.0.0.1:8393',
-        port: 8393,
-        pid: 4242,
-        projectRoot,
-        startedAt: new Date(0).toISOString(),
-      });
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    fs.writeFileSync(logFile, servingPlan);
+    besideRunning();
     vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
   });
 
   afterEach(() => expect(spawn).not.toHaveBeenCalled());
 
   function reuse(waitReady = true) {
-    return devDetachAsync(
-      projectRoot,
+    return detach(
       { ...resolveDevOptions(['--ios', '--detach', '--local', '--json']), waitReady },
       { print: false, reuseRunning: true }
     );
   }
 
   async function failure(waitReady = true) {
-    const result = reuse(waitReady).catch((error) => error);
-    await vi.runAllTimersAsync();
+    const result = await settle(reuse(waitReady));
     expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
     return result;
   }
@@ -328,9 +277,9 @@ describe('reusing a running server', () => {
     });
     setTimeout(() => {
       vi.mocked(isProcessAlive).mockReturnValue(false);
-      fs.appendFileSync(logFile, 'NeedsHumanError: macOS refused Automation permission\n');
+      fs.appendFileSync(logFile, HANDOFF_ERROR);
     }, 50);
-    setTimeout(() => fs.appendFileSync(logFile, 'Needs a human   macos-automation\n'), delay);
+    setTimeout(() => fs.appendFileSync(logFile, HANDOFF), delay);
 
     expect(await failure()).toMatchObject({
       code: 'DEV_DETACH_NEEDS_HUMAN',
@@ -345,7 +294,7 @@ describe('reusing a running server', () => {
       .mockResolvedValueOnce(readiness())
       .mockImplementationOnce(async () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
-        fs.appendFileSync(logFile, 'Needs a human   macos-automation\n');
+        fs.appendFileSync(logFile, HANDOFF);
         return readiness(false);
       });
 
@@ -372,20 +321,13 @@ describe('reusing a running server', () => {
     [true, 'current'],
   ] as const)('reports a healthy server (waitReady=%s, log=%s)', async (waitReady, log) => {
     if (log === 'old') {
-      fs.appendFileSync(logFile, 'Needs a human   macos-automation\n');
+      fs.appendFileSync(logFile, HANDOFF);
       fs.utimesSync(logFile, new Date(-1000), new Date(-1000));
     } else if (log === 'missing') {
       fs.unlinkSync(logFile);
     }
 
-    const result = expect(reuse(waitReady)).resolves.toEqual({
-      code: 0,
-      run: 'followed',
-      pid: 4242,
-    });
-    await vi.runAllTimersAsync();
-
-    await result;
+    expect(await settle(reuse(waitReady))).toEqual({ code: 0, run: 'followed', pid: 4242 });
     expect(cliEvent).toHaveBeenCalledWith(
       'dev_detach',
       expect.objectContaining({ alreadyRunning: true, pid: 4242, ready: waitReady ? true : null })
@@ -395,109 +337,78 @@ describe('reusing a running server', () => {
   });
 });
 
-it('keeps the same grace window for a child that stays healthy', async () => {
-  const result = run();
-  await vi.runAllTimersAsync();
+it.each([
+  [
+    'a child that stays healthy',
+    [true, true, true],
+    null,
+    { code: 0, run: 'started' },
+    OPEN_PLATFORM_GRACE_MS,
+  ],
+  [
+    'a grace failure after status recovers',
+    [true, true, false],
+    null,
+    { code: 'DEV_DETACH_NOT_ANSWERING', exitCode: 20 },
+    OPEN_PLATFORM_GRACE_MS,
+  ],
+  [
+    'a handoff during grace after status recovers',
+    [true, true, false],
+    300,
+    { code: 'DEV_DETACH_NEEDS_HUMAN', exitCode: 7 },
+    300,
+  ],
+  [
+    'a live child whose bundler stopped answering, with no verdict wait',
+    [true, false],
+    null,
+    { code: 'DEV_DETACH_NOT_ANSWERING', exitCode: 20 },
+    0,
+  ],
+] as const)('settles %s', async (_name, probes, handoffAt, expected, at) => {
+  const probe = vi.mocked(waitForBundlerReadyAsync);
+  for (const ready of probes) probe.mockResolvedValueOnce(readiness(ready));
+  if (handoffAt != null) setTimeout(() => fs.appendFileSync(logFile, HANDOFF), handoffAt);
 
-  await expect(result).resolves.toMatchObject({ code: 0, run: 'started' });
-  expect(Date.now()).toBe(OPEN_PLATFORM_GRACE_MS);
-});
-
-it.each([false, true])(
-  'keeps a grace failure after status recovers, unless a handoff arrives (handoff=%s)',
-  async (handoff) => {
-    vi.mocked(waitForBundlerReadyAsync)
-      .mockResolvedValueOnce(readiness())
-      .mockResolvedValueOnce(readiness())
-      .mockResolvedValueOnce(readiness(false));
-    if (handoff) {
-      setTimeout(() => {
-        fs.appendFileSync(logFile, 'Needs a human   macos-automation\n');
-      }, 300);
-    }
-
-    const result = run().catch((error) => error);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({
-      code: handoff ? 'DEV_DETACH_NEEDS_HUMAN' : 'DEV_DETACH_NOT_ANSWERING',
-      exitCode: handoff ? 7 : 20,
-    });
-    expect(Date.now()).toBe(handoff ? 300 : OPEN_PLATFORM_GRACE_MS);
-  }
-);
-
-it('does not wait for a verdict when the child is alive but the bundler stopped answering', async () => {
-  vi.mocked(waitForBundlerReadyAsync)
-    .mockResolvedValueOnce(readiness())
-    .mockResolvedValueOnce(readiness(false));
-
-  const result = run().catch((error) => error);
-  await vi.runAllTimersAsync();
-
-  expect(await result).toMatchObject({ code: 'DEV_DETACH_NOT_ANSWERING', exitCode: 20 });
-  expect(Date.now()).toBe(0);
+  expect(await settle(detach())).toMatchObject(expected);
+  expect(Date.now()).toBe(at);
 });
 
 describe('readiness belongs to this worktree', () => {
-  const initialLock = {
-    ...lockInfo(),
-    url: 'http://127.0.0.1:8393',
-    port: 8393,
-    pid: 4242,
-    projectRoot,
-    startedAt: new Date(0).toISOString(),
-  };
-  const foreign = {
-    ...readiness(),
-    projectRootMatched: false,
-    reportedProjectRoot: '/sibling',
-  };
+  const foreign = { ...readiness(), projectRootMatched: false, reportedProjectRoot: '/sibling' };
 
   function start() {
-    return devDetachAsync(
-      projectRoot,
-      {
-        ...resolveDevOptions(['--ios', '--detach', '--wait-ready', '--local', '--json']),
-        detachTimeoutMs: 5000,
-      },
+    return detach(
+      { ...resolveDevOptions(WAIT), detachTimeoutMs: 5000 },
       { print: false, reuseRunning: true }
     );
   }
 
+  beforeEach(() => vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(foreign));
+
   it('fails within the original budget when only a foreign server answers', async () => {
-    vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(foreign);
+    const error = await settle(start());
 
-    const result = start().catch((error) => error);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
-    expect((await result).message).toContain('/sibling');
+    expect(error).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
+    expect(error.message).toContain('/sibling');
     expect(Date.now()).toBe(5000);
   });
 
   it('checks readiness even when reusing an existing server', async () => {
-    vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(initialLock);
-    vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(foreign);
+    vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(serving);
 
-    const result = start().catch((error) => error);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
+    expect(await settle(start())).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
     expect(spawn).not.toHaveBeenCalled();
   });
 
   it("relays the child's failure instead of waiting on a foreign server until timeout", async () => {
-    vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(foreign);
     setTimeout(() => {
-      fs.appendFileSync(logFile, 'Needs a human   macos-automation\n');
+      fs.appendFileSync(logFile, HANDOFF);
       vi.mocked(isProcessAlive).mockReturnValue(false);
     }, 1000);
 
-    const result = start().catch((error) => error);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_NEEDS_HUMAN', exitCode: 7 });
+    expect(await settle(start())).toMatchObject({ code: 'DEV_DETACH_NEEDS_HUMAN', exitCode: 7 });
     expect(Date.now()).toBe(1000);
   });
 
@@ -507,46 +418,30 @@ describe('readiness belongs to this worktree', () => {
       const probe = vi.mocked(waitForBundlerReadyAsync);
       probe.mockResolvedValueOnce(readiness());
       if (check === 'grace') probe.mockResolvedValueOnce(readiness());
-      probe.mockResolvedValue(foreign);
 
-      const result = run().catch((error) => error);
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({ code: 'DEV_DETACH_NOT_ANSWERING' });
+      expect(await settle(detach())).toMatchObject({ code: 'DEV_DETACH_NOT_ANSWERING' });
     }
   );
 });
 
-// A `run:*` build has not reached Metro yet, so the lock's port is not reported. The lock's own
-// `startedAt` (the step's spawn) bounds the wait, as the port watch is bounded.
+// A `run:*` build has not reached Metro yet. The lock's `startedAt` bounds the wait.
 describe('a lock whose port Metro has not reported', () => {
-  const pending = {
-    ...lockInfo(),
+  const pending = lockInfo({
     portReported: false,
     url: 'http://127.0.0.1:8180',
     port: 8180,
-    pid: 4242,
-    projectRoot,
-    startedAt: new Date(0).toISOString(),
-  };
-  let child: EventEmitter;
+    startedAt: iso(0),
+  });
 
   beforeEach(() => {
     vi.mocked(readDevServerLockAsync)
       .mockReset()
       .mockResolvedValueOnce(null)
       .mockResolvedValue(pending);
-    vi.mocked(spawn).mockImplementation(() => {
-      fs.writeFileSync(logFile, servingPlan);
-      child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
-      return child as unknown as ChildProcess;
-    });
   });
 
   it('accepts the lock once 20 s have passed since its spawn, and not before', async () => {
-    const { event: cliEvent } = await import('../../events');
-
-    const result = run();
+    const result = detach();
     await vi.advanceTimersByTimeAsync(19_500);
     expect(waitForBundlerReadyAsync).not.toHaveBeenCalled();
 
@@ -559,59 +454,44 @@ describe('a lock whose port Metro has not reported', () => {
     expect(cliEvent).toHaveBeenCalledWith('dev_detach', expect.objectContaining({ port: 8180 }));
   });
 
-  // The budget ends before the 20 s: the unconfirmed lock is still the answer, and the report
-  // names its port.
   it('reports the unconfirmed lock when the budget runs out', async () => {
-    const { event: cliEvent } = await import('../../events');
-
-    const result = devDetachAsync(
-      projectRoot,
-      { ...resolveDevOptions(['--ios', '--detach', '--local', '--json']), detachTimeoutMs: 5000 },
-      { print: false }
+    const result = await settle(
+      detach({
+        ...resolveDevOptions(['--ios', '--detach', '--local', '--json']),
+        detachTimeoutMs: 5000,
+      })
     );
-    await vi.runAllTimersAsync();
 
-    await expect(result).resolves.toMatchObject({ code: 0 });
+    expect(result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeLessThan(20_000);
     expect(cliEvent).toHaveBeenCalledWith('dev_detach', expect.objectContaining({ port: 8180 }));
   });
 
-  // The child exited with the lock published and unconfirmed: the lock is returned, and the run
-  // fails on the dead child rather than on a missing lock.
-  it('reports a dead child, not a missing lock, when the child exits first', async () => {
+  async function exitAfterSpawn(argv: string[]) {
     vi.mocked(isProcessAlive).mockReturnValue(false);
-
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions(['--ios', '--detach', '--local', '--json']),
-      { print: false }
-    ).catch((error) => error);
+    const result = detach(argv).catch((error) => error);
     await vi.advanceTimersByTimeAsync(1000);
     child.emit('exit', 1, null);
     await vi.runAllTimersAsync();
+    return result;
+  }
 
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
+  it('reports a dead child, not a missing lock, when the child exits first', async () => {
+    const error = await exitAfterSpawn(['--ios', '--detach', '--local', '--json']);
+
+    expect(error).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
     expect(Date.now()).toBeLessThan(20_000);
-    expect((await result).message).not.toContain('dev --ios --eas');
+    expect(error.message).not.toContain('dev --ios --eas');
   });
 
   it('keeps --eas in the restart commands and names the kept session when the child exits', async () => {
     writeCloudBinding(projectRoot, 'ios', 'sess-bound', {
-      boundAt: new Date(0).toISOString(),
-      expiresAt: new Date(3_600_000).toISOString(),
+      boundAt: iso(0),
+      expiresAt: iso(3_600_000),
     });
-    vi.mocked(isProcessAlive).mockReturnValue(false);
 
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions(['--ios', '--detach', '--eas', '--json']),
-      { print: false }
-    ).catch((error) => error);
-    await vi.advanceTimersByTimeAsync(1000);
-    child.emit('exit', 1, null);
-    await vi.runAllTimersAsync();
+    const error = await exitAfterSpawn(['--ios', '--detach', '--eas', '--json']);
 
-    const error = await result;
     expect(error).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
     expect(error.message).toContain('dev --ios --eas --detach --wait-ready');
     expect(error.message).toContain('dev --ios --eas" in this terminal');
@@ -622,14 +502,6 @@ describe('a lock whose port Metro has not reported', () => {
 
 // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it
 describe('the bound device', () => {
-  const running = {
-    ...lockInfo(),
-    url: 'http://127.0.0.1:8393',
-    port: 8393,
-    pid: 4242,
-    projectRoot,
-    startedAt: new Date(0).toISOString(),
-  };
   beforeEach(() => {
     vi.mocked(devicesDisabled).mockReturnValue(false);
     vi.mocked(hostBindsPlatform).mockReturnValue(true);
@@ -638,14 +510,7 @@ describe('the bound device', () => {
   it("reads its binding with the device check's timeout, not status's probe deadline", async () => {
     const summary = vi.spyOn(bindingSummary, 'readBindingSummaryAsync').mockResolvedValue([]);
 
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions(['--ios', '--detach', '--local']),
-      { print: false }
-    );
-    await vi.runAllTimersAsync();
-    await expect(result).resolves.toMatchObject({ code: 0 });
-
+    expect(await settle(detach(['--ios', '--detach', '--local']))).toMatchObject({ code: 0 });
     expect(summary).toHaveBeenCalledWith(projectRoot, SIMCTL_CALL_TIMEOUT_MS);
   });
 
@@ -653,20 +518,13 @@ describe('the bound device', () => {
   it.each([true, false])(
     'opens no session next to a running server that died (waitReady=%s)',
     async (waitReady) => {
-      vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(running);
+      besideRunning();
       vi.mocked(isProcessAlive).mockReturnValue(false);
       vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(readiness(false));
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile, servingPlan);
 
-      const result = devDetachAsync(
-        projectRoot,
-        { ...resolveDevOptions(['--ios', '--detach', '--eas']), waitReady },
-        { print: false }
-      ).catch((error) => error);
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({ code: 'DEV_DETACH_DIED' });
+      expect(
+        await settle(detach({ ...resolveDevOptions(['--ios', '--detach', '--eas']), waitReady }))
+      ).toMatchObject({ code: 'DEV_DETACH_DIED' });
       expect(reopenEasAsync).not.toHaveBeenCalled();
     }
   );
@@ -674,40 +532,21 @@ describe('the bound device', () => {
   it('names dev:stop --eas when the bundler of an EAS run never answers', async () => {
     vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(readiness(false));
 
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions(['--ios', '--detach', '--eas', '--wait-ready', '--json']),
-      { print: false }
-    ).catch((error) => error);
-    await vi.runAllTimersAsync();
+    const error = await settle(detach(['--ios', '--detach', '--eas', '--wait-ready', '--json']));
 
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
-    expect((await result).message).toContain('dev:stop --eas');
+    expect(error).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
+    expect(error.message).toContain('dev:stop --eas');
   });
 
   // detached-device-error-relayed
-  // detached-device-error-relayed: the child's log is what `reportCmdError` writes under
-  // `__EXPO_AGENT_CLI_DETACHED=1`, captured off the log module, so the round trip is the real one.
   it("rethrows the child's device refusal unchanged: code, exit, data and Try line", async () => {
     vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
     const refusal = deviceUnavailableError('no-ios-runtime', { platform: 'ios' });
     refusal.suggestedCommand = 'xcodebuild -downloadPlatform iOS';
-    let child: EventEmitter;
-    vi.mocked(spawn).mockImplementation(() => {
-      child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
-      fs.writeFileSync(logFile, `${childLogOf(refusal).join('\n')}\n`);
-      setTimeout(() => child.emit('exit', 7, null), 50);
-      return child as unknown as ChildProcess;
-    });
+    spawnChild(`${childLogOf(refusal).join('\n')}\n`, 7);
 
-    const result = devDetachAsync(
-      projectRoot,
-      resolveDevOptions(['--ios', '--detach', '--local']),
-      { print: false }
-    ).catch((error) => error);
-    await vi.runAllTimersAsync();
+    const error = await settle(detach(['--ios', '--detach', '--local']));
 
-    const error = await result;
     expect(error).toMatchObject({
       code: 'DEVICE_UNAVAILABLE',
       exitCode: 7,
@@ -720,27 +559,18 @@ describe('the bound device', () => {
   it("gives the child's --device refusal the caller's flags, --detach and --wait-ready too", async () => {
     vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
     const argv = ['--ios', '--device', 'Sim', '--detach', '--wait-ready', '--port', '8092'];
-    let spawned: { args: readonly string[]; env: NodeJS.ProcessEnv } | undefined;
-    vi.mocked(spawn).mockImplementation(((
-      _command: string,
-      args: string[],
-      options: { env: NodeJS.ProcessEnv }
-    ) => {
-      spawned = { args, env: options.env };
-      const child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
-      setTimeout(() => child.emit('exit', 1, null), 50);
-      return child as unknown as ChildProcess;
-    }) as typeof spawn);
+    spawnChild(null, 1);
 
-    const result = devDetachAsync(projectRoot, resolveDevOptions(argv), { print: false }).catch(
-      () => null
-    );
-    await vi.runAllTimersAsync();
-    await result;
+    await settle(detach(argv));
 
-    const childArgv = spawned!.args.slice(spawned!.args.indexOf('dev') + 1);
-    vi.stubEnv('__EXPO_AGENT_CLI_DETACHED', spawned!.env.__EXPO_AGENT_CLI_DETACHED);
-    vi.stubEnv(CALLER_ARGV_ENV, spawned!.env[CALLER_ARGV_ENV]);
+    const [, args, options] = vi.mocked(spawn).mock.calls[0]! as unknown as [
+      string,
+      string[],
+      { env: NodeJS.ProcessEnv },
+    ];
+    const childArgv = args.slice(args.indexOf('dev') + 1);
+    vi.stubEnv('__EXPO_AGENT_CLI_DETACHED', options.env.__EXPO_AGENT_CLI_DETACHED);
+    vi.stubEnv(CALLER_ARGV_ENV, options.env[CALLER_ARGV_ENV]);
     try {
       expect(childArgv).not.toContain('--detach');
       expect(resolveDevOptions(childArgv).callerArgv).toEqual(argv);
@@ -771,15 +601,16 @@ describe('the EAS session under --wait-ready', () => {
   const lock = lockInfo({
     url: 'http://127.0.0.1:8082',
     port: 8082,
-    projectRoot,
-    startedAt: new Date(0).toISOString(),
+    startedAt: iso(0),
     easPlatform: 'ios',
   });
+  const finished = { ...lock, easOpenFinished: true };
   const tunnel = {
     url: 'https://abc.tunnel.example',
     host: 'abc.tunnel.example',
     hostType: 'tunnel',
   };
+  const EAS_WAIT = ['--ios', '--eas', '--detach', '--wait-ready', '--json'];
 
   beforeEach(() => {
     vi.mocked(otherPlatformSessionAsync).mockResolvedValue(null);
@@ -788,17 +619,11 @@ describe('the EAS session under --wait-ready', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValue(lock);
     vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(tunnel as any);
-    vi.mocked(spawn).mockImplementation(() => {
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile, easChildLog(4242, '✔ Build finished'));
-      return Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() }) as any;
-    });
+    spawnChild(easChildLog(4242, '✔ Build finished'));
   });
 
-  function start(argv = ['--ios', '--eas', '--detach', '--wait-ready', '--json']) {
-    return devDetachAsync(projectRoot, resolveDevOptions(argv), { print: true }).catch(
-      (error) => error
-    );
+  function start(argv = EAS_WAIT) {
+    return settle(detach(argv, { print: true }));
   }
 
   function printedReport() {
@@ -809,105 +634,72 @@ describe('the EAS session under --wait-ready', () => {
     return JSON.parse(printed);
   }
 
-  function bindLater(id: string, atMs: number) {
-    setTimeout(() => {
-      writeCloudBinding(projectRoot, 'ios', id, {
-        boundAt: new Date(atMs).toISOString(),
-        expiresAt: new Date(atMs + 3_600_000).toISOString(),
-      });
-    }, atMs);
-  }
-
-  it('waits for a binding made after the spawn and reports its id', async () => {
-    bindLater('sess-new', 3_000);
-
-    const result = start();
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 0 });
-    expect(Date.now()).toBeGreaterThanOrEqual(3_000);
-    expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-new' } });
-    expect(printedReport().followups.at(-1).why).toContain('sess-new');
-    const lines = vi
+  function sessionProgressLines() {
+    return vi
       .mocked(Log.progress)
       .mock.calls.map((args) => args.join(' '))
       .filter((line) => line.includes('EAS Simulator session'));
+  }
+
+  function bindAt(id: string, boundAt: number, expiresAt: number) {
+    writeCloudBinding(projectRoot, 'ios', id, { boundAt: iso(boundAt), expiresAt: iso(expiresAt) });
+  }
+
+  function bindLater(id: string, atMs: number) {
+    setTimeout(() => bindAt(id, atMs, atMs + 3_600_000), atMs);
+  }
+
+  function finishOpenLater(atMs: number, renew: string | null = null) {
+    setTimeout(() => {
+      if (renew) bindAt(renew, -60_000, atMs + 3_600_000);
+      vi.mocked(readDevServerLockAsync).mockResolvedValue(finished);
+    }, atMs);
+  }
+
+  it.each([
+    ['waits for a binding made after the spawn and reports its id', false],
+    [
+      'does not take an ended session bound before the spawn, and reports the session the child starts',
+      true,
+    ],
+  ])('%s', async (_name, endedBefore) => {
+    if (endedBefore) bindAt('sess-old', -60_000, 3_600_000);
+    bindLater('sess-new', 3_000);
+
+    expect(await start()).toMatchObject({ code: 0 });
+    expect(Date.now()).toBeGreaterThanOrEqual(3_000);
+    expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-new' } });
+    expect(printedReport().followups.at(-1).why).toContain('sess-new');
+    const lines = sessionProgressLines();
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain('sess-new');
   });
 
-  it('does not take an ended session bound before the spawn, and reports the session the child starts', async () => {
-    writeCloudBinding(projectRoot, 'ios', 'sess-old', {
-      boundAt: new Date(-60_000).toISOString(),
-      expiresAt: new Date(3_600_000).toISOString(),
-    });
-    bindLater('sess-new', 3_000);
+  it.each([
+    [
+      'takes the binding the child reused, which was live before the spawn, once its open finished',
+      3_600_000,
+      null,
+    ],
+    [
+      'takes the expired binding the child renewed in place once its open finished',
+      -1_000,
+      'sess-kept',
+    ],
+  ])('%s', async (_name, expiresAt, renew) => {
+    bindAt('sess-kept', -60_000, expiresAt);
+    finishOpenLater(2_000, renew);
 
-    const result = start();
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 0 });
-    expect(Date.now()).toBeGreaterThanOrEqual(3_000);
-    expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-new' } });
-    const lines = vi
-      .mocked(Log.progress)
-      .mock.calls.map((args) => args.join(' '))
-      .filter((line) => line.includes('EAS Simulator session'));
-    expect(lines).toHaveLength(2);
-  });
-
-  it('takes the binding the child reused, which was live before the spawn, once its open finished', async () => {
-    writeCloudBinding(projectRoot, 'ios', 'sess-kept', {
-      boundAt: new Date(-60_000).toISOString(),
-      expiresAt: new Date(3_600_000).toISOString(),
-    });
-    setTimeout(
-      () => vi.mocked(readDevServerLockAsync).mockResolvedValue({ ...lock, easOpenFinished: true }),
-      2_000
-    );
-
-    const result = start();
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 0 });
+    expect(await start()).toMatchObject({ code: 0 });
     expect(Date.now()).toBeGreaterThanOrEqual(2_000);
-    expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
-  });
-
-  function renewLater(id: string, atMs: number) {
-    setTimeout(() => {
-      writeCloudBinding(projectRoot, 'ios', id, {
-        boundAt: new Date(-60_000).toISOString(),
-        expiresAt: new Date(atMs + 3_600_000).toISOString(),
-      });
-      vi.mocked(readDevServerLockAsync).mockResolvedValue({ ...lock, easOpenFinished: true });
-    }, atMs);
-  }
-
-  it('takes the expired binding the child renewed in place once its open finished', async () => {
-    writeCloudBinding(projectRoot, 'ios', 'sess-kept', {
-      boundAt: new Date(-60_000).toISOString(),
-      expiresAt: new Date(-1_000).toISOString(),
-    });
-    renewLater('sess-kept', 2_000);
-
-    const result = start();
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 0 });
     expect(Date.now()).toBeLessThan(10_000);
     expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
   });
 
   it('stops the wait when the open finished and no binding is live, and says the same command reopens', async () => {
-    setTimeout(
-      () => vi.mocked(readDevServerLockAsync).mockResolvedValue({ ...lock, easOpenFinished: true }),
-      2_000
-    );
+    finishOpenLater(2_000);
 
-    const result = start();
-    await vi.runAllTimersAsync();
-    const error = await result;
+    const error = await start();
 
     expect(error).toMatchObject({ code: 'DEV_DETACH_SESSION_PENDING', exitCode: 22 });
     expect(Date.now()).toBeLessThan(10_000);
@@ -917,9 +709,7 @@ describe('the EAS session under --wait-ready', () => {
   });
 
   it('exits 22 with DEV_DETACH_SESSION_PENDING, the pid and the tunnel when the wait runs out', async () => {
-    const result = start();
-    await vi.runAllTimersAsync();
-    const error = await result;
+    const error = await start();
 
     expect(error).toMatchObject({
       code: 'DEV_DETACH_SESSION_PENDING',
@@ -936,17 +726,11 @@ describe('the EAS session under --wait-ready', () => {
   it("reports the child's exit when it dies while the session starts", async () => {
     setTimeout(() => vi.mocked(isProcessAlive).mockReturnValue(false), 1_000);
 
-    const result = start();
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
+    expect(await start()).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
   });
 
   it('does not wait without --wait-ready, and the Session row says what waits for it', async () => {
-    const result = start(['--ios', '--eas', '--detach']);
-    await vi.runAllTimersAsync();
-
-    expect(await result).toMatchObject({ code: 0 });
+    expect(await start(['--ios', '--eas', '--detach'])).toMatchObject({ code: 0 });
     expect(Date.now()).toBeLessThan(5_000);
     const printed = vi
       .mocked(Log.log)
@@ -957,22 +741,17 @@ describe('the EAS session under --wait-ready', () => {
   });
 
   describe('beside a running EAS Metro', () => {
-    beforeEach(() => {
-      vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(lock);
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile, easChildLog(4242, '✔ Build finished'));
-    });
+    beforeEach(() => besideRunning(lock, easChildLog(4242, '✔ Build finished')));
 
-    afterEach(() => expect(spawn).not.toHaveBeenCalled());
+    afterEach(() => {
+      expect(spawn).not.toHaveBeenCalled();
+      expect(reopenEasAsync).not.toHaveBeenCalled();
+    });
 
     it('follows a child whose session is starting and does not reopen', async () => {
       bindLater('sess-new', 2_000);
 
-      const result = start();
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({ code: 0 });
-      expect(reopenEasAsync).not.toHaveBeenCalled();
+      expect(await start()).toMatchObject({ code: 0 });
       expect(printedReport()).toMatchObject({
         alreadyRunning: true,
         eas: { sessionId: 'sess-new' },
@@ -980,27 +759,16 @@ describe('the EAS session under --wait-ready', () => {
     });
 
     it('follows a child that renews the expired binding from before its lock', async () => {
-      writeCloudBinding(projectRoot, 'ios', 'sess-kept', {
-        boundAt: new Date(-60_000).toISOString(),
-        expiresAt: new Date(-1_000).toISOString(),
-      });
-      renewLater('sess-kept', 2_000);
+      bindAt('sess-kept', -60_000, -1_000);
+      finishOpenLater(2_000, 'sess-kept');
 
-      const result = start();
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({ code: 0 });
+      expect(await start()).toMatchObject({ code: 0 });
       expect(Date.now()).toBeLessThan(10_000);
-      expect(reopenEasAsync).not.toHaveBeenCalled();
       expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
     });
 
     it('reports no session and does not reopen without --wait-ready', async () => {
-      const result = start(['--ios', '--eas', '--detach', '--json']);
-      await vi.runAllTimersAsync();
-
-      expect(await result).toMatchObject({ code: 0 });
-      expect(reopenEasAsync).not.toHaveBeenCalled();
+      expect(await start(['--ios', '--eas', '--detach', '--json'])).toMatchObject({ code: 0 });
       expect(printedReport()).toMatchObject({ eas: { sessionId: null } });
     });
   });

@@ -1,4 +1,4 @@
-import { releaseWorktreeDevicesAsync } from '../../deviceBinding';
+import { releaseWorktreeDevicesAsync, type ReleasedDevice } from '../../deviceBinding';
 import { keptDevices, unreadableBindingFiles } from '../../deviceBinding/records';
 import { reapDevicesAsync } from '../../deviceBinding/reap';
 import { readDevServerLockAsync } from '../../devLock';
@@ -24,7 +24,6 @@ vi.mock('../../devLock', () => {
   const readDevServerLockAsync = vi.fn(async (_projectRoot: string): Promise<unknown> => null);
   return {
     readDevServerLockAsync,
-    // The address is the project root, and a probe is held when the mocked read answers.
     lockAddressFor: (projectRoot: string) => ({ address: projectRoot }),
     probeDevServerLockAsync: vi.fn(async (address: string) => {
       const info = await readDevServerLockAsync(address);
@@ -45,15 +44,43 @@ const lock = lockInfo({
   projectRoot: root,
   startedAt: '2026-10-08T10:00:00Z',
 });
-const device = {
-  backend: 'local-ios' as const,
-  platform: 'ios' as const,
-  id: 'SIM',
-  name: 'sim',
-  released: null,
-  shutDown: false,
-  reason: null,
-};
+
+function makeDevice(overrides: Partial<ReleasedDevice> = {}): ReleasedDevice {
+  return {
+    backend: 'local-ios',
+    platform: 'ios',
+    id: 'SIM',
+    name: 'sim',
+    released: null,
+    shutDown: false,
+    reason: null,
+    ...overrides,
+  };
+}
+const device = makeDevice();
+const android = makeDevice({
+  backend: 'local-android',
+  platform: 'android',
+  id: 'emulator-5554',
+  name: 'emulator-5554',
+});
+
+function releaseOn(platform: 'ios' | 'android', result: Partial<ReleasedDevice>) {
+  vi.mocked(releaseWorktreeDevicesAsync).mockImplementation(async (_root, options) =>
+    options?.platform === platform ? [{ ...device, ...result }] : []
+  );
+}
+
+async function stopAsync(argv: string[], print = false) {
+  const onReport = vi.fn();
+  const code = await devStopAsync(root, resolveDevStopOptions([...argv, '--no-followups']), {
+    print,
+    onReport,
+  });
+  expect(onReport).toHaveBeenCalledTimes(1);
+  return { code, report: onReport.mock.calls[0]![0] };
+}
+
 let originalFetch: typeof fetch;
 beforeEach(() => {
   originalFetch = globalThis.fetch;
@@ -62,37 +89,29 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
   vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
   vi.mocked(keptDevices).mockReturnValue([device]);
+  vi.mocked(releaseWorktreeDevicesAsync).mockResolvedValue([]);
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;
-});
-
-it('release-keeps-devices-when-own-server-runs-on-another-port', async () => {
-  vi.mocked(readDevServerLockAsync).mockResolvedValue(lock);
-  const onReport = vi.fn();
-  const code = await devStopAsync(
-    root,
-    resolveDevStopOptions(['--port', '8082', '--release', '--no-followups']),
-    { print: false, onReport }
-  );
-  expect(code).toBe(20);
-  expect(releaseWorktreeDevicesAsync).not.toHaveBeenCalled();
-  expect(onReport).toHaveBeenCalledWith(
-    expect.objectContaining({
-      reason: 'not-running',
-      devices: [device],
-      deviceError: expect.stringContaining('dev server is already running on port'),
-    })
-  );
-  expect(reapDevicesAsync).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
 });
 
 it.each([
   [
+    'release-keeps-devices-when-own-server-runs-on-another-port',
+    '8082',
+    lock,
+    'free',
+    'not-running',
+    [],
+    expect.stringContaining('dev server is already running on port 8081'),
+  ],
+  [
     'releases when no own lock is held and the listener is not a dev server',
     '8081',
     null,
-    false,
+    'busy',
+    'foreign-dev-server',
     [
       [root, { platform: 'ios' }],
       [root, { platform: 'android' }],
@@ -103,7 +122,8 @@ it.each([
     "keeps devices while this worktree's lock is on another port",
     '8082',
     lock,
-    false,
+    'busy',
+    'foreign-dev-server',
     [],
     expect.stringContaining('dev server is already running on port 8081'),
   ],
@@ -111,33 +131,30 @@ it.each([
     'keeps devices when the listener answers as an Expo dev server',
     '8081',
     null,
-    true,
+    'expo',
+    'foreign-dev-server',
     [],
     expect.stringContaining('a dev server this worktree did not lock answers on port 8081'),
   ],
-])(
-  'release beside a listener on --port %s',
-  async (_case, port, ownLock, answers, releases, deviceError) => {
+] as const)(
+  'release beside a listener on --port: %s',
+  async (_case, port, ownLock, listener, reason, releases, deviceError) => {
     vi.mocked(readDevServerLockAsync).mockResolvedValue(ownLock);
-    if (answers) {
+    if (listener === 'expo') {
       globalThis.fetch = (async () =>
         new Response('packager-status:running')) as unknown as typeof fetch;
-    } else {
+    } else if (listener === 'busy') {
       vi.mocked(isPortInUseAsync).mockResolvedValueOnce(true);
     }
-    vi.mocked(releaseWorktreeDevicesAsync).mockImplementation(async (_root, options) =>
-      options?.platform === 'ios' ? [{ ...device, released: true, shutDown: true }] : []
-    );
-    const onReport = vi.fn();
-    await devStopAsync(
-      root,
-      resolveDevStopOptions(['--port', port, '--release', '--no-followups']),
-      { print: false, onReport }
-    );
+    releaseOn('ios', { released: true, shutDown: true });
+
+    const { code, report } = await stopAsync(['--port', port, '--release']);
+
+    expect(code).toBe(20);
     expect(vi.mocked(releaseWorktreeDevicesAsync).mock.calls).toEqual(releases);
-    expect(onReport).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: 'foreign-dev-server', deviceError })
-    );
+    expect(report).toMatchObject({ reason, deviceError });
+    if (releases.length === 0) expect(report.devices).toEqual([device]);
+    expect(reapDevicesAsync).toHaveBeenCalledTimes(1);
   }
 );
 
@@ -148,32 +165,22 @@ it('release-keeps-devices-when-server-is-replaced after a successful stop', asyn
     .mockResolvedValue({ ...lock, pid: 4242 });
   // The fixture mocks process.kill, so exercise the Unix signalling branch on every CI host.
   mockPlatform('darwin');
-  const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+  vi.spyOn(process, 'kill').mockImplementation(() => {
     throw Object.assign(new Error('gone'), { code: 'ESRCH' });
   });
-  const onReport = vi.fn();
-  try {
-    expect(
-      await devStopAsync(root, resolveDevStopOptions(['--release', '--no-followups']), {
-        print: false,
-        onReport,
-      })
-    ).toBe(20);
-    expect(onReport).toHaveBeenCalledWith(
-      expect.objectContaining({ stopped: true, devices: [device] })
-    );
-    expect(releaseWorktreeDevicesAsync).not.toHaveBeenCalled();
-  } finally {
-    kill.mockRestore();
-  }
+
+  const { code, report } = await stopAsync(['--release']);
+
+  expect(code).toBe(20);
+  expect(report).toMatchObject({ stopped: true, devices: [device] });
+  expect(releaseWorktreeDevicesAsync).not.toHaveBeenCalled();
 });
 
 it('dev-stop-keeps-without-release and dev-stop-reaps-once', async () => {
-  const onReport = vi.fn();
-  expect(
-    await devStopAsync(root, resolveDevStopOptions(['--no-followups']), { print: false, onReport })
-  ).toBe(0);
-  expect(onReport).toHaveBeenCalledWith(expect.objectContaining({ devices: [device] }));
+  const { code, report } = await stopAsync([]);
+
+  expect(code).toBe(0);
+  expect(report.devices).toEqual([device]);
   expect(releaseWorktreeDevicesAsync).not.toHaveBeenCalled();
   expect(reapDevicesAsync).toHaveBeenCalledTimes(1);
 });
@@ -195,36 +202,22 @@ it('release reports an unreadable binding file instead of succeeding', async () 
   vi.mocked(unreadableBindingFiles).mockReturnValueOnce([
     { platform: 'ios', backend: 'local-ios', file: '/expo-home/agent-cli/bindings/x.json' },
   ]);
-  const onReport = vi.fn();
-  const code = await devStopAsync(root, resolveDevStopOptions(['--release', '--no-followups']), {
-    print: false,
-    onReport,
-  });
+
+  const { code, report } = await stopAsync(['--release']);
+
   expect(code).toBe(20);
-  expect(onReport.mock.calls[0]![0].deviceError).toContain(
-    '/expo-home/agent-cli/bindings/x.json does not parse'
-  );
+  expect(report.deviceError).toContain('/expo-home/agent-cli/bindings/x.json does not parse');
 });
 
 it('release keeps an earlier platform released when a later one throws', async () => {
-  const android = {
-    ...device,
-    backend: 'local-android' as const,
-    platform: 'android' as const,
-    id: 'emulator-5554',
-    name: 'emulator-5554',
-  };
   vi.mocked(keptDevices).mockReturnValue([device, android]);
   vi.mocked(releaseWorktreeDevicesAsync).mockImplementation(async (_root, options) => {
     if (options?.platform === 'android') throw new Error('the registry lock stayed busy');
     return [{ ...device, released: true, shutDown: true }];
   });
-  const onReport = vi.fn();
-  await devStopAsync(root, resolveDevStopOptions(['--release', '--no-followups']), {
-    print: false,
-    onReport,
-  });
-  const report = onReport.mock.calls[0]![0];
+
+  const { report } = await stopAsync(['--release']);
+
   expect(report.devices).toEqual([
     expect.objectContaining({ id: 'SIM', released: true, shutDown: true }),
     expect.objectContaining({ id: 'emulator-5554', released: null }),
@@ -233,42 +226,24 @@ it('release keeps an earlier platform released when a later one throws', async (
 });
 
 it('tells a device it could not release from one it kept, in JSON and on the human line', async () => {
-  const android = {
-    ...device,
-    backend: 'local-android' as const,
-    platform: 'android' as const,
-    id: 'emulator-5554',
-    name: 'emulator-5554',
-  };
   vi.mocked(keptDevices).mockReturnValue([device, android]);
-  vi.mocked(releaseWorktreeDevicesAsync).mockImplementation(async (_root, options) =>
-    options?.platform === 'ios' ? [{ ...device, released: false, reason: 'shutdown failed' }] : []
-  );
+  releaseOn('ios', { released: false, reason: 'shutdown failed' });
   const out = vi.spyOn(console, 'log').mockImplementation(() => {});
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const onReport = vi.fn();
-  try {
-    await devStopAsync(root, resolveDevStopOptions(['--release', '--no-followups']), {
-      print: true,
-      onReport,
-    });
-    const report = onReport.mock.calls[0]![0];
-    expect(report.devices).toEqual([
-      expect.objectContaining({ id: 'SIM', released: false, reason: 'shutdown failed' }),
-      expect.objectContaining({ id: 'emulator-5554', released: null }),
-    ]);
-    const lines = [
-      ...out.mock.calls.map((call) => call.join(' ')),
-      ...stdout.mock.calls.map((call) => String(call[0]).trimEnd()),
-    ];
-    expect(lines).toContain('Could not release sim: shutdown failed');
-    expect(lines).toContain('Kept emulator-5554.');
-  } finally {
-    out.mockRestore();
-    stdout.mockRestore();
-    errors.mockRestore();
-  }
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  const { report } = await stopAsync(['--release'], true);
+
+  expect(report.devices).toEqual([
+    expect.objectContaining({ id: 'SIM', released: false, reason: 'shutdown failed' }),
+    expect.objectContaining({ id: 'emulator-5554', released: null }),
+  ]);
+  const lines = [
+    ...out.mock.calls.map((call) => call.join(' ')),
+    ...stdout.mock.calls.map((call) => String(call[0]).trimEnd()),
+  ];
+  expect(lines).toContain('Could not release sim: shutdown failed');
+  expect(lines).toContain('Kept emulator-5554.');
 });
 
 it.each([
@@ -280,27 +255,13 @@ it.each([
   ],
   [
     "the release's when only the release failed",
-    () =>
-      vi
-        .mocked(releaseWorktreeDevicesAsync)
-        .mockImplementation(async (_root, options) =>
-          options?.platform === 'ios'
-            ? [{ ...device, released: false, reason: 'shutdown failed' }]
-            : []
-        ),
+    () => releaseOn('ios', { released: false, reason: 'shutdown failed' }),
     `How: run "${PROGRAM_PREFIX} dev:stop --release" again.`,
     'Some devices could not be released',
   ],
   [
     'the kill step when an Android release kill failed',
-    () =>
-      vi
-        .mocked(releaseWorktreeDevicesAsync)
-        .mockImplementation(async (_root, options) =>
-          options?.platform === 'android'
-            ? [{ ...device, released: false, reason: 'kill EPERM\nHow: run "kill 77".' }]
-            : []
-        ),
+    () => releaseOn('android', { released: false, reason: 'kill EPERM\nHow: run "kill 77".' }),
     'How: run "kill 77".',
     'Some devices could not be released',
   ],
@@ -309,24 +270,20 @@ it.each([
   async (_case, arrange, expectedHow, sentence) => {
     arrange();
     mockPlatform('darwin');
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
-    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const code = await devStopAsync(root, {
-        ...resolveDevStopOptions(['--release', '--no-followups']),
-        timeoutMs: 200,
-      });
-      expect(code).toBe(20);
-      const stderr = errors.mock.calls.map((call) => call.join(' ')).join('\n');
-      const how = stderr.split('\n').filter((line) => line.startsWith('How:'));
-      expect(how).toEqual([expect.stringContaining(expectedHow)]);
-      expect(stderr).toContain(sentence);
-    } finally {
-      errors.mockRestore();
-      out.mockRestore();
-      kill.mockRestore();
-    }
+
+    const code = await devStopAsync(root, {
+      ...resolveDevStopOptions(['--release', '--no-followups']),
+      timeoutMs: 200,
+    });
+
+    expect(code).toBe(20);
+    const stderr = errors.mock.calls.map((call) => call.join(' ')).join('\n');
+    const how = stderr.split('\n').filter((line) => line.startsWith('How:'));
+    expect(how).toEqual([expect.stringContaining(expectedHow)]);
+    expect(stderr).toContain(sentence);
   }
 );
 
@@ -346,12 +303,11 @@ it.each(['cleanup', 'registry'])(
       reports: reaped,
       error: failure === 'registry' ? error : null,
     });
-    const onReport = vi.fn();
-    const code = await devStopAsync(root, resolveDevStopOptions(['--no-followups']), {
-      print: false,
-      onReport,
-    });
+
+    const { code, report } = await stopAsync([]);
+
     expect(code).toBe(20);
-    expect(onReport).toHaveBeenCalledWith(expect.objectContaining({ reaped, deviceError: error }));
+    expect(report.reaped).toEqual(reaped);
+    expect(report.deviceError).toBe(error);
   }
 );

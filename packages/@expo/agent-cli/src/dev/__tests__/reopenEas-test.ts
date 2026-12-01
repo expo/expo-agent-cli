@@ -57,33 +57,30 @@ it.each([
   });
 });
 
-it(`hands the plan's build to the open`, async () => {
-  await reopenEasAsync(projectRoot, options, DEV_SERVER, TUNNEL);
+it.each([
+  [[], false],
+  [['--wait-ready'], true],
+] as const)(
+  `hands the plan's build to the open, and reads the stale targets only for --wait-ready: %j`,
+  async (flags, readStaleTargets) => {
+    await reopenEasAsync(
+      projectRoot,
+      resolveDevOptions(['--ios', '--eas', '--detach', ...flags]),
+      DEV_SERVER,
+      TUNNEL
+    );
 
-  expect(openAppOnEasAsync).toHaveBeenCalledWith(projectRoot, {
-    platform: 'ios',
-    expoGo: false,
-    devServerUrl: DEV_SERVER,
-    buildId: null,
-    fingerprintCache: true,
-    keepSession: true,
-    readStaleTargets: false,
-  });
-});
-
-it(`reads the stale targets only for --wait-ready`, async () => {
-  await reopenEasAsync(
-    projectRoot,
-    resolveDevOptions(['--ios', '--eas', '--detach', '--wait-ready']),
-    DEV_SERVER,
-    TUNNEL
-  );
-
-  expect(openAppOnEasAsync).toHaveBeenCalledWith(
-    projectRoot,
-    expect.objectContaining({ readStaleTargets: true })
-  );
-});
+    expect(openAppOnEasAsync).toHaveBeenCalledWith(projectRoot, {
+      platform: 'ios',
+      expoGo: false,
+      devServerUrl: DEV_SERVER,
+      buildId: null,
+      fingerprintCache: true,
+      keepSession: true,
+      readStaleTargets,
+    });
+  }
+);
 
 it(`throws the one-session refusal unchanged`, async () => {
   const refusal = otherPlatformSessionError('android', {

@@ -23,6 +23,7 @@ describe(resolveDevStopOptions, () => {
   it(`should read every flag`, () => {
     expect(
       resolveDevStopOptions([
+        '--eas',
         '--port',
         '8170',
         '--signal',
@@ -34,7 +35,7 @@ describe(resolveDevStopOptions, () => {
         '--no-followups',
       ])
     ).toEqual({
-      eas: false,
+      eas: true,
       release: false,
       port: 8170,
       signal: 'SIGKILL',
@@ -43,50 +44,23 @@ describe(resolveDevStopOptions, () => {
       json: true,
       followups: false,
     });
-  });
-
-  it(`should accept -p for the port`, () => {
     expect(resolveDevStopOptions(['-p', '8082']).port).toBe(8082);
-  });
-
-  // A closed list, not an arbitrary string: the point of the command is that the caller does not
-  // have to know what a dev server does with a signal.
-  it(`should refuse a signal it does not send`, () => {
-    const error = expectThrow(() => resolveDevStopOptions(['--signal', 'SIGHUP']));
-    expect(error.code).toBe('BAD_ARGS');
-    expect(error.message).toContain('SIGTERM');
     expect(DEV_STOP_SIGNALS).toEqual(['SIGTERM', 'SIGINT', 'SIGKILL']);
   });
 
-  it.each([['0'], ['-1'], ['70000'], ['eight-thousand']])(`should refuse the port %s`, (value) => {
-    expect(() => resolveDevStopOptions(['--port', value])).toThrow(/--port/);
-  });
-
-  // @ref llp/0010-agent-conventions.rfc.md §Registry rules.
-  it(`should refuse a bare port and name the flag that takes one`, () => {
-    const error = expectThrow(() => resolveDevStopOptions(['8081']));
-    expect(error.code).toBe('BAD_ARGS');
-    expect(error.message).toContain('--port 8081');
-  });
-
-  it(`should refuse a timeout that is not a duration`, () => {
-    expect(() => resolveDevStopOptions(['--timeout', 'soon'])).toThrow(/--timeout/);
-  });
-});
-
-function expectThrow(run: () => unknown): any {
-  try {
-    run();
-  } catch (error) {
-    return error;
-  }
-  throw new Error('Expected the call to throw, but it returned');
-}
-
-// @ref llp/0027-everything-on-eas.rfc.md §dev:stop
-describe('--eas', () => {
-  it(`asks for the EAS Simulator session to be ended too`, () => {
-    expect(resolveDevStopOptions(['--eas']).eas).toBe(true);
-    expect(resolveDevStopOptions([]).eas).toBe(false);
+  it.each([
+    // A closed list of signals: the caller need not know what a dev server does with a signal.
+    [['--signal', 'SIGHUP'], 'SIGTERM'],
+    [['--port', '0'], '--port'],
+    [['--port', '-1'], '--port'],
+    [['--port', '70000'], '--port'],
+    [['--port', 'eight-thousand'], '--port'],
+    // @ref llp/0010-agent-conventions.rfc.md §Registry rules.
+    [['8081'], '--port 8081'],
+    [['--timeout', 'soon'], '--timeout'],
+  ])(`should refuse %j and name %s`, (argv, named) => {
+    expect(() => resolveDevStopOptions(argv)).toThrow(
+      expect.objectContaining({ code: 'BAD_ARGS', message: expect.stringContaining(named) })
+    );
   });
 });

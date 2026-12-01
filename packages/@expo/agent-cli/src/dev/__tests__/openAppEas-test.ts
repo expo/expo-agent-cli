@@ -9,7 +9,7 @@ import {
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { acquireCloudBindingAsync } from '../../deviceBinding/cloud';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
-import { registryDirectory } from '../../deviceBinding/registry';
+import { bindingPathFor, readBindingFile, registryDirectory } from '../../deviceBinding/registry';
 import { openRouteAsync } from '../../navigate/openRoute';
 import { probeDevServerAsync } from '../../runtime/devServer';
 import { resolveRouteUrlAsync } from '../../navigate/routeResolution';
@@ -24,8 +24,15 @@ import {
   findLatestSimulatorBuildIdAsync,
   openAppOnEasAsync,
   otherPlatformSessionAsync,
+  type OpenAppOnEasOptions,
 } from '../openAppEas';
-import { buildSessionStartArgs, readSessionId, readSessionUrl } from '../easSession';
+import {
+  buildSessionStartArgs,
+  ensureEasSessionAsync,
+  readSessionId,
+  readSessionUrl,
+} from '../easSession';
+import { stopEasSessionAsync } from '../../device/eas';
 
 vi.mock('../../log');
 vi.mock('../events', () => ({ event: vi.fn(), debugEvent: vi.fn() }));
@@ -58,18 +65,34 @@ vi.mock('../../utils/easCli', async () => {
 });
 vi.mock('../../utils/spawnCapture', () => ({ spawnCaptureAsync: vi.fn() }));
 vi.mock('../../plan/easBuildLookup', () => ({ lookUpEasSimulatorBuildAsync: vi.fn() }));
-// No test here runs real git.
 vi.mock('../../utils/gitExclude', () => ({
   ensureGitExcludedAsync: vi.fn(async () => ({ result: 'skipped' })),
 }));
 
 const projectRoot = '/project/my-app';
 const DEV_SERVER = 'http://127.0.0.1:8081';
+const STARTED = '11111111-2222-3333-4444-555555555555';
 const EAS_CLI = {
   command: '/usr/bin/npx',
   prefixArgs: ['--yes', 'eas-cli'],
   source: 'npx --yes eas-cli',
 } as any;
+const OPTIONS = {
+  platform: 'ios',
+  expoGo: true,
+  devServerUrl: DEV_SERVER,
+  buildId: null,
+  keepSession: true,
+} as const;
+
+const open = (options: Partial<OpenAppOnEasOptions> = {}) =>
+  openAppOnEasAsync(projectRoot, { ...OPTIONS, ...options });
+
+const spawned = (stdout: string, result: { stderr?: string; exitCode?: number } = {}) =>
+  ({ stdout, stderr: '', exitCode: 0, spawnError: null, ...result }) as any;
+
+const stopCalls = () =>
+  vi.mocked(spawnCaptureAsync).mock.calls.filter(([, args]) => args.includes('simulator:stop'));
 
 function mockTunnel(host: string | null) {
   vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(
@@ -77,7 +100,16 @@ function mockTunnel(host: string | null) {
   );
 }
 
-function mockConnectUrls() {
+function mockActiveSession() {
+  vi.mocked(probeCloudSessionAsync).mockResolvedValue(
+    cloudProbe.active({ id: 'sess-up', platform: 'ios' })
+  );
+}
+
+beforeEach(() => {
+  fs.rmSync(registryDirectory(), { recursive: true, force: true });
+  vi.mocked(resolveEasCli).mockReturnValue(EAS_CLI);
+  mockTunnel('abc.tunnel.example');
   vi.mocked(resolveRouteUrlAsync).mockResolvedValue({
     connect: [
       { target: 'expo-go', url: 'exp://abc.tunnel.example', label: 'Expo Go' },
@@ -89,25 +121,13 @@ function mockConnectUrls() {
     ],
     resolution: 'tunnel',
   } as any);
-}
-
-function mockNoSession() {
   vi.mocked(probeCloudSessionAsync).mockResolvedValue(cloudProbe.none());
-}
-
-beforeEach(() => {
-  fs.rmSync(registryDirectory(), { recursive: true, force: true });
-  vi.mocked(resolveEasCli).mockReturnValue(EAS_CLI);
-  mockTunnel('abc.tunnel.example');
-  mockConnectUrls();
-  mockNoSession();
-  vi.mocked(spawnCaptureAsync).mockResolvedValue({
-    stdout:
-      'Simulator session created (id: 11111111-2222-3333-4444-555555555555) https://expo.dev/accounts/e2e/projects/app/simulator-sessions/11111111-2222-3333-4444-555555555555\n',
-    stderr: '',
-    exitCode: 0,
-    spawnError: null,
-  } as any);
+  vi.mocked(openRouteAsync).mockResolvedValue({ exitCode: 0, command: 'x' } as any);
+  vi.mocked(spawnCaptureAsync).mockResolvedValue(
+    spawned(
+      `Simulator session created (id: ${STARTED}) https://expo.dev/accounts/e2e/projects/app/simulator-sessions/${STARTED}\n`
+    )
+  );
 });
 
 afterEach(() => {
@@ -139,18 +159,6 @@ describe(buildSessionStartArgs, () => {
       '30',
     ]);
   });
-
-  it(`names a build by id for a development build`, () => {
-    const args = buildSessionStartArgs({
-      platform: 'android',
-      app: { expoGo: false, buildId: 'build-1' },
-      openUrl: 'myapp://?__expo_url=x',
-      name: 'n',
-    });
-    expect(args).toContain('--build-id');
-    expect(args[args.indexOf('--build-id') + 1]).toBe('build-1');
-    expect(args).not.toContain('--expo-go');
-  });
 });
 
 describe(buildLatestSimulatorBuildArgs, () => {
@@ -172,38 +180,34 @@ describe(buildLatestSimulatorBuildArgs, () => {
 });
 
 describe(readSessionId, () => {
-  it(`reads the id out of the created line, which comes before the readiness wait`, () => {
-    expect(readSessionId('🚀 Simulator session created (id: abc-123) https://expo.dev/x\n')).toBe(
-      'abc-123'
-    );
-  });
-  it(`reads the line the dotenv-writing form prints, which carries a suffix after the id`, () => {
-    // [observed — live, expo-ci, 2026-09-08]
-    expect(
-      readSessionId(
-        '✔ Simulator session created (id: 01a08318-958d-7369-a88e-ab94a2c55fae, saved to .env.eas-simulator) https://expo.dev/accounts/expo-ci/projects/expo-agent-cli/simulator-sessions/01a08318-958d-7369-a88e-ab94a2c55fae\n'
-      )
-    ).toBe('01a08318-958d-7369-a88e-ab94a2c55fae');
-  });
-  it('ignores an older session named by an overwrite warning', () => {
-    const warning = 'Overwriting previous simulator session (id: sess-old).';
-    expect(
-      readSessionId(
-        `${warning}\nSimulator session created (id: sess-new, saved to .env.eas-simulator)`
-      )
-    ).toBe('sess-new');
-    expect(readSessionId(warning)).toBeNull();
-  });
-  it(`falls back to the id in the session page's URL`, () => {
-    expect(
-      readSessionId('see https://expo.dev/accounts/e/projects/p/simulator-sessions/abc-1 for it\n')
-    ).toBe('abc-1');
-  });
-  it(`reads the --json form`, () => {
-    expect(readSessionId('progress\n{"id":"sess-json","type":"agent-device"}\n')).toBe('sess-json');
-  });
-  it(`answers null for output with no session in it`, () => {
-    expect(readSessionId('Error: not logged in\n')).toBeNull();
+  const warning = 'Overwriting previous simulator session (id: sess-old).';
+
+  it.each([
+    [
+      'the created line, which comes before the readiness wait',
+      '🚀 Simulator session created (id: abc-123) https://expo.dev/x\n',
+      'abc-123',
+    ],
+    [
+      'the line the dotenv-writing form prints, which carries a suffix after the id',
+      '✔ Simulator session created (id: 01a08318-958d-7369-a88e-ab94a2c55fae, saved to .env.eas-simulator) https://expo.dev/accounts/expo-ci/projects/expo-agent-cli/simulator-sessions/01a08318-958d-7369-a88e-ab94a2c55fae\n',
+      '01a08318-958d-7369-a88e-ab94a2c55fae',
+    ],
+    [
+      'the created session past an overwrite warning',
+      `${warning}\nSimulator session created (id: sess-new, saved to .env.eas-simulator)`,
+      'sess-new',
+    ],
+    ['no older session that an overwrite warning names', warning, null],
+    [
+      "the id in the session page's URL",
+      'see https://expo.dev/accounts/e/projects/p/simulator-sessions/abc-1 for it\n',
+      'abc-1',
+    ],
+    ['the --json form', 'progress\n{"id":"sess-json","type":"agent-device"}\n', 'sess-json'],
+    ['null for output with no session in it', 'Error: not logged in\n', null],
+  ])(`reads %s`, (_case, output, expected) => {
+    expect(readSessionId(output)).toBe(expected);
   });
 });
 
@@ -219,40 +223,21 @@ describe(readSessionUrl, () => {
 
 describe(findLatestSimulatorBuildIdAsync, () => {
   it(`answers null for an empty list, a refusal, or no CLI`, async () => {
-    vi.mocked(spawnCaptureAsync).mockResolvedValue({
-      stdout: '[]',
-      stderr: '',
-      exitCode: 0,
-      spawnError: null,
-    } as any);
+    vi.mocked(spawnCaptureAsync).mockResolvedValue(spawned('[]'));
     await expect(findLatestSimulatorBuildIdAsync(projectRoot, 'ios', EAS_CLI)).resolves.toBeNull();
-    vi.mocked(spawnCaptureAsync).mockResolvedValue({
-      stdout: '',
-      stderr: 'refused',
-      exitCode: 1,
-      spawnError: null,
-    } as any);
+    vi.mocked(spawnCaptureAsync).mockResolvedValue(spawned('', { stderr: 'refused', exitCode: 1 }));
     await expect(findLatestSimulatorBuildIdAsync(projectRoot, 'ios', EAS_CLI)).resolves.toBeNull();
     await expect(findLatestSimulatorBuildIdAsync(projectRoot, 'ios', null)).resolves.toBeNull();
   });
 });
 
 describe('the target ids read before a reused open', () => {
-  const reused = {
-    platform: 'ios',
-    devServerUrl: DEV_SERVER,
-    keepSession: true,
-    buildId: null,
-    readStaleTargets: true,
-  } as const;
+  const reused = { expoGo: false, readStaleTargets: true } as const;
   const target = (id: string) => ({ id }) as any;
   const unreachable = { reachable: false, targets: [], reason: 'refused' };
 
   beforeEach(() => {
-    vi.mocked(probeCloudSessionAsync).mockResolvedValue(
-      cloudProbe.active({ id: 'sess-up', platform: 'ios' })
-    );
-    vi.mocked(openRouteAsync).mockResolvedValue({ exitCode: 0, command: 'x' } as any);
+    mockActiveSession();
   });
 
   it(`reads them after the tunnel wait and right before the open`, async () => {
@@ -270,9 +255,7 @@ describe('the target ids read before a reused open', () => {
       return { exitCode: 0, command: 'x' } as any;
     });
 
-    const report = await openAppOnEasAsync(projectRoot, { ...reused, expoGo: false });
-
-    expect(report).toMatchObject({ opened: true, targetsBeforeOpen: ['old'] });
+    expect(await open(reused)).toMatchObject({ opened: true, targetsBeforeOpen: ['old'] });
     expect(order.slice(-2)).toEqual(['probe', 'open']);
   });
 
@@ -282,51 +265,36 @@ describe('the target ids read before a reused open', () => {
       .mockResolvedValueOnce(unreachable)
       .mockResolvedValue({ reachable: true, targets: [target('old')] });
 
-    const report = await openAppOnEasAsync(projectRoot, { ...reused, expoGo: false });
-
-    expect(report).toMatchObject({ opened: true, targetsBeforeOpen: ['old'] });
+    expect(await open(reused)).toMatchObject({ opened: true, targetsBeforeOpen: ['old'] });
   });
 
   it(`does not open the app when no read ever reached the dev server`, async () => {
     vi.mocked(probeDevServerAsync).mockResolvedValue(unreachable);
 
-    const report = await openAppOnEasAsync(projectRoot, { ...reused, expoGo: false });
+    const report = await open(reused);
 
     expect(report).toMatchObject({ opened: false, targetsBeforeOpen: null });
     expect(report.reason).toContain('debugger targets');
     expect(openRouteAsync).not.toHaveBeenCalled();
   });
 
-  it(`neither reads nor refuses without readStaleTargets`, async () => {
+  it.each([
+    ['neither reads nor refuses without readStaleTargets', { readStaleTargets: false }],
+    ['reads none for Expo Go, whose open keeps its target', { expoGo: true }],
+  ])(`%s`, async (_case, options) => {
     vi.mocked(probeDevServerAsync).mockResolvedValue(unreachable);
 
-    const report = await openAppOnEasAsync(projectRoot, {
-      ...reused,
-      expoGo: false,
-      readStaleTargets: false,
+    expect(await open({ ...reused, ...options })).toMatchObject({
+      opened: true,
+      targetsBeforeOpen: null,
     });
-
-    expect(report).toMatchObject({ opened: true, targetsBeforeOpen: null });
-    expect(probeDevServerAsync).not.toHaveBeenCalled();
-  });
-
-  it(`reads none for Expo Go, whose open keeps its target`, async () => {
-    const report = await openAppOnEasAsync(projectRoot, { ...reused, expoGo: true });
-
-    expect(report).toMatchObject({ opened: true, targetsBeforeOpen: null });
     expect(probeDevServerAsync).not.toHaveBeenCalled();
   });
 });
 
 describe(openAppOnEasAsync, () => {
   it(`refuses to start a session for a development build it cannot name, and says how to build one`, async () => {
-    const report = await openAppOnEasAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: false,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-    });
+    const report = await open({ expoGo: false });
 
     expect(report.opened).toBe(false);
     expect(report.reason).toContain(
@@ -342,90 +310,49 @@ describe(openAppOnEasAsync, () => {
       profile: 'development-simulator',
     });
 
-    await openAppOnEasAsync(projectRoot, {
-      platform: 'android',
-      expoGo: false,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-      fingerprintCache: false,
-    });
+    await open({ platform: 'android', expoGo: false, fingerprintCache: false });
 
     expect(lookUpEasSimulatorBuildAsync).toHaveBeenCalledWith(projectRoot, 'android', {
       fingerprintCache: false,
     });
     const args = vi.mocked(spawnCaptureAsync).mock.calls[0]![1];
     expect(args[args.indexOf('--build-id') + 1]).toBe('found-build');
+    expect(args).not.toContain('--expo-go');
   });
 
   it.each([
-    ['a named build', { expoGo: false, buildId: 'build-1' }, 'none'],
-    ['Expo Go', { expoGo: true, buildId: null }, 'none'],
-    ['a reused session', { expoGo: false, buildId: null }, 'active'],
-  ] as const)(`looks up no build for %s`, async (_case, app, state) => {
-    vi.mocked(probeCloudSessionAsync).mockResolvedValue(
-      state === 'active' ? cloudProbe.active({ id: 'sess-up', platform: 'ios' }) : cloudProbe.none()
-    );
-    vi.mocked(openRouteAsync).mockResolvedValue({ exitCode: 0, command: 'x' } as any);
+    ['a named build', { expoGo: false, buildId: 'build-1' }, false],
+    ['Expo Go', { expoGo: true }, false],
+    ['a reused session', { expoGo: false }, true],
+  ] as const)(`looks up no build for %s`, async (_case, app, active) => {
+    if (active) mockActiveSession();
 
-    await openAppOnEasAsync(projectRoot, {
-      platform: 'ios',
-      devServerUrl: DEV_SERVER,
-      keepSession: true,
-      ...app,
-    });
+    await open(app);
 
     expect(lookUpEasSimulatorBuildAsync).not.toHaveBeenCalled();
   });
 
-  it('does not send a bare route when a reused development build has no connection URL', async () => {
-    vi.mocked(probeCloudSessionAsync).mockResolvedValue(
-      cloudProbe.active({ id: 'sess-up', platform: 'ios' })
-    );
-    vi.mocked(resolveRouteUrlAsync).mockResolvedValue({ connect: [], resolution: 'scheme' } as any);
+  it.each([
+    ['has no connection URL', [], 'no URL to point the development build at this dev server'],
+    ...['http://127.0.0.1:8081', 'http://192.168.1.2:8081', 'https://old.tunnel.example'].map(
+      (origin) => [
+        `points at ${origin} instead of the current tunnel`,
+        [{ target: 'dev-build', url: `myapp://?__expo_url=${encodeURIComponent(origin)}` }],
+        'does not point at the current tunnel',
+      ]
+    ),
+  ])(`opens nothing when a reused development build %s`, async (_case, connect, reason) => {
+    mockActiveSession();
+    vi.mocked(resolveRouteUrlAsync).mockResolvedValue({ connect, resolution: 'scheme' } as any);
 
-    const report = await openAppOnEasAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: false,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-    });
+    const report = await open({ expoGo: false });
 
     expect(report).toMatchObject({ opened: false, sessionId: 'sess-up', started: false });
-    expect(report.reason).toContain('no URL to point the development build at this dev server');
+    expect(report.reason).toContain(reason);
+    expect(report.reason).not.toContain('retry');
     expect(openRouteAsync).not.toHaveBeenCalled();
     expect(spawnCaptureAsync).not.toHaveBeenCalled();
   });
-
-  it.each(['http://127.0.0.1:8081', 'http://192.168.1.2:8081', 'https://old.tunnel.example'])(
-    'refuses a reused development-client URL pointing at %s instead of the current tunnel',
-    async (origin) => {
-      vi.mocked(probeCloudSessionAsync).mockResolvedValue(
-        cloudProbe.active({ id: 'sess-up', platform: 'ios' })
-      );
-      vi.mocked(resolveRouteUrlAsync).mockResolvedValue({
-        connect: [
-          {
-            target: 'dev-build',
-            url: `myapp://?__expo_url=${encodeURIComponent(origin)}`,
-          },
-        ],
-      } as any);
-      const report = await openAppOnEasAsync(projectRoot, {
-        platform: 'ios',
-        expoGo: false,
-        devServerUrl: DEV_SERVER,
-        buildId: null,
-        keepSession: true,
-      });
-      expect(report.opened).toBe(false);
-      expect(report.reason).toContain('does not point at the current tunnel');
-      expect(report.reason).not.toContain('retry');
-      expect(openRouteAsync).not.toHaveBeenCalled();
-      expect(spawnCaptureAsync).not.toHaveBeenCalled();
-    }
-  );
 
   // The wait is injected: the real one is two minutes, which no e2e run can afford.
   // The session is looked for before the wait: one that is up is found and kept, so it stays bound.
@@ -442,14 +369,7 @@ describe(openAppOnEasAsync, () => {
       vi.mocked(probeCloudSessionAsync).mockResolvedValue(probe);
       mockTunnel(null);
 
-      const report = await openAppOnEasAsync(projectRoot, {
-        platform: 'ios',
-        expoGo: true,
-        devServerUrl: DEV_SERVER,
-        buildId: null,
-        keepSession: true,
-        waits: { tunnelMs: 1 },
-      });
+      const report = await open({ waits: { tunnelMs: 1 } });
 
       expect(report).toMatchObject({ opened: false, started: false, sessionId });
       expect(report.reason).toContain('advertised no tunnel host');
@@ -459,36 +379,27 @@ describe(openAppOnEasAsync, () => {
     }
   );
 
-  it(`stops quietly when the dev server is gone before the tunnel came up`, async () => {
-    mockTunnel(null);
-    const report = await openAppOnEasAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-      stillWanted: () => false,
-    });
-    expect(report.reason).toContain('dev server stopped');
-  });
+  it.each([
+    [
+      'stops quietly when the dev server is gone before the tunnel came up',
+      () => mockTunnel(null),
+      { stillWanted: () => false },
+      'dev server stopped',
+    ],
+    [
+      'says when no eas can be run at all',
+      () => vi.mocked(resolveEasCli).mockReturnValue(null),
+      {},
+      'no package runner',
+    ],
+  ])(`%s`, async (_case, arrange, options, reason) => {
+    arrange();
 
-  it(`says when no eas can be run at all`, async () => {
-    vi.mocked(resolveEasCli).mockReturnValue(null);
-    const report = await openAppOnEasAsync(projectRoot, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-    });
-    expect(report.reason).toContain('no package runner');
+    expect((await open(options)).reason).toContain(reason);
   });
 });
 
 describe('the session half on its own', () => {
-  const { ensureEasSessionAsync } = require('../easSession') as typeof import('../easSession');
-  const { stopEasSessionAsync } = require('../../device/eas') as typeof import('../../device/eas');
-
   it(`says no session can be stopped when no eas can be run`, async () => {
     await expect(stopEasSessionAsync(projectRoot, 'sess-1', null)).resolves.toMatchObject({
       ok: false,
@@ -496,58 +407,36 @@ describe('the session half on its own', () => {
   });
 
   it(`ends its own session when a concurrent start in this worktree owns the dotenv`, async () => {
-    const fs = await import('fs');
-    const { acquireCloudBindingAsync } = await import('../../deviceBinding/cloud');
-    const { bindingPathFor, readBindingFile } = await import('../../deviceBinding/registry');
     const root = '/project/race-app';
     fs.mkdirSync(root, { recursive: true });
     vi.mocked(spawnCaptureAsync).mockImplementation((async (_command: string, args: string[]) => {
       if (args.includes('simulator')) {
         await acquireCloudBindingAsync(root, { platform: 'ios', id: 'A', origin: 'started' });
         fs.writeFileSync(`${root}/.env.eas-simulator`, 'EAS_SIMULATOR_SESSION_ID=A\n');
-        return { stdout: 'Simulator session created (id: B)', stderr: '', exitCode: 0 };
+        return spawned('Simulator session created (id: B)');
       }
-      return { stdout: '', stderr: '', exitCode: 0 };
+      return spawned('');
     }) as any);
-    const report = await ensureEasSessionAsync(root, {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-    });
+    const report = await ensureEasSessionAsync(root, OPTIONS);
     expect(report).toMatchObject({ ok: false, sessionId: null, started: false });
     expect(report.reason).toContain('session A');
     expect(readBindingFile(bindingPathFor(root, 'ios', 'cloud'))).toMatchObject({
       binding: { device: { id: 'A' } },
     });
-    expect(
-      vi.mocked(spawnCaptureAsync).mock.calls.some(([, args]) => args.includes('simulator:stop'))
-    ).toBe(true);
+    expect(stopCalls()).not.toHaveLength(0);
   });
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Session binding — a session no binding records belongs to no run
   describe('a session this run started and could not record', () => {
-    const started = '11111111-2222-3333-4444-555555555555';
-    const options = {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-    } as const;
-    const stopCalls = () =>
-      vi.mocked(spawnCaptureAsync).mock.calls.filter(([, args]) => args.includes('simulator:stop'));
-
     beforeEach(() => {
       vi.mocked(acquireCloudBindingAsync).mockRejectedValue(new Error('lock wait timed out'));
     });
 
     it(`stops it when no binding in this worktree records it`, async () => {
-      const report = await ensureEasSessionAsync(projectRoot, options);
+      const report = await ensureEasSessionAsync(projectRoot, OPTIONS);
       expect(stopCalls()).toHaveLength(1);
       expect(stopCalls()[0]![1]).toEqual(
-        expect.arrayContaining(['simulator:stop', '--id', started])
+        expect.arrayContaining(['simulator:stop', '--id', STARTED])
       );
       expect(report).toMatchObject({ ok: false, started: false, sessionId: null });
       expect(report.reason).toContain('stopped it');
@@ -556,26 +445,21 @@ describe('the session half on its own', () => {
     it(`keeps it started, and names the stop, when the stop fails`, async () => {
       vi.mocked(spawnCaptureAsync).mockImplementation((async (_command: string, args: string[]) =>
         args.includes('simulator:stop')
-          ? { stdout: '', stderr: 'boom', exitCode: 1, spawnError: null }
-          : {
-              stdout: `Simulator session created (id: ${started})`,
-              stderr: '',
-              exitCode: 0,
-              spawnError: null,
-            }) as any);
-      const report = await ensureEasSessionAsync(projectRoot, options);
-      expect(report).toMatchObject({ ok: false, started: true, sessionId: started });
-      expect(report.reason).toContain(`simulator:stop --id ${started}`);
+          ? spawned('', { stderr: 'boom', exitCode: 1 })
+          : spawned(`Simulator session created (id: ${STARTED})`)) as any);
+      const report = await ensureEasSessionAsync(projectRoot, OPTIONS);
+      expect(report).toMatchObject({ ok: false, started: true, sessionId: STARTED });
+      expect(report.reason).toContain(`simulator:stop --id ${STARTED}`);
     });
 
     it(`keeps it when another run in this worktree bound it before the stop`, async () => {
       vi.mocked(acquireCloudBindingAsync).mockImplementation(async () => {
-        writeCloudBinding(projectRoot, 'ios', started, { origin: 'dotenv' });
+        writeCloudBinding(projectRoot, 'ios', STARTED, { origin: 'dotenv' });
         throw new Error('lock wait timed out');
       });
-      const report = await ensureEasSessionAsync(projectRoot, options);
+      const report = await ensureEasSessionAsync(projectRoot, OPTIONS);
       expect(stopCalls()).toHaveLength(0);
-      expect(report).toMatchObject({ ok: false, started: false, sessionId: started });
+      expect(report).toMatchObject({ ok: false, started: false, sessionId: STARTED });
       expect(report.reason).toContain('another run in this worktree recorded it, so it stays');
       expect(report.reason).not.toContain('simulator:stop');
     });
@@ -584,20 +468,9 @@ describe('the session half on its own', () => {
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   describe('a session start that returns after Metro stopped', () => {
     const root = '/project/late-app';
-    const id = '11111111-2222-3333-4444-555555555555';
     let wanted: boolean;
-    const options = {
-      platform: 'ios',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-      stillWanted: () => wanted,
-    } as const;
-    const bound = async () => {
-      const { bindingPathFor, readBindingFile } = await import('../../deviceBinding/registry');
-      return readBindingFile(bindingPathFor(root, 'ios', 'cloud')).kind === 'binding';
-    };
+    const options = { ...OPTIONS, stillWanted: () => wanted };
+    const bound = () => readBindingFile(bindingPathFor(root, 'ios', 'cloud')).kind === 'binding';
     const listingAfterStart = (probe: CloudSessionProbe) =>
       vi
         .mocked(probeCloudSessionAsync)
@@ -608,54 +481,43 @@ describe('the session half on its own', () => {
       wanted = true;
       vi.mocked(spawnCaptureAsync).mockImplementation((async () => {
         wanted = false;
-        return { stdout: `Simulator session created (id: ${id})`, stderr: '', exitCode: 0 };
+        return spawned(`Simulator session created (id: ${STARTED})`);
       }) as any);
     });
 
-    it(`binds nothing when the listing no longer shows the session`, async () => {
-      listingAfterStart(cloudProbe.inactive(id));
+    it(`binds nothing when the listing no longer shows the session, and still keeps the env file out of git`, async () => {
+      listingAfterStart(cloudProbe.inactive(STARTED));
       const report = await ensureEasSessionAsync(root, options);
       expect(probeCloudSessionAsync).toHaveBeenLastCalledWith(
-        expect.objectContaining({ boundIds: [id] })
+        expect.objectContaining({ boundIds: [STARTED] })
       );
       expect(report).toMatchObject({ ok: false });
       expect(report.reason).toContain('nothing is bound');
-      expect(await bound()).toBe(false);
-    });
-
-    it(`still keeps the env file the start wrote out of git`, async () => {
-      listingAfterStart(cloudProbe.inactive(id));
-      await ensureEasSessionAsync(root, options);
+      expect(bound()).toBe(false);
       expect(ensureGitExcludedAsync).toHaveBeenCalledWith(root, '.env.eas-simulator');
     });
 
-    it(`binds the session when the listing cannot be read`, async () => {
-      listingAfterStart(cloudProbe.unknown());
+    it.each([
+      ['cannot be read', cloudProbe.unknown()],
+      ['still shows it', cloudProbe.queued({ id: STARTED, platform: 'ios' })],
+    ])(`binds the session when the listing %s`, async (_case, probe) => {
+      listingAfterStart(probe);
       const report = await ensureEasSessionAsync(root, options);
-      expect(report).toMatchObject({ ok: true, sessionId: id });
-      expect(await bound()).toBe(true);
-    });
-
-    it(`binds the session when the listing still shows it`, async () => {
-      listingAfterStart(cloudProbe.queued({ id, platform: 'ios' }));
-      const report = await ensureEasSessionAsync(root, options);
-      expect(report).toMatchObject({ ok: true, sessionId: id });
-      expect(await bound()).toBe(true);
+      expect(report).toMatchObject({ ok: true, sessionId: STARTED });
+      expect(bound()).toBe(true);
     });
 
     it(`lists nothing more while the run is still wanted`, async () => {
-      vi.mocked(spawnCaptureAsync).mockResolvedValue({
-        stdout: `Simulator session created (id: ${id})`,
-        stderr: '',
-        exitCode: 0,
-      } as any);
+      vi.mocked(spawnCaptureAsync).mockResolvedValue(
+        spawned(`Simulator session created (id: ${STARTED})`)
+      );
       const report = await ensureEasSessionAsync(root, options);
-      expect(report).toMatchObject({ ok: true, sessionId: id });
+      expect(report).toMatchObject({ ok: true, sessionId: STARTED });
       expect(probeCloudSessionAsync).toHaveBeenCalledTimes(1);
       expect(
         vi.mocked(spawnCaptureAsync).mock.calls.some(([, args]) => args.includes('simulator:list'))
       ).toBe(false);
-      expect(await bound()).toBe(true);
+      expect(bound()).toBe(true);
     });
   });
 });
@@ -687,15 +549,12 @@ describe(easRunLifecycle, () => {
 
 // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
 describe(otherPlatformSessionAsync, () => {
-  it(`asks nothing when this worktree has no binding and no dotenv`, async () => {
-    vi.mocked(readCloudSessionIdSync).mockReturnValue(null);
-    await expect(otherPlatformSessionAsync(projectRoot, 'android')).resolves.toBeNull();
-    expect(probeCloudSessionAsync).not.toHaveBeenCalled();
-  });
-
-  it(`asks nothing when the only binding and the dotenv are on the asked platform`, async () => {
-    writeCloudBinding(projectRoot, 'android', 'a1');
-    vi.mocked(readCloudSessionIdSync).mockReturnValue('a1');
+  it.each([
+    ['this worktree has no binding and no dotenv', false, null],
+    ['the only binding and the dotenv are on the asked platform', true, 'a1'],
+  ])(`asks nothing when %s`, async (_case, binding, dotenvId) => {
+    if (binding) writeCloudBinding(projectRoot, 'android', 'a1');
+    vi.mocked(readCloudSessionIdSync).mockReturnValue(dotenvId);
     await expect(otherPlatformSessionAsync(projectRoot, 'android')).resolves.toBeNull();
     expect(probeCloudSessionAsync).not.toHaveBeenCalled();
   });
@@ -708,13 +567,7 @@ describe(otherPlatformSessionAsync, () => {
       platform: null,
     });
 
-    const report = await openAppOnEasAsync(projectRoot, {
-      platform: 'android',
-      expoGo: true,
-      devServerUrl: DEV_SERVER,
-      buildId: null,
-      keepSession: true,
-    });
+    const report = await open({ platform: 'android' });
     expect(report.refusal).toMatchObject({
       code: 'CLOUD_SIMULATOR_PLATFORM_MISMATCH',
       data: { sessionId: 'x1', platform: null },

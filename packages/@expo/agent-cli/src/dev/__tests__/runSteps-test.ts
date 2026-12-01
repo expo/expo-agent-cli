@@ -36,8 +36,6 @@ describe(withRunAsync, () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
-  // The spawn checks this signal after the runner queue: a step whose child is not spawned yet
-  // has nothing to forward the signal to, so the child must never start.
   it(`aborts the step's signal with DEV_INTERRUPTED before its child exists`, async () => {
     await expect(
       withRunAsync('/project', plan, null, null, (_lock, steps) =>

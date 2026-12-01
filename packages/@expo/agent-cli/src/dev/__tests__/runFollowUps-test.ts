@@ -1,6 +1,6 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command
-// What a `dev` run asks the shared start ladder for. The ladder itself is `buildStartFollowUps`
-// (`src/followups/__tests__/start-test.ts`); this table is the part only `dev` decides.
+// The ladder itself is `buildStartFollowUps` (`src/followups/__tests__/start-test.ts`); this table
+// is the part only `dev` decides.
 
 import type { StartPlan } from '../../project/types';
 import type { DevServerRun } from '../../start/startAsync';
@@ -51,7 +51,6 @@ describe(runFollowUpRequest, () => {
     expect(runFollowUpRequest(mockPlan({}, argv), local, when).hint.port).toBe(port);
   });
 
-  // F120: the plan's last step, never the caller's own `expo start` options.
   it(`quotes the plan's last step, which a run:* plan does not forward --tunnel to`, () => {
     const plan = mockPlan({ target: 'dev-client' }, ['expo', 'run:ios', '--port', '8082']);
 
@@ -70,24 +69,24 @@ describe(runFollowUpRequest, () => {
       { followups: true, deviceBackend: 'eas' } as const,
       { expoGo: false, web: false, eas: true },
     ],
+    [
+      "what the plan's toolchain probe found",
+      mockPlan({
+        buildLocation: {
+          runsOn: 'local',
+          platform: 'ios',
+          requirement: 'Xcode on this machine',
+          status: 'missing',
+          detail: null,
+          caveats: [],
+          alternativeCommand: null,
+          selection: null,
+        },
+      }),
+      local,
+      { localBuild: 'missing' },
+    ],
   ])(`describes %s`, (_case, plan, options, hint) => {
     expect(runFollowUpRequest(plan, options, PLANNED).hint).toMatchObject(hint);
-  });
-
-  it(`passes on what the plan's toolchain probe found`, () => {
-    const plan = mockPlan({
-      buildLocation: {
-        runsOn: 'local',
-        platform: 'ios',
-        requirement: 'Xcode on this machine',
-        status: 'missing',
-        detail: null,
-        caveats: [],
-        alternativeCommand: null,
-        selection: null,
-      },
-    });
-
-    expect(runFollowUpRequest(plan, local, PLANNED).hint.localBuild).toBe('missing');
   });
 });

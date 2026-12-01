@@ -18,7 +18,6 @@ import { localBackendOf } from '../../deviceBinding/types';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { readDevRunRecord, writeDevRunRecord } from '../../devLock/runRecord';
-import type { DevServerLockInfo } from '../../devLock/types';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 import { printed } from '../../utils/__tests__/printed';
 
@@ -41,9 +40,7 @@ vi.mock('../portListener', () => ({
 }));
 
 const projectRoot = '/project';
-function lock(overrides: Partial<DevServerLockInfo> = {}) {
-  return lockInfo(overrides);
-}
+const lock = lockInfo;
 
 function options(overrides: Partial<DevStopOptions> = {}): DevStopOptions {
   return {
@@ -58,15 +55,10 @@ function options(overrides: Partial<DevStopOptions> = {}): DevStopOptions {
   };
 }
 
-/**
- * Answer `/status` as an Expo dev server, or refuse the connection. `root` is the project root the
- * server names in its `X-React-Native-Project-Root` header.
- */
+/** Answer `/status` as an Expo dev server that names `root`, or refuse the connection. */
 function mockPort({ answering, root }: { answering: boolean; root?: string }) {
   globalThis.fetch = (async () => {
-    if (!answering) {
-      throw new Error('connect ECONNREFUSED');
-    }
+    if (!answering) throw new Error('connect ECONNREFUSED');
     return {
       ok: true,
       text: async () => 'packager-status:running',
@@ -76,25 +68,12 @@ function mockPort({ answering, root }: { answering: boolean; root?: string }) {
   }) as unknown as typeof fetch;
 }
 
-/** The record a run killed with SIGKILL leaves: pid 4242 is gone, and pid 9191 listened on `port`. */
-function writeKilledRunRecord(port: number) {
-  vol.mkdirSync(projectRoot, { recursive: true });
-  writeDevRunRecord(projectRoot, { pid: 4242, port, serverPid: 9191 });
-}
-
 let originalFetch: typeof fetch | undefined;
 let killed: { pid: number; signal: string }[] = [];
 let killSpy: MockInstance;
 
-/**
- * Processes that exist on this fake machine.
- *
- * Empty by default, so a pid nothing added is a pid that is gone — which is the state after a
- * signal that worked, and the state the ordinary stop is asserted against. A test that needs a
- * process to survive its signal puts the pid in here and clears {@link signalKills}.
- */
+/** The processes that exist on this fake machine; any other pid is gone. */
 let livePids = new Set<number>();
-
 /** Whether a signal ends the process it is delivered to. */
 let signalKills = true;
 
@@ -112,19 +91,12 @@ beforeEach(() => {
     pid: number,
     signal: string | number
   ) => {
-    // Signal 0 is the existence check `isProcessAlive` uses, and delivers nothing.
     if (signal === 0) {
-      if (!livePids.has(pid)) {
-        const error: NodeJS.ErrnoException = new Error('kill ESRCH');
-        error.code = 'ESRCH';
-        throw error;
-      }
+      if (!livePids.has(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
       return true;
     }
     killed.push({ pid, signal: String(signal) });
-    if (signalKills) {
-      livePids.delete(pid);
-    }
+    if (signalKills) livePids.delete(pid);
     return true;
   }) as never);
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -132,14 +104,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (originalFetch) {
-    globalThis.fetch = originalFetch;
-  }
+  if (originalFetch) globalThis.fetch = originalFetch;
   killSpy.mockRestore();
 });
 
 describe(devStopAsync, () => {
-  describe('observations when no stop is authorized', () => {
+  describe('observations on --port when no stop is authorized', () => {
     beforeEach(() => {
       vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
       vi.mocked(findPortListenerAsync).mockResolvedValue(null);
@@ -147,78 +117,115 @@ describe(devStopAsync, () => {
       mockPort({ answering: false });
     });
 
-    it.each([false, true])(
-      'reports a live foreign process without signalling it (force=%s)',
-      async (force) => {
-        vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 777, command: 'nginx' });
-        livePids.add(777);
-        mockPort({ answering: true });
-
-        await expect(devStopAsync(projectRoot, options({ port: 8195, force }))).resolves.toBe(
-          EXIT_OUTCOME_FAILED
-        );
-
-        expect(JSON.parse(printed())).toMatchObject({
+    it.each([
+      ...[false, true].map((force) => ({
+        name: `a live foreign process, without signalling it (force=${force})`,
+        force,
+        arrange: () => {
+          vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 777, command: 'nginx' });
+          livePids.add(777);
+          mockPort({ answering: true });
+        },
+        code: EXIT_OUTCOME_FAILED,
+        report: {
           stopped: false,
           signal: null,
           pid: 777,
           processStillRunning: true,
           portStillAnswering: true,
-        });
-        expect(JSON.parse(printed()).detail).not.toContain('was not started by this CLI');
-        expect(killed).toEqual([]);
-      }
-    );
+        },
+        notDetail: 'was not started by this CLI',
+      })),
+      {
+        name: "the listener's pid, rather than claiming the port is quiet",
+        arrange: () =>
+          vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 63465, command: 'python3' }),
+        code: EXIT_OUTCOME_FAILED,
+        report: { stopped: false },
+        detail: 'pid 63465 (python3) is listening and is not one',
+      },
+      {
+        name: 'a port that cannot be bound as a foreign listener, with no invented process state',
+        arrange: () => vi.mocked(isPortInUseAsync).mockResolvedValue(true),
+        code: EXIT_OUTCOME_FAILED,
+        report: {
+          stopped: false,
+          reason: 'foreign-dev-server',
+          processStillRunning: null,
+          portStillAnswering: true,
+        },
+        detail: 'no Expo dev server answered on port 8195',
+        notDetail: 'nothing is listening',
+      },
+      {
+        name: 'nothing running only when the port is free, and a measured free port as quiet',
+        arrange: () => {},
+        code: EXIT_OK,
+        report: {
+          stopped: false,
+          reason: 'not-running',
+          processStillRunning: false,
+          portStillAnswering: false,
+        },
+        detail: 'nothing is listening on port 8195',
+      },
+    ] as Array<{
+      name: string;
+      force?: boolean;
+      arrange: () => void;
+      code: number;
+      report: object;
+      detail?: string;
+      notDetail?: string;
+    }>)('reports $name', async ({ force = false, arrange, code, report, detail, notDetail }) => {
+      arrange();
 
-    it('does not invent a process state for an unnamed busy port', async () => {
-      vi.mocked(isPortInUseAsync).mockResolvedValue(true);
-      await devStopAsync(projectRoot, options({ port: 8195 }));
-      expect(JSON.parse(printed())).toMatchObject({
-        processStillRunning: null,
-        portStillAnswering: true,
-      });
+      await expect(devStopAsync(projectRoot, options({ port: 8195, force }))).resolves.toBe(code);
+
+      const json = JSON.parse(printed());
+      expect(json).toMatchObject(report);
+      if (detail) expect(json.detail).toContain(detail);
+      if (notDetail) expect(json.detail).not.toContain(notDetail);
       expect(killed).toEqual([]);
-    });
-
-    it('reports a measured free port as quiet', async () => {
-      await devStopAsync(projectRoot, options({ port: 8195 }));
-      expect(JSON.parse(printed())).toMatchObject({
-        processStillRunning: false,
-        portStillAnswering: false,
-      });
     });
   });
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — friction run 5,
-  // F48-10. The pid answers "did my signal work"; the port answers "is that number in use", and
-  // only the first is what this command was asked about.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
   describe('the pid is the evidence, and the port is not', () => {
-    it(`should keep waiting while the process it signalled is still running`, async () => {
+    function lockThenGone(held = lock()) {
       vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(lock() as never)
+        .mockResolvedValueOnce(held as never)
         .mockResolvedValue(null as never);
-      mockPort({ answering: true });
-      livePids.add(4242);
-      signalKills = false;
+      return held;
+    }
 
-      await expect(devStopAsync(projectRoot, options({ timeoutMs: 200 }))).resolves.toBe(
-        EXIT_OUTCOME_FAILED
-      );
-      expect(JSON.parse(printed())).toMatchObject({
-        stopped: false,
-        reason: 'still-running',
-        processStillRunning: true,
-      });
-      expect(printed(console.error)).toContain('SIGKILL');
-    });
+    it.each([true, false])(
+      `should report a signalled pid that is still running as still-running (port answering: %s)`,
+      async (answering) => {
+        lockThenGone();
+        mockPort({ answering });
+        livePids.add(4242);
+        signalKills = false;
+
+        await expect(
+          devStopAsync(projectRoot, options({ timeoutMs: 200, followups: true }))
+        ).resolves.toBe(EXIT_OUTCOME_FAILED);
+        const report = JSON.parse(printed());
+        expect(report).toMatchObject({
+          stopped: false,
+          processStillRunning: true,
+          reason: 'still-running',
+          easPlatform: null,
+        });
+        expect(report.followups).toEqual([]);
+        expect(printed(console.error)).toContain('SIGKILL');
+      }
+    );
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — on Windows the signal is
     // `taskkill /F`, which skips the holder's own cleanup, so the stop ends the record itself.
     it(`should end the record of the run it stopped through its lock`, async () => {
-      const held = lock();
-      vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(held as never)
-        .mockResolvedValue(null as never);
+      const held = lockThenGone();
       mockPort({ answering: false });
       vol.mkdirSync(projectRoot, { recursive: true });
       writeDevRunRecord(projectRoot, { pid: held.pid, port: held.port, serverPid: 9191 });
@@ -228,13 +235,10 @@ describe(devStopAsync, () => {
       expect(readDevRunRecord(projectRoot)).toBeNull();
     });
 
-    // The split-stack case, and every other "something else has that port number" case with it:
-    // the checks here are over 127.0.0.1, so a dev server on ::1 and a stranger on 127.0.0.1 share
-    // a port and neither sees the other. This used to be exit 20 about a process already gone.
+    // The checks are over 127.0.0.1, so a dev server on ::1 and a stranger on 127.0.0.1 share a
+    // port and neither sees the other.
     it(`should report it stopped when the process is gone and the port still answers`, async () => {
-      vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(lock() as never)
-        .mockResolvedValue(null as never);
+      lockThenGone();
       mockPort({ answering: true });
 
       await expect(devStopAsync(projectRoot, options({ timeoutMs: 200 }))).resolves.toBe(EXIT_OK);
@@ -247,21 +251,17 @@ describe(devStopAsync, () => {
     });
 
     it(`should say whose listener the port is not, rather than leaving the contradiction`, async () => {
-      vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(lock() as never)
-        .mockResolvedValue(null as never);
+      lockThenGone();
       mockPort({ answering: true });
 
       await devStopAsync(projectRoot, options({ timeoutMs: 200, json: false, followups: true }));
 
       expect(printed()).toContain('still answering, by something else');
       expect(printed()).toContain('::1');
-      // The rung comes first, because it is what settles which listener that is.
       expect(printed()).toContain('npx @expo/agent-cli dev:stop --port 8081');
     });
 
-    // The other half of "the pid is primary": the signal worked, and what did not go away is the
-    // project's own lock. `--signal SIGKILL` has nothing left to signal, so it must not be offered.
+    // The signal worked, and what did not go away is the project's own lock.
     it(`should not offer SIGKILL when the pid is gone and the lock still answers`, async () => {
       vi.mocked(readDevServerLockAsync).mockResolvedValue(lock() as never);
       mockPort({ answering: false });
@@ -274,38 +274,13 @@ describe(devStopAsync, () => {
         reason: 'still-running',
         processStillRunning: false,
       });
-      // Named to be ruled out, never offered: the recovery is the other dev server.
       expect(printed(console.error)).toContain('SIGKILL has nothing left to signal');
       expect(printed(console.error)).not.toContain('which the process cannot decline');
       expect(printed(console.error)).toContain('npx @expo/agent-cli status --json');
     });
 
-    it(`should report a live pid as still running when it released its lock and the port is free`, async () => {
-      vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(lock() as never)
-        .mockResolvedValue(null as never);
-      mockPort({ answering: false });
-      livePids.add(4242);
-      signalKills = false;
-
-      await expect(
-        devStopAsync(projectRoot, options({ timeoutMs: 200, followups: true }))
-      ).resolves.toBe(EXIT_OUTCOME_FAILED);
-      const report = JSON.parse(printed());
-      expect(report).toMatchObject({
-        stopped: false,
-        processStillRunning: true,
-        reason: 'still-running',
-        easPlatform: null,
-      });
-      expect(report.followups).toEqual([]);
-      expect(printed(console.error)).toContain('SIGKILL');
-    });
-
     it(`should not call a silent lock holder or a slow /status a finished dev --eas run`, async () => {
-      vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(lock({ easPlatform: 'ios' }) as never)
-        .mockResolvedValue(null as never);
+      lockThenGone(lock({ easPlatform: 'ios' }));
       vi.mocked(probeDevServerLockAsync).mockResolvedValue({ connected: true, info: null });
       globalThis.fetch = (async () => {
         throw new DOMException('timed out', 'TimeoutError');
@@ -341,9 +316,10 @@ describe(devStopAsync, () => {
         expect(report).toMatchObject({ stopped: true, signal, processStillRunning: true });
         expect(killed.map((k) => k.signal)).toEqual(signal ? [signal] : []);
         expect(report.waitedMs).toBeLessThan(5_000);
-        expect(report.followups.map((f: { id: string }) => f.id)).toEqual(['stop-session', 'dev']);
-        expect(report.followups[0].command).toBe(`${PROGRAM_PREFIX} dev:stop --eas`);
-        expect(report.followups[1].command).toBe(`${PROGRAM_PREFIX} dev --android --eas`);
+        expect(report.followups.map((f: { command: string }) => f.command)).toEqual([
+          `${PROGRAM_PREFIX} dev:stop --eas`,
+          `${PROGRAM_PREFIX} dev --android --eas`,
+        ]);
       }
     );
 
@@ -359,6 +335,18 @@ describe(devStopAsync, () => {
       expect(printed()).toContain('finishing its EAS session start');
       expect(printed()).not.toContain('SIGKILL');
     });
+
+    // @ref llp/0021-honest-reports.rfc.md §How they show up
+    it(`should signal the lock's pid when --port names the port the lock holds`, async () => {
+      lockThenGone(lock({ port: 8190, url: 'http://127.0.0.1:8190' }));
+      livePids.add(4242);
+      mockPort({ answering: false });
+
+      await expect(devStopAsync(projectRoot, options({ port: 8190 }))).resolves.toBe(EXIT_OK);
+
+      expect(killed).toEqual([{ pid: 4242, signal: 'SIGTERM' }]);
+      expect(JSON.parse(printed())).toMatchObject({ stopped: true, port: 8190, lockHeld: true });
+    });
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the e2e "after a SIGKILL of
@@ -369,7 +357,8 @@ describe(devStopAsync, () => {
       vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 9191, command: 'node' });
       vi.mocked(findPortListenersAsync).mockResolvedValue([{ pid: 9191, command: 'node' }]);
       livePids.add(9191);
-      writeKilledRunRecord(8082);
+      vol.mkdirSync(projectRoot, { recursive: true });
+      writeDevRunRecord(projectRoot, { pid: 4242, port: 8082, serverPid: 9191 });
       mockPort({ answering: true, root: projectRoot });
     });
 
@@ -392,7 +381,6 @@ describe(devStopAsync, () => {
       });
       expect(report.waitedMs).toBeLessThan(2000);
       expect(readDevRunRecord(projectRoot)).not.toBeNull();
-      // No signal reaches it, so neither a longer wait nor SIGKILL is a next action.
       expect(printed(console.error)).toContain('How: stop pid 9191 as the user that owns it');
       expect(printed(console.error)).not.toContain('--signal SIGKILL');
     });
@@ -407,77 +395,6 @@ describe(devStopAsync, () => {
         untracked: false,
         reason: 'foreign-dev-server',
       });
-    });
-  });
-
-  // @ref llp/0021-honest-reports.rfc.md §How they show up — friction run 7,
-  // F60. The one destructive verb in the surface acted on a port the caller did not name.
-  describe('--port names the target, and the lock does not overrule it', () => {
-    beforeEach(() => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(
-        lock({ port: 8190, url: 'http://127.0.0.1:8190', pid: 4242 }) as never
-      );
-      livePids.add(4242);
-    });
-
-    it(`should signal the lock's pid when --port names the port the lock holds`, async () => {
-      vi.mocked(readDevServerLockAsync)
-        .mockResolvedValueOnce(lock({ port: 8190, url: 'http://127.0.0.1:8190' }) as never)
-        .mockResolvedValue(null as never);
-      mockPort({ answering: false });
-
-      await expect(devStopAsync(projectRoot, options({ port: 8190 }))).resolves.toBe(EXIT_OK);
-
-      expect(killed).toEqual([{ pid: 4242, signal: 'SIGTERM' }]);
-      expect(JSON.parse(printed())).toMatchObject({
-        stopped: true,
-        port: 8190,
-        lockHeld: true,
-      });
-    });
-  });
-
-  // @ref llp/0021-honest-reports.rfc.md §How they show up — friction run 7,
-  // F72. "Nothing is listening" is a claim, and it was made about a port something was on.
-  describe('a port this machine will not name a listener for', () => {
-    beforeEach(() => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(null as never);
-      vi.mocked(findPortListenerAsync).mockResolvedValue(null);
-      mockPort({ answering: false });
-    });
-
-    it(`should report it as a foreign listener when the port cannot be bound`, async () => {
-      vi.mocked(isPortInUseAsync).mockResolvedValue(true);
-
-      await expect(devStopAsync(projectRoot, options({ port: 8195 }))).resolves.toBe(
-        EXIT_OUTCOME_FAILED
-      );
-
-      const report = JSON.parse(printed());
-      expect(report).toMatchObject({ stopped: false, reason: 'foreign-dev-server' });
-      expect(report.detail).toContain('no Expo dev server answered on port 8195');
-      expect(report.detail).not.toContain('nothing is listening');
-    });
-
-    it(`should report nothing running only when the port is free`, async () => {
-      vi.mocked(isPortInUseAsync).mockResolvedValue(false);
-
-      await expect(devStopAsync(projectRoot, options({ port: 8195 }))).resolves.toBe(EXIT_OK);
-
-      const report = JSON.parse(printed());
-      expect(report).toMatchObject({ stopped: false, reason: 'not-running' });
-      expect(report.detail).toContain('nothing is listening on port 8195');
-    });
-
-    it(`should name the listener's pid rather than claiming the port is quiet`, async () => {
-      vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 63465, command: 'python3' });
-
-      await expect(devStopAsync(projectRoot, options({ port: 8195 }))).resolves.toBe(
-        EXIT_OUTCOME_FAILED
-      );
-
-      const report = JSON.parse(printed());
-      expect(report.detail).toContain('pid 63465 (python3) is listening and is not one');
     });
   });
 
@@ -505,98 +422,74 @@ describe(devStopAsync, () => {
       expect(JSON.parse(printed())).toMatchObject({ stopped: true, forced: true, reason: null });
     });
 
-    // Both proofs, or nothing is killed: a `/status` answer says a dev server is there but not
-    // which pid owns it, and a pid lookup can race a port closed and reopened between the reads.
-    it(`should refuse --force when the process does not look like a dev server`, async () => {
-      vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 777, command: 'nginx' });
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a refusal of --force says
+    // which of the two proofs did not hold, and never "run it again with --force".
+    it.each([
+      {
+        proof: 'the process does not look like a dev server',
+        arrange: () =>
+          vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 777, command: 'nginx' }),
+        report: { forceRefusedBy: 'foreign-process' },
+        says: 'nginx',
+      },
+      {
+        proof: 'the port does not answer as a dev server',
+        arrange: () => {
+          globalThis.fetch = (async () => ({
+            ok: true,
+            text: async () => '<!DOCTYPE html>',
+          })) as unknown as typeof fetch;
+        },
+        report: { forceRefusedBy: 'not-a-dev-server' },
+        says: 'packager-status:running',
+      },
+      {
+        proof: 'the machine will not name the process',
+        arrange: () => vi.mocked(findPortListenerAsync).mockResolvedValue(null),
+        report: {
+          forceRefusedBy: 'unnamed-process',
+          detail: expect.stringContaining('would not name'),
+        },
+        says: '',
+      },
+    ])(
+      `should refuse --force when $proof, and name that proof`,
+      async ({ arrange, report, says }) => {
+        arrange();
 
-      await expect(devStopAsync(projectRoot, options({ port: 8081, force: true }))).resolves.toBe(
-        EXIT_OUTCOME_FAILED
-      );
-      expect(killed).toEqual([]);
-    });
+        await expect(devStopAsync(projectRoot, options({ port: 8081, force: true }))).resolves.toBe(
+          EXIT_OUTCOME_FAILED
+        );
 
-    it(`should refuse --force when the port does not answer as a dev server`, async () => {
-      globalThis.fetch = (async () => ({
-        ok: true,
-        text: async () => '<!DOCTYPE html>',
-      })) as unknown as typeof fetch;
-
-      await expect(devStopAsync(projectRoot, options({ port: 8081, force: true }))).resolves.toBe(
-        EXIT_OUTCOME_FAILED
-      );
-      expect(killed).toEqual([]);
-    });
-
-    it(`should refuse --force when the machine will not name the process`, async () => {
-      vi.mocked(findPortListenerAsync).mockResolvedValue(null);
-
-      await expect(devStopAsync(projectRoot, options({ port: 8081, force: true }))).resolves.toBe(
-        EXIT_OUTCOME_FAILED
-      );
-      expect(killed).toEqual([]);
-      expect(JSON.parse(printed()).detail).toContain('would not name');
-    });
-
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — friction run 5,
-    // F48-1. A refusal that answers "run it again with --force" to a caller who passed --force is
-    // a next action that cannot work, and it hides the only thing worth knowing: which of the two
-    // proofs did not hold.
-    describe('a refused --force', () => {
-      it(`should report which proof failed when the process is not a dev server's`, async () => {
-        vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 777, command: 'nginx' });
-
-        await devStopAsync(projectRoot, options({ port: 8081, force: true }));
-
-        expect(JSON.parse(printed()).forceRefusedBy).toBe('foreign-process');
-        expect(printed(console.error)).toContain('nginx');
+        expect(killed).toEqual([]);
+        expect(JSON.parse(printed())).toMatchObject(report);
+        expect(printed(console.error)).toContain(says);
         expect(printed(console.error)).not.toContain('again with --force');
-      });
+      }
+    );
 
-      it(`should report which proof failed when the port is not a dev server`, async () => {
-        globalThis.fetch = (async () => ({
-          ok: true,
-          text: async () => '<!DOCTYPE html>',
-        })) as unknown as typeof fetch;
+    it(`should report no refused proof when --force was not passed`, async () => {
+      await devStopAsync(projectRoot, options({ port: 8081 }));
 
-        await devStopAsync(projectRoot, options({ port: 8081, force: true }));
-
-        expect(JSON.parse(printed()).forceRefusedBy).toBe('not-a-dev-server');
-        expect(printed(console.error)).toContain('packager-status:running');
-        expect(printed(console.error)).not.toContain('again with --force');
-      });
-
-      it(`should report which proof failed when the machine names no process`, async () => {
-        vi.mocked(findPortListenerAsync).mockResolvedValue(null);
-
-        await devStopAsync(projectRoot, options({ port: 8081, force: true }));
-
-        expect(JSON.parse(printed()).forceRefusedBy).toBe('unnamed-process');
-        expect(printed(console.error)).not.toContain('again with --force');
-      });
-
-      // Null when the flag was not passed: the field says which proof `--force` failed on, and
-      // there is no such proof to report for a run that never asked for one.
-      it(`should be null when --force was not passed`, async () => {
-        await devStopAsync(projectRoot, options({ port: 8081 }));
-
-        expect(JSON.parse(printed()).forceRefusedBy).toBeNull();
-        expect(printed(console.error)).toContain('--force');
-      });
+      expect(JSON.parse(printed()).forceRefusedBy).toBeNull();
+      expect(printed(console.error)).toContain('--force');
     });
   });
 });
 
 describe(looksLikeDevServerProcess, () => {
-  it.each(['node', '/usr/local/bin/node', 'expo', 'metro', 'bun'])(
-    `should recognize %s`,
-    (command) => {
-      expect(looksLikeDevServerProcess({ pid: 1, command })).toBe(true);
-    }
-  );
-
-  it.each(['nginx', 'Docker', 'python3', ''])(`should not recognize %s`, (command) => {
-    expect(looksLikeDevServerProcess({ pid: 1, command })).toBe(false);
+  it.each([
+    ['node', true],
+    ['/usr/local/bin/node', true],
+    ['expo', true],
+    ['metro', true],
+    ['bun', true],
+    ['nginx', false],
+    ['Docker', false],
+    ['python3', false],
+    ['', false],
+  ])(`should read %s as a dev server: %s`, (command, expected) => {
+    expect(looksLikeDevServerProcess({ pid: 1, command })).toBe(expected);
   });
 });
 
@@ -756,27 +649,26 @@ describe('dev:stop --eas', () => {
     expect(readCloudBindings(projectRoot).bindings).toMatchObject([{ device: { id: 'sess-own' } }]);
   });
 
-  it(`keeps a failed listing on session.reason and exits 0 when there is nothing to stop`, async () => {
-    vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(
-      cloudProbe.unknown({ reason: 'no Expo account is signed in' })
-    );
+  it.each([
+    [
+      'a failed listing',
+      cloudProbe.unknown({ reason: 'no Expo account is signed in' }),
+      'no Expo account is signed in',
+    ],
+    ['an unavailable account', cloudProbe.unavailable(), 'not enabled on this account'],
+  ])(
+    `keeps the reason of %s on session.reason and exits 0 with nothing to stop`,
+    async (_name, probe, reason) => {
+      vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(probe);
 
-    const code = await devStopAsync(projectRoot, options({ eas: true }));
+      const code = await devStopAsync(projectRoot, options({ eas: true }));
 
-    expect(code).toBe(EXIT_OK);
-    const report = JSON.parse(printed());
-    expect(report.session).toMatchObject({ id: null, reason: 'no Expo account is signed in' });
-    expect(report.deviceError).toBeNull();
-  });
-
-  it(`keeps the reason of an unavailable account on session.reason`, async () => {
-    vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(cloudProbe.unavailable());
-
-    const code = await devStopAsync(projectRoot, options({ eas: true }));
-
-    expect(code).toBe(EXIT_OK);
-    expect(JSON.parse(printed()).session.reason).toContain('not enabled on this account');
-  });
+      expect(code).toBe(EXIT_OK);
+      const report = JSON.parse(printed());
+      expect(report.session).toMatchObject({ id: null, reason: expect.stringContaining(reason) });
+      expect(report.deviceError).toBeNull();
+    }
+  );
 
   it(`exits 0 when every bound session stopped though the listing failed`, async () => {
     writeCloudBinding(projectRoot, 'android', 'sess-2');
@@ -984,24 +876,26 @@ describe(buildFollowUps, () => {
     );
   });
 
-  it(`says the stop failed, not that it was not checked, for a cloud session whose stop failed`, () => {
-    const followups = buildFollowUps(
-      result({ devices: [{ ...cloud(false), reason: 'refused\nHow: retry' }] })
-    );
+  it.each<[string, Partial<DevStopResultJson>, string]>([
+    [
+      'a cloud session whose stop failed',
+      { devices: [{ ...cloud(false), reason: 'refused\nHow: retry' }] },
+      'The stop of EAS Simulator session sess-1 failed: refused. If it still runs, it bills until this ends it.',
+    ],
+    [
+      "the probe's session whose stop failed",
+      { session: { id: 'A', stopped: false, reason: 'refused', platform: 'ios' } },
+      'The stop of EAS Simulator session A failed: refused. If it still runs, it bills until this ends it.',
+    ],
+    [
+      'a kept cloud session',
+      { devices: [cloud(null)] },
+      'EAS Simulator session sess-1 is recorded for this worktree and was not checked. If it still runs, it bills until this ends it.',
+    ],
+  ])(`says why the session needs a stop after %s`, (_name, input, why) => {
+    const followups = buildFollowUps(result(input));
 
     expect(followups.map((f) => f.id)).toEqual(['stop-session', 'dev']);
-    expect(followups[0]!.why).toBe(
-      'The stop of EAS Simulator session sess-1 failed: refused. If it still runs, it bills until this ends it.'
-    );
-    expect(buildFollowUps(result({ devices: [cloud(null)] }))[0]!.why).toContain('was not checked');
-  });
-
-  it(`says the stop failed for the probe's session whose stop failed`, () => {
-    const followups = buildFollowUps(
-      result({ session: { id: 'A', stopped: false, reason: 'refused', platform: 'ios' } })
-    );
-
-    expect(followups[0]!.why).toContain('The stop of EAS Simulator session A failed: refused.');
-    expect(followups[0]!.why).not.toContain('not checked');
+    expect(followups[0]!.why).toBe(why);
   });
 });

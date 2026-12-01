@@ -34,10 +34,9 @@ describe(runningDevServerAsync, () => {
     return (server.address() as AddressInfo).port;
   }
 
-  /** A dev server whose `/status` answers ready, naming this project root. */
-  async function serveStatusAsync(root: string): Promise<number> {
+  async function serveStatusAsync(root: string | null): Promise<number> {
     return listenAsync((_request, response) => {
-      response.writeHead(200, { 'X-React-Native-Project-Root': root });
+      response.writeHead(200, root ? { 'X-React-Native-Project-Root': root } : {});
       response.end('packager-status:running');
     });
   }
@@ -47,28 +46,32 @@ describe(runningDevServerAsync, () => {
     server = null;
   });
 
-  it(`is serving when /status answers for this project`, async () => {
-    const lock = lockOn(await serveStatusAsync(projectRoot));
+  // A /status with no project-root header is this project's server, as for every consumer of the
+  // probe.
+  it.each([
+    ['serving', 'when /status answers for this project', () => serveStatusAsync(projectRoot)],
+    ['serving', 'when /status answers with no project-root header', () => serveStatusAsync(null)],
+    [
+      'starting',
+      "when another project's Metro answers on the lock's port",
+      () => serveStatusAsync('/workspace/apps/other-app'),
+    ],
+    [
+      'starting',
+      "when nothing answers on the lock's port",
+      async () => {
+        const port = await listenAsync(() => {});
+        await new Promise((resolve) => server!.close(resolve));
+        server = null;
+        return port;
+      },
+    ],
+  ] as const)(`is %s %s`, async (phase, _when, portAsync) => {
+    const lock = lockOn(await portAsync());
 
     expect(await runningDevServerAsync(projectRoot, lock)).toEqual({
       lock,
-      phase: 'serving',
-      rebuild: 'none',
-    });
-  });
-
-  // llp/0004 §A busy port: no project-root header is this project's server, as for every consumer
-  // of the probe. An implementation that demanded a matching header would call this one starting.
-  it(`is serving when /status answers with no project-root header`, async () => {
-    const port = await listenAsync((_request, response) => {
-      response.writeHead(200);
-      response.end('packager-status:running');
-    });
-    const lock = lockOn(port);
-
-    expect(await runningDevServerAsync(projectRoot, lock)).toEqual({
-      lock,
-      phase: 'serving',
+      phase,
       rebuild: 'none',
     });
   });
@@ -113,22 +116,6 @@ describe(runningDevServerAsync, () => {
 
 describe(devServerRunningError, () => {
   const serving: RunningDevServer = { lock: lockOn(8081), phase: 'serving', rebuild: 'none' };
-  const starting: RunningDevServer = { lock: lockOn(8082), phase: 'starting', rebuild: 'none' };
-
-  it(`is an outcome with the facts it was made on`, () => {
-    expect(devServerRunningError(serving, 'ios')).toMatchObject({
-      code: 'DEV_SERVER_RUNNING',
-      exitCode: 20,
-      data: { port: 8081, pid: 4242, phase: 'serving' },
-      suggestedCommand: 'npx @expo/agent-cli smoke --ios',
-    });
-    expect(devServerRunningError(starting, 'android')).toMatchObject({
-      code: 'DEV_SERVER_RUNNING',
-      exitCode: 20,
-      data: { port: 8082, pid: 4242, phase: 'starting' },
-      suggestedCommand: 'npx @expo/agent-cli status',
-    });
-  });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
   it(`names the stop and the caller's dev, not smoke, when the plan must build`, () => {
@@ -150,8 +137,7 @@ describe(devServerRunningError, () => {
   });
 });
 
-// @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — one row per phase, read by
-// the refusal, the plan's reason, its follow-up and `status` alike.
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
 describe('the phase table', () => {
   it.each([
     [
@@ -182,6 +168,11 @@ describe('the phase table', () => {
     const running: RunningDevServer = { lock: lockOn(8081), phase, rebuild: 'none' };
     const error = devServerRunningError(running, 'ios');
 
+    expect(error).toMatchObject({
+      code: 'DEV_SERVER_RUNNING',
+      exitCode: 20,
+      data: { port: 8081, pid: 4242, phase },
+    });
     expect(error.message).toMatch(
       new RegExp(`^${escape(state)}, so nothing was started\\.\\nWhy: .*\\nHow: `)
     );

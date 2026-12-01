@@ -1,9 +1,7 @@
 import { parseLsofFields, parseNetstatListeners } from '../portListener';
 
 describe(parseLsofFields, () => {
-  // `lsof -F` writes one field per line, the first character naming the field. The columns are
-  // parsed instead of the default table because a command name with a space in it shifts every
-  // column after it, silently.
+  // The default `lsof` table shifts every column after a command name with a space in it.
   it.each([
     ['one listener', 'p65866\ncnode\n', [{ pid: 65866, command: 'node' }]],
     // Two processes can hold one port, on [::1] and 127.0.0.1.
@@ -40,17 +38,13 @@ describe(parseNetstatListeners, () => {
     '  TCP    [::]:8081              [::]:0                 LISTENING       4242',
   ].join('\n');
 
-  // An established connection to the same port is not a listener, and taking its pid would
-  // report — and with --force, kill — whatever happened to be talking to the dev server.
-  it(`should read every listening pid of a port, each once, and no connection`, () => {
-    expect(parseNetstatListeners(output, 8081)).toEqual([4242, 5151]);
-  });
-
-  it(`should not match a port that is only a suffix of another`, () => {
-    expect(parseNetstatListeners(output, 81)).toEqual([]);
-  });
-
-  it(`should answer none for a port nothing listens on`, () => {
-    expect(parseNetstatListeners(output, 9999)).toEqual([]);
+  // An established connection to the port is not a listener: with --force, taking its pid would
+  // kill whatever happened to be talking to the dev server.
+  it.each([
+    ['every listening pid of a port, each once, and no connection', 8081, [4242, 5151]],
+    ['no port that is only a suffix of another', 81, []],
+    ['none for a port nothing listens on', 9999, []],
+  ])(`should read %s`, (_name, port, pids) => {
+    expect(parseNetstatListeners(output, port)).toEqual(pids);
   });
 });
