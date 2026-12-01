@@ -120,6 +120,8 @@ async function startDevServer(
     if (built) devOptions.detachTimeoutMs = NATIVE_BUILD_TIMEOUT_MS;
     detached = await devDetachAsync(projectRoot, devOptions, {
       print: false,
+      // The build runs in a detached child; its log is the only progress during those minutes.
+      printLogPath: built,
       reuseRunning: true,
       onSpawn: (pid) => {
         server.spawnedPid = pid;

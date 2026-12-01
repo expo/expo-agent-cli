@@ -559,6 +559,8 @@ export type DevLockInfo = {
   easPlatform?: 'ios' | 'android';
   /** What the run does now; a lock with no phase reads as `serving`. */
   phase?: 'building' | 'serving' | 'finishing';
+  /** The platform of the local device the run opens its app on; a `--wait-ready` follows only it. */
+  localOpenPlatform?: 'ios' | 'android';
 };
 
 /**
