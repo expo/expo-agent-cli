@@ -1,17 +1,12 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Stopping the app
-// Signalling a process `dev:stop` has proved, and waiting for it to go. The pid is the evidence;
-// the port only rides along. The locked stop polls with these helpers; the lock-less stops,
-// `--force` and the dev server a killed run left (`./untrackedDevServer`), signal and wait here.
 
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { windowsTaskkillCommand } from '../utils/windowsShim';
 import { isProcessAlive } from './processLiveness';
 import type { DevStopOptions } from './resolveStopOptions';
 
-/** How often to re-check whether a signalled dev server has gone. */
 export const POLL_INTERVAL_MS = 150;
 
-/** What {@link signalAndWaitAsync} decides about the process it signalled; `dev:stop` reports it as is. */
 export interface SignalOutcome {
   /** The process is gone. */
   stopped: boolean;
@@ -24,10 +19,7 @@ export interface SignalOutcome {
   waitedMs: number;
 }
 
-/**
- * Signal `pid` and wait for it to go. The pid is what says whether it worked; the port only rides
- * along (llp/0005 §Stopping the app).
- */
+/** Signal `pid` and wait for it to go. */
 export async function signalAndWaitAsync(
   pid: number,
   port: number,
@@ -36,7 +28,7 @@ export async function signalAndWaitAsync(
 ): Promise<SignalOutcome> {
   const sent = await signalProcessAsync(pid, options.signal);
   if (!sent.delivered && isProcessAlive(pid)) {
-    // Nothing reached it (another user's process, say), so waiting for it to go would only wait.
+    // Nothing reached it (another user's process), so a wait would only wait.
     return {
       stopped: false,
       signal: null,
@@ -62,15 +54,11 @@ export async function signalAndWaitAsync(
 }
 
 /**
- * Send a signal to a pid, without letting a delivery failure become an exception.
+ * Send a signal to a pid; a delivery failure is a result, not an exception.
  *
- * On Windows `process.kill` maps every signal onto an immediate terminate, and it reaches only the
- * process named — a dev server started through a batch shim has its bundler in a child that would
- * survive. `taskkill /T` covers the tree, so that is what is used there.
- *
- * taskkill exits non-zero when one member of the tree ended on its own before taskkill reached it,
- * which a tree whose members exit with their child does. So the pid decides: alive before the
- * call and gone after it is a pid the call reached.
+ * On Windows `process.kill` ends only the named process, and a batch shim's bundler child would
+ * survive, so `taskkill /T` ends the tree. taskkill exits non-zero when a tree member ended on its
+ * own first, so the pid decides: alive before the call and gone after it means delivered.
  */
 export async function signalProcessAsync(
   pid: number,
@@ -100,7 +88,6 @@ export async function signalProcessAsync(
   }
 }
 
-/** Poll until a signalled pid with no lock has gone, or the budget runs out. */
 async function waitForProcessGoneAsync(
   pid: number,
   port: number,

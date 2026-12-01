@@ -1,6 +1,4 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-// A `dev` run: its steps under one lock, the lock's take before a build step, and the stop
-// between steps on a signal.
 
 import os from 'node:os';
 
@@ -14,7 +12,7 @@ import { isDevServerStep } from './forwardedArgs';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
 
-/** How a run marks its steps, so a signal knows whether a step has to end first. */
+/** A signal waits for a running step to end, so a run marks its steps. */
 export interface RunSteps {
   /**
    * Run one step, with its EAS exit work. A signal while it runs reaches its child, which ends it.
@@ -22,20 +20,16 @@ export interface RunSteps {
    * the child never starts and the step rejects with `DEV_INTERRUPTED`.
    */
   stepAsync<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
-  /** Whether a signal arrived during the run. */
   readonly interrupted: boolean;
-  /** Throw `DEV_INTERRUPTED` when a signal arrived during the run. */
   assertNotInterrupted(): void;
 }
 
 /**
- * Run `run` under the run's lock, and stop it between steps on SIGINT or SIGTERM.
+ * Run `run` under the run's lock, and stop it between steps on SIGINT or SIGTERM. When a step runs
+ * before the dev-server step, the run takes the lock first, with phase `building`. Otherwise the
+ * dev-server step takes it.
  *
- * The lock is taken before the first step, with phase `building`, when a step runs before the
- * dev-server step; otherwise the dev-server step takes it.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a signal ends the step it
- * reaches, and the run starts no later step.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 export async function withRunAsync<T>(
   projectRoot: string,
@@ -57,7 +51,6 @@ export async function withRunAsync<T>(
   );
 }
 
-/** Run `run`, and stop it between steps on SIGINT or SIGTERM. */
 async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promise<T> {
   let signal: NodeJS.Signals | null = null;
   let running = 0;
@@ -95,7 +88,6 @@ async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promis
   }
 }
 
-/** The stop of a run that a signal reached between steps. */
 function interruptedError(signal: NodeJS.Signals): CommandError {
   const error = new CommandError(
     'DEV_INTERRUPTED',

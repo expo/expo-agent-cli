@@ -30,11 +30,9 @@ export type RunningDevServer = {
 const REBUILD_READ_TIMEOUT_MS = 20_000;
 
 /**
- * The lock's phase, and for a `serving` lock one `/status` probe of its URL, picks the word.
- *
+ * The lock's phase picks the word; a `serving` lock also needs one `/status` probe of its URL.
  * `starting` covers a Metro that is not up, and another project's Metro on the lock's port while
- * this project's busy-port retry moves off it: in each, this project's server is on its way and
- * there is nothing to open against yet. An `expo run:*` build is `building` on the lock.
+ * this project's busy-port retry moves off it: there is nothing to open against yet.
  */
 export async function runningDevServerAsync(
   projectRoot: string,
@@ -102,10 +100,8 @@ export function devServerRunningReason({ lock, phase, rebuild }: RunningDevServe
 }
 
 /**
- * The stop for a foreground `dev` that would serve while this project's dev server runs.
- *
- * An outcome (llp/0010 §Exit codes). Never the command that just failed: it stops in the same
- * place until the running server is stopped.
+ * The stop for a foreground `dev` that would serve while this project's dev server runs. An outcome
+ * (llp/0010 §Exit codes). It never suggests the command that just failed, which would stop again.
  */
 export function devServerRunningError(
   running: RunningDevServer,

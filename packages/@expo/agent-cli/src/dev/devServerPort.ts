@@ -35,9 +35,7 @@ export interface UntrackedPortClaim {
 
 export const NO_CLAIM: UntrackedPortClaim = { claimedPort: null, reasons: [] };
 
-/**
- * Pick the dev server port and set it on every step that serves. With a live lock, list no steps.
- */
+/** Pick the dev server port and set it on every step that serves. With a live lock, list no steps. */
 export async function planDevServerPortAsync(
   projectRoot: string,
   lock: DevServerLockInfo | null,
@@ -45,15 +43,12 @@ export async function planDevServerPortAsync(
   options: DevOptions,
   claim: UntrackedPortClaim
 ): Promise<StartPlan> {
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port —
-  // the port is picked here, before the plan is printed, and set on every step that
-  // serves. Left to `expo run:*`, a busy port skips its dev server, deep-links the app to whatever
-  // holds the port, and exits 0 [observed — live suite, 2026-10-05].
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — left to `expo run:*`, a busy
+  // port skips its dev server, deep-links the app to whatever holds the port, and exits 0.
   const serving = forwardedPlan.steps.filter(isDevServerStep).at(-1);
   let plan: StartPlan = forwardedPlan;
   if (lock) {
-    // Only a plan gets here with a live lock; a run stopped on it before the probe. The plan lists
-    // no steps, because the run does none, whatever the forwarded options made of the last step.
+    // Only a plan gets here with a live lock; a run stopped on it before the probe.
     const running = await runningDevServerAsync(projectRoot, lock, () =>
       options.deviceBackend === 'eas'
         ? Promise.resolve('none')
@@ -81,8 +76,7 @@ export async function planDevServerPortAsync(
     }
     plan = {
       ...withDevServerPort(forwardedPlan, planned.port),
-      // A port the plan probed is only the port that was free when the plan was printed. A named
-      // `--port` is not picked, so nothing is said about it.
+      // A probed port was free only when the plan was printed. A named `--port` is not picked.
       reasons: [
         ...forwardedPlan.reasons,
         ...claim.reasons,
@@ -109,9 +103,7 @@ export interface UntrackedDevServerFinding {
 /**
  * Find the dev server a killed run of this project left, before the probe, and say what its port
  * means for this run. Nothing is signalled here: a run stops it only after its refusals
- * ({@link replaceUntrackedDevServerAsync}), so a run that refuses leaves it serving. Nothing can
- * follow, reuse or stop it through a lock, and a second one on the next port would leave two Metros
- * for one project, so a run that goes on replaces it; a plan only names it.
+ * ({@link replaceUntrackedDevServerAsync}), so a run that refuses leaves it serving. A plan only names it.
  */
 export async function findUntrackedDevServerAsync(
   projectRoot: string,
@@ -224,13 +216,7 @@ async function stopForRunAsync(
   throw error;
 }
 
-/**
- * The failure for a `--port` that was named and could not be had.
- *
- * An **outcome**, not a tool error and not a person: the command worked, and the thing it was asked
- * to do did not happen (llp/0010 §Exit codes). It never suggests the command that just failed —
- * running it again unchanged stops in the same place until the port is freed.
- */
+/** The failure for a named `--port` that is taken. An outcome (llp/0010 §Exit codes). */
 export async function portDemandedError(
   port: number,
   platform: PlanPlatform

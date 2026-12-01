@@ -1,31 +1,9 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
-// Stop this project's dev server.
-//
-// The friction this replaces is a shell incantation an agent has to compose and get right:
-// `lsof -ti tcp:8081 | xargs kill`. Every part of it is a guess — which port, whether the pid on
-// it is this project's dev server, whether SIGTERM was enough — and a wrong guess kills something
-// the caller did not mean to.
-//
-// The lock already answers all of it. `src/devLock/` holds a socket for as long as an
-// `@expo/agent-cli`-started dev server runs, and the line it answers with carries the wrapper's `pid`
-// alongside the URL and port. Signalling that pid is enough for the whole tree: both spawn paths
-// install forwarders for `SIGINT`/`SIGTERM` and pass them to the `expo start` child
-// [observed — `src/utils/subprocess.ts`, `src/utils/expoCli.ts` `runExpoAsync`], so the wrapper
-// takes Metro with it and releases the lock on the way out.
-//
-// A port with no lock has no ownership proof. The lock may have been lost, so report the
-// listener and leave it running rather than claiming this CLI never started it.
-//
-// **The pid is the primary evidence that the stop worked; the port is secondary.** These answer two
-// different questions — "is the process I signalled alive?" and "does something answer 8081?" — and
-// this command used to require both before it would say the dev server had stopped. That is wrong
-// whenever anything else is on the port, and the case that forces it is a split IPv4/IPv6 stack
-// (llp/0005 §Stopping the app): the lock publishes `http://127.0.0.1:<port>`, so
-// every check here is over IPv4, while a dev server that bound `::1` is a different listener on the
-// same port number. A stranger on `127.0.0.1:8081` therefore kept `dev:stop` reporting
-// `still-running` — exit 20 — about a process that was already gone, with a `How:` line offering
-// `--signal SIGKILL` for a pid nothing could signal.
+// Stop this project's dev server. Signal the pid the lock names: both spawn paths forward
+// SIGINT/SIGTERM to the `expo start` child, so the wrapper takes Metro with it and releases the lock.
+// A port with no lock has no ownership proof, so report its listener and leave it running.
+// The pid decides whether the stop worked; the port only corroborates (llp/0005 §Stopping the app).
 
 import { stopCloudSessionsAsync } from './stopCloudSessions';
 import chalk from 'chalk';
@@ -68,30 +46,8 @@ import type { DevStopOptions } from './resolveStopOptions';
 import type { OutcomeExitCode } from '../exitCodes';
 
 /**
- * Why a dev server was not stopped.
- *
- * A closed set rather than a sentence, because the three cases need three different next actions
- * and an agent must not have to read English to tell them apart.
- */
-export type DevStopSkipReason =
-  /** Nothing was running: no lock answered and nothing listens on the port. */
-  | 'not-running'
-  /** Something listens, but no lock proves this project's ownership of it. */
-  | 'foreign-dev-server'
-  /** The signal was sent and the dev server was still there when the wait ran out. */
-  | 'still-running';
-
-/**
- * Which of `--force`'s two proofs did not hold.
- *
- * `--force` requires the same fact from two directions — the port answers as a Metro dev server,
- * and the process on the port is a program that runs one — because each alone can be wrong in a
- * way that ends with the wrong process killed (llp/0005 §Stopping the app).
- *
- * Reported because the refusal's own recovery used to be "run this command again with --force"
- * whether or not `--force` had been passed [observed — friction run 5, F48-1]. To a caller that
- * had just passed it, that is a next action that cannot work, and it says nothing about which
- * proof was missing — which is the only thing that decides what to do instead.
+ * Which of `--force`'s two proofs did not hold (llp/0005 §Stopping the app). The missing proof
+ * decides the next action, and the caller already passed `--force`, so the How never names it.
  */
 export type DevStopForceRefusal =
   /** The port answered, but not with `packager-status:running`, so no Metro is proved to be there. */
@@ -118,11 +74,7 @@ export interface DevStopResultJson extends Partial<StoppedDevices> {
   url: string | null;
   /**
    * The EAS Simulator session `--eas` asked to end, or null when it did not ask.
-   *
    * @ref llp/0027-everything-on-eas.rfc.md §dev:stop
-   * `stopped: false` with an `id` is a session that is still billing, and the reason says why the
-   * stop did not take; `id: null` is a project with no session in progress on record. `platform`
-   * is the session's platform, null when the run does not know it.
    */
   session?: {
     id: string | null;
@@ -130,91 +82,39 @@ export interface DevStopResultJson extends Partial<StoppedDevices> {
     reason: string | null;
     platform: CloudPlatform | null;
   } | null;
-  /**
-   * Whether a lock answered for **the target**: this CLI's dev server or a stranger's.
-   *
-   * False when this project holds a lock for a different port than `--port` named, because that
-   * lock is not evidence about the port this run acted on (F60). The lock's own port is named in
-   * {@link detail} instead.
-   */
+  /** A lock answered for the target port; false for this project's lock on another port than `--port`. */
   lockHeld: boolean;
   /** Signal that was sent, or null when nothing was signalled. */
   signal: string | null;
   /** The dev server was killed after `--force`, rather than asked to stop. */
   forced: boolean;
-  /**
-   * Which of `--force`'s two proofs did not hold, or null.
-   *
-   * Non-null exactly when `--force` was passed and declined, so a caller can branch on the
-   * missing proof instead of reading the sentence that names it.
-   */
+  /** Which of `--force`'s two proofs did not hold; non-null exactly when `--force` was declined. */
   forceRefusedBy: DevStopForceRefusal | null;
-  /**
-   * Whether the reported pid is alive, even when the command refused to signal it.
-   * Null when no pid was identified and no free port established that no listener exists.
-   *
-   * After a signal, this is the primary evidence about the stop. False beside `stopped: false`
-   * means the process is gone but something else — the lock, below — remains, so SIGKILL is not
-   * the recovery. True beside `stopped: true` and an {@link easPlatform} means the `dev --eas` run's
-   * dev server is gone (its lock answers `finishing`) and the process is finishing its session
-   * start; it leaves by itself. On a refusal,
-   * this is an observation only; it grants no permission to signal.
-   */
+  /** Whether the reported pid is alive, also on a refusal; null when no pid or free port was found. */
   processStillRunning: boolean | null;
   /**
-   * The EAS platform the lock of the stopped run named, null when no lock answered or the run
-   * opened no EAS session.
-   *
-   * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — beside
-   * `processStillRunning: true`, it keeps the platform and `--eas` on the next `dev`: the process
-   * binds its session only after this report.
+   * The EAS platform the stopped run's lock named, or null.
+   * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — keeps `--eas` on the next `dev`.
    */
   easPlatform: CloudPlatform | null;
-  /**
-   * Something was still answering or listening on the port when it was checked.
-   * Null when no target port was identified.
-   *
-   * Secondary evidence, reported rather than acted on. True beside `stopped: true` is the split
-   * IPv4/IPv6 stack of llp/0005 §Stopping the app, or simply a second project's
-   * dev server that was there all along: the process this command signalled is gone, and the port
-   * number it was using is in use by something else. A caller that cares which reads it here
-   * instead of inferring it from an exit code that has nothing to say about it.
-   */
+  /** Something still answered on the port; true beside `stopped: true` is another listener. */
   portStillAnswering: boolean | null;
-  /** Why nothing was stopped. Null exactly when {@link stopped} is true. */
-  reason: DevStopSkipReason | null;
+  /** Why nothing was stopped; each value needs a different next action. Null exactly when {@link stopped} is true. */
+  reason:
+    /** No lock answered and nothing listens on the port. */
+    | 'not-running'
+    /** Something listens, but no lock proves this project's ownership of it. */
+    | 'foreign-dev-server'
+    /** The dev server was still there when the wait ran out. */
+    | 'still-running'
+    | null;
   /** One sentence of detail for {@link reason}. Null exactly when {@link stopped} is true. */
   detail: string | null;
-  /**
-   * No lock answered, and the dev server is the one a killed run left: the run's record names the
-   * pid that listens on the port, and its `/status` names this project. That proof lets this run
-   * stop it without `--force`.
-   */
+  /** No lock answered, and the target is the dev server a killed run of this project left. */
   untracked: boolean;
   /** How long the whole stop took, in milliseconds. */
   waitedMs: number;
   followups: FollowUp[];
-}
-
-export interface DevStopReportOptions {
-  /**
-   * Whether to print the report at all.
-   *
-   * False for a caller that is *part of* another command's answer, exactly as
-   * `devDetachAsync` has it: `smoke` stops the dev server it started as the cleanup of a run that
-   * prints one report, and under `--json` a second report printed into that stdout would make the
-   * whole run unparseable. The `cli:dev_stop` event is emitted either way, so a suppressed report
-   * is never a silent stop.
-   */
-  print?: boolean;
-  /**
-   * Handed the report, for a caller that has to say what happened in words of its own.
-   *
-   * The return value is one exit code, which is all a command needs and not enough for a caller
-   * folding this into a bigger answer: `smoke`'s cleanup line names the URL it stopped and quotes
-   * the detail when it could not, and neither of those is derivable from `20`.
-   */
-  onReport?: (report: DevStopResultJson) => void;
 }
 
 /**
@@ -225,18 +125,24 @@ export interface DevStopReportOptions {
 export async function devStopAsync(
   projectRoot: string,
   options: DevStopOptions,
-  { print = true, onReport }: DevStopReportOptions = {}
+  {
+    print = true,
+    onReport,
+  }: {
+    /**
+     * False for a caller whose own report is the answer (`smoke`): a second report on its `--json`
+     * stdout would make it unparseable. The `cli:dev_stop` event is emitted either way.
+     */
+    print?: boolean;
+    /** Handed the report, for a caller that says what happened in words of its own. */
+    onReport?: (report: DevStopResultJson) => void;
+  } = {}
 ): Promise<OutcomeExitCode> {
   const startedAt = Date.now();
   const lock = await readDevServerLockAsync(projectRoot);
 
-  // `--port` names the target, and a lock is only evidence about the port it holds.
-  //
-  // This used to be `lock ? locked : unlocked`, which meant `--port 8195` signalled the pid of the
-  // dev server on 8190 and reported `Stopped yes` naming a port the caller never asked about
-  // [observed — friction run 7, F60]. It is the one destructive verb in this surface, so a target
-  // it was not given is the one thing it must never act on: when `--port` disagrees with the lock,
-  // the lock is set aside and the port is answered for on its own evidence.
+  // `--port` names the target, and a lock is only evidence about the port it holds. When they
+  // disagree, the lock is set aside, so the stop never signals a dev server on another port.
   // @ref llp/0021-honest-reports.rfc.md §How they show up
   const lockOwnsTarget = lock != null && (options.port == null || lock.port === options.port);
   debugEvent('stop_lock_read', {
@@ -253,10 +159,9 @@ export async function devStopAsync(
           finishing: false,
         };
 
-  // @ref llp/0027-everything-on-eas.rfc.md §dev:stop — after the dev server and whatever it
-  // answered: a session that will not stop is reported beside a dev server that did, not instead.
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — a finishing run binds the
-  // session its start returns, so `--eas` waits for that start before it looks for sessions.
+  // @ref llp/0027-everything-on-eas.rfc.md §dev:stop — a session that will not stop is reported
+  // beside the dev server's result, not instead of it.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   let sessionPending = false;
   let runFinishing = finishing;
   if (options.eas && finishing && lock != null) {
@@ -292,7 +197,6 @@ export async function devStopAsync(
     reason: report.reason,
   });
 
-  // A session that was asked to stop and did not is a thing still running — and billing.
   const sessionOk = report.session == null || report.session.stopped || report.session.id == null;
   const exitCode = sessionPending
     ? EXIT_OUTCOME_TIMEOUT
@@ -301,8 +205,6 @@ export async function devStopAsync(
       : EXIT_OUTCOME_FAILED;
   onReport?.(report);
 
-  // The event above is emitted whatever happens: a caller that suppresses the report is still
-  // stopping a dev server, and the stream is how that is visible to anything watching.
   if (print) {
     if (options.json) {
       Log.log(JSON.stringify(report, null, 2));
@@ -351,9 +253,7 @@ async function stopLockedDevServerAsync(
     followups: [],
   };
 
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — the dev server is already
-  // gone, and the pid waits for its session start to return the id it binds. Nothing is signalled:
-  // SIGKILL would lose that id.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — nothing is signalled.
   if (lock.phase === 'finishing') {
     base.stopped = true;
     base.processStillRunning = isProcessAlive(lock.pid);
@@ -362,9 +262,8 @@ async function stopLockedDevServerAsync(
     return { report: base, finishing: true };
   }
 
-  // A signal that cannot be delivered is not a failure to stop: a lock answering for a pid that
-  // is gone is the one case the socket cannot produce on its own, but a lock held by a *different*
-  // user's process can, and `ESRCH` there means the thing is already not running.
+  // An undelivered signal is not a failure to stop: `ESRCH` means the process is already gone.
+  // The wait below decides.
   const sent = await signalProcessAsync(lock.pid, options.signal);
   base.signal = sent.delivered ? options.signal : null;
   debugEvent('stop_signalled', {
@@ -380,16 +279,14 @@ async function stopLockedDevServerAsync(
   base.portStillAnswering = !outcome.portFree;
   debugEvent('stop_outcome', outcome);
 
-  // The two facts that are about the thing this command signalled. The port is not one of them.
+  // The port does not decide: it is not the process that was signalled.
   if (outcome.processGone && outcome.lockGone) {
     base.stopped = true;
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a stop that ends the
-    // holder without its cleanup (Windows `taskkill /F`) leaves its record; this stop ends it.
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a Windows stop skips the holder's cleanup.
     clearDevRunRecord(lock.projectRoot, lock.pid);
     return { report: base, finishing: false };
   }
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — the run's lock says
-  // `finishing`: its dev server is gone, and the pid waits for its session start.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   if (outcome.finishing) {
     base.stopped = true;
     return { report: base, finishing: true };
@@ -400,13 +297,10 @@ async function stopLockedDevServerAsync(
     ? sent.delivered
       ? `${options.signal} was sent to ${lock.pid}, and that process was still running ${options.timeoutMs}ms later`
       : `${options.signal} could not be delivered to ${lock.pid} (${sent.error ?? 'no reason given'}), and that process is still running`
-    : // The pid went and the lock did not. The socket is held by something, so the dev server this
-      // project would be found at is not this command's to have stopped.
-      `pid ${lock.pid} is gone, but this project's dev-server lock is still answering, so something else is holding it`;
+    : `pid ${lock.pid} is gone, but this project's dev-server lock is still answering, so something else is holding it`;
   return { report: base, finishing: false };
 }
 
-/** A report of the unlocked path before anything was looked at: nothing ran, nothing was sent. */
 function unlockedReport(port: number | null, startedAt: number): DevStopResultJson {
   return {
     stopped: false,
@@ -429,16 +323,10 @@ function unlockedReport(port: number | null, startedAt: number): DevStopResultJs
 }
 
 /**
- * No lock answered *for the target*. A dev server a killed run of this project left is stopped as
- * its lock's would be (`stopUntrackedDevServerAsync`); any other listener's ownership is unknown.
+ * No lock answered for the target. A dev server a killed run of this project left is stopped; any
+ * other listener is only reported, unless `--force` proves it.
  *
- * The two are told apart by the port, and the difference matters more than it looks: killing a
- * listener nobody asked about is the one thing this command must not do by accident. So the
- * default is to report it, name its pid if the machine will say, and stop.
- *
- * @param elsewhereLock a lock this project holds for a *different* port than `--port` named. It is
- * reported and never acted on: naming it is what tells a caller their own dev server is on another
- * port, and acting on it is F60.
+ * @param elsewhereLock this project's lock on another port than `--port`. Reported, never signalled.
  */
 async function stopUnlockedDevServerAsync(
   projectRoot: string,
@@ -470,9 +358,7 @@ async function stopUnlockedDevServerAsync(
   base.pid = listener?.pid ?? null;
   base.url = isDevServer ? `http://127.0.0.1:${port}` : null;
 
-  // A null listener means one of two things — the port is quiet, or the port is busy and this
-  // machine would not say by whom — and only the first is "nothing was running" (F72). The bind
-  // attempt is what tells them apart, and it is only needed when nothing else has already answered.
+  // A null listener is a quiet port or an unnamed holder; only the bind tells them apart.
   const inUse = isDevServer || listener != null || (await isPortInUseAsync(port));
   base.portStillAnswering = inUse;
   base.processStillRunning = listener ? isProcessAlive(listener.pid) : inUse ? null : false;
@@ -485,18 +371,13 @@ async function stopUnlockedDevServerAsync(
 
   // @ref llp/0005 §Stopping the app — both proofs, or nothing is killed.
   if (options.force && isDevServer && listener != null && looksLikeDevServerProcess(listener)) {
-    // The pid, again, rather than the port. `--force` proved *this process* was the dev server on
-    // the port, so this process going away is what "forced" means; a port that keeps answering
-    // afterwards is a second listener, and reporting a failed kill for it would be a lie about the
-    // one thing this command did do.
+    // `forced` follows the pid: a port that still answers after it is gone is a second listener.
     const outcome = await signalAndWaitAsync(listener.pid, port, options, startedAt);
     return { ...base, ...outcome, forced: outcome.stopped };
   }
 
   base.reason = 'foreign-dev-server';
-  // Which proof was missing, for a run that asked for `--force` and did not get it. Ordered by
-  // which one is read first: a port that does not answer as a dev server settles it whatever the
-  // process is, and an unnamed process is a different next step than a named foreign one.
+  // The port proof comes first: a port that is not a dev server settles it whatever the process is.
   base.forceRefusedBy = options.force
     ? !isDevServer
       ? 'not-a-dev-server'
@@ -504,9 +385,8 @@ async function stopUnlockedDevServerAsync(
         ? 'unnamed-process'
         : 'foreign-process'
     : null;
-  // Two sentences, because they are two different facts and the old one blurred them: a dev server
-  // this CLI did not start is not the same thing as a stranger on the port, and only the first is
-  // something `--force` could ever stop.
+  // A dev server this CLI did not start and a non-dev-server get different sentences: only the
+  // first is one `--force` could stop.
   base.detail = isDevServer
     ? [
         `port ${port} is answering as an Expo dev server`,
@@ -524,48 +404,23 @@ async function stopUnlockedDevServerAsync(
   return base;
 }
 
-/**
- * The clause that names this project's dev server when it is somewhere other than `--port`.
- *
- * Reported so that the caller who mistyped a port learns where their own dev server actually is,
- * rather than being told only that the port they named holds a stranger.
- */
+/** Names this project's dev server when it is on another port than `--port`. */
 function lockElsewhereClause(lock: DevServerLockInfo | null): string {
   return lock == null
     ? ''
     : `. This project's own dev-server lock is on port ${lock.port} (pid ${lock.pid}), which is not the port this run named — nothing there was signalled`;
 }
 
-/** What the three checks said the last time they were asked. */
-interface StopOutcome {
-  /** The pid the lock named no longer exists. The primary evidence that the signal worked. */
-  processGone: boolean;
-  /** The project's dev-server lock no longer answers, so nothing holds it. */
-  lockGone: boolean;
-  /** Nothing answered `/status` on the port. Secondary: the port is not the process. */
-  portFree: boolean;
-  /** The pid's lock answers `finishing`: its dev server is gone, and it binds its session. */
-  finishing: boolean;
-}
-
 /**
  * Poll until the signalled process and the lock have both gone, the lock says `finishing`, or the
- * budget runs out.
- *
- * For an ordinary run the port never gates the answer. It used to: "stopped" meant the lock and
- * the port had both gone quiet, which reads as caution and is a wrong answer whenever anything else
- * is on the port — including this CLI's own IPv4-only check meeting a listener the dev server never
- * knew about (llp/0005 §Stopping the app). The pid is what the signal was sent to,
- * so the pid is what says whether it worked.
- *
- * The lock stays in the condition because it is about this project rather than about the port
- * number: while it answers, another command would still be pointed at a dev server here.
- *
- * A lock of the same pid that answers `finishing` ends the wait too: the run's dev server is gone,
- * and the pid binds the session its start returns.
+ * budget runs out. The port never gates the answer (llp/0005 §Stopping the app). The lock does:
+ * while it answers, other commands still point at a dev server here.
  * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  */
-async function waitForStopAsync(lock: DevServerLockInfo, timeoutMs: number): Promise<StopOutcome> {
+async function waitForStopAsync(
+  lock: DevServerLockInfo,
+  timeoutMs: number
+): Promise<{ processGone: boolean; lockGone: boolean; portFree: boolean; finishing: boolean }> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const [probe, portFree] = await Promise.all([
@@ -587,11 +442,8 @@ async function waitForStopAsync(lock: DevServerLockInfo, timeoutMs: number): Pro
 
 /**
  * Wait until the finishing run of `lock` says its EAS open returned, or lets go of its lock.
- *
- * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — the run binds the session
- * inside its open, so after this a `--eas` stop finds that session. A holder that accepts the
- * connection and stays silent still holds the lock. The wait ends where the run's own start window
- * ends, and no later than the session wait an agent's command can afford.
+ * A holder that accepts the connection and stays silent still holds the lock.
+ * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  *
  * @returns false when the start still runs at the deadline.
  */
@@ -621,7 +473,6 @@ async function waitForEasOpenAsync(lock: DevServerLockInfo): Promise<boolean> {
   }
 }
 
-/** The what / why / how for a `--eas` stop whose run still starts its session at the deadline. */
 function sessionPendingExplanation(report: DevStopResultJson): string {
   return [
     chalk.red(
@@ -632,12 +483,7 @@ function sessionPendingExplanation(report: DevStopResultJson): string {
   ].join('\n');
 }
 
-/**
- * Whether the port answers the way a Metro dev server answers.
- *
- * This is the first of the two proofs `--force` requires. It is about the *port*: something that
- * writes `packager-status:running` is a Metro dev server, whatever its command line says.
- */
+/** `--force`'s port proof: the port answers `packager-status:running`. */
 export async function isExpoDevServerAsync(port: number): Promise<boolean> {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/status`, {
@@ -650,12 +496,8 @@ export async function isExpoDevServerAsync(port: number): Promise<boolean> {
 }
 
 /**
- * Whether a listener's command line names a program that runs a dev server.
- *
- * This is the second of the two proofs, and it is about the *process*. Both are required because
- * each alone can be wrong in a way that ends with the wrong process killed: a `/status` answer
- * proves a dev server is there but not which pid owns it, and a pid lookup can race a port that
- * was closed and reopened between the two reads.
+ * `--force`'s process proof. Both proofs are required: `/status` does not say which pid owns the
+ * port, and the pid lookup can race a port that closed and opened again between the two reads.
  */
 export function looksLikeDevServerProcess(listener: PortListener): boolean {
   return /\b(node|expo|metro|bun|deno)\b/i.test(listener.command);
@@ -671,10 +513,7 @@ export function buildFollowUps(report: DevStopResultJson, finishing = false): Fo
   const keptSession = kept ? [kept] : [];
   if (report.stopped) {
     const followups: FollowUp[] = [];
-    // First, because it contradicts the line above it: the dev server stopped and the port is
-    // still busy, and an agent that reads only "Stopped yes" will start the next one into a
-    // collision. This command run again against the port is what names whose listener it is —
-    // the unlocked path reports its pid and its command line, and stops a killed run's orphan.
+    // First: an agent that reads only "Stopped yes" would start the next dev server into a busy port.
     if (report.portStillAnswering && report.port != null) {
       followups.push({
         id: 'dev-stop-port',
@@ -682,11 +521,9 @@ export function buildFollowUps(report: DevStopResultJson, finishing = false): Fo
         why: `Port ${report.port} still answers, and it is not the process that was just stopped. This names what is on it, and stops it without --force only when it is the dev server a killed run of this project left.`,
       });
     }
-    // The run's own EAS platform, else the platform of a session this worktree has or had: a kept
-    // session is reused by the next dev --eas.
+    // A kept session is reused by the next dev --eas.
     const easPlatform =
       report.easPlatform ?? report.session?.platform ?? cloudRows[0]?.platform ?? null;
-    // Else the platform of this worktree's local device, when it has devices on one platform only.
     const localPlatforms = [
       ...new Set(report.devices?.filter((d) => d.backend !== 'cloud').map((d) => d.platform)),
     ];
@@ -741,9 +578,7 @@ function keptSessionFollowUp(
     return easStopFollowUp(
       `EAS Simulator session ${unchecked.id} is recorded for this worktree and was not checked. If it still runs, it bills until this ends it.`
     );
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — a finishing `dev --eas`
-  // process binds the session its start returns after this report, so no binding names it yet.
-  // A `dev:stop --eas` that already ran reported a session and asked the listing.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — no binding names the session yet.
   if (finishing && report.session?.id == null)
     return easStopFollowUp(
       `pid ${report.pid} is still starting its EAS Simulator session and binds it to this worktree when the start returns. A session it keeps bills until this ends it.`
@@ -759,8 +594,7 @@ function printHumanReport(report: DevStopResultJson, finishing: boolean): void {
   }
   const lines = [
     !report.stopped && report.reason === 'not-running'
-      ? // Only a port that was looked at and found quiet shows that nothing runs; with no port, a
-        // server a person started may be up, and the line says what was checked.
+      ? // Only a port found quiet shows that nothing runs; with no port, the line says what was checked.
         chalk.dim(
           report.portStillAnswering === false
             ? 'Dev server not running'
@@ -793,8 +627,6 @@ function printHumanReport(report: DevStopResultJson, finishing: boolean): void {
       )}`
     );
   }
-  // Said out loud on the success path too, because "Stopped yes" and a port that still answers is
-  // the one combination a reader would otherwise take for a contradiction.
   if (report.stopped && report.portStillAnswering && report.port != null) {
     lines.push(
       chalk`{bold Port} ${report.port}${chalk.dim(' · still answering, by something else')}`
@@ -824,12 +656,9 @@ function printHumanReport(report: DevStopResultJson, finishing: boolean): void {
   Log.log(lines.join('\n'));
 }
 
-/** The what / why / how for a dev server that is still running. */
 function explainFailure(report: DevStopResultJson, options: DevStopOptions): string {
   if (report.reason === 'foreign-dev-server') {
-    // `url` is set on this path exactly when the port answered `packager-status:running`, which is
-    // the difference between "someone else's dev server" and "not a dev server at all". They need
-    // different advice: `--force` can stop the first and will always decline the second.
+    // `url` is set here exactly when the port answered as a dev server: only then can `--force` help.
     const answeredAsDevServer = report.url != null;
     return [
       chalk.red(
@@ -847,9 +676,7 @@ function explainFailure(report: DevStopResultJson, options: DevStopOptions): str
           : `How: stop whatever holds that port where it was started, or name the port your dev server is really on with --port. --force would be declined here for the same reason, and "${PROGRAM_PREFIX} status --json" reports which dev server this project would talk to.`,
     ].join('\n');
   }
-  // Two failures wear this reason, and only one of them is answered by a bigger hammer. Sending
-  // SIGKILL to a pid that is already gone is a next action that cannot work, which is the same
-  // mistake the `--force` refusal used to make [friction run 5, F48-1].
+  // The pid is gone, so SIGKILL and a longer wait cannot help.
   if (!report.processStillRunning) {
     return [
       chalk.red(`This project's dev-server lock is still answering.`),
@@ -872,13 +699,7 @@ function explainFailure(report: DevStopResultJson, options: DevStopOptions): str
   ].join('\n');
 }
 
-/**
- * The `How:` line for a `--force` that was passed and declined.
- *
- * It never names `--force` as the recovery, because the caller already passed it — the old line
- * did, which is a next action guaranteed to fail again [observed — friction run 5, F48-1]. What it
- * names instead is the proof that was missing and the one thing that would supply it.
- */
+/** The `How:` line for a declined `--force`. It never names `--force`, which the caller passed. */
 function forceRefusedHow(report: DevStopResultJson, refusal: DevStopForceRefusal): string {
   const port = report.port;
   switch (refusal) {

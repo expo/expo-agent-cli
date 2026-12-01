@@ -15,39 +15,34 @@ import type { OutcomeExitCode } from '../exitCodes';
 
 /** A dev server that is not on the port the caller expected. */
 export interface PortMove {
-  /** The port the caller expected: the one the plan moved from, or the one it planned. */
+  /** The port the plan moved from, or else the planned port. */
   from: number;
-  /** The port the dev server took, as its lock names it. */
+  /** The port the lock names. */
   to: number;
 }
 
 /**
  * Machine shape of `@expo/agent-cli dev --detach --json`.
  *
- * @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract — one JSON object on stdout,
- * every key always present. Optional facts are null, except an absent log path is empty.
+ * @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
+ * Every key is always present. Optional facts are null, except an absent log path is empty.
  */
 export interface DevDetachResultJson {
   /** Origin the dev server listens on. */
   url: string;
   port: number;
-  /** PID of the detached `@expo/agent-cli` process, which is what `dev:stop` signals. */
+  /** PID of the detached `@expo/agent-cli` process, which `dev:stop` signals. */
   pid: number;
-  /** Where its output is being written, or an empty string when no log exists. */
+  /** The log path, or an empty string when no log exists. */
   logFile: string;
-  /**
-   * Whether the bundler answered `/status`. Null when `--wait-ready` was not asked for, which is
-   * the difference between "not ready" and "not asked".
-   */
+  /** Whether the bundler answered `/status`, or null when `--wait-ready` was not asked for. */
   ready: boolean | null;
   /** Whether the dev server serves this project, when readiness was checked. */
   projectRootMatched: boolean | null;
   /** Reused an existing run, including a build. Device or session work may still run. */
   alreadyRunning: boolean;
   /**
-   * What the run's lock says: `building` while a step before the dev server, or an `expo run:*`
-   * step, still compiles, and `serving` after. While it builds, {@link url} is where the dev server
-   * will listen, not one that answers.
+   * While `building`, {@link url} is where the dev server will listen, not one that answers.
    *
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */
@@ -55,22 +50,17 @@ export interface DevDetachResultJson {
   /** The port the child planned or retried away from, and the port its lock names. */
   portMoved: PortMove | null;
   /**
-   * The advertised tunnel origin for a `--tunnel` run, or null. The tunnel can come up
-   * after the bundler answers.
+   * The advertised tunnel origin for a `--tunnel` run, or null. It can come up after the bundler.
    *
    * @see llp/0005-runtime-loop-tools.rfc.md §Where a device reaches the dev server
    */
   tunnelUrl: string | null;
   /** This worktree's device for the platform, or null when the run binds none. */
   device: BindingSummary | null;
-  /**
-   * The EAS session of a run that opens the app on EAS, or null for any other run. `sessionId` is
-   * null while no session is bound; `--wait-ready` waits for it (llp/0035 §Preserved sessions).
-   */
+  /** The EAS session of a run that opens the app on EAS; `sessionId` is null until bound. */
   eas: { sessionId: string | null } | null;
   /**
-   * The app that `--wait-ready` waited for, or null for a run with no app wait: no `--wait-ready`,
-   * or a run that opens no app.
+   * The app that `--wait-ready` waited for, or null for a run with no app wait.
    *
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */
@@ -123,7 +113,7 @@ export function reportDetached(
     print: boolean;
     tunnelUrl: string | null;
     device: BindingSummary | null;
-    /** The platform the `smoke` follow-up names. See {@link detachFollowUps}. */
+    /** The platform the `smoke` follow-up names. */
     smokePlatform: NativePlatform;
     /** Reuse the caller’s full log read to avoid reading compiler output twice. */
     log?: DetachedLogRead | null;
@@ -133,8 +123,7 @@ export function reportDetached(
     url: lock.url,
     port: lock.port,
     pid: lock.pid,
-    // The path only when the file is there. A dev server that was already running may have been
-    // started attached, and then its output went to somebody's terminal and there is no log.
+    // A reused dev server may have been started attached, and then it has no log.
     logFile: log?.logFile ?? '',
     ready,
     projectRootMatched,
@@ -164,8 +153,8 @@ export function reportDetached(
     tunnelUrl: report.tunnelUrl,
   });
 
-  // The event above is emitted whatever happens: a caller that suppresses the report is still
-  // starting a dev server, and the stream is how that is visible to anything watching.
+  // Emit the event even without a report: the caller still starts a dev server, and watchers see
+  // it only on the event stream.
   if (print) {
     if (options.json) {
       Log.log(JSON.stringify(report, null, 2));
@@ -178,11 +167,8 @@ export function reportDetached(
 }
 
 /**
- * The move between the port the child's plan expected and the port its lock names.
- *
- * The plan's `movedFrom` is the port the caller expected when the plan already moved; otherwise it
- * is the planned port. A retry after the plan moves the lock again, and the comparison still starts
- * from what the caller expected.
+ * The move between the port the caller expected and the port the lock names. A retry after the
+ * plan moves the lock again, and the comparison still starts from what the caller expected.
  */
 function plannedPortMove(log: DetachedLogRead | null, lock: DevServerLockInfo): PortMove | null {
   const planned = log == null ? null : parseDetachedChildPort(log.lines);

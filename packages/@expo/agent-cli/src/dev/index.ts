@@ -83,9 +83,7 @@ export const devRunHelp: CommandHelp = {
 export const agentCliDev: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
-      // Types
       '--help': Boolean,
-      // Aliases
       '-h': '--help',
     },
     {
@@ -93,9 +91,7 @@ export const agentCliDev: Command = async (argv) => {
       // Every other option belongs to the `expo` CLI and is forwarded to the step that accepts it.
       permissive: true,
       command: 'dev',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
+      // `resolveDevOptions` judges options and positionals. A permissive parse cannot tell them apart.
       positionalArgs: 'own',
     }
   );
@@ -105,8 +101,7 @@ export const agentCliDev: Command = async (argv) => {
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli dev -h` shows as fast as possible.
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — this command acts on the app, so it stops in a
-  // directory that holds no app rather than planning work against whatever is there.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =
     require('../project/expoApp') as typeof import('../project/expoApp');
   const { resolveDevOptions } = require('./resolveOptions') as typeof import('./resolveOptions');
@@ -117,8 +112,7 @@ export const agentCliDev: Command = async (argv) => {
     const options = resolveDevOptions(argv ?? [], readAgentCliSettings(projectRoot).settings);
     assertDependenciesInstalledSync(projectRoot);
 
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Status — Renamed: the
-    // plan-first engine is `@expo/agent-cli dev`, and `@expo/agent-cli start` is the plain `expo start` wrapper.
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
     const { devAsync } = require('./devAsync') as typeof import('./devAsync');
     return await devAsync(projectRoot, options);
   })();

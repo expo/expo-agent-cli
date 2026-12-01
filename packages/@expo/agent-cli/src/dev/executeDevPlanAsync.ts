@@ -49,12 +49,6 @@ interface ServingStep {
   result: DevServerRun;
 }
 
-type PlanOutcome =
-  | { status: 'completed'; serving: ServingStep | null }
-  | { status: 'failed'; failure: StepFailure };
-
-type RunScope = { lock: RunLock; steps: RunSteps };
-
 interface StepFailure {
   step: PlanStep;
   args: string[];
@@ -85,7 +79,8 @@ export async function executeDevPlanAsync(
   options: DevOptions,
   acquired: AcquireResult | null
 ): Promise<ExecutedDevPlan> {
-  const output = stepOutputFor(options);
+  // The Expo CLI's interactive Metro menu needs inherited terminal stdio.
+  const output: SubprocessOutput = options.json ? 'capture' : isInteractive() ? 'inherit' : 'tee';
   const server = new DevServerStepRunner(projectRoot, plan, options, acquired, output);
   const outcome = await withRunAsync(
     projectRoot,
@@ -112,8 +107,10 @@ async function runPlanStepsAsync(
   options: DevOptions,
   output: SubprocessOutput,
   server: DevServerStepRunner,
-  scope: RunScope
-): Promise<PlanOutcome> {
+  scope: { lock: RunLock; steps: RunSteps }
+): Promise<
+  { status: 'completed'; serving: ServingStep | null } | { status: 'failed'; failure: StepFailure }
+> {
   // @ref llp/0027-everything-on-eas.rfc.md §The open is a session
   let easBuildId = plan.easBuild?.id ?? null;
   let serving: ServingStep | null = null;
@@ -242,14 +239,6 @@ function planAsRun(plan: StartPlan, serving: ServingStep | null): StartPlan {
   };
 }
 
-// The Expo CLI's interactive Metro menu needs inherited terminal stdio.
-function stepOutputFor(options: DevOptions): SubprocessOutput {
-  if (options.json) {
-    return 'capture';
-  }
-  return isInteractive() ? 'inherit' : 'tee';
-}
-
 async function runStepAsync(
   projectRoot: string,
   step: PlanStep,
@@ -325,15 +314,14 @@ function stopPromptFor(
   platform: PlanPlatform
 ): { message: string; code?: string } {
   if (scenario === 'macos-automation') {
-    // The *first* line of the crash, not the last: an unhandled rejection ends with Node's own
-    // version footer, and quoting that under "What the tool printed" says nothing at all.
+    // The first line of the crash: an unhandled rejection ends with Node's version footer.
     const said = firstLineMatching(failure, /osascript|Apple events|\(-1743\)/i);
     return {
       message: [
         `The plan stopped at "${failure.step.id}": macOS refused "${invocation}" permission to control Simulator.app.`,
         `Why: the Expo CLI's launch step drives Simulator.app through AppleScript, and macOS refuses an application that has not been granted Automation permission. The Expo CLI does not catch that rejection, so it ends the whole process${failure.devServerStep ? ' — the dev server this run started exited with it, and nothing is listening for this project now' : ''}.`,
         `How: grant the permission in System Settings › Privacy & Security › Automation, then run this command again. To keep going without it, run "${PROGRAM_PREFIX} dev --${platform} --detach" — the build is recorded, so the next run starts the dev server and opens the app through "xcrun simctl openurl", which needs no grant.`,
-        // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table (F121)
+        // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table
         failure.buildRecorded
           ? `Note: the app it built is installed on the simulator already, so that build is recorded and "${PROGRAM_PREFIX} dev --${platform}" starts a dev server rather than building again.`
           : '',
@@ -420,7 +408,7 @@ function planStepFailedError(
       failure.devServerStep
         ? `Why: that step is the one that starts the dev server, and its process has exited, so no dev server is running for this project. The exit code above is the ${cliNameOf(failure.step)} CLI's own, not this command's.`
         : `Why: every later step of the plan depends on this one, so nothing after it ran. The exit code above is the ${cliNameOf(failure.step)} CLI's own, not this command's.`,
-      // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table (F121)
+      // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table
       failure.buildRecorded
         ? `Note: the app it built is installed on the device, so that build is recorded — the next "${PROGRAM_PREFIX} dev --${platform}" starts a dev server for it instead of building again.`
         : '',
@@ -461,7 +449,7 @@ function recordBuildOf(projectRoot: string, step: PlanStep, state: ProjectState)
 /**
  * `expo run:*` can fail at launch after the app was installed. Use the install evidence.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table (F121)
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table
  */
 function recordBuildReachedDevice(
   projectRoot: string,

@@ -8,15 +8,13 @@ import { resolveScopeAsync } from '../runtime/resolveTargetSelection';
 import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
 import { CommandError } from '../utils/errors';
 
-/** The app that a `dev --detach` run opened: on its EAS session, or on its local binding. */
 export interface DevAppOpen {
   on: 'eas' | 'local';
   platform: NativePlatform;
-  /** Targets listed before an open that reloads an attached app: the app from before it. */
+  /** The app from before an open that reloads it. */
   staleTargetIds: readonly string[];
 }
 
-/** How an EAS re-run got its session on the running dev server. */
 export type ReuseSession =
   | { kind: 'none' }
   /** The running child still starts the session; this run waited for its id. */
@@ -24,14 +22,11 @@ export type ReuseSession =
   /** This run opened the app on the session again; `staleTargetIds` is empty unless that reloads it. */
   | { kind: 'reopened'; sessionId: string | null; staleTargetIds: readonly string[] };
 
-/** What a `dev --detach` run did that decides whether it opened an app. */
 export type DevRun =
   | {
       /** A child that opens the app: the one this run spawned, or a local build it followed. */
       kind: 'child-opens';
-      /** The platform of the EAS session the child opens the app on. */
       easPlatform: NativePlatform | null;
-      /** The platform of this worktree's local binding. */
       boundPlatform: NativePlatform | null;
       open: boolean;
     }
@@ -50,10 +45,8 @@ export interface DevAppReport {
   waitedMs: number;
 }
 
-/** Why the app wait stopped without an app: the dev server exited, or stopped answering. */
 export type DevServerGone = { gone: 'exited' | 'not-answering' };
 
-/** The app to wait for: only `--wait-ready` waits, and only for an app that the run opened. */
 export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
   if (!waitReady) return null;
   if (run.kind === 'reused') {
@@ -69,10 +62,8 @@ export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
 }
 
 /**
- * Wait for the app of the scope that a runtime command with the run's flags reads: with `--eas`,
- * this worktree's EAS session; else its local binding of the platform.
+ * Waits on the scope that a runtime command with the run's flags reads.
  *
- * @returns the report of a loaded app, or why the dev server is gone.
  * @throws {CommandError} exit 22 when the wait ends with no app attached, or with no bundle run.
  */
 export async function waitForDevAppAsync(

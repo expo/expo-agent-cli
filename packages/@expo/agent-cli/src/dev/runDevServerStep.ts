@@ -55,7 +55,9 @@ export class DevServerStepRunner {
     private readonly acquired: AcquireResult | null,
     private readonly output: SubprocessOutput
   ) {
-    this.openPlatform = openPlatformFor(options);
+    // @ref llp/0026-dev-owns-the-open.rfc.md §The stub tier and devices
+    this.openPlatform =
+      options.deviceBackend === 'eas' ? requestedOpenPlatform(options) : localOpenPlatform(options);
     this.easPlatform = this.openPlatform ? easOpenPlatform(options) : null;
   }
 
@@ -165,17 +167,10 @@ export class DevServerStepRunner {
 }
 
 /**
- * The collision a dev-server step's output reports, or null.
- *
- * A dev server that reported or logged where it listens bound its port, so nothing in its output
- * is a bind collision. The port watch follows the step for as long as it runs, so a report after a
- * `run:*` build counts; `start.log` is what `@expo/cli` 57 and older write instead.
- *
- * A collision that names another port is not this step's: a `run:*` step's output carries Gradle
- * and Xcode output too, and an `EADDRINUSE` there is some other listener. A collision that names no
- * port (`Use port N instead?` alone) still counts.
- *
- * @param attempt The arguments, output, and start time of the same spawn.
+ * The collision a dev-server step's output reports on the step's own port, or null. A `run:*`
+ * step's output carries Gradle and Xcode output too, where an `EADDRINUSE` is another listener. A
+ * collision that names no port (`Use port N instead?` alone) still counts. `start.log` holds the
+ * port for `@expo/cli` 57 and older.
  */
 function portCollisionIn(
   projectRoot: string,
@@ -275,13 +270,6 @@ async function portTakenAfterRetryError(stop: {
   }
   error.exitCode = EXIT_OUTCOME_FAILED;
   return error;
-}
-
-// @ref llp/0026-dev-owns-the-open.rfc.md §The stub tier and devices
-function openPlatformFor(options: DevOptions): NativePlatform | null {
-  return options.deviceBackend === 'eas'
-    ? requestedOpenPlatform(options)
-    : localOpenPlatform(options);
 }
 
 async function openAppForRunAsync(

@@ -78,27 +78,20 @@ import {
   type ReuseSession,
 } from './waitForDevApp';
 
-/** The argv of the detached child, as a value a test can assert without spawning anything. */
-export interface DetachSpawn {
-  /** Executable to run: this process' own Node. */
-  command: string;
-  args: string[];
-}
-
 /**
- * The command line the detached child is started with.
+ * The command line the detached child is started with. Three flags are stripped:
  *
- * Three flags are stripped, and each for its own reason:
+ * - `--detach`: the child would detach again, forever.
+ * - `--wait-ready`: the wait is the parent's.
+ * - `--json`: the parent owns stdout. In the child it would also switch the plan's subprocess
+ *   output to `capture`, and that output is what the log file holds.
  *
- * - `--detach` — the child is the run, so passing it on would detach a detached run, forever.
- * - `--wait-ready` — the readiness wait is the parent's, and the child has nobody to report it to.
- * - `--json` — the parent owns stdout and prints the one object of this run. In the child it would
- *   also switch the plan's subprocess output to `capture`, which is exactly the output the log
- *   file exists to hold.
- *
- * @param binPath the `@expo/agent-cli` entry script, i.e. this process' own `process.argv[1]`.
+ * @param binPath this process' own `process.argv[1]`.
  */
-export function buildDetachSpawn(binPath: string, argv: string[]): DetachSpawn {
+export function buildDetachSpawn(
+  binPath: string,
+  argv: string[]
+): { command: string; args: string[] } {
   const dropped = new Set(['--detach', '--wait-ready', '--json']);
   return {
     command: process.execPath,
@@ -108,30 +101,21 @@ export function buildDetachSpawn(binPath: string, argv: string[]): DetachSpawn {
 
 export interface DevDetachOptions {
   /**
-   * Whether to print the report at all.
-   *
-   * False for a caller that is *part of* another command's answer: `@expo/agent-cli smoke` starts a
-   * dev server as one phase of eight, and under `--json` its stdout is one object — a second report
-   * printed into it would make the whole run unparseable, which is the failure llp/0010 §The
-   * `--json` error envelope records for `dev` itself. The `cli:dev_detach` event is emitted either
-   * way, so a suppressed report is never a silent start.
+   * False for a caller that is part of another command's answer, such as `smoke`: a second report
+   * in its `--json` stdout would make the run unparseable. The `cli:dev_detach` event still fires.
    */
   print?: boolean;
   /**
-   * Whether to name the log on stderr before a wait. Defaults to {@link print}; `smoke` prints no
-   * report and passes true for a start that builds.
+   * Whether to name the log on stderr before a wait. Defaults to {@link print}.
    *
-   * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes first.
+   * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */
   printLogPath?: boolean;
-  /**
-   * Report a dev server that is already running instead of stopping on it. `smoke` passes true and
-   * opens its device in its own boot phase.
-   */
+  /** Report a dev server that is already running instead of stopping on it. */
   reuseRunning?: boolean;
   /**
-   * Called with the child's pid as soon as this call spawns one, before any wait. A caller that
-   * stops what it started learns it even when the start then throws.
+   * Called with the child's pid right after the spawn, so a caller that stops what it started
+   * learns the pid even when the start then throws.
    */
   onSpawn?: ((pid: number) => void) | null;
 }
@@ -139,10 +123,7 @@ export interface DevDetachOptions {
 /**
  * What a detached run does beside this project's running dev server.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a local `dev` stops on it
- * as a foreground `dev` does. A local `dev --wait-ready` follows a run that builds, because that
- * run serves this project when its build ends, and stops on any other. `dev --eas` opens its
- * session on it and records the request (llp/0035 §Preserved sessions), and `smoke` reuses it.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 type OnRunning = 'stop' | 'follow-build' | 'reopen-eas' | 'reuse';
 
@@ -150,7 +131,7 @@ interface DetachContext {
   projectRoot: string;
   options: DevOptions;
   startedAt: number;
-  /** The deadline of the dev-server and app waits: `detachTimeoutMs` after the start, or after a build. */
+  /** The deadline of the dev-server and app waits: `detachTimeoutMs` after the start or a build. */
   readyBy: number;
   print: boolean;
   printLogPath: boolean;
@@ -160,11 +141,7 @@ interface DetachContext {
 }
 
 type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
-type ChildState = { status: 'running' } | { status: 'exited'; exit: ChildExit };
 type DetachedChild = ReturnType<typeof spawnDetachedChild>;
-type Readiness =
-  | { status: 'unchecked'; lock: DevServerLockInfo }
-  | { status: 'ready'; lock: DevServerLockInfo; projectRootMatched: true | null };
 
 /**
  * Start or follow one detached run. Return the report's code and whose run it is; throw for a
@@ -191,7 +168,7 @@ export async function devDetachAsync(
   // The one lock read of a detached run, before anything this run could spend.
   const running = await readDevServerLockAsync(projectRoot);
   if (running && !followsRunning(onRunning, options, running)) {
-    throw await runningStopAsync(projectRoot, options, running);
+    throw await devServerRunningStopAsync(projectRoot, running, options);
   }
   const smokePlatform =
     statedSmokePlatform(options.platform) ?? (await defaultSmokePlatformAsync(projectRoot));
@@ -229,10 +206,6 @@ function followsRunning(
   return true;
 }
 
-function runningStopAsync(projectRoot: string, options: DevOptions, lock: DevServerLockInfo) {
-  return devServerRunningStopAsync(projectRoot, lock, options);
-}
-
 /** Follow a running dev server's lock that {@link followsRunning} accepted. */
 async function followRunningAsync(
   context: DetachContext,
@@ -251,7 +224,8 @@ async function followRunningAsync(
       port: context.onRunning === 'follow-build' ? options.port : null,
     },
   });
-  if (wait.kind === 'not-followed') throw await runningStopAsync(projectRoot, options, wait.lock);
+  if (wait.kind === 'not-followed')
+    throw await devServerRunningStopAsync(projectRoot, wait.lock, options);
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, true);
   if (wait.kind === 'build-ended' || wait.kind === 'unobserved') {
     // A foreground run writes no detached log, so an older child's verdict is not this run's.
@@ -287,7 +261,8 @@ async function reuseRunningAsync(
   running: DevServerLockInfo
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
-  if (running.phase === 'finishing') throw await runningStopAsync(projectRoot, options, running);
+  if (running.phase === 'finishing')
+    throw await devServerRunningStopAsync(projectRoot, running, options);
   const runningPid = running.pid;
   const hasExited = () => !isProcessAlive(runningPid);
 
@@ -315,8 +290,9 @@ async function reuseRunningAsync(
   const lock = checked?.lock ?? running;
   // Reuse only reads the current tunnel; it does not wait for a new one to appear.
   const tunnelUrl = await currentTunnelUrlAsync(projectRoot, lock.url);
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — a child still starting
-  // its session is followed: a reopen would start a second one, or exit 1 on a queued one.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
+  // A reopen beside a child still starting its session would start a second one, or exit 1 on a
+  // queued one.
   const session = await sessionForExistingRunAsync(context, lock, tunnelUrl, hasExited);
   const easSessionId = session.kind === 'none' ? null : session.sessionId;
   const device = await boundDeviceAsync(projectRoot, options);
@@ -423,11 +399,10 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
   const child = spawn(command, args, {
     cwd: projectRoot,
     detached: true,
-    // Both streams into the log. `ignore` on stdin, because a detached process has no terminal to
-    // read one from, and an inherited stdin would keep this shell attached to it.
+    // An inherited stdin would keep this shell attached to the detached process.
     stdio: ['ignore', fd, fd],
-    // The parent command owns usage telemetry; this child only continues its work. The second
-    // variable makes the child's failures name their code in the log, which this process reads back.
+    // The parent owns usage telemetry. `__EXPO_AGENT_CLI_DETACHED` makes the child's failures
+    // write their code row, which this process reads back from the log.
     env: {
       ...detachedEventLogEnv(process.env),
       __EXPO_AGENT_CLI_INTERNAL_INVOCATION: '1',
@@ -438,7 +413,7 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
   fs.closeSync(fd);
   child.unref();
 
-  let state: ChildState = { status: 'running' };
+  let state: { status: 'running' } | { status: 'exited'; exit: ChildExit } = { status: 'running' };
   const childGone = new AbortController();
   child.once('exit', (code, signal) => {
     state = { status: 'exited', exit: { code, signal } };
@@ -467,8 +442,8 @@ function remainingMs({ readyBy }: DetachContext): number {
 async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, readyBy, print, printLogPath, smokePlatform } =
     beforeLock;
-  // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree — the refusal is the
-  // exit code. Reusing a running server delegates the same refusal to reopenEasAsync.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
+  // Reusing a running server gets the same refusal from reopenEasAsync.
   const easPlatform = easOpenPlatform(options);
   const other = easPlatform ? await otherPlatformSessionAsync(projectRoot, easPlatform) : null;
   if (easPlatform && other)
@@ -491,7 +466,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
   });
-  // A build moved the deadline of the waits after it; see waitForDetachedStartupAsync.
+  // A build moved the deadline of the waits after it.
   const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {
     return await followForeignLockAsync(context, child, wait.lock);
@@ -535,8 +510,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
 
   const log = await checkSpawnedHealthAsync(context, lock, child, childIsGone, ready);
 
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — with `--eas`, ready is the
-  // session binding as well as the bundler.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   let eas = detachEas(projectRoot, options);
   if (easPlatform && ready === true) {
     const sessionId = await waitForEasSessionAsync(projectRoot, {
@@ -606,7 +580,9 @@ async function followForeignLockAsync(
     );
   }
   if (!followsRunning(context.onRunning, options, lock)) {
-    throw relayedSpawnRefusal(verdict) ?? (await runningStopAsync(projectRoot, options, lock));
+    throw (
+      relayedSpawnRefusal(verdict) ?? (await devServerRunningStopAsync(projectRoot, lock, options))
+    );
   }
   return await followRunningAsync(context, lock);
 }
@@ -616,7 +592,7 @@ async function followForeignLockAsync(
  * with no loaded app; the dev server keeps running. A dev server that dies during the wait ends it
  * with `serverGoneAsync`.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — ready includes the app.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
 async function appWaitAsync(
   context: DetachContext,
@@ -686,7 +662,10 @@ async function checkSpawnedReadinessAsync(
   lock: DevServerLockInfo,
   child: DetachedChild,
   childIsGone: () => boolean
-): Promise<Readiness> {
+): Promise<
+  | { status: 'unchecked'; lock: DevServerLockInfo }
+  | { status: 'ready'; lock: DevServerLockInfo; projectRootMatched: true | null }
+> {
   const { projectRoot, options } = context;
   const { logFile } = child;
   if (!options.waitReady) return { status: 'unchecked', lock };
@@ -697,8 +676,8 @@ async function checkSpawnedReadinessAsync(
     signal: child.signal,
   });
   lock = checked.lock;
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — Metro exited during
-  // the wait, and the child still binds its session: there is no dev server to call not ready.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
+  // Metro exited and the child still binds its session: there is no dev server to call not ready.
   if (lock.phase === 'finishing') throw lostDevServerError(lock, logFile);
   const { result } = checked;
   if (!result.ready || result.projectRootMatched === false) {
@@ -749,8 +728,7 @@ async function checkSpawnedHealthAsync(
       hasExited: childIsGone,
       budgetMs: Math.min(
         OPEN_PLATFORM_GRACE_MS,
-        // Bounded by the budget the caller gave the whole run, never beyond it: a `--wait-ready`
-        // that has already spent its timeout must not spend a second one here.
+        // A `--wait-ready` that already spent its timeout must not spend a second one here.
         remainingMs(context)
       ),
       // Only a run that waited for the bundler may be failed on the bundler.
@@ -782,18 +760,12 @@ async function checkSpawnedHealthAsync(
 }
 
 /**
- * How long a `--tunnel` run waits for its dev server to say where the tunnel is.
- *
- * The tunnel is established after the bundler answers `/status`, so `--wait-ready` returning is not
- * the same as the tunnel being up — a scripted `dev --detach --tunnel --wait-ready` followed by
- * `navigate --print-url` used to land in that gap and get the address of *this machine* with no
- * note that a tunnel was on its way [observed — live, 2026-08-25]. Bounded, because a tunnel that
- * does not come up must not hold a dev server that did: the run reports `tunnelUrl: null` and the
- * log says why.
+ * How long a `--tunnel` run waits for its tunnel URL. The tunnel comes up after `/status` answers,
+ * so without this wait a `navigate --print-url` gets this machine's address. Bounded, so a tunnel
+ * that fails does not hold a dev server that came up: the run reports `tunnelUrl: null`.
  */
 export const TUNNEL_URL_WAIT_MS = 20_000;
 
-/** How often the log is re-read while that wait runs. */
 const TUNNEL_URL_POLL_MS = 250;
 
 /** The tunnel this project's dev server currently advertises, or null. */
@@ -803,12 +775,8 @@ function currentTunnelUrlSync(projectRoot: string): string | null {
 }
 
 /**
- * The tunnel host, from the log or from the dev server itself.
- *
- * The log is asked first because it costs nothing, and because `Waiting on <url>` is the dev
- * server's own announcement. It is not always there: a detached `--tunnel` run's log held no host
- * at all while the tunnel was up [observed — live run S3, 2026-08-26]. The manifest of the dev
- * server this run already has a lock for carries the same address, one request away.
+ * The tunnel host, from the log or else from the dev server's manifest. The log costs nothing, but
+ * it can hold no host while the tunnel is up.
  */
 async function currentTunnelUrlAsync(
   projectRoot: string,
@@ -823,14 +791,8 @@ async function currentTunnelUrlAsync(
 }
 
 /**
- * Wait for the tunnel URL, but only for a run that asked for one.
- *
- * A run with no `--tunnel` has nothing to wait for and pays nothing: the whole cost of this is
- * paid by the runs it is for.
- *
- * `hasExited` ends the wait early, because a tunnel cannot arrive from a process that is gone —
- * and this is the wait the child died inside of while the parent went on to report `ready: true`
- * (F61, S4).
+ * Wait for the tunnel URL, only for a run that asked for one. `hasExited` ends the wait early: a
+ * tunnel cannot arrive from a process that is gone.
  */
 async function waitForTunnelUrlAsync(
   projectRoot: string,
@@ -876,12 +838,7 @@ async function boundDeviceAsync(
   );
 }
 
-/**
- * This CLI's own entry script, for the child to run.
- *
- * `process.argv[1]` is the `bin/cli.js` that the caller invoked, whatever it is installed as,
- * which is the one thing guaranteed to start the same CLI the parent is.
- */
+/** This CLI's own entry script, so the child runs the same CLI as the parent. */
 function resolveBinPath(): string {
   const bin = process.argv[1];
   if (!bin) {

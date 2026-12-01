@@ -82,18 +82,15 @@ export const devStopHelp: CommandHelp = {
 export const agentCliDevStop: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
-      // Types
       '--help': Boolean,
-      // Aliases
       '-h': '--help',
     },
     {
       argv,
-      // The remaining options are resolved by `resolveDevStopOptions`.
+      // `resolveDevStopOptions` resolves the other options and rejects a stray argument
+      // (llp/0010 §Registry rules, rule d).
       permissive: true,
       command: 'dev:stop',
-      // The permissive parse puts unrecognized options into `_`, so this command's own resolver is
-      // what rejects a stray argument (llp/0010 §Registry rules, rule d).
       positionalArgs: 'own',
     }
   );
@@ -102,7 +99,7 @@ export const agentCliDevStop: Command = async (argv) => {
     printCommandHelp(devStopHelp);
   }
 
-  // Load modules after the help prompt so `npx @expo/agent-cli dev:stop -h` shows as fast as possible.
+  // Load modules after the help prompt so `dev:stop -h` shows fast.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveDevStopOptions } =
@@ -112,9 +109,6 @@ export const agentCliDevStop: Command = async (argv) => {
     const options = resolveDevStopOptions(argv ?? []);
     const projectRoot = findUpProjectRootOrAssert(process.cwd());
     const { devStopAsync } = require('./stopAsync') as typeof import('./stopAsync');
-    const code = await devStopAsync(projectRoot, options);
-    // An outcome, not an error: the command has already printed everything it has to say, and
-    // the code is what the caller branches on (llp/0010 §Exit codes).
-    return code;
+    return await devStopAsync(projectRoot, options);
   })();
 };

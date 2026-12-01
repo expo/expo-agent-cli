@@ -52,14 +52,9 @@ import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
 import { devServerRunningStopAsync } from './runningDevServer';
 import type { OutcomeExitCode } from '../exitCodes';
 
-/**
- * Probe the project, emit the plan, and run it.
- *
- * @returns 0 after a successful foreground run or plan, or the detached parent's result.
- */
+/** @returns 0 after a successful foreground run or plan, or the detached parent's result. */
 export async function devAsync(projectRoot: string, options: DevOptions): Promise<OutcomeExitCode> {
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — line 1 of the detached
-  // log, so a parent can tell which run wrote it.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — line 1 of the detached log.
   if (options.detachedChild) {
     Log.progress(detachedPidLine(process.pid));
   }
@@ -70,18 +65,15 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
     await assertEasProjectConfiguredAsync(projectRoot);
   }
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — before the probe, because
-  // the child does the probe: this run's whole job is to start that child and report on it. A
-  // detached run reads the lock in devDetachAsync.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — before the probe, which the
+  // child does.
   if (options.detach) {
     const { devDetachAsync } = require('./detachAsync') as typeof import('./detachAsync');
     return (await devDetachAsync(projectRoot, options)).code;
   }
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — one dev server per project.
-  // The lock is read once, before the project is probed. A run stops here on a live one and spends
-  // nothing below this line, the last-request record included: a request the lock refused never
-  // replaces the one that started the running server. A plan goes on, because it prints the rule
-  // and the reasons, and stops in its port block on the same lock.
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
+  // A run stops on a live lock before the last-request record, so a refused request never replaces
+  // the request of the running server. A plan goes on and stops in its port block.
   const lock = await readDevServerLockAsync(projectRoot);
   if (lock && options.mode !== 'plan') {
     throw await devServerRunningStopAsync(projectRoot, lock, options);
@@ -93,15 +85,10 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   const state = await probeProjectStateAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });
-  // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the resolver binds the device for a
-  // draft that builds nothing, before its presence probe; a draft that builds is bound below, after
-  // the refusals, so no simulator is created for a run that then refuses.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the resolver binds the device
+  // for a draft that builds nothing, before its presence probe.
   const acquireDevice = deviceCallbackFor(projectRoot, options, lock, orphan.claim.claimedPort);
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection
-  // One call that folds in everything outside the project: the developer's config, the flags they
-  // typed, this host and the toolchain probe. The backend is chosen **here**, before the plan is
-  // printed, so the steps an agent approves are the steps that run — never swapped mid-run
-  // (llp/0008 §Plan-with-cost dry run).
   const {
     plan: forwardedPlan,
     acquired: boundEarly,
@@ -116,11 +103,10 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   const bindsHere = forwardedPlan.buildLocation != null;
   const stopped = plan.devServerPort?.state === 'running';
   let acquired = boundEarly;
-  const implicitEas = isImplicitEas(plan);
+  const implicitEas =
+    plan.buildLocation?.runsOn === 'eas' && plan.buildLocation.selection?.implicit === true;
 
   // @ref llp/0009-smart-followups.rfc.md §Examples per command
-  // `--plan` stops here, so its follow-ups are about the plan itself and the plan object is the
-  // whole answer.
   if (options.mode === 'plan') {
     // A plan that stops binds nothing, so it says nothing about a device.
     if (!implicitEas && !stopped) {
@@ -134,8 +120,6 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   }
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken.
-  // Detection may say the cloud is the only route this host leaves; it may not spend the caller's
-  // EAS credits on that finding. A flag or the config is a person's own choice and runs.
   if (implicitEas) {
     throw implicitEasRouteError(plan, options.platform);
   }
@@ -153,11 +137,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   }
 
   // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope
-  // The plan is always emitted before anything runs — on the `cli:start_plan` event for a driving
-  // agent, and as a table for a person. In `--json` mode it is *not* printed here: stdout is
-  // reserved for the one object this run prints when it ends, which is either the plan with its
-  // follow-ups or the error envelope. Printing the plan first and then running a dev server that
-  // appends its log to the same stream is what made this command's output unparseable.
+  // Not printed in `--json` mode: stdout holds only the one object the run prints at its end.
   emitStartPlan(plan, {
     mode: 'smart',
     print: options.json ? 'none' : 'text',
@@ -165,10 +145,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Where a build runs
-  // On stderr, and before the first step, because this is the one thing that decides whether the
-  // plan below is worth starting: a build that cannot run here fails many minutes in, at a compiler
-  // error about a toolchain, and the command that does work is `eas build`. Said out loud even in
-  // `--json` mode, where the plan carrying the same fact is not printed until the run is over.
+  // Before the first step, and on stderr in `--json` mode too: the build would fail minutes in.
   warnUnbuildable(plan);
 
   if (plan.devServerPort?.movedFrom != null) {
@@ -178,17 +155,13 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
     );
   }
 
-  // The follow-ups of a run are the *dev server's*, and in `--json` mode they are computed after
-  // it so they can name the port it actually took. A terminal cannot wait for that: the bundler
-  // takes the screen and anything printed afterwards scrolls away with its output.
+  // In `--json` mode the follow-ups come after the run, with the port the dev server took. A
+  // terminal cannot wait: the bundler output scrolls them away.
   if (!options.json) {
     reportFollowUps('dev', await resolveRunFollowUpsAsync(projectRoot, plan, options, PLANNED), {});
   }
 
-  // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated — the plan was printed
-  // above, and then it runs. `dev` was asked to get this app onto a device, and a build is how that
-  // is done; there is no second act of consent, in a terminal or out of one. `--plan` is the run
-  // that stops.
+  // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
   const run = await executeDevPlanAsync(projectRoot, plan, state, options, acquired);
 
   if (options.json) {
@@ -212,7 +185,13 @@ async function resolveDevPlanAsync(
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   const resolved =
     options.deviceBackendSource === 'config' && options.open
-      ? { ...resolvedPlan, reasons: [...resolvedPlan.reasons, configSessionReason()] }
+      ? {
+          ...resolvedPlan,
+          reasons: [
+            ...resolvedPlan.reasons,
+            `The app runs on an EAS Simulator session because ${CONFIG_LOCATION} sets deviceBackend to "eas". A session bills until it stops: "${PROGRAM_PREFIX} dev:stop --eas" ends it, and --local runs on this machine instead.`,
+          ],
+        }
       : resolvedPlan;
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The plan approved is the plan run
@@ -227,7 +206,6 @@ async function reportRunResultAsync(
   run: ExecutedDevPlan,
   options: DevOptions
 ): Promise<void> {
-  // One object, when the run is over and there is something true to say about it.
   const ran = run.plan;
   // A run whose last step started no dev server (a forwarded `--no-bundler`) has nothing that
   // reported a port, so its follow-ups read the plan, as they do before a run.
@@ -244,8 +222,7 @@ async function reportRunResultAsync(
 /** Print the `--plan` result with its follow-ups. */
 function emitPlanOnly(plan: StartPlan, state: ProjectState, options: DevOptions): void {
   const followups = followUpsEnabled(options.followups)
-    ? // The typed flag, not the resolved platform: this is the plan the caller asked for, and the
-      // command that runs it has to ask for the same one (F103).
+    ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
       buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
       })
@@ -268,21 +245,12 @@ function warnDroppedExpoArgs(plan: StartPlan, dropped: string[]): void {
   }
 }
 
-/** True when the plan builds on EAS only because detection found no other route. */
-function isImplicitEas(plan: StartPlan): boolean {
-  return plan.buildLocation?.runsOn === 'eas' && plan.buildLocation.selection?.implicit === true;
-}
-
 /**
  * The callback the resolver runs for a native draft, and `devAsync` runs for a draft that builds.
  *
  * @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it
- * Only a plan reaches this with this project's dev-server lock live, and it answers null before
- * the binding is read: a run stopped on that lock before the probe (llp/0004 §A busy port). Then
- * only where this host runs the platform's device; nothing for `--eas`, whose device is a session;
- * nothing under `AGENT_CLI_NO_DEVICE`. A run then refuses a named `--port` that is taken, when the
- * draft serves, so no device is created for a run that then stops on the port. `--plan` inspects
- * the own binding and acquires nothing.
+ * A run refuses a taken named `--port` before it acquires, so it creates no device and then stops
+ * on the port. `--plan` inspects the own binding and acquires nothing.
  */
 function deviceCallbackFor(
   projectRoot: string,
@@ -318,9 +286,8 @@ function deviceCallbackFor(
 }
 
 /**
- * The platform this run binds a local device for, or null when it binds none: `--web`, `--eas`,
- * devices off, or a host that cannot run the platform's device, where `dev` serves for a device
- * somewhere else, as on main.
+ * The platform this run binds a local device for, or null: `--web`, `--eas`, devices off, or a host
+ * that cannot run the platform's device.
  */
 function boundPlatform(options: DevOptions): DevicePlatform | null {
   const platform = options.platform;
@@ -409,17 +376,10 @@ async function withPlannedDevice(
     : plan;
 }
 
-function configSessionReason(): string {
-  return `The app runs on an EAS Simulator session because ${CONFIG_LOCATION} sets deviceBackend to "eas". A session bills until it stops: "${PROGRAM_PREFIX} dev:stop --eas" ends it, and --local runs on this machine instead.`;
-}
-
 /**
  * The stop for a plan whose EAS route nobody chose.
  *
  * @ref llp/0015-backend-selection-and-config.rfc.md §The selection
- * Exit 1 with the two ways out, like every other refusal of a command line that has not said
- * enough: the platform flag, `--eas` against `--local`. The plan is not run and nothing is spawned,
- * so nothing has been billed by the time this is read.
  */
 function implicitEasRouteError(plan: StartPlan, platform: PlanPlatform): CommandError {
   const location = plan.buildLocation!;
@@ -436,16 +396,11 @@ function implicitEasRouteError(plan: StartPlan, platform: PlanPlatform): Command
 }
 
 /**
- * Warn, once, when the plan builds here and this machine cannot.
+ * Warn, once, when the plan builds here and this machine cannot. It names who asked for the local
+ * build, so the reader knows which line to change.
  *
  * @ref llp/0015-backend-selection-and-config.rfc.md §The selection
- * This is now the *rare* case, and the change is the point of the whole feature: detection routes
- * a build it knows cannot happen here to the cloud while the plan is being made, so a local plan
- * on a machine with no toolchain is one somebody asked for by name. The warning says who asked, so
- * the reader knows which line to change.
- *
- * Only for `missing`: `unknown` has established nothing about the machine, and a warning about a
- * toolchain that is probably installed is noise on every run that follows.
+ * Only for `missing`: `unknown` has established nothing, and a warning on every run is noise.
  */
 function warnUnbuildable(plan: StartPlan): void {
   const location = plan.buildLocation;

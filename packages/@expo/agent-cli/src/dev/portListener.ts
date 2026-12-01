@@ -1,14 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-// Who is listening on a TCP port, asked of the operating system.
-//
-// Only `dev:stop` needs this, and only for the case the dev-server lock cannot answer: a port that
-// something is on with no lock behind it. The answer is used to *name* that process in a report,
-// and — with `--force` and a second, independent proof — to signal it.
-//
-// Deliberately best-effort. `lsof` is not installed everywhere, `netstat` prints differently
-// across Windows versions, and neither is worth a hard dependency for a report line. A lookup that
-// cannot run answers null, and the caller says "a process this machine would not name" rather than
-// inventing one.
+// Who listens on a TCP port. Best effort: `lsof` is not installed everywhere and `netstat` output
+// differs across Windows versions, so a lookup that cannot run answers none, and never throws.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +8,6 @@ import path from 'node:path';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { isPortBindableAsync } from './portCollision';
 
-/** How long the lookup may take before it is abandoned, in milliseconds. */
 const LOOKUP_TIMEOUT_MS = 2000;
 
 export interface PortListener {
@@ -25,21 +16,14 @@ export interface PortListener {
   command: string;
 }
 
-/**
- * The process listening on a TCP port, or null when it cannot be established. With more than one,
- * the first `lsof` or `netstat` lists.
- *
- * Never throws: a machine with no `lsof` is the ordinary case on a minimal container, and the
- * command that asks has a report to print either way.
- */
+/** The first process listening on a TCP port, or null when it cannot be established. */
 export async function findPortListenerAsync(port: number): Promise<PortListener | null> {
   return (await findPortListenersAsync(port))[0] ?? null;
 }
 
 /**
- * Every process listening on a TCP port, each once; empty when none or when it cannot be
- * established. Two can hold one port: a server on `[::1]` and another on `127.0.0.1` [observed —
- * macOS], so a proof about one process asks for all of them.
+ * Every process listening on a TCP port, each once; empty when none or unknown. A server on `[::1]`
+ * and another on `127.0.0.1` can hold one port, so a proof about one process asks for all of them.
  */
 export async function findPortListenersAsync(port: number): Promise<PortListener[]> {
   try {
@@ -47,30 +31,19 @@ export async function findPortListenersAsync(port: number): Promise<PortListener
       ? await findWindowsListenersAsync(port)
       : await findPosixListenersAsync(port);
   } catch {
-    // "Never throws" is the contract, and it has to hold for the spawn itself as well as for its
-    // result: a machine that cannot start `lsof` at all is the same answer as one with no `lsof`.
     return [];
   }
 }
 
 /**
- * Whether *something* holds this port, without asking who.
- *
- * The lookup above is best effort, and a null from it means two very different things: the port is
- * quiet, or the port is busy and this machine would not say by whom. `dev:stop` used to report the
- * first for both — "nothing is listening on port 8195" about a port a `python3 -m http.server` was
- * on [observed — friction run 7, F72]. A bind attempt settles it without naming anyone: a port that
- * cannot be bound is a port in use.
- *
- * Only the loopback interface, which is the same interface every other check in `dev:stop` uses.
- *
+ * Whether something holds this loopback port, by a bind: a null listener can also be a busy port
+ * whose holder this machine would not name.
  * @ref llp/0021-honest-reports.rfc.md §How they show up
  */
 export async function isPortInUseAsync(port: number): Promise<boolean> {
   return !(await isPortBindableAsync(port));
 }
 
-/** `lsof -nP -iTCP:<port> -sTCP:LISTEN -FpcR` — one field per line, which is the parseable form. */
 async function findPosixListenersAsync(port: number): Promise<PortListener[]> {
   const { stdout, exitCode, spawnError } = await spawnCaptureAsync(
     'lsof',
@@ -85,9 +58,8 @@ async function findPosixListenersAsync(port: number): Promise<PortListener[]> {
 }
 
 /**
- * Linux `lsof` names a process by its main thread, and Node 24 names that thread `MainThread`
- * [observed — tier0-e2e on ubuntu-24.04, Node 24]. The executable in `/proc/<pid>/cmdline` names
- * the process itself, so a dev server reads as `node` again.
+ * Linux `lsof` names a process by its main thread, which Node 24 names `MainThread`. The executable
+ * in `/proc/<pid>/cmdline` names the process, so a dev server reads as `node` again.
  */
 function withExecutableName(listener: PortListener): PortListener {
   try {
@@ -99,10 +71,8 @@ function withExecutableName(listener: PortListener): PortListener {
 }
 
 /**
- * Read `lsof -F` output: one record per line, the first character naming the field.
- *
- * The field form is used rather than the columns because the columns are whitespace-aligned and a
- * command name with a space in it silently shifts every column after it.
+ * Read `lsof -F` output: the first character of a line names the field. The columns form would
+ * shift every column after a command name that has a space.
  */
 export function parseLsofFields(stdout: string): PortListener[] {
   const listeners = new Map<number, PortListener>();
@@ -111,7 +81,7 @@ export function parseLsofFields(stdout: string): PortListener[] {
     const field = line[0];
     const value = line.slice(1).trim();
     if (field === 'p') {
-      // Each process starts a new record; a pid listed again is the same listener.
+      // A pid listed again is the same listener.
       const pid = Number(value);
       current = undefined;
       if (Number.isInteger(pid) && pid > 0) {
@@ -125,7 +95,6 @@ export function parseLsofFields(stdout: string): PortListener[] {
   return [...listeners.values()];
 }
 
-/** `netstat -ano` for the pids, then `tasklist` for what each pid is. */
 async function findWindowsListenersAsync(port: number): Promise<PortListener[]> {
   const netstat = await spawnCaptureAsync('netstat', ['-ano'], { timeoutMs: LOOKUP_TIMEOUT_MS });
   if (netstat.spawnError || netstat.exitCode !== 0) {

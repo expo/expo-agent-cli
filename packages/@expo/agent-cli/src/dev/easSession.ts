@@ -1,7 +1,4 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
-// Make sure this project has an EAS Simulator session with the app on it: reuse the one in
-// progress, or start one pointed at the dev server's tunnel, and record it. `./openAppEas.ts` opens
-// the app on the session this returns.
 
 import path from 'path';
 import {
@@ -39,74 +36,43 @@ import { fetchAdvertisedUrlAsync } from './advertisedUrl';
 import { event } from './events';
 import { easCommandPrefix } from '../utils/easCli';
 
-/** How long the dev server may take to advertise a tunnel host before the open gives up. */
 export const EAS_TUNNEL_WAIT_MS = 120_000;
 
-/** How often the dev server is asked for its advertised host while the tunnel comes up. */
 const TUNNEL_POLL_MS = 2_000;
 
-/**
- * How long `eas simulator` may take to start a session and report it ready.
- *
- * A session boots a virtual machine, installs an app, and launches it; two to four minutes was the
- * observed range, and a start that never becomes ready is given up on by the EAS CLI's own wait
- * (ten minutes) before this bound is reached [observed — expo-ci, 2026-09-06].
- */
+/** Above the EAS CLI's own ten-minute ready wait, so the CLI gives up first and says why. */
 export const EAS_SESSION_START_TIMEOUT_MS = 15 * 60_000;
 
 export interface EnsureEasSessionOptions {
   platform: NativePlatform;
-  /** Whether the plan aims at Expo Go, which the session installs itself with `--expo-go`. */
   expoGo: boolean;
-  /** Where the dev server this run started listens, on this machine. */
   devServerUrl: string;
-  /**
-   * The EAS build the session installs, for a development build. Null for Expo Go. For a
-   * development build, null makes a new session look up the finished simulator build of this
-   * fingerprint.
-   */
+  /** Null for Expo Go. For a development build, null makes a new session look up the build. */
   buildId: string | null;
   /** Whether that lookup may read the per-platform fingerprint out of the project's record. */
   fingerprintCache?: boolean;
-  /** Whether the work is still worth performing, checked between the slow stages. */
   stillWanted?: () => boolean;
   /** What the session is called on expo.dev, for a person scanning the list later. */
   sessionName?: string;
-  /**
-   * Whether a session this run starts outlives it: true for a detached `dev` and a reopen, false
-   * for smoke and a foreground `dev`, which stop it through `releaseStartedSessionAsync`
-   * (llp/0035 §Preserved sessions). Only the progress line reads it here.
-   */
+  /** Only the progress line reads it here. @see llp/0035-one-device-per-worktree.rfc.md §Preserved sessions */
   keepSession: boolean;
-  /** The reason a development build with no build to install fails with, before any tunnel wait. */
   noBuildReason?: string;
-  /** Injected for tests. */
   waits?: { tunnelMs?: number; sessionStartMs?: number };
 }
 
-/** What making sure there is a session with the app on it amounted to. */
 export interface EnsureEasSessionReport {
-  /** A session on this platform is up, with the app on it (started) or at least drivable (reused). */
   ok: boolean;
-  /** The session, or null when none was reached. */
   sessionId: string | null;
-  /** Whether this run started the session, rather than finding one up. */
   started: boolean;
-  /** The tunnel host the session was pointed at, when one was found. */
   tunnelHost: string | null;
-  /** The URL that loads the app against this dev server, once the tunnel was known. */
   openUrl: string | null;
-  /** Where a person watches the session, when the EAS CLI printed it. */
   sessionUrl: string | null;
-  /** Why there is no session. Null exactly when {@link ok} is true. */
+  /** Null exactly when {@link ok} is true. */
   reason: string | null;
-  /** The one-session-per-worktree refusal, when {@link reason} is that refusal. */
   refusal?: CommandError;
-  /** What the bind reported about keeping {@link CLOUD_SESSION_ENV_FILE} out of git. */
   gitExclude?: 'added' | 'tracked' | 'overridden';
 }
 
-/** The argv of the session start, pure and exported so the test table pins it. */
 export function buildSessionStartArgs({
   platform,
   app,
@@ -119,8 +85,7 @@ export function buildSessionStartArgs({
   name: string;
 }): string[] {
   return [
-    // `eas simulator` rather than `eas simulator:start`: that is the command name in the CLI's own
-    // manifest, and the one carrying `--expo-go` [observed — eas-cli 22.6 `oclif.manifest.json`].
+    // Not `simulator:start`: only `simulator` takes `--expo-go`.
     'simulator',
     '--platform',
     platform,
@@ -138,22 +103,14 @@ export function buildSessionStartArgs({
 }
 
 /**
- * The session id out of what `eas simulator` printed.
- *
- * `Simulator session created (id: <id>)` is printed as soon as the session exists — before the
- * wait for readiness, so a start that then fails still names the session it billed
- * [observed — eas-cli 23.2 `simulator/index.ts`; expo-ci, 2026-09-06]. The `--json` form is read
- * too, for a caller that passed it.
+ * `Simulator session created (id: <id>)` prints before the ready wait, so a start that then fails
+ * still names the session it billed. Without `--json` the id is followed by `, saved to …`.
  */
 export function readSessionId(output: string): string | null {
-  // `(id: <id>)` with `--json`, and `(id: <id>, saved to .env.eas-simulator)` without it — the
-  // form this CLI runs, which the first regex here did not read [observed — live, expo-ci,
-  // 2026-09-08: "Opened the app on EAS Simulator session (id unknown)" beside the session's URL].
   const created = /Simulator session created\s*\(id:\s*([^\s,)]+)/.exec(output);
   if (created) {
     return created[1]!;
   }
-  // The session page names it too, and is printed on the same line.
   const fromUrl = /simulator-sessions\/([^\s/)]+)/.exec(output);
   if (fromUrl) {
     return fromUrl[1]!;
@@ -166,23 +123,17 @@ export function readSessionId(output: string): string | null {
         return parsed.id;
       }
     } catch {
-      // Not JSON, or not the JSON of a session — the line above is the answer then.
+      // Not the JSON of a session.
     }
   }
   return null;
 }
 
-/** The session's page on expo.dev out of what `eas simulator` printed, or null. */
 export function readSessionUrl(output: string): string | null {
   return /https:\/\/expo\.dev\/\S*simulator-sessions\/[^\s)]+/.exec(output)?.[0] ?? null;
 }
 
-/**
- * Make sure this project has an EAS Simulator session on `platform` with the app on it.
- *
- * Reuses the session in progress on that platform when there is one, and otherwise starts one with
- * the app and the tunnelled launch URL on its command line. Never throws.
- */
+/** Reuses the session on `platform`, or starts one, then binds it. Never throws. */
 export async function ensureEasSessionAsync(
   projectRoot: string,
   options: EnsureEasSessionOptions
@@ -263,10 +214,7 @@ async function excludeCloudSessionEnvFromGitAsync(
   return undefined;
 }
 
-/**
- * Whether a listing that can be read no longer shows a session this run started after Metro
- * stopped: a concurrent `dev:stop --eas` may have ended it. A listing that cannot be read keeps it.
- */
+// A concurrent `dev:stop --eas` may have ended the session after Metro stopped.
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
 async function endedBeforeBindAsync(
   projectRoot: string,
@@ -283,11 +231,7 @@ async function endedBeforeBindAsync(
   return !(isLive(probe) && probe.session.id === sessionId);
 }
 
-/**
- * A session this run started and could not bind. Stopped at once, unless a binding in this
- * worktree records it: another run may have selected it through the dotenv and bound it.
- */
-// @ref llp/0035-one-device-per-worktree.rfc.md §Session binding — a session no binding records belongs to no run
+// @ref llp/0035-one-device-per-worktree.rfc.md §Session binding
 async function releaseUnrecordedStartAsync(
   projectRoot: string,
   session: EnsureEasSessionReport,
@@ -348,11 +292,8 @@ async function ensureSessionAsync(
     ...partial,
   });
 
-  // 1. A session this project already has, on this platform, is the device: reuse it. Asked before
-  //    the tunnel, because a session that is up needs no URL from here — `openRouteAsync` builds
-  //    the deep link it is sent — and a gate whose dev server carries no tunnel yet must not wait
-  //    two minutes to learn that the session it is about to drive was there all along. The deep
-  //    link still needs the tunnel, so the open after this waits for it (`openAppOnEasAsync`).
+  // Probe before the tunnel wait: a reused session needs no URL from here, and a dev server with
+  // no tunnel yet must not cost two minutes to find a session that was already up.
   const easCli = resolveEasCli(projectRoot);
   if (!easCli) {
     return failed(
@@ -378,8 +319,7 @@ async function ensureSessionAsync(
     boundIds: claim.boundIds,
     timeoutMs: CLOUD_SESSION_TIMEOUT_MS,
   });
-  // The renewal kept a reap off a session that may still be alive. One the listing does not show
-  // is not, so its binding keeps the lease it had.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Session binding (the provisional renew)
   if (claim.renewed && !(isLive(probe) && probe.session.id === claim.renewed.id))
     await restoreRenewedLeaseAsync(claim.renewed);
   if (probe.state === 'active' && probe.session.platform === platform) {
@@ -413,9 +353,8 @@ async function ensureSessionAsync(
     return failed('the dev server stopped before a session was started');
   }
 
-  // 2. The app a new session installs. A development build with no id is looked up here, after the
-  //    reuse above and before the tunnel wait: only a new session pays for the lookup, and a run
-  //    with no build fails without waiting for a tunnel it would not use.
+  // After the reuse and before the tunnel wait: only a new session pays for the lookup, and a run
+  // with no build fails without the wait.
   const buildId = options.expoGo
     ? null
     : (options.buildId ??
@@ -432,8 +371,6 @@ async function ensureSessionAsync(
     );
   }
 
-  // 3. The tunnel, which a session about to be started is pointed at. Asked of the dev server
-  //    itself: its manifest names the origin a device uses.
   const tunnelHost = await waitForTunnelHostAsync(options, stillWanted);
   event('open_app_eas_tunnel', { platform, host: tunnelHost });
   if (!tunnelHost) {
@@ -445,9 +382,7 @@ async function ensureSessionAsync(
     );
   }
 
-  // 4. The URL the app opens on the session, in the form the app it is takes: `exp://<host>` for
-  //    Expo Go, `<scheme>://?__expo_url=…` for a development build. Resolved the
-  //    way `navigate` resolves it, so the two commands never disagree about the link.
+  // Resolved as `navigate` resolves it, so the two commands never disagree about the link.
   let openUrl: string;
   try {
     openUrl = await resolveEasOpenUrlAsync(projectRoot, options, tunnelHost);
@@ -461,7 +396,6 @@ async function ensureSessionAsync(
     return failed('the dev server stopped before a session was started', { tunnelHost, openUrl });
   }
 
-  // 5. No usable session: start one, with the app and the URL on the command line.
   const app = buildId ? ({ expoGo: false, buildId } as const) : ({ expoGo: true } as const);
   const args = buildSessionStartArgs({
     platform,
@@ -523,7 +457,6 @@ async function ensureSessionAsync(
   };
 }
 
-/** The connection URL for the app the plan selected, shared by new and reused sessions. */
 export async function resolveEasOpenUrlAsync(
   projectRoot: string,
   options: EnsureEasSessionOptions,
@@ -546,8 +479,7 @@ export async function resolveEasOpenUrlAsync(
       `no URL to point ${options.expoGo ? 'Expo Go' : 'the development build'} at this dev server could be built — ${resolved.resolution}`
     );
   }
-  // Full URL routes bypass openRoute's host check. Refuse a resolver fallback to LAN or loopback,
-  // or any other host than the tunnel just read from the manifest.
+  // A full URL bypasses openRoute's host check, so refuse any host but the tunnel.
   const serverUrl = options.expoGo
     ? connect.url
     : new URL(connect.url).searchParams.get('__expo_url');
@@ -557,7 +489,6 @@ export async function resolveEasOpenUrlAsync(
   return connect.url;
 }
 
-/** The dev server's advertised tunnel host, polled for until it appears or the wait runs out. */
 export async function waitForTunnelHostAsync(
   options: EnsureEasSessionOptions,
   stillWanted: () => boolean

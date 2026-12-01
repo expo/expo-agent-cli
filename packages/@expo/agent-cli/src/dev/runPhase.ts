@@ -1,14 +1,13 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
-// What each phase of this project's running dev run means to a command that would start another.
 // The refusal of a second `dev`, the plan's reason, follow-up and port row, `status` and
-// `dev:stop --release` take their words and their next command from this table. The detach report
-// and its errors describe the detach itself, and keep their own words.
+// `dev:stop --release` take their words from this table, so they agree. The detach report keeps
+// its own words.
 
 import { PROGRAM_PREFIX } from '../programName';
 import type { RebuildNeed } from '../plan/types';
 import type { RunningDevServerPhase } from '../project/types';
 
-/** Where the run is, as a reader names it. `pid` is left out where the reader does not know it. */
+/** `pid` is left out where the reader does not know it. */
 export type RunAt = { port: number; pid?: number };
 
 export interface RunPhase {
@@ -31,10 +30,10 @@ export interface RunPhase {
 const pidOf = ({ pid }: RunAt) => (pid == null ? '' : ` (pid ${pid})`);
 const stopAndRetry = `or stop it with "${PROGRAM_PREFIX} dev:stop" and run this command again.`;
 
-/** A run with no dev server to smoke names its own next command. */
-type UnservedPhase = Exclude<RunningDevServerPhase, 'serving'>;
-
-export const RUN_PHASE: Record<UnservedPhase, RunPhase & { command: string }> & {
+export const RUN_PHASE: Record<
+  Exclude<RunningDevServerPhase, 'serving'>,
+  RunPhase & { command: string }
+> & {
   serving: RunPhase & { command: null };
 } = {
   building: {
@@ -87,7 +86,11 @@ export function restartCommand(devCommand: string): string {
   return `${PROGRAM_PREFIX} dev:stop && ${devCommand}`;
 }
 
-/** The `serving` row when the plan must build. @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server */
+/**
+ * The `serving` row when the plan must build.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+ */
 export function rebuildRow(devCommand: string): RunPhase & { command: string; restarts: true } {
   const command = restartCommand(devCommand);
   return {
