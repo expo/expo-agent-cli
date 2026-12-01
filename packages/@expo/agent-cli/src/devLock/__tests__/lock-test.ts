@@ -4,6 +4,7 @@
 // connection — so these tests bind a real address in a real temporary project.
 
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 
 import { lockAddressFor } from '../address';
@@ -171,6 +172,24 @@ describe('dev server lock', () => {
 
     expect(second).toMatchObject({ status: 'in-use', holder: first });
     // The first holder still owns the address, and still answers with its own port.
+    expect(await readDevServerLockAsync(projectRoot)).toEqual(first);
+  });
+
+  // Two binds at the same moment: macOS answers the bind that lost with EEXIST, not EADDRINUSE.
+  // One process cannot race itself, so the kernel's answer is put in place of the listen.
+  it(`refuses a lock that another process bound at the same moment`, async () => {
+    const projectRoot = makeProjectRoot();
+    const first = lockInfo(projectRoot, 8089);
+    await acquireAsync(first);
+    vi.spyOn(net.Server.prototype, 'listen').mockImplementationOnce(function (this: net.Server) {
+      const error = Object.assign(new Error('listen EEXIST'), { code: 'EEXIST' });
+      queueMicrotask(() => this.emit('error', error));
+      return this;
+    });
+
+    const second = await acquireAsync(lockInfo(projectRoot, 8090));
+
+    expect(second).toMatchObject({ status: 'in-use', holder: first });
     expect(await readDevServerLockAsync(projectRoot)).toEqual(first);
   });
 
