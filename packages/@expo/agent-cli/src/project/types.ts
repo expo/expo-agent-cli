@@ -2,6 +2,7 @@
 // Shared contract for the project-state probe, the Expo Go compatibility check, the
 // post-install impact classifier, and the smart start plan engine. Pure data — no I/O here.
 import type { DevServerLockPhase } from '../devLock/types';
+import type { RebuildNeed } from '../plan/types';
 import type { RunsOn } from '../toolchain/runsOn';
 import type { PlanBuildLocation } from '../toolchain/types';
 import type { FingerprintResult, FingerprintSource } from './fingerprint';
@@ -161,7 +162,8 @@ export interface StartPlan {
  * - `named`: the caller named the port; `taken` is true when it could not be bound.
  * - `running`: this project's dev server already holds its lock on `port`, so the run stops before
  *   any step; `phase` is `building` or `finishing` when the lock says so, else `serving` when its `/status`
- *   answers for this project, else `starting`.
+ *   answers for this project, else `starting`. `rebuild` says whether the plan must build beside a
+ *   server that serves.
  */
 export type DevServerPort = {
   port: number;
@@ -169,7 +171,7 @@ export type DevServerPort = {
 } & (
   | { state: 'picked' }
   | { state: 'named'; taken: boolean }
-  | { state: 'running'; phase: RunningDevServerPhase }
+  | { state: 'running'; phase: RunningDevServerPhase; rebuild: RebuildNeed }
 );
 
 /** The lock's phase, with `serving` split by whether Metro answers `/status` (`starting`). */

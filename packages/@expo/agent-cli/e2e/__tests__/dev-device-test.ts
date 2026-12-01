@@ -148,8 +148,12 @@ describe('@expo/agent-cli dev, with devices on', () => {
         expect(plan.steps).toEqual([]);
         expect(plan.explicitDevice).toBeUndefined();
         expect(plan.reasons).not.toContainEqual(expect.stringContaining('reuse or start'));
-        expect(plan.followups.map((followup: { id: string }) => followup.id)).toEqual([
-          'dev-server-running',
+        // This fixture has no recorded build, so the plan builds: the next step stops the server.
+        expect(plan.followups).toEqual([
+          expect.objectContaining({
+            id: 'dev-server-restart',
+            command: `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --android --local --device ${EMULATOR_SERIAL} --port 8091 --json --detach --wait-ready`,
+          }),
         ]);
         expect(adb.calls().slice(before)).toEqual([]);
       } finally {

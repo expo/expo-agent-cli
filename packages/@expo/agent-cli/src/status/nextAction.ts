@@ -9,9 +9,11 @@ import { RUN_PHASE } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
+import type { CheckStatus } from '../installedApp/installedAppAsync';
 import type { LastBuildRecord } from '../plan/lastBuild';
-import { rerunDevCommand } from '../plan/rerun';
-import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
+import { rebuildNeed } from '../plan/rebuildNeed';
+import { rerunDevCommand, savedRequestArgs } from '../plan/rerun';
+import type { DeviceBackend, NativePlatform, PlanPlatform, RebuildNeed } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { ProjectState, StartPlan } from '../project/types';
 import { buildNextActionStatus, resolveDefaultPlatform } from './sections';
@@ -127,24 +129,27 @@ export interface NextActionFacts {
   deviceBackend: DeviceBackend;
   /** The plan `@expo/agent-cli dev` would make here, or null when it could not be made. */
   plan: StartPlan | null;
+  /** The installed check's verdict for {@link platform}, or null when it did not run. */
+  installed: CheckStatus | null;
   host: NextActionHost;
 }
 
-export function chooseNextAction({
-  state,
-  record,
-  platform,
-  recoveryPort,
-  devServer,
-  device,
-  devBuildScheme,
-  bindings,
-  ownLock,
-  request,
-  deviceBackend,
-  plan,
-  host,
-}: NextActionFacts): NextActionStatus {
+export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
+  const {
+    state,
+    record,
+    platform,
+    recoveryPort,
+    devServer,
+    device,
+    devBuildScheme,
+    bindings,
+    ownLock,
+    request,
+    deviceBackend,
+    plan,
+    host,
+  } = facts;
   const { cloud, cloudPlatform, bound, liveBound, expiredSession } = bindingsFor(
     bindings ?? [],
     platform,
@@ -186,6 +191,8 @@ export function chooseNextAction({
     unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
+  // A recorded EAS session is the device, and a restart would build for a local one.
+  const rebuild = cloud.length ? 'none' : rebuildBesideOwnServer(facts, ownServer, devNext);
   const { backend, devArgs, devCommand } = devRerun(platform, request, recoveryPort, devNext);
   if ((request || recoveryPort != null) && next.command.startsWith(`${PROGRAM_PREFIX} dev `))
     next.command =
@@ -203,20 +210,21 @@ export function chooseNextAction({
     };
   } else if (
     platform !== 'web' &&
-    bindings &&
-    !liveBound &&
-    // An app on an own EAS server can load from Metro while the session is not bound.
-    !(
-      devServer?.running &&
-      devServer.appsConnected > 0 &&
-      devServer.projectRootMatched !== false &&
-      ownServer?.easPlatform !== platform
-    ) &&
-    cloud.length === 0 &&
-    // `dev --eas` binds a cloud session and needs no local device tools. A project whose
-    // config puts this platform on EAS gets no local-device step.
-    (easServer != null ||
-      (deviceBackend !== 'eas' && !host.devicesDisabled && host.bindsPlatform(platform)))
+    (rebuild !== 'none' ||
+      (bindings &&
+        !liveBound &&
+        // An app on an own EAS server can load from Metro while the session is not bound.
+        !(
+          devServer?.running &&
+          devServer.appsConnected > 0 &&
+          devServer.projectRootMatched !== false &&
+          ownServer?.easPlatform !== platform
+        ) &&
+        cloud.length === 0 &&
+        // `dev --eas` binds a cloud session and needs no local device tools. A project whose
+        // config puts this platform on EAS gets no local-device step.
+        (easServer != null ||
+          (deviceBackend !== 'eas' && !host.devicesDisabled && host.bindsPlatform(platform)))))
   ) {
     // @ref llp/0021-honest-reports.rfc.md §How they show up
     const restart = ownServer != null && easServer == null ? restartStop(ownServer) : null;
@@ -235,6 +243,7 @@ export function chooseNextAction({
         (unreadable
           ? `The binding file ${unreadable} does not parse; a newer CLI may have written it.`
           : (easWhy ??
+            REBUILD_WHY[rebuild]?.(platform) ??
             (bound.length
               ? `The lease on the bound ${platform} device expired.`
               : `No ${platform} device is bound to this worktree.${restart ? ' The running dev server must restart to bind one.' : ''}`))) +
@@ -242,6 +251,35 @@ export function chooseNextAction({
     };
   }
   return next;
+}
+
+const MUST_STOP = 'The plan builds, and the running dev server must stop first.';
+const REBUILD_WHY: Partial<Record<RebuildNeed, (platform: NativePlatform) => string>> = {
+  proven: (platform) =>
+    `The ${platform} app on the device was built before a native change. ${MUST_STOP}`,
+  likely: (platform) =>
+    `No recorded ${platform} build matches the project, and the device did not say what it has. ${MUST_STOP}`,
+};
+
+/**
+ * The rebuild need beside an own server. A server with an EAS session is left alone, because its
+ * stop ends the session.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+ */
+function rebuildBesideOwnServer(
+  { platform, deviceBackend, devServer, installed }: NextActionFacts,
+  ownServer: DevServerLockInfo | null,
+  devNext: NextActionStatus
+): RebuildNeed {
+  const beside =
+    platform !== 'web' &&
+    deviceBackend !== 'eas' &&
+    ownServer?.easPlatform === null &&
+    devServer?.running &&
+    devServer.projectRootMatched !== false &&
+    localPortOf(devServer.url) === ownServer.port;
+  return beside ? rebuildNeed(devNext, installed) : 'none';
 }
 
 /** Why `dev --eas` is the next step beside this platform's own EAS server. */
@@ -329,8 +367,7 @@ function devRerun(
 ): { backend: string | null; devArgs: string[]; devCommand: string } {
   const backend = request?.buildBackend ?? (devNext.command.includes(' --eas') ? 'eas' : null);
   const devArgs = [
-    ...(backend ? [`--${backend}`] : []),
-    ...(request?.runTarget ? [request.runTarget === 'expo-go' ? '--go' : '--dev-client'] : []),
+    ...savedRequestArgs(request, backend),
     ...(recoveryPort != null ? ['--port', String(recoveryPort)] : []),
   ];
   const devCommand = rerunDevCommand(

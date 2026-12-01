@@ -18,7 +18,6 @@ import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../f
 import { Log } from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
-import { readLastBuildRecord } from '../plan/lastBuild';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { PlanPlatform } from '../plan/types';
@@ -46,6 +45,7 @@ import {
 import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync';
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
+import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
 import { type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
@@ -84,9 +84,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   // and the reasons, and stops in its port block on the same lock.
   const lock = await readDevServerLockAsync(projectRoot);
   if (lock && options.mode !== 'plan') {
-    throw await devServerRunningStopAsync(projectRoot, lock, options.platform, {
-      eas: options.deviceBackend === 'eas',
-    });
+    throw await devServerRunningStopAsync(projectRoot, lock, options);
   }
   recordLastDevRequest(projectRoot, options);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
@@ -209,18 +207,7 @@ async function resolveDevPlanAsync(
   const { plan: resolvedPlan, acquired: boundEarly } = await resolveStartPlanAsync(
     projectRoot,
     state,
-    {
-      acquireDevice,
-      platform: options.platform,
-      requestedPlatform: options.platform,
-      open: options.open,
-      lastBuild: readLastBuildRecord(projectRoot),
-      requestedBackend: options.buildBackend,
-      requestedTarget: options.runTarget,
-      // @ref llp/0027-everything-on-eas.rfc.md
-      deviceBackend: options.deviceBackend,
-      fingerprintCache: options.fingerprintCache,
-    }
+    { acquireDevice, ...devPlanRequest(projectRoot, options) }
   );
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   const resolved =

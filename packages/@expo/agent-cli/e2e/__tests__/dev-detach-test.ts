@@ -22,6 +22,7 @@ import {
   executeAgentCliAsync,
   freePortAsync,
   holdDevLockAsync,
+  killAsync,
   installStubFingerprintAsync,
   readDevLockAsync,
   readEvents,
@@ -30,6 +31,7 @@ import {
   spawnAgentCli,
   stubExpoEnv,
   waitForAsync,
+  waitForDevLockAsync,
   waitForExitAsync,
 } from '../utils';
 import { DETACHED_LOG_PATH, cleanUpDetachedAsync, detachEnv, STUB_ALIVE_MS } from '../detachUtils';
@@ -879,6 +881,42 @@ describe('@expo/agent-cli dev --detach', () => {
       ]);
     } finally {
       await cleanUpDetachedAsync(projectRoot);
+    }
+  });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+  // The fixture has no recorded build, so its plan builds.
+  it('names dev:stop and then dev, not smoke, when the plan must build beside the server', async () => {
+    const projectRoot = await setupFixtureAsync('dev-client-app');
+    const port = await freePortAsync();
+    const env = stubExpoEnv(projectRoot);
+    const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
+      env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
+    });
+    const restart = (platform: string) =>
+      `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --local --json --detach --wait-ready`;
+
+    try {
+      expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+      for (const platform of ['ios', 'android']) {
+        const refused = await executeAgentCliAsync(
+          projectRoot,
+          // `--local`: a host that cannot build would take the EAS route, which no next step names.
+          ['dev', `--${platform}`, '--local', '--json'],
+          { env, reject: false }
+        );
+
+        expect(refused.exitCode, refused.all).toBe(20);
+        const { error } = JSON.parse(refused.stdout);
+        expect(error).toMatchObject({
+          code: 'DEV_SERVER_RUNNING',
+          data: { port, phase: 'serving', rebuild: 'likely' },
+          suggestedCommand: restart(platform),
+        });
+        expect(error.message).not.toContain('smoke --');
+      }
+    } finally {
+      await killAsync(server);
     }
   });
 

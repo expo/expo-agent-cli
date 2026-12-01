@@ -12,7 +12,7 @@ import type { ToolchainStatus } from '../toolchain/types';
 import { capFollowUps, type FollowUp } from './types';
 import { rerunDevCommand } from '../plan/rerun';
 import { withoutDeviceArgs } from '../dev/deviceOption';
-import { RUN_PHASE } from '../dev/runPhase';
+import { runningRow } from '../dev/runPhase';
 import { easCommandPrefix } from '../utils/easCli';
 
 /** Where `expo start` listens when the command line names no port. */
@@ -322,15 +322,18 @@ export function buildStartPlanFollowUps(
   // stop in the same place. The smoke example needs a device platform, which `--web` is not: a web
   // caller gets the project's default by the rule the run's error uses.
   if (plan.devServerPort?.state === 'running') {
-    const { port, phase } = plan.devServerPort;
+    const { port } = plan.devServerPort;
     const smokePlatform =
       requestedPlatform === 'ios' || requestedPlatform === 'android'
         ? requestedPlatform
         : defaultSmokePlatform(state.nativeDirs);
-    const row = RUN_PHASE[phase];
+    const row = runningRow(
+      plan.devServerPort,
+      rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv)
+    );
     return [
       {
-        id: 'dev-server-running',
+        id: row.restarts ? 'dev-server-restart' : 'dev-server-running',
         command: row.command ?? `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`,
         why: `${row.state({ port })}, so the plan has no steps. ${row.does}`,
       },

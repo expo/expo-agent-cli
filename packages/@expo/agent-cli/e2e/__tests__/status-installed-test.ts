@@ -13,11 +13,14 @@ import {
   collectOutput,
   executeAgentCliAsync,
   expoHomeOf,
+  freePortAsync,
   installStubFingerprintAsync,
+  killAsync,
   lastBuildFilePath,
   setupFixtureAsync,
   spawnAgentCli,
   waitForAsync,
+  waitForDevLockAsync,
   waitForExitAsync,
 } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
@@ -420,6 +423,37 @@ describe('@expo/agent-cli status, the installed section', () => {
       await server.close();
     }
   }, 90_000);
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+  it('names the stop and then dev as next when the app beside the own server is stale', async () => {
+    const port = await freePortAsync();
+    // A saved `--local`: a host that cannot build would take the EAS route, which no next names.
+    await fs.promises.writeFile(
+      path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
+      JSON.stringify({
+        version: 1,
+        platform: 'android',
+        port,
+        buildBackend: 'local',
+        runTarget: null,
+      })
+    );
+    const env = { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' };
+    const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
+      env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
+    });
+    try {
+      expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+      const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], { env });
+
+      expect(JSON.parse(result.stdout).next).toMatchObject({
+        command: `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --android --local --port ${port} --detach --wait-ready`,
+        why: expect.stringContaining('was built before a native change'),
+      });
+    } finally {
+      await killAsync(server);
+    }
+  });
 
   // iOS simulators are only looked for on macOS, so the simulator reader is exercised there.
   describe.skipIf(process.platform !== 'darwin')('with a booted simulator', () => {

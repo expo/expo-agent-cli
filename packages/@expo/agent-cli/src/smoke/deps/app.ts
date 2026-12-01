@@ -1,5 +1,7 @@
+import { deviceIdOf } from '../../deviceBinding';
 import { isExpoGoAppId } from '../../navigate/target';
 import { openRouteAsync } from '../../navigate/openRoute';
+import { readRebuildNeedAsync } from '../../plan/rebuildNeed';
 import { PROGRAM_PREFIX } from '../../programName';
 import { checkExpoGoCompatibilityAsync, decidesAgainstExpoGo } from '../../project/expoGo';
 import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoaded';
@@ -14,7 +16,7 @@ import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
 import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
-import type { SmokeDeps } from '../contract';
+import type { SmokeAppFit, SmokeDeps } from '../contract';
 import { expoGoVersionMismatch } from './device';
 import type { SmokeDepsContext } from './shared';
 
@@ -59,7 +61,7 @@ async function checkAppFitsProject(
   const { classifiedTargets } = await ctx.targetSelectionAsync(devServerUrl);
   const expoGo = classifiedTargets.read.map((target) => target.appId).find(isExpoGoAppId);
   if (expoGo == null) {
-    return nothing;
+    return (await staleBuildMismatch(ctx)) ?? nothing;
   }
 
   // @ref llp/0005 §Expo Go is only a target for a project that fits in it
@@ -90,6 +92,25 @@ async function checkAppFitsProject(
       `— so this window is about an Expo Go this SDK does not ship.`
     )) ?? nothing
   );
+}
+
+// @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
+async function staleBuildMismatch(ctx: SmokeDepsContext): Promise<SmokeAppFit | null> {
+  const { projectRoot, options } = ctx;
+  if (ctx.cloudRoute.current === 'required') return null;
+  // The installed check reads the device bound to this worktree, so the run must read that device.
+  const { device } = await ctx.deviceAsync();
+  const bound = ctx.ownBinding();
+  if (device == null || bound == null || device.deviceId !== deviceIdOf(bound.device)) return null;
+  const target = await ctx.targetAsync();
+  if (target.installWithKind !== 'native-build') return null;
+  if ((await readRebuildNeedAsync(projectRoot, options.platform, target)) !== 'proven') return null;
+  return {
+    mismatch:
+      "the app that answered was built before a native change: its fingerprint is not the project's, so this window is about the old build",
+    kind: 'stale-build',
+    note: null,
+  };
 }
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk

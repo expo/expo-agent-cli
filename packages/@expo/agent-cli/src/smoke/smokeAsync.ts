@@ -2,10 +2,12 @@
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 // The decisions are in `phases.ts` and `walk/*`, given the deps so they can be tested against fakes.
 
+import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
+import { savedRequestArgs } from '../plan/rerun';
 import { describeSkippedApps } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
@@ -64,7 +66,9 @@ export async function smokeAsync(
     phases: run.phases.map((phase) => ({ id: phase.id, status: phase.status, ms: phase.ms })),
   });
 
-  const followups = followUpsEnabled(options.followups) ? buildFollowUps(run, options, argv) : [];
+  const followups = followUpsEnabled(options.followups)
+    ? buildFollowUps(run, options, argv, readLastDevRequest(projectRoot))
+    : [];
 
   if (options.json) {
     Log.log(JSON.stringify(smokeResultToJson(run, options, followups), null, 2));
@@ -79,7 +83,12 @@ export async function smokeAsync(
   return smokeExitCode(run.outcome);
 }
 
-function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
+function buildFollowUps(
+  run: SmokeRun,
+  options: SmokeOptions,
+  argv: string[],
+  request: LastDevRequest | null
+) {
   return buildSmokeFollowUps({
     outcome: run.outcome,
     devServerFound: run.discovery?.reachable ?? false,
@@ -101,6 +110,7 @@ function buildFollowUps(run: SmokeRun, options: SmokeOptions, argv: string[]) {
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
     port: startPortArgs(options.devServerUrl)[1] ?? null,
+    savedDevArgs: savedRequestArgs(request?.platform === options.platform ? request : null),
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
   });
@@ -121,17 +131,20 @@ function explainOutcome(run: SmokeRun): string {
   const how =
     run.outcome === 'failed'
       ? `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`
-      : `Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on. ${
-          run.appMismatchKind === 'expo-go-version'
-            ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
-              'The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.'
-            : run.appMismatch != null
-              ? // @ref llp/0009 §the no-useless-re-run rule.
-                'The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.'
-              : run.runtimeSupported === false
-                ? 'This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.'
-                : 'Looking again is the honest next step, with a longer --timeout when a first build was still running.'
-        }`;
+      : run.appMismatchKind === 'stale-build'
+        ? // @ref llp/0005 §The app under test is the build of the project on disk
+          'The app answered, and it is the build from before a native change, so every reading above is about the old build. Looking again reads the same build. Run the first "Suggested next:" command, which builds the app again, then run this gate again.'
+        : `Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on. ${
+            run.appMismatchKind === 'expo-go-version'
+              ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
+                'The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.'
+              : run.appMismatch != null
+                ? // @ref llp/0009 §the no-useless-re-run rule.
+                  'The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.'
+                : run.runtimeSupported === false
+                  ? 'This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.'
+                  : 'Looking again is the honest next step, with a longer --timeout when a first build was still running.'
+          }`;
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
 }
 

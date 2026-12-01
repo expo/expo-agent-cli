@@ -430,29 +430,37 @@ describe(devAsync, () => {
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // One dev server per project. A run stops on the lock alone, before the project is probed and the
-  // plan is resolved, so nothing below the lock read is spent on it: no probe, no resolver, no
-  // toolchain, no EAS, no device.
+  // One dev server per project. A run stops on the lock, before the port is probed, a device is
+  // bound or a step runs.
   describe('a dev server this project already runs', () => {
     it.each([
-      ['an Expo Go run', ['--ios'], mockProjectState],
-      ['a plan that builds, before the toolchain is probed', ['--ios'], mockStaleDevClientState],
-      ['a run on EAS, before EAS is asked anything', ['--ios', '--eas'], mockProjectState],
-      ['a run that names the running port', ['--ios', '--port', '8081'], mockProjectState],
-    ])(`should stop %s before anything is spent`, async (_case, argv, arrange) => {
-      arrange();
+      ['an Expo Go run', ['--ios']],
+      ['a run that names the running port', ['--ios', '--port', '8081']],
+    ])(`should stop %s and name the next command`, async (_case, argv) => {
+      mockProjectState();
       mockRunning();
 
       await expect(devAsync(projectRoot, resolveDevOptions(argv))).rejects.toMatchObject({
         code: 'DEV_SERVER_RUNNING',
+        suggestedCommand: 'npx @expo/agent-cli smoke --ios',
       });
 
-      expect(probeProjectStateAsync).not.toHaveBeenCalled();
-      expect(resolveStartPlanAsync).not.toHaveBeenCalled();
       expect(resolvePlannedPortAsync).not.toHaveBeenCalled();
       expect(acquireDeviceAsync).not.toHaveBeenCalled();
       expect(runExpoAsync).not.toHaveBeenCalled();
       expect(runDevServerAsync).not.toHaveBeenCalled();
+    });
+
+    it(`should stop a run on EAS before the project or EAS is asked anything`, async () => {
+      mockProjectState();
+      mockRunning();
+
+      await expect(
+        devAsync(projectRoot, resolveDevOptions(['--ios', '--eas']))
+      ).rejects.toMatchObject({ code: 'DEV_SERVER_RUNNING' });
+
+      expect(probeProjectStateAsync).not.toHaveBeenCalled();
+      expect(resolveStartPlanAsync).not.toHaveBeenCalled();
     });
 
     it(`should suggest a device platform to a --web caller`, async () => {

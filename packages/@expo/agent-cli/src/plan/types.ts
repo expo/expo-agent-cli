@@ -190,3 +190,11 @@ export interface PlanEasBuild {
   /** The profile it was built with. */
   profile: string;
 }
+
+/**
+ * Whether the app on the device must be built again. `proven`: the installed app carries another
+ * fingerprint. `likely`: the plan builds, and the device could not say what it has.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+ */
+export type RebuildNeed = 'none' | 'likely' | 'proven';

@@ -6,6 +6,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { SmokeAppMismatchKind } from '../smoke/contract';
 import { brokenBundleFollowUps } from './smokeBundle';
+import { staleBuildFollowUps } from './smokeStaleBuild';
 import { capFollowUps, type FollowUp } from './types';
 
 export interface SmokeFollowUpInput {
@@ -37,6 +38,8 @@ export interface SmokeFollowUpInput {
   serverStopped: boolean;
   deviceReleased: boolean;
   port: string | null;
+  /** The backend and target flags of the last `dev` request for this platform. */
+  savedDevArgs: readonly string[];
 }
 
 // oxlint-disable-next-line max-lines-per-function -- known debt: split this before it grows
@@ -84,6 +87,13 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
           why: 'Says which SDK this project is on, which is what decides which Expo Go belongs on the device.',
         },
       ]);
+    }
+    if (input.appMismatchKind === 'stale-build') {
+      const devArgs = [
+        ...input.savedDevArgs,
+        ...(input.port == null ? [] : ['--port', input.port]),
+      ];
+      return capFollowUps(staleBuildFollowUps(input.platform, devArgs, input.serverStopped));
     }
     return capFollowUps([
       {

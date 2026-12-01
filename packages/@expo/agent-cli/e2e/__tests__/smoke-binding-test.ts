@@ -9,12 +9,19 @@ import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures'
 import {
   executeAgentCliAsync,
   expoHomeOf,
+  installStubFingerprintAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
 } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
-import { bindingFixture, BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
-import { attachArgs, writeAgentCliConfigAsync } from './smokeFixtures';
+import {
+  bindingFixture,
+  BOOTED_SIMULATOR,
+  EMBEDDED_HASH,
+  installStubAdbAsync,
+  installStubXcrunAsync,
+} from './installedAppStubs';
+import { attachArgs, devClientFixtureAsync, writeAgentCliConfigAsync } from './smokeFixtures';
 
 it('smoke evaluates the cloud app selected by deviceBackend config without --eas', async () => {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
@@ -164,6 +171,40 @@ it.skipIf(process.platform !== 'darwin').each([
         expect.objectContaining({ id: 'runtime', status: 'ok' })
       );
       expect([...evaluated]).toEqual([selected]);
+    } finally {
+      await server.close();
+    }
+  }
+);
+
+// @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
+it.each([
+  ['the project fingerprint', EMBEDDED_HASH, 0, null],
+  ['another fingerprint', 'after-a-native-change', 22, 'stale-build'],
+])(
+  'smoke judges a development build that embeds %s',
+  async (_name, projectHash, exitCode, kind) => {
+    const appId = 'dev.example.app';
+    const root = await devClientFixtureAsync({ android: appId });
+    await installStubFingerprintAsync(root);
+    const adb = await installStubAdbAsync(root, appId);
+    await installStubXcrunAsync(root, { simulators: [] });
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [runtimeTarget('own', { deviceName: 'sdk_gphone64_arm64', appId })],
+      inspectorEvaluate: () => 1,
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', '--android', ...attachArgs(server.url), '--no-start', '--no-reload'],
+        {
+          reject: false,
+          env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_FINGERPRINT_HASH: projectHash },
+        }
+      );
+      expect(result.exitCode, result.all).toBe(exitCode);
+      expect(JSON.parse(result.stdout).appMismatchKind).toBe(kind);
     } finally {
       await server.close();
     }

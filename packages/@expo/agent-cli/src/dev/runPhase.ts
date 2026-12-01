@@ -5,6 +5,7 @@
 // and its errors describe the detach itself, and keep their own words.
 
 import { PROGRAM_PREFIX } from '../programName';
+import type { RebuildNeed } from '../plan/types';
 import type { RunningDevServerPhase } from '../project/types';
 
 /** Where the run is, as a reader names it. `pid` is left out where the reader does not know it. */
@@ -81,3 +82,29 @@ export const RUN_PHASE: Record<UnservedPhase, RunPhase & { command: string }> & 
       `run "${PROGRAM_PREFIX} dev:stop --eas", which waits for that start and stops the session, then run this command again. Or wait until "${PROGRAM_PREFIX} status" shows no dev run.`,
   },
 };
+
+export function restartCommand(devCommand: string): string {
+  return `${PROGRAM_PREFIX} dev:stop && ${devCommand}`;
+}
+
+/** The `serving` row when the plan must build. @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server */
+export function rebuildRow(devCommand: string): RunPhase & { command: string; restarts: true } {
+  const command = restartCommand(devCommand);
+  return {
+    ...RUN_PHASE.serving,
+    restarts: true,
+    command,
+    does: 'This stops the dev server, then runs the plan, which builds the app. No build runs beside a dev server.',
+    why: () =>
+      'no build matches the native side of this project, so the plan builds the app. One project has one dev server, and this command does not stop a server that runs.',
+    how: () =>
+      `run "${command}". It stops the dev server for every platform, then builds the app. Until then the smoke gate reads the app that is on the device now.`,
+  };
+}
+
+export function runningRow(
+  { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
+  devCommand: string
+): RunPhase & { restarts?: true } {
+  return phase === 'serving' && rebuild !== 'none' ? rebuildRow(devCommand) : RUN_PHASE[phase];
+}

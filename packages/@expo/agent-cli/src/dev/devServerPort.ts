@@ -5,6 +5,7 @@
 import type { DevServerLockInfo } from '../devLock/types';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
+import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { StartPlan } from '../project/types';
@@ -53,12 +54,22 @@ export async function planDevServerPortAsync(
   if (lock) {
     // Only a plan gets here with a live lock; a run stopped on it before the probe. The plan lists
     // no steps, because the run does none, whatever the forwarded options made of the last step.
-    const running = await runningDevServerAsync(projectRoot, lock);
+    const running = await runningDevServerAsync(projectRoot, lock, () =>
+      options.deviceBackend === 'eas'
+        ? Promise.resolve('none')
+        : readRebuildNeedAsync(projectRoot, options.platform, forwardedPlan, options)
+    );
     plan = {
       ...forwardedPlan,
       steps: [],
       reasons: [...forwardedPlan.reasons, devServerRunningReason(running)],
-      devServerPort: { port: lock.port, movedFrom: null, state: 'running', phase: running.phase },
+      devServerPort: {
+        port: lock.port,
+        movedFrom: null,
+        state: 'running',
+        phase: running.phase,
+        rebuild: running.rebuild,
+      },
     };
   } else if (serving) {
     const planned =

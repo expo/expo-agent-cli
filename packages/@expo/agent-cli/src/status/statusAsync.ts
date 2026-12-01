@@ -62,7 +62,12 @@ import {
 } from './freshness';
 import { formatStatusReport } from './format';
 import { readInstalledStatusAsync, withCloudSessions } from './installed';
-import { chooseNextAction, cloudBindings, resolveNextTarget } from './nextAction';
+import {
+  chooseNextAction,
+  cloudBindings,
+  resolveNextTarget,
+  type NextActionFacts,
+} from './nextAction';
 import {
   applyEasFreshness,
   applyOpenUrls,
@@ -327,6 +332,7 @@ export async function collectStatusReportAsync(
     errors,
   };
 
+  let nextFacts: Omit<NextActionFacts, 'installed'> | null = null;
   if ('error' in binding) errors.binding = binding.error;
   try {
     // Plain `dev:stop` reaps them and keeps this worktree's sessions, but it also reaches this
@@ -438,7 +444,8 @@ export async function collectStatusReportAsync(
     if (report.devServer && (await leftByKilledRunAsync(projectRoot, ownLock, report.devServer))) {
       report.devServer.ownerEnded = true;
     }
-    report.next = chooseNextAction({
+    // Chosen after the installed read: a stale app beside a running server changes the next step.
+    nextFacts = {
       state,
       record,
       platform,
@@ -460,7 +467,7 @@ export async function collectStatusReportAsync(
         unreadableBindingFile: (bindingPlatform) =>
           unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
       },
-    });
+    };
   } else {
     // One cause, one note. The other three sections are left null, and the project line says why.
     errors.project = project.error;
@@ -520,6 +527,11 @@ export async function collectStatusReportAsync(
   } else if (installed) {
     errors.installed = installed.error;
   }
+  // `--device` reads another device than the bound one, which a restart builds for.
+  const installedStatus = options.device
+    ? null
+    : report.installed?.platforms.find((entry) => entry.platform === nextFacts?.platform)?.status;
+  report.next = nextFacts && chooseNextAction({ ...nextFacts, installed: installedStatus ?? null });
 
   if ('value' in builds) {
     report.builds = builds.value;
