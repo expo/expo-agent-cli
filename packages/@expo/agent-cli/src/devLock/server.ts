@@ -85,13 +85,29 @@ export async function acquireDevServerLockAsync(
     // Nothing accepted the connection, so the file is an orphan of a dead dev server. Removing it
     // can only lose an orphan: a socket file carries no state, and connecting to it is the only
     // way to reach whatever created it. What it says is never read — it was already ignored.
-    try {
-      fs.unlinkSync(address);
-    } catch {
-      // Another process got there first; the listen below decides who owns the address.
+    // One take at a time removes it: a second take that removed "the orphan" a moment later
+    // would remove the first take's live socket, and both would hold a lock.
+    const guard = takeReplaceGuard(address);
+    if (guard === 'held') return await lostBindRaceAsync(server, address);
+    if (guard instanceof Error) {
+      closeQuietly(server);
+      return { status: 'failed', address, error: guard };
     }
-    error = await listenAsync(server, address);
-    // Lost the race to another `@expo/agent-cli` that bound the freed address in between. It owns it.
+    try {
+      // Again under the guard: another take may have replaced the orphan since the probe above.
+      if ((await probeDevServerLockAsync(address)).connected) {
+        return await lostBindRaceAsync(server, address);
+      }
+      try {
+        fs.unlinkSync(address);
+      } catch {
+        // Already gone; the listen below decides who owns the address.
+      }
+      error = await listenAsync(server, address);
+    } finally {
+      guard.release();
+    }
+    // Lost the race to a take that bound the freed address in between. It owns it.
     if (error?.code === 'EADDRINUSE' || error?.code === 'EEXIST') {
       return await lostBindRaceAsync(server, address);
     }
@@ -119,9 +135,9 @@ export async function acquireDevServerLockAsync(
 }
 
 /**
- * Another process bound the address at the same moment, so it holds the lock. macOS answers the
- * bind that lost with EEXIST when both binds found no file. The winner has bound and may not
- * listen yet, so its answer gets a few tries, and its file is never removed.
+ * Another process holds the address, or takes it at this moment. macOS answers the bind that lost
+ * a simultaneous bind with EEXIST. The winner may be bound and not listen yet, so the connection
+ * gets a few tries, and its file is never removed.
  */
 async function lostBindRaceAsync(
   server: net.Server,
@@ -129,9 +145,38 @@ async function lostBindRaceAsync(
 ): Promise<DevServerLockResult> {
   closeQuietly(server);
   for (let tries = 0; ; tries++) {
-    const { info: holder } = await probeDevServerLockAsync(address);
-    if (holder || tries === 5) return { status: 'in-use', address, holder };
+    const probe = await probeDevServerLockAsync(address);
+    if (probe.connected || tries === 5) return { status: 'in-use', address, holder: probe.info };
     await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** A guard older than this belongs to a take that died between its two lines of work. */
+const REPLACE_GUARD_STALE_MS = 10_000;
+
+/**
+ * The right to replace an orphan socket file: a directory beside it, which only one process can
+ * create. `held` when another take has it.
+ */
+function takeReplaceGuard(address: string): { release(): void } | 'held' | NodeJS.ErrnoException {
+  const guard = `${address}.replace`;
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.mkdirSync(guard);
+      return { release: () => fs.rmSync(guard, { recursive: true, force: true }) };
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return error as NodeJS.ErrnoException;
+      if (tries > 0 || !isOlderThan(guard, REPLACE_GUARD_STALE_MS)) return 'held';
+      fs.rmSync(guard, { recursive: true, force: true });
+    }
+  }
+}
+
+function isOlderThan(file: string, ms: number): boolean {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs > ms;
+  } catch {
+    return false;
   }
 }
 

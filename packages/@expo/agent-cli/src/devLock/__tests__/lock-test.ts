@@ -42,6 +42,7 @@ async function acquireAsync(info: DevServerLockInfo) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const lock of acquired.splice(0)) {
     lock.release();
   }
