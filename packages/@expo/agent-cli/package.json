@@ -1,6 +1,6 @@
 {
   "name": "@expo/agent-cli",
-  "version": "1.0.37",
+  "version": "1.0.38",
   "description": "Agent-native CLI on top of the Expo CLI family",
   "keywords": [
     "agent",
