@@ -244,6 +244,21 @@ describe('dev server lock — a stale address', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
   });
 
+  // Each take finds the dead file, and each removes "the dead file": the second removal would
+  // take the first take's live socket, and both would hold a lock.
+  posixOnly(`is replaced by one of the takes that find it at the same moment`, async () => {
+    const projectRoot = makeProjectRoot();
+    const { address } = lockAddressFor(projectRoot);
+    fs.writeFileSync(address, '');
+    const infos = [8097, 8098, 8099].map((port) => lockInfo(projectRoot, port));
+
+    const results = await Promise.all(infos.map((info) => acquireAsync(info)));
+
+    const winners = results.filter((result) => result.status === 'acquired');
+    expect(results.map((result) => result.status).sort()).toEqual(['acquired', 'in-use', 'in-use']);
+    expect(await readDevServerLockAsync(projectRoot)).toEqual(winners[0]?.lock.info);
+  });
+
   posixOnly(`is removed on release, so nothing outlives the process`, async () => {
     const projectRoot = makeProjectRoot();
     const { address } = lockAddressFor(projectRoot);
