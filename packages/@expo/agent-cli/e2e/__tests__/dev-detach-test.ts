@@ -652,10 +652,6 @@ describe('@expo/agent-cli dev --detach', () => {
             }),
           ]);
           expect(followed.exitCode, followed.all).toBe(0);
-          // The follower names the log of the build it waits on.
-          expect(followed.stderr).toContain(
-            `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)}`
-          );
           expect(portMoved.exitCode, portMoved.all).toBe(20);
           expect(JSON.parse(portMoved.stdout).error).toMatchObject({
             code: 'DEV_SERVER_RUNNING',
@@ -723,6 +719,47 @@ describe('@expo/agent-cli dev --detach', () => {
         await cleanUpDetachedAsync(projectRoot);
       }
     });
+  });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes first.
+  it.each([
+    ['names the log of a detached build it follows', 'own', true],
+    ['names no log beside a foreground build, whose run wrote none', 'other', false],
+  ] as const)('%s', async (_name, logPid, named) => {
+    const projectRoot = await setupFixtureAsync('bare-app');
+    const lockPid = process.pid;
+    const logFile = path.join(projectRoot, DETACHED_LOG_PATH);
+    await fs.promises.mkdir(path.dirname(logFile), { recursive: true });
+    await fs.promises.writeFile(
+      logFile,
+      `Detached dev run, pid ${logPid === 'own' ? lockPid : lockPid + 1}.\n`
+    );
+    const port = await freePortAsync();
+    const release = await holdDevLockAsync(projectRoot, {
+      url: `http://127.0.0.1:${port}`,
+      port,
+      pid: lockPid,
+      projectRoot,
+      startedAt: new Date().toISOString(),
+      phase: 'building',
+      localOpenPlatform: 'android',
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--android', '--local', '--detach', '--wait-ready', '--json'],
+        {
+          env: { ...stubExpoEnv(projectRoot), AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '1000' },
+          reject: false,
+        }
+      );
+      expect(JSON.parse(result.stdout).error.code, result.all).toBe('DEV_DETACH_STILL_BUILDING');
+      expect(result.stderr.includes(`Log: ${fs.realpathSync.native(logFile)}`), result.all).toBe(
+        named
+      );
+    } finally {
+      release();
+    }
   });
 
   it('reports no move when the dev server took the port it was asked for', async () => {

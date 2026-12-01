@@ -118,6 +118,13 @@ export interface DevDetachOptions {
    */
   print?: boolean;
   /**
+   * Whether to name the log on stderr before a wait. Defaults to {@link print}; `smoke` prints no
+   * report and passes true for a start that builds.
+   *
+   * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes first.
+   */
+  printLogPath?: boolean;
+  /**
    * Report a dev server that is already running instead of stopping on it. `smoke` passes true and
    * opens its device in its own boot phase.
    */
@@ -146,6 +153,7 @@ interface DetachContext {
   /** The deadline of the dev-server and app waits: `detachTimeoutMs` after the start, or after a build. */
   readyBy: number;
   print: boolean;
+  printLogPath: boolean;
   onRunning: OnRunning;
   smokePlatform: NativePlatform;
   onSpawn: ((pid: number) => void) | null;
@@ -165,7 +173,12 @@ type Readiness =
 export async function devDetachAsync(
   projectRoot: string,
   options: DevOptions,
-  { print = true, reuseRunning = false, onSpawn = null }: DevDetachOptions = {}
+  {
+    print = true,
+    printLogPath = print,
+    reuseRunning = false,
+    onSpawn = null,
+  }: DevDetachOptions = {}
 ): Promise<DetachedRun> {
   const startedAt = Date.now();
   const onRunning: OnRunning = reuseRunning
@@ -189,11 +202,12 @@ export async function devDetachAsync(
     readyBy: startedAt + options.detachTimeoutMs,
     smokePlatform,
     print,
+    printLogPath,
     onRunning,
     onSpawn,
   };
   if (!running) return await startDetachedAsync(context);
-  if (print && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
+  if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
     printDetachedLogPath(projectRoot);
   }
   return await followRunningAsync(context, running);
@@ -453,7 +467,8 @@ function remainingMs({ readyBy }: DetachContext): number {
 }
 
 async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
-  const { projectRoot, options, startedAt, readyBy, print, smokePlatform } = beforeLock;
+  const { projectRoot, options, startedAt, readyBy, print, printLogPath, smokePlatform } =
+    beforeLock;
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree — the refusal is the
   // exit code. Reusing a running server delegates the same refusal to reopenEasAsync.
   const easPlatform = easOpenPlatform(options);
@@ -470,7 +485,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   const child = spawnDetachedChild(projectRoot, options);
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { logFile, hasExited } = child;
-  if (print) printDetachedLogPath(projectRoot);
+  if (printLogPath) printDetachedLogPath(projectRoot);
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy,
