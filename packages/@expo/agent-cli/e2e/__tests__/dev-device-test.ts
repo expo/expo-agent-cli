@@ -252,6 +252,9 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
       const { projectRoot, env } = setup;
       const deviceCalls = 'adb' in setup ? setup.adb.calls : setup.xcrun.calls;
       await writeDevClientAppJsonAsync(projectRoot, platform);
+      // A checked-in native directory: the plan has no prebuild, only the build and the dev server.
+      await fs.promises.mkdir(path.join(projectRoot, platform), { recursive: true });
+      await fs.promises.writeFile(path.join(projectRoot, platform, 'placeholder'), '');
 
       const [stop, open] =
         platform === 'android' ? ['force-stop', 'start'] : ['terminate', 'openurl'];
@@ -261,8 +264,8 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
           // A hash no build was made from, so the plan builds.
           STUB_FINGERPRINT_HASH: 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344',
           STUB_EXPO_LISTEN: '1',
-          // The life of each stub step: the prebuild, and then the dev server that the open needs.
-          STUB_EXPO_DELAY_MS: '8000',
+          // Longer than the wait below: the dev server lives until the test ends it.
+          STUB_EXPO_DELAY_MS: '120000',
         },
       });
       try {
@@ -270,7 +273,6 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
         const opened = () => deviceCalls().some((args) => args.includes(open));
         expect(await waitForAsync(opened, 30_000)).toBe(true);
         expect(readStubExpoInvocations(projectRoot).map(({ args }) => args[0])).toEqual([
-          'prebuild',
           `run:${platform}`,
           'start',
         ]);
