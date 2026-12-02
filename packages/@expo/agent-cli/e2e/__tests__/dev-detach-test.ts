@@ -886,6 +886,37 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   );
 
+  // A `Needs a human` row in the build output is not the child's verdict: its code row says exit 1.
+  it('reports a failed build as failed when its output has a line like a handoff', async () => {
+    const projectRoot = await setupFixtureAsync('bare-app');
+    await installStubFingerprintAsync(projectRoot);
+
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--ios', '--detach', '--wait-ready', '--local', '--json'],
+        {
+          env: {
+            ...stubExpoEnv(projectRoot),
+            STUB_EXPO_DEV_SERVER_PORT: '8398',
+            STUB_EXPO_DELAY_MS: '1500',
+            STUB_EXPO_EXIT_CODE: '1',
+            STUB_EXPO_STDERR: 'Error: the build failed\nNeeds a human   expo-login',
+          },
+          reject: false,
+        }
+      );
+
+      expect(result.exitCode, result.all).toBe(1);
+      expect(JSON.parse(result.stdout).error).toMatchObject({
+        code: 'DEV_DETACH_FAILED',
+        needsHuman: null,
+      });
+    } finally {
+      await cleanUpDetachedAsync(projectRoot);
+    }
+  });
+
   // The control for the grace window: a dev server that stays up still reports ready.
   it('still reports ready for a child that stays up', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
