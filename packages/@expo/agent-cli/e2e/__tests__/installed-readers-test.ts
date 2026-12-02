@@ -12,7 +12,7 @@ import { readInstalledFingerprintAndroidAsync } from '../../src/installedApp/and
 import { readInstalledFingerprintIosAsync } from '../../src/installedApp/ios';
 import { resolvePrivateLanHost } from '../../src/installedApp/fingerprintCallbackServer';
 import { readInstalledFingerprintIosDeviceAsync } from '../../src/installedApp/iosDevice';
-import { getTemporaryPath, pathEnvVars, expoHomeOf } from '../utils';
+import { getTemporaryPath, hostPath, pathEnvVars, expoHomeOf } from '../utils';
 import {
   EMBEDDED_HASH,
   EMULATOR_NAME,
@@ -23,7 +23,6 @@ import {
   installStubAdbAsync,
   installStubXcrunAsync,
 } from './installedAppStubs';
-import { pathFromEnv } from '../../src/utils/pathLookup';
 
 const APP_ID = 'com.example.installedapp';
 
@@ -112,7 +111,7 @@ describe('the simulator reader over a stub xcrun', () => {
   /** The stubs on `PATH`, and the registry in the fixture's own Expo home. */
   function useStubs(binDir: string): void {
     restore = withEnv({
-      ...pathEnvVars(`${binDir}${path.delimiter}${pathFromEnv()}`),
+      ...pathEnvVars(`${binDir}${path.delimiter}${hostPath()}`),
       __UNSAFE_EXPO_HOME_DIRECTORY: expoHomeOf(root),
     });
   }
@@ -182,7 +181,7 @@ describe.skipIf(resolvePrivateLanHost() === null)('the phone probe over a stub d
   async function stubPhoneAsync(phone: { fingerprint: string | null; postDelayMs?: number }) {
     const xcrun = await installStubXcrunAsync(root, { phone });
     restore = withEnv({
-      ...pathEnvVars(`${xcrun.binDir}${path.delimiter}${pathFromEnv()}`),
+      ...pathEnvVars(`${xcrun.binDir}${path.delimiter}${hostPath()}`),
       __UNSAFE_EXPO_HOME_DIRECTORY: expoHomeOf(root),
     });
     return xcrun;

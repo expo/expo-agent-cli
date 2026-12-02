@@ -122,6 +122,25 @@ function installEasDecoySync(binDir: string): void {
 
 let easDecoyDir: string | null = null;
 
+/** The directory of the decoy `eas`, made once for each test file. */
+function easDecoyBin(): string {
+  if (easDecoyDir == null) {
+    easDecoyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-eas-decoy-'));
+    installEasDecoySync(easDecoyDir);
+  }
+  return easDecoyDir;
+}
+
+/**
+ * The machine's `PATH`, behind a decoy `eas`.
+ *
+ * Every `PATH` that a test inherits comes from here, never from `pathFromEnv`. A developer's global
+ * `eas-cli` would otherwise answer in place of the stubs, with their own session.
+ */
+export function hostPath(): string {
+  return [easDecoyBin(), pathFromEnv()].join(path.delimiter);
+}
+
 /**
  * A `PATH` that reaches only `dirs`, then Node's own directory and the system bins.
  *
@@ -135,9 +154,7 @@ export function isolatedPath(
     systemDirs = [path.dirname(process.execPath), '/usr/bin', '/bin'],
   }: { systemDirs?: string[] } = {}
 ): string {
-  easDecoyDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-eas-decoy-'));
-  installEasDecoySync(easDecoyDir);
-  return [...dirs, easDecoyDir, ...systemDirs].join(path.delimiter);
+  return [...dirs, easDecoyBin(), ...systemDirs].join(path.delimiter);
 }
 
 /**
@@ -146,7 +163,7 @@ export function isolatedPath(
  * @ref llp/0015-backend-selection-and-config.rfc.md §Resolving the EAS CLI
  * Every EAS-backed command spawns `npx --yes eas-cli…` or `bunx eas-cli…` unless a recent global
  * `eas-cli` package is first on `PATH`, so a suite that used to plant a bin called `eas` plants a
- * runner instead, plus a decoy `eas` that keeps the machine's own install from answering. An e2e
+ * runner instead; {@link hostPath} keeps the machine's own install from answering. An e2e
  * that forgot this would reach the **real** npx and download the real CLI, so these stubs are also
  * what keeps the suite off the network.
  *
@@ -200,8 +217,6 @@ process.exit(result.status === null ? 1 : result.status);
   for (const name of names) {
     await installStubBinAsync(binDir, name, runnerScript);
   }
-  // Ahead of the machine's own `eas`, which a suite that inherits `PATH` would otherwise reach.
-  installEasDecoySync(binDir);
 }
 
 /**
@@ -257,8 +272,7 @@ export async function installStubFingerprintAsync(projectRoot: string): Promise<
 
 /** Environment that makes any bare `expo` spawn resolve to the fixture's stub bin, which reports through `2g`. */
 export function stubExpoEnv(projectRoot: string): Record<string, string> {
-  const inherited = pathFromEnv();
-  const withStub = `${path.join(projectRoot, '.stub-bin')}${path.delimiter}${inherited}`;
+  const withStub = `${path.join(projectRoot, '.stub-bin')}${path.delimiter}${hostPath()}`;
   return { ...pathEnvVars(withStub), STUB_EXPO_2G: TWO_G_PATH };
 }
 

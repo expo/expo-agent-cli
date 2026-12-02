@@ -17,6 +17,7 @@ import { INSTALL_DEPENDENCIES_COMMAND } from '../../src/project/expoApp';
 
 import {
   executeAgentCliAsync,
+  hostPath,
   installStubBinAsync,
   installStubEasRunnerAsync,
   installStubExpoAsync,
@@ -26,7 +27,6 @@ import {
   setupFixtureAsync,
   waitForDevLockAsync,
 } from '../utils';
-import { pathFromEnv } from '../../src/utils/pathLookup';
 
 /** A fresh temporary directory whose own name holds a space. */
 async function temporaryDirWithSpaceAsync(): Promise<string> {
@@ -334,7 +334,7 @@ describe('a directory with no project in it', () => {
     await installStubEasRunnerAsync(binDir, easScript);
 
     const result = await executeAgentCliAsync(empty, ['whoami', '--help'], {
-      env: pathEnvVars([binDir, pathFromEnv()].join(path.delimiter)),
+      env: pathEnvVars([binDir, hostPath()].join(path.delimiter)),
       reject: false,
     });
 
@@ -467,7 +467,7 @@ describe('a package.json that is not an Expo app', () => {
     const env = {
       npm_config_user_agent: '',
       npm_execpath: '',
-      ...pathEnvVars([binDir, pathFromEnv()].join(path.delimiter)),
+      ...pathEnvVars([binDir, hostPath()].join(path.delimiter)),
     };
 
     for (const argv of [
