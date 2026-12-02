@@ -76,6 +76,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   try {
     return await planOrRunAsync(projectRoot, options, runLock);
   } finally {
+    // For a run that stops while it plans. `withRunAsync` ends the lock of a run that has steps.
     runLock.apply({ type: 'run-ended' });
   }
 }
@@ -88,8 +89,10 @@ async function planOrRunAsync(
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   // A run holds the lock's address from here, so a run that comes second stops before the
   // last-request record and the device. A plan reads the lock, goes on, and stops in its port block.
-  const lock = options.mode === 'plan' ? await readDevServerLockAsync(projectRoot) : null;
-  if (options.mode !== 'plan') {
+  let lock: DevServerLockInfo | null = null;
+  if (options.mode === 'plan') {
+    lock = await readDevServerLockAsync(projectRoot);
+  } else {
     await reserveRunLockAsync(runLock, projectRoot, options);
   }
   recordLastDevRequest(projectRoot, options);
