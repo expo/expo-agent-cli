@@ -76,7 +76,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   try {
     return await planOrRunAsync(projectRoot, options, runLock);
   } finally {
-    // For a run that stops while it plans. `withRunAsync` ends the lock of a run that has steps.
+    // For a run that stops while it plans. `withRunAsync` ends the lock of a run that executes its plan.
     runLock.apply({ type: 'run-ended' });
   }
 }

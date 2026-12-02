@@ -14,6 +14,7 @@ import {
   lockAddressFor,
   probeDevServerLockAsync,
   readDevServerLockAsync,
+  type DevLockProbe,
   type DevServerLockInfo,
 } from '../devLock';
 import { event as cliEvent } from '../events';
@@ -414,7 +415,8 @@ function lockElsewhereClause(lock: DevServerLockInfo | null): string {
 /**
  * Poll until the signalled process and the lock have both gone, the lock says `finishing`, or the
  * budget runs out. The port never gates the answer (llp/0005 §Stopping the app). The lock does:
- * while it answers, other commands still point at a dev server here.
+ * while it answers, other commands still point at a dev server here. An address that the next
+ * run holds while it plans answers nothing, so it is no lock.
  * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  */
 async function waitForStopAsync(
@@ -427,9 +429,9 @@ async function waitForStopAsync(
       probeDevServerLockAsync(lockAddressFor(lock.projectRoot).address),
       isPortFreeAsync(lock.port),
     ]);
-    const lockGone = !probe.connected;
     const current = probe.info;
     const processGone = !isProcessAlive(lock.pid);
+    const lockGone = !probe.connected || (processGone && answersNothing(probe));
     const atDeadline = Date.now() + POLL_INTERVAL_MS >= deadline;
     const finishing = current?.pid === lock.pid && current.phase === 'finishing';
     const outcome = { processGone, lockGone, portFree, finishing };
@@ -441,8 +443,18 @@ async function waitForStopAsync(
 }
 
 /**
+ * An address that is held and answers nothing. Once the run that held the lock is gone, its holder
+ * is another run that plans, and a reader reads no dev server from that run.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+function answersNothing(probe: DevLockProbe): boolean {
+  return probe.connected && probe.info == null;
+}
+
+/**
  * Wait until the finishing run of `lock` says its EAS open returned, or lets go of its lock.
- * A holder that accepts the connection and stays silent still holds the lock.
+ * A holder that accepts the connection and stays silent still holds the lock, while that run lives.
  * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  *
  * @returns false when the start still runs at the deadline.
@@ -458,6 +470,7 @@ async function waitForEasOpenAsync(lock: DevServerLockInfo): Promise<boolean> {
     const probe = await probeDevServerLockAsync(address);
     if (
       !probe.connected ||
+      (answersNothing(probe) && !isProcessAlive(lock.pid)) ||
       (probe.info && (probe.info.pid !== lock.pid || probe.info.easOpenFinished))
     ) {
       return true;
