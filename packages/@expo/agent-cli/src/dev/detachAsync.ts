@@ -40,7 +40,7 @@ import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
-import { EXIT_OUTCOME_FAILED } from '../exitCodes';
+import { EXIT_NEEDS_HUMAN, EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
@@ -566,8 +566,9 @@ async function neverServedErrorAsync(
     );
   }
   // @ref llp/0021-honest-reports.rfc.md §The rules
-  // The dev server can die before the lock says `serving`. The handoff still wins.
-  if (verdict?.scenario != null) {
+  // The dev server can die before the lock says `serving`. The handoff still wins. Build output
+  // can hold a `Needs a human` row, so the child's own code row must say that it handed off.
+  if (verdict?.scenario != null && verdict.exitCode === EXIT_NEEDS_HUMAN) {
     return detachFailureError('needs-human', {
       projectRoot,
       lock: building,
