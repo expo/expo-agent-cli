@@ -543,6 +543,17 @@ describe('dev:stop --eas', () => {
       expect(JSON.parse(printed()).session).toMatchObject({ id: 'sess-1', stopped: true });
     });
 
+    it(`goes on when the run is gone and a run that plans holds the address in silence`, async () => {
+      vi.mocked(probeDevServerLockAsync).mockResolvedValue({ connected: true, info: null });
+      livePids.delete(4242);
+
+      const code = devStopAsync(projectRoot, options({ eas: true }));
+      await vi.advanceTimersByTimeAsync(200_000);
+
+      await expect(code).resolves.toBe(EXIT_OK);
+      expect(JSON.parse(printed()).session).toMatchObject({ id: 'sess-1', stopped: true });
+    });
+
     it(`exits 22 and stops nothing while the start outlasts the wait`, async () => {
       vi.mocked(probeDevServerLockAsync).mockResolvedValue({
         connected: true,

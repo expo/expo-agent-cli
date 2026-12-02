@@ -107,10 +107,20 @@ async function startWaitingRunAsync(
   return { child, exit };
 }
 
+/** Whether a process accepts a connection at the lock's address. */
+function acceptsAsync(address: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect(address);
+    socket.once('connect', () => resolve(true)).once('error', () => resolve(false));
+    socket.once('close', () => socket.destroy());
+  });
+}
+
 /** A holder that accepts each connection and says nothing about its run. */
 async function holdSilentLockAsync(projectRoot: string): Promise<() => void> {
   const address = devLockAddress(projectRoot);
   fs.mkdirSync(path.dirname(address), { recursive: true });
+  fs.rmSync(address, { force: true });
   const server = net.createServer((socket) => socket.end());
   await new Promise<void>((resolve) => server.listen(address, resolve));
   return () => {
@@ -221,6 +231,7 @@ describe('a dev run that starts while another dev run plans', () => {
         expect(result.exitCode, result.all).toBe(20);
         expect(JSON.parse(result.stdout).error).toMatchObject({
           code: 'DEV_LOCK_HELD',
+          message: expect.stringContaining('named no dev server for 2 s'),
           suggestedCommand: 'npx @expo/agent-cli status',
         });
         expect(readProjectFile(projectRoot, '.expo', 'agent-cli-last-dev.json')).toBeNull();
@@ -229,4 +240,33 @@ describe('a dev run that starts while another dev run plans', () => {
       }
     }
   );
+
+  // The test plays the next run: it holds the address in silence from the moment the old run lets go.
+  it('lets dev:stop report its run stopped while the next run plans', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const first = spawnAgentCli(
+      projectRoot,
+      ['dev', '--web', '--no-open', '--port', String(await freePortAsync())],
+      { env: { STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' } }
+    );
+    let release = () => {};
+    try {
+      expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ pid: first.pid });
+      const stop = executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], { reject: false });
+      await waitForAsync(async () => !(await acceptsAsync(devLockAddress(projectRoot))), 15_000, 5);
+      release = await holdSilentLockAsync(projectRoot);
+
+      const result = await stop;
+
+      expect(result.exitCode, result.all).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        stopped: true,
+        pid: first.pid,
+        processStillRunning: false,
+      });
+    } finally {
+      release();
+      await killAsync(first);
+    }
+  });
 });
