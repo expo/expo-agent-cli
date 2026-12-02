@@ -722,7 +722,7 @@ describe(decideStartPlan, () => {
       expect(plan.steps[0]!.timeClass).toBe('many-minutes');
     });
 
-    // @ref ../localBuild §localBuildSteps — an app without expo-dev-client cannot be moved to the
+    // @ref ../localBuild §buildAndServeStep — an app without expo-dev-client cannot be moved to the
     // dev server after launch, so one step builds and serves on the port `dev` gives it.
     it(`should build a bare project that has no expo-dev-client dependency`, () => {
       const plan = decideStartPlan(

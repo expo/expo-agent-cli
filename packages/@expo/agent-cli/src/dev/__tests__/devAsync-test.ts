@@ -4,8 +4,6 @@ import { vol } from 'memfs';
 import os from 'os';
 
 import { acquireDeviceAsync, devicesDisabled, inspectBindingAsync } from '../../deviceBinding';
-import { buildStopAppCommand } from '../../runtime/appProcess';
-import { spawnCaptureAsync } from '../../utils/spawnCapture';
 import { bindingFor, writeBinding } from '../../deviceBinding/__tests__/fakeTools';
 import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import { deviceUnavailableError } from '../../deviceBinding/errors';
@@ -67,10 +65,6 @@ vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn() }));
 vi.mock('../../utils/expoCli', () => ({ runExpoAsync: vi.fn(), spawnExpoAsync: vi.fn() }));
 vi.mock('../../start/startAsync', () => ({ runDevServerAsync: vi.fn() }));
 vi.mock('../../deviceBinding/preview', () => ({ previewExplicitDeviceAsync: vi.fn() }));
-// The device tools (`simctl`, `adb`) are subprocesses; nothing here may reach a real device.
-vi.mock('../../utils/spawnCapture', () => ({
-  spawnCaptureAsync: vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 })),
-}));
 vi.mock('../../devLock/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock/client')>()),
   readDevServerLockAsync: vi.fn(async () => null),
@@ -106,10 +100,6 @@ vi.mock('../../device/localDevice', () => ({
 vi.mock('../../deviceBinding', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../deviceBinding')>()),
   devicesDisabled: vi.fn(() => true),
-  // Android tools are this machine's; the cases that bind an emulator say they resolve.
-  hostBindsPlatform: vi.fn((platform: string) =>
-    platform === 'ios' ? process.platform === 'darwin' : true
-  ),
   acquireDeviceAsync: vi.fn(),
   inspectBindingAsync: vi.fn(),
 }));
@@ -605,52 +595,6 @@ describe(devAsync, () => {
     afterEach(() => {
       vi.mocked(devicesDisabled).mockReturnValue(true);
     });
-
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 8. The build step launches
-    // the app against port 8081; it is stopped before the dev server step, so the open starts it cold.
-    it.each([
-      ['ios', device, 'SIM-1'],
-      [
-        'android',
-        {
-          backend: 'local-android' as const,
-          platform: 'android' as const,
-          serial: 'emulator-5554',
-          origin: { kind: 'explicit' as const },
-        },
-        'emulator-5554',
-      ],
-    ] as const)(
-      `stops the app the %s build step launched, before the dev server starts`,
-      async (platform, bound, deviceId) => {
-        mockStaleDevClientState();
-        vol.fromJSON({
-          [`${projectRoot}/app.json`]: JSON.stringify({
-            expo: {
-              ios: { bundleIdentifier: 'com.example.app' },
-              android: { package: 'com.example.app' },
-            },
-          }),
-        });
-        vi.mocked(acquireDeviceAsync).mockResolvedValue({
-          device: bound,
-          justBooted: false,
-          action: 'created',
-        });
-
-        await devAsync(projectRoot, resolveDevOptions([`--${platform}`, '--local']));
-
-        const stops = vi
-          .mocked(spawnCaptureAsync)
-          .mock.calls.map(([bin, args], index) => ({ bin, args, index }))
-          .filter(({ args }) => args.includes('terminate') || args.includes('force-stop'));
-        expect(stops.map(({ args }) => args)).toEqual([
-          buildStopAppCommand({ platform, deviceId, appId: 'com.example.app' }).args,
-        ]);
-        const stopOrder = vi.mocked(spawnCaptureAsync).mock.invocationCallOrder[stops[0]!.index]!;
-        expect(stopOrder).toBeLessThan(vi.mocked(runDevServerAsync).mock.invocationCallOrder[0]!);
-      }
-    );
 
     it.each(['linux', 'win32'] as const)(
       `acquires nothing for --ios on %s, and pins no step`,

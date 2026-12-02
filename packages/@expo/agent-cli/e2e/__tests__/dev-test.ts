@@ -393,6 +393,31 @@ describe('@expo/agent-cli dev', () => {
       ]);
     });
 
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 9. An app without
+    // `expo-dev-client` builds and serves in one step, so a launch failure ends the run. The app is
+    // on the device by then, so the build is recorded and the failure says so.
+    it('records the build of a serving run step whose launch failed, and says so', async () => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      // A checked-in `ios/` and no `expo-dev-client`: the plan is the one step `run:ios`.
+      await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
+      await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
+      await editJsonAsync(path.join(projectRoot, 'package.json'), (pkg) => {
+        delete pkg.dependencies['expo-dev-client'];
+      });
+
+      const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local'], {
+        env: { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_RUN_LAUNCH_FAILS: '1' },
+        reject: false,
+      });
+
+      expect(result.exitCode, result.all).toBe(1);
+      expect(invocationArgs(projectRoot)).toEqual([['run:ios', ...PORT_ARGS]]);
+      expect(readLastBuildFile(projectRoot)).toMatchObject({ ios: { hash: CHANGED_HASH } });
+      expect(result.stderr).toContain(
+        'the app it built is installed on the device, so that build is recorded'
+      );
+    });
+
     // `Build Succeeded` alone records nothing. A checked-in `ios/` makes `run:ios` the first step.
     it('records no build for a step that failed before it installed anything', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
@@ -1100,6 +1125,43 @@ describe('@expo/agent-cli dev', () => {
         INSTALL_STEP,
         ['start', '--dev-client', ...PORT_ARGS],
       ]);
+    });
+
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the install step
+    // serves nothing (`--no-bundler`), so the lock says `building` until the step that serves.
+    it('says building on the lock while the install runs, and serving when it serves', async () => {
+      const { projectRoot, env } = await setupInstallAsync();
+      const child = spawnAgentCli(projectRoot, ['dev', '--android', '--local'], {
+        env: {
+          ...env,
+          STUB_EXPO_BUILD_DELAY_MS: '5000',
+          STUB_EXPO_DELAY_MS: '5000',
+          STUB_EXPO_DEV_SERVER_PORT: '8097',
+        },
+      });
+
+      try {
+        // The step records itself before it sleeps, so the install is still running here.
+        expect(
+          await waitForAsync(
+            () => invocationArgs(projectRoot).some((args) => args[0] === 'run:android'),
+            30_000
+          )
+        ).toBe(true);
+        expect(await readDevLockAsync(projectRoot)).toMatchObject({
+          pid: child.pid,
+          phase: 'building',
+        });
+
+        expect(await waitForLockPhaseAsync(projectRoot, 'serving', 30_000)).toMatchObject({
+          phase: 'serving',
+          url: 'http://127.0.0.1:8097',
+          port: 8097,
+          pid: child.pid,
+        });
+      } finally {
+        await killAsync(child);
+      }
     });
 
     it('reports a detached install plan as serving once the app is on the device', async () => {

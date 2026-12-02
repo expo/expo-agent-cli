@@ -16,7 +16,7 @@ import type { RunsOn } from '../toolchain/runsOn';
 import type { BuildBackendChoice } from '../toolchain/selectBackend';
 import { classifyAgainstRecordedBuild } from '../impact/fromRecord';
 import type { LastBuildRecord } from './lastBuild';
-import { localBuildSteps } from './localBuild';
+import { buildAndServeStep, buildStep, installStep, prebuildStep } from './localBuild';
 import { planWithoutApp } from './noApp';
 import type { DecideStartPlanOptions, NativePlatform, StartPlanRule } from './types';
 import { easCommandPrefix } from '../utils/easCli';
@@ -119,12 +119,21 @@ export function decideStartPlan(
             `The ${platform} device has not got this development build, so it is installed before the dev server starts.`,
           ]
         : [];
-  const serveBuild = startDevClientStep('It serves the build the step above installed.', options);
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 9. Only a bare app can be
+  // built without `expo-dev-client`: the `needs-dev-client` row installs it before its build.
+  const servesFromBuild =
+    !state.usesDevClient && (state.nativeDirs.ios || state.nativeDirs.android);
   /** The steps that make and install the app, per the backend that was chosen. */
-  const buildSteps = (reason: string, prebuild: boolean, devClient = state.usesDevClient) =>
-    backend?.runsOn === 'eas'
-      ? easRouteSteps(platform, reason, options)
-      : localBuildSteps(platform, reason, prebuild, devClient ? serveBuild : null);
+  const buildSteps = (reason: string, prebuild: boolean): PlanStep[] => {
+    if (backend?.runsOn === 'eas') return easRouteSteps(platform, reason, options);
+    const serve = startDevClientStep('It serves the build the step above installed.', options);
+    return [
+      ...(prebuild ? [prebuildStep(platform)] : []),
+      ...(servesFromBuild
+        ? [buildAndServeStep(platform, reason)]
+        : [buildStep(platform, reason), serve]),
+    ];
+  };
   const location = () =>
     backend?.runsOn === 'eas'
       ? easBuildLocation(platform, backend)
@@ -266,7 +275,7 @@ export function decideStartPlan(
         'a-minute',
         'Adds expo-dev-client, which the development build needs to load the dev server.'
       ),
-      ...buildSteps('The first development build of this project has to be made.', true, true),
+      ...buildSteps('The first development build of this project has to be made.', true),
     ],
     [...factsWhen(true), ...targetFacts, ...buildFacts],
     location()
@@ -366,36 +375,6 @@ function plainDeviceNoun(platform: NativePlatform): string {
 /** The platform of a session, for a sentence that already said the device is on EAS. */
 function plainPlatformNoun(platform: NativePlatform): string {
   return platform === 'ios' ? 'iOS' : 'Android';
-}
-
-/**
- * Put an existing development build on the device, without building and without a bundler.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §A current build is not an installed app
- *
- * `expo run:<platform> --no-bundler`, which is the same command `smoke` installs a development
- * build with (`src/device/installDevBuild.ts`) — the Expo CLI already owns "compile what is
- * missing, reusing the toolchain's cache, then install and launch", and llp/0001 constraint 4 says
- * to invoke that rather than reimplement it. `--no-bundler`: the dev server is the step after this
- * one, and a second Metro would be a second answer to which bundle the app is running.
- *
- * **`a-minute`, and the reason says why it might not be.** This step is only ever planned when the
- * fingerprint matches the recorded build, so the compiler has nothing to do and Xcode or Gradle
- * answers out of its cache. That cache is not the fingerprint's to promise: it lives outside the
- * project, and a machine that cleaned it — or never had it, because the recorded build was made on
- * another one — compiles from scratch here. Naming the cheap case and stating what makes it cheap
- * is honest in a way that either time class alone is not.
- */
-function installStep(platform: NativePlatform): PlanStep {
-  return step(
-    'install',
-    // `dev` pins this step to the bound device with `--device` before the plan is emitted
-    // (`src/dev/forwardedArgs.ts` §withDevice): the plan approved is the plan run.
-    ['expo', `run:${platform}`, '--no-bundler'],
-    'a-minute',
-    `Installs the existing ${platform} development build on the device and launches it. The project fingerprint matches the recorded build, so there is nothing to compile and this reuses what ${platform === 'ios' ? 'Xcode' : 'Gradle'} already built — a machine whose build cache is cold compiles first, which takes minutes. --no-bundler because the next step is the dev server.`,
-    'local'
-  );
 }
 
 /**

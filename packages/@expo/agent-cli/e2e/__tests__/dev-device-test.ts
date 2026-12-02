@@ -236,6 +236,45 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
     60_000
   );
 
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 8. The build step launches
+  // the app against port 8081, so `dev` stops it, and its own open starts the app cold.
+  it.each(
+    (['android', 'ios'] as const).filter(
+      (platform) => platform !== 'ios' || process.platform === 'darwin'
+    )
+  )('stops the app the %s build step launched, before it opens it', async (platform) => {
+    const setup =
+      platform === 'android'
+        ? await setupAsync('dev-client-fresh-app', DEV_CLIENT_ID)
+        : await setupIosAsync('dev-client-fresh-app');
+    const { projectRoot, env } = setup;
+    const deviceCalls = 'adb' in setup ? setup.adb.calls : setup.xcrun.calls;
+    await writeDevClientAppJsonAsync(projectRoot, platform);
+
+    const result = await executeAgentCliAsync(projectRoot, ['dev', `--${platform}`, '--local'], {
+      env: {
+        ...env,
+        // A hash no build was made from, so the plan builds.
+        STUB_FINGERPRINT_HASH: 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344',
+        STUB_EXPO_LISTEN: '1',
+        STUB_EXPO_DELAY_MS: '2000',
+      },
+      reject: false,
+    });
+
+    expect(result.exitCode, result.all).toBe(0);
+    expect(readStubExpoInvocations(projectRoot).map(({ args }) => args[0])).toEqual([
+      'prebuild',
+      `run:${platform}`,
+      'start',
+    ]);
+    const [stop, open] =
+      platform === 'android' ? ['force-stop', 'start'] : ['terminate', 'openurl'];
+    const acts = deviceCalls().filter((args) => args.includes(stop) || args.includes(open));
+    expect(acts.map((args) => (args.includes(stop) ? stop : open))).toEqual([stop, open]);
+    expect(acts[0]!.join(' ')).toContain(DEV_CLIENT_ID);
+  });
+
   it('--wait-ready waits for no app when the run opens none', async () => {
     const { projectRoot, env } = await setupAsync('go-app');
     const startedAt = Date.now();

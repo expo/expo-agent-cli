@@ -183,9 +183,7 @@ if (
 // `expo run:* --no-bundler` builds, installs and launches the app, then exits: it starts no dev
 // server, so it does not stay alive for STUB_EXPO_DELAY_MS the way `start` does. A failed build
 // (STUB_EXPO_EXIT_CODE) installs nothing.
-const runsWithoutBundler =
-  (args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-bundler');
-if (runsWithoutBundler) {
+if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-bundler')) {
   setTimeout(
     () => {
       const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
@@ -201,6 +199,8 @@ if (runsWithoutBundler) {
     },
     Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
   );
+  // This invocation ends with that timer: nothing below may serve or exit first.
+  return;
 }
 
 const askedRunPort = args.includes('--port') ? args[args.indexOf('--port') + 1] : null;
@@ -208,7 +208,6 @@ const askedRunPort = args.includes('--port') ? args[args.indexOf('--port') + 1] 
 // (`ensurePortAvailabilityAsync`) and exits 1.
 if (
   (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  !runsWithoutBundler &&
   process.env.STUB_EXPO_PORT_BUSY &&
   askedRunPort === process.env.STUB_EXPO_PORT_BUSY
 ) {
@@ -231,7 +230,6 @@ if (
 
 if (
   (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  !runsWithoutBundler &&
   process.env.STUB_EXPO_PORT_BUSY &&
   askedRunPort == null
 ) {
@@ -254,11 +252,7 @@ if (
 // the compiler finished and the step moved on to serving (`appReachedDevice`) — then the same dev
 // server the `start` path binds. This is the shape the F140 grace-window e2e needs: a run step
 // whose launch dies *after* the bundler has answered.
-if (
-  (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  !runsWithoutBundler &&
-  process.env.STUB_EXPO_LISTEN
-) {
+if ((args[0] === 'run:ios' || args[0] === 'run:android') && process.env.STUB_EXPO_LISTEN) {
   setTimeout(serveAfterRunBuild, Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0));
 }
 
@@ -480,9 +474,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-if (runsWithoutBundler) {
-  // It exits after its build, above.
-} else if (delayMs > 0) {
+if (delayMs > 0) {
   setTimeout(exit, delayMs);
 } else {
   exit();
