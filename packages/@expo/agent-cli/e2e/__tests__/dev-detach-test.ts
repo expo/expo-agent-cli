@@ -893,6 +893,7 @@ describe('@expo/agent-cli dev --detach', () => {
   // Build output is not the child's verdict: only a child that exits 7 handed off.
   it.each([
     { ends: 'fails', kill: false, env: { STUB_EXPO_DELAY_MS: '1500', STUB_EXPO_EXIT_CODE: '1' } },
+    // A killed child has no exit code. The code row in the build output must not stand in for it.
     { ends: 'is killed', kill: true, env: { STUB_EXPO_DELAY_MS: '5000' } },
   ])(
     'reports a build that $ends as failed when its output holds a handoff block',
