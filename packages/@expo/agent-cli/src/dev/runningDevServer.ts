@@ -3,10 +3,9 @@
 // lock: a second server could not hold it, so `status` and `dev:stop` could not see it.
 
 import {
-  lockAddressFor,
-  probeDevServerLockAsync,
   publishPlannedPortAsync,
   readDevServerLockAsync,
+  waitForLockHolderAsync,
   type DevServerLockInfo,
   type RunLock,
 } from '../devLock';
@@ -47,10 +46,15 @@ const REBUILD_READ_TIMEOUT_MS = 20_000;
 export async function runningDevServerAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
-  /** Not asked of a server with an EAS session: its stop would end a billed session. */
-  readRebuildNeed: () => Promise<RebuildNeed> = async () => 'none',
-  /** How long the probe waits for `/status`; the probe's own default when omitted. */
-  probeTimeoutMs?: number
+  {
+    readRebuildNeed = async () => 'none',
+    probeTimeoutMs,
+  }: {
+    /** Not asked of a server with an EAS session: its stop would end a billed session. */
+    readRebuildNeed?: () => Promise<RebuildNeed>;
+    /** How long the probe waits for `/status`; the probe's own default when omitted. */
+    probeTimeoutMs?: number;
+  } = {}
 ): Promise<RunningDevServer> {
   if (lock.phase !== 'serving') return { lock, phase: lock.phase, rebuild: 'none' };
   const probe = await probeBundlerAsync(lock.url, { projectRoot, timeoutMs: probeTimeoutMs });
@@ -84,10 +88,9 @@ export async function devServerRunningStopAsync(
   { probeTimeoutMs }: { probeTimeoutMs?: number } = {}
 ): Promise<CommandError> {
   const eas = options.deviceBackend === 'eas';
-  const running = await runningDevServerAsync(
-    projectRoot,
-    lock,
-    async () => {
+  const running = await runningDevServerAsync(projectRoot, lock, {
+    probeTimeoutMs,
+    readRebuildNeed: async () => {
       if (eas || options.platform === 'web') return 'none';
       const state = await probeProjectStateAsync(projectRoot, {
         fingerprintCache: options.fingerprintCache,
@@ -99,8 +102,7 @@ export async function devServerRunningStopAsync(
       );
       return readRebuildNeedAsync(projectRoot, options.platform, plan, options);
     },
-    probeTimeoutMs
-  );
+  });
   const smokePlatform =
     options.platform === 'web' ? await defaultSmokePlatformAsync(projectRoot) : options.platform;
   return devServerRunningError(running, smokePlatform, {
@@ -196,7 +198,10 @@ export async function reserveRunLockAsync(
         'Another dev run of this project is starting. This run waits until that run names its dev server or ends.'
       );
     }
-    const holder = await holderAnswerAsync(projectRoot, deadline);
+    const holder = await waitForLockHolderAsync(projectRoot, {
+      deadline,
+      intervalMs: HOLDER_POLL_MS,
+    });
     if (holder === 'silent') throw lockHeldError(waitMs);
     // The holder spawned its dev server a moment ago, so this stop does not wait for `/status`: a
     // `--detach` parent gives its child 2 s to report the stop.
@@ -205,20 +210,6 @@ export async function reserveRunLockAsync(
         probeTimeoutMs: HOLDER_POLL_MS,
       });
     }
-  }
-}
-
-/** What the holder of the address answers: its run, null once it let go, or `silent` at the deadline. */
-async function holderAnswerAsync(
-  projectRoot: string,
-  deadline: number
-): Promise<DevServerLockInfo | 'silent' | null> {
-  const { address } = lockAddressFor(projectRoot);
-  for (;;) {
-    const probe = await probeDevServerLockAsync(address);
-    if (probe.info || !probe.connected) return probe.info;
-    if (Date.now() >= deadline) return 'silent';
-    await new Promise((resolve) => setTimeout(resolve, HOLDER_POLL_MS));
   }
 }
 

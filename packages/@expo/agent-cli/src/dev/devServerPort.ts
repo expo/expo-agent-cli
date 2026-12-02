@@ -49,11 +49,12 @@ export async function planDevServerPortAsync(
   let plan: StartPlan = forwardedPlan;
   if (lock) {
     // Only a plan gets here with a live lock; a run stopped on it before the probe.
-    const running = await runningDevServerAsync(projectRoot, lock, () =>
-      options.deviceBackend === 'eas'
-        ? Promise.resolve('none')
-        : readRebuildNeedAsync(projectRoot, options.platform, forwardedPlan, options)
-    );
+    const running = await runningDevServerAsync(projectRoot, lock, {
+      readRebuildNeed: () =>
+        options.deviceBackend === 'eas'
+          ? Promise.resolve('none')
+          : readRebuildNeedAsync(projectRoot, options.platform, forwardedPlan, options),
+    });
     plan = {
       ...forwardedPlan,
       steps: [],

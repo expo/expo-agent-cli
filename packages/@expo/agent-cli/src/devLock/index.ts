@@ -12,6 +12,7 @@ export {
   DEV_LOCK_CONNECT_TIMEOUT_MS,
   probeDevServerLockAsync,
   readDevServerLockAsync,
+  waitForLockHolderAsync,
 } from './client';
 export type { DevLockProbe } from './client';
 export { publishDevServerPortAsync, publishPlannedPortAsync } from './publishPort';

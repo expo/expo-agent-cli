@@ -67,6 +67,10 @@ describe('a reserved address', () => {
 
     expect(await lock.reserveAsync()).toEqual({ status: 'settled' });
     expect(await readDevServerLockAsync(projectRoot)).toBeNull();
+    // Nothing answered is not a wrong answer.
+    expect(await loggedEventsAsync()).not.toContainEqual(
+      expect.objectContaining({ _e: 'cli:dev_lock_unreadable' })
+    );
     expect(await new RunLock(projectRoot).reserveAsync()).toEqual({
       status: 'in-use',
       holder: null,

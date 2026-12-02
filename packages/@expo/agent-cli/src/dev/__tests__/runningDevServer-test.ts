@@ -84,10 +84,12 @@ describe(runningDevServerAsync, () => {
   ])(`asks whether the plan must build beside %s`, async (_name, overrides, read, rebuild) => {
     const lock = { ...lockOn(await serveStatusAsync(projectRoot)), ...overrides };
 
-    expect(await runningDevServerAsync(projectRoot, lock, read)).toMatchObject({
-      phase: 'serving',
-      rebuild,
-    });
+    expect(await runningDevServerAsync(projectRoot, lock, { readRebuildNeed: read })).toMatchObject(
+      {
+        phase: 'serving',
+        rebuild,
+      }
+    );
   });
 
   it(`is starting when another project's Metro answers on the lock's port`, async () => {
