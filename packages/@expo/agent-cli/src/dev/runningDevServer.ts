@@ -202,7 +202,7 @@ export async function reserveRunLockAsync(
       deadline,
       intervalMs: HOLDER_POLL_MS,
     });
-    if (holder === 'silent') throw lockHeldError(waitMs);
+    if (holder === 'silent') throw silentHolderError(waitMs);
     // The holder spawned its dev server a moment ago, so this stop does not wait for `/status`: a
     // `--detach` parent gives its child 2 s to report the stop.
     if (holder) {
@@ -213,27 +213,32 @@ export async function reserveRunLockAsync(
   }
 }
 
+const STATUS_COMMAND = `${PROGRAM_PREFIX} status`;
+
+/** The stop on a lock whose holder answered nothing about its run, at one read. */
+function lockHeldError(): CommandError {
+  return devLockHeldError([
+    `Another process holds this project's dev-server lock, so nothing was started.`,
+    `Why: one project has one dev run. The holder did not say which run it is, so this run cannot name it, and a second run could not hold the lock.`,
+    `How: run "${STATUS_COMMAND}" to see the dev run, then run this command again, or stop it with "${PROGRAM_PREFIX} dev:stop".`,
+  ]);
+}
+
 /**
- * The stop on a lock whose holder answered nothing about its run. After a wait of `silentForMs` the
- * holder is most likely a run that plans, which `status` and `dev:stop` do not see yet.
+ * The stop on a holder that answered nothing for the whole wait. It is most likely a run that
+ * plans, which `status` and `dev:stop` do not see yet.
  */
-function lockHeldError(silentForMs?: number): CommandError {
-  const status = `${PROGRAM_PREFIX} status`;
-  const error = new CommandError(
-    'DEV_LOCK_HELD',
-    silentForMs == null
-      ? [
-          `Another process holds this project's dev-server lock, so nothing was started.`,
-          `Why: one project has one dev run. The holder did not say which run it is, so this run cannot name it, and a second run could not hold the lock.`,
-          `How: run "${status}" to see the dev run, then run this command again, or stop it with "${PROGRAM_PREFIX} dev:stop".`,
-        ].join('\n')
-      : [
-          `Another process holds this project's dev-server lock and named no dev server for ${Math.round(silentForMs / 1000)} s, so nothing was started.`,
-          `Why: one project has one dev run. A dev run holds the lock and says nothing while it plans, and a device boot can keep it there for minutes. Until it names its dev server, "${status}" does not show it and "${PROGRAM_PREFIX} dev:stop" does not stop it.`,
-          `How: run "${status}" until it shows the dev run, then run this command again. To end a run that still plans, end its process.`,
-        ].join('\n')
-  );
-  error.suggestedCommand = status;
+function silentHolderError(silentForMs: number): CommandError {
+  return devLockHeldError([
+    `Another process holds this project's dev-server lock and named no dev server for ${Math.round(silentForMs / 1000)} s, so nothing was started.`,
+    `Why: one project has one dev run. A dev run holds the lock and says nothing while it plans, and a device boot can keep it there for minutes. Until it names its dev server, "${STATUS_COMMAND}" does not show it and "${PROGRAM_PREFIX} dev:stop" does not stop it.`,
+    `How: run "${STATUS_COMMAND}" until it shows the dev run, then run this command again. To end a run that still plans, end its process.`,
+  ]);
+}
+
+function devLockHeldError(lines: string[]): CommandError {
+  const error = new CommandError('DEV_LOCK_HELD', lines.join('\n'));
+  error.suggestedCommand = STATUS_COMMAND;
   error.exitCode = EXIT_OUTCOME_FAILED;
   return error;
 }
