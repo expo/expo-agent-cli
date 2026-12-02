@@ -840,6 +840,20 @@ describe('@expo/agent-cli dev --detach', () => {
       },
       scenario: 'macos-automation',
     },
+    {
+      // The same refusal with no `/status` answer before it, so the lock says `building` to the end.
+      name: 'a launch that dies before its bundler answered',
+      fixture: 'bare-app',
+      flags: ['--wait-ready', '--local'],
+      env: {
+        STUB_EXPO_DEV_SERVER_PORT: '8395',
+        STUB_EXPO_DELAY_MS: '1500',
+        STUB_EXPO_EXIT_CODE: '1',
+        STUB_EXPO_STDERR:
+          'Error: osascript -e tell app "System Events" to count processes exited with non-zero code: 1',
+      },
+      scenario: 'macos-automation',
+    },
   ])(
     'hands on the child’s own verdict instead of reporting a dev server that has gone: $name',
     async ({ fixture, flags, env, scenario }) => {
