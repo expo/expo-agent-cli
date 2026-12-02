@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { pathFromEnv } from '../../src/utils/pathLookup';
+
 import {
   executeAgentCliAsync,
   installStubBinAsync,
@@ -462,5 +464,20 @@ describe.skipIf(process.platform === 'win32')('a machine with a global eas-cli i
 
     expect(result.exitCode).toBe(0);
     expect(planted.runs()).toEqual({ runner: [['--yes', 'eas-cli', 'whoami']], global: [] });
+  });
+
+  // A test that sets no `PATH` inherits the machine's, where a developer's global install is.
+  it('keeps a test that inherits PATH on its stub runner when the machine has a global eas 25', async () => {
+    const planted = await plantGlobalAsync('25.0.0', { separateGlobalBin: true });
+    vi.stubEnv('PATH', [planted.binDir, planted.globalBinDir, pathFromEnv()].join(path.delimiter));
+
+    try {
+      const result = await executeAgentCliAsync(planted.directory, ['whoami'], { reject: false });
+
+      expect(result.exitCode).toBe(0);
+      expect(planted.runs()).toEqual({ runner: [['--yes', 'eas-cli', 'whoami']], global: [] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
