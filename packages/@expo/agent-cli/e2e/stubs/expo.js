@@ -20,6 +20,8 @@
 //   the log the moment the dev server is up finds the local address and no tunnel.
 // - STUB_EXPO_STDERR: text to write to stderr before exiting, for the failures a wrapper reads out
 //   of the real CLI's output (e.g. its non-interactive stop)
+// - STUB_EXPO_STDOUT: text to write to stdout at the start, for the output of a build. A reader of
+//   the log must not take it for this CLI's own lines.
 // - STUB_EXPO_NO_PORT_REPORT: `start` and `run:*` report no port, even the one `--port` named, the
 //   way a dev server that is still compiling has reported none yet, or a report the run cannot read.
 // - STUB_EXPO_PORT_BUSY: a port number. `start` without `--port` stops the way the real CLI stops
@@ -178,6 +180,10 @@ if (
   );
   process.stderr.write(`Error: could not open the app on ${device}\n`);
   process.exit(1);
+}
+
+if (process.env.STUB_EXPO_STDOUT) {
+  process.stdout.write(process.env.STUB_EXPO_STDOUT + '\n');
 }
 
 // `expo run:* --no-bundler` builds, installs and launches the app, then exits: it starts no dev

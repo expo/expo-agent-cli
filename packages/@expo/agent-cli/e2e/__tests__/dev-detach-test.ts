@@ -10,7 +10,11 @@ import path from 'node:path';
 import { list as listSessions, tap } from '2g/api';
 
 import { PORT_WATCH_TIMEOUT_MS } from '../../src/devLock/port';
+import { EXIT_NEEDS_HUMAN } from '../../src/exitCodes';
+import { needsHumanOf } from '../../src/needsHuman/error';
+import { findNeedsHumanScenario } from '../../src/needsHuman/registry';
 import { rerunDevCommand } from '../../src/plan/rerun';
+import { formatErrorCodeRow, formatNeedsHumanBlock } from '../../src/utils/errors';
 import {
   collectOutput,
   executeAgentCliAsync,
@@ -886,36 +890,57 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   );
 
-  // A `Needs a human` row in the build output is not the child's verdict: its code row says exit 1.
-  it('reports a failed build as failed when its output has a line like a handoff', async () => {
-    const projectRoot = await setupFixtureAsync('bare-app');
-    await installStubFingerprintAsync(projectRoot);
-
-    try {
-      const result = await executeAgentCliAsync(
+  // Build output is not the child's verdict: only a child that exits 7 handed off.
+  it.each([
+    { ends: 'fails', kill: false, env: { STUB_EXPO_DELAY_MS: '1500', STUB_EXPO_EXIT_CODE: '1' } },
+    { ends: 'is killed', kill: true, env: { STUB_EXPO_DELAY_MS: '5000' } },
+  ])(
+    'reports a build that $ends as failed when its output holds a handoff block',
+    async ({ kill, env }) => {
+      const projectRoot = await setupFixtureAsync('bare-app');
+      await installStubFingerprintAsync(projectRoot);
+      const codeRow = formatErrorCodeRow('NEEDS_HUMAN', EXIT_NEEDS_HUMAN);
+      const block = [
+        ...formatNeedsHumanBlock(
+          needsHumanOf(findNeedsHumanScenario('expo-login')!, { detectedBy: 'exit-signature' })
+        ),
+        codeRow,
+      ].join('\n');
+      const parent = spawnAgentCli(
         projectRoot,
         ['dev', '--ios', '--detach', '--wait-ready', '--local', '--json'],
         {
           env: {
             ...stubExpoEnv(projectRoot),
             STUB_EXPO_DEV_SERVER_PORT: '8398',
-            STUB_EXPO_DELAY_MS: '1500',
-            STUB_EXPO_EXIT_CODE: '1',
-            STUB_EXPO_STDERR: 'Error: the build failed\nNeeds a human   expo-login',
+            STUB_EXPO_STDOUT: block,
+            ...env,
           },
-          reject: false,
         }
       );
+      const output = collectOutput(parent);
 
-      expect(result.exitCode, result.all).toBe(1);
-      expect(JSON.parse(result.stdout).error).toMatchObject({
-        code: 'DEV_DETACH_FAILED',
-        needsHuman: null,
-      });
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
+      try {
+        if (kill) {
+          const logFile = path.join(projectRoot, DETACHED_LOG_PATH);
+          const printed = () =>
+            fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes(codeRow);
+          expect(await waitForAsync(printed, 30_000)).toBe(true);
+          process.kill((await readDevLockAsync(projectRoot))!.pid, 'SIGKILL');
+        }
+        const result = await waitForExitAsync(parent, output);
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(JSON.parse(result.stdout).error).toMatchObject({
+          code: 'DEV_DETACH_FAILED',
+          needsHuman: null,
+        });
+      } finally {
+        await killAsync(parent);
+        await cleanUpDetachedAsync(projectRoot);
+      }
     }
-  });
+  );
 
   // The control for the grace window: a dev server that stays up still reports ready.
   it('still reports ready for a child that stays up', async () => {
