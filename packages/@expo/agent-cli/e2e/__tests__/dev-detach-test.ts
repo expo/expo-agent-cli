@@ -827,8 +827,8 @@ describe('@expo/agent-cli dev --detach', () => {
       scenario: 'expo-prompt',
     },
     {
-      // `run:ios` still launches through AppleScript, and the refusal lands just after `/status`
-      // answered, inside the grace window.
+      // `run:ios` still launches through AppleScript, and the refusal lands 400 ms after the first
+      // `/status` answer. The lock says `serving` by then, or still `building`: both hand on.
       name: 'a launch that dies just after its bundler answered',
       fixture: 'bare-app',
       flags: ['--wait-ready', '--local'],

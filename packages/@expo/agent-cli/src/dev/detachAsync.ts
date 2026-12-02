@@ -475,24 +475,10 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   // A run that ended in its build holds no lock any more, and its log says why.
   if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, logFile);
   if (wait.kind !== 'serving') {
-    // A device refusal in the child ends it before any lock, and reaches the caller unchanged.
-    const verdict = child.exit
-      ? await waitForChildVerdictAsync(projectRoot)
-      : readChildVerdictSync(projectRoot);
-    const relayed = relayedSpawnRefusal(verdict);
-    if (relayed) {
-      throw relayed;
-    }
-    if (wait.kind === 'build-ended') {
-      throw buildEndedError(wait.lock, child.exit?.code ?? verdict?.exitCode ?? null);
-    }
-    throw notStartedError(
-      projectRoot,
-      logFile,
-      child.exit,
-      child.pid,
-      Date.now() - startedAt,
-      options.platform
+    throw await neverServedErrorAsync(
+      context,
+      child,
+      wait.kind === 'build-ended' ? wait.lock : null
     );
   }
 
@@ -551,6 +537,48 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     log,
     smokePlatform,
   });
+}
+
+/**
+ * The failure of a spawned child that never served: its own refusal or handoff, else how it ended.
+ * `building` is the last lock that said so, or null for a child that published no lock.
+ */
+async function neverServedErrorAsync(
+  context: DetachContext,
+  child: DetachedChild,
+  building: DevServerLockInfo | null
+): Promise<CommandError> {
+  const { projectRoot, options, startedAt } = context;
+  // A device refusal in the child ends it before any lock, and reaches the caller unchanged.
+  const verdict = child.exit
+    ? await waitForChildVerdictAsync(projectRoot)
+    : readChildVerdictSync(projectRoot);
+  const relayed = relayedSpawnRefusal(verdict);
+  if (relayed) return relayed;
+  if (building == null) {
+    return notStartedError(
+      projectRoot,
+      child.logFile,
+      child.exit,
+      child.pid,
+      Date.now() - startedAt,
+      options.platform
+    );
+  }
+  // @ref llp/0021-honest-reports.rfc.md §The rules
+  // The dev server can die before the lock says `serving`. The handoff still wins.
+  if (verdict?.scenario != null) {
+    return detachFailureError('needs-human', {
+      projectRoot,
+      lock: building,
+      logFile: child.logFile,
+      verdict,
+      childExit: child.exit,
+      platform: options.platform,
+      eas: detachEas(projectRoot, options),
+    });
+  }
+  return buildEndedError(building, child.exit?.code ?? verdict?.exitCode ?? null);
 }
 
 /**

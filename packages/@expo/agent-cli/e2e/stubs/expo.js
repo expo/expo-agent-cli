@@ -71,9 +71,9 @@
 // - STUB_EXPO_DIE_AFTER_STATUS_MS: with STUB_EXPO_LISTEN, `start` exits 1 this many milliseconds
 //   after it has answered the **first** `GET /status`, printing the macOS Automation refusal the
 //   real CLI dies of. That ordering is F140's whole shape and the reason it is keyed on the request
-//   rather than on the clock: the readiness probe *is* that request, so the death is guaranteed to
-//   land after the claim rather than racing it [observed — 2026-08-28, `friction/run9`: `/status`
-//   answered at ~450ms and the process was gone at ~700ms].
+//   rather than on the clock [observed — 2026-08-28, `friction/run9`: `/status` answered at ~450ms
+//   and the process was gone at ~700ms]. The first request is the run's own check of the reported
+//   port, so the death can land before the run's lock says `serving`, or after it.
 'use strict';
 
 const fs = require('node:fs');
