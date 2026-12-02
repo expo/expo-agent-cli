@@ -34,17 +34,34 @@ export type DevServerLockResult =
 export async function acquireDevServerLockAsync(
   info: DevServerLockInfo
 ): Promise<DevServerLockResult> {
-  const { kind, address } = lockAddressFor(info.projectRoot);
+  return await takeAddressAsync(info.projectRoot, info);
+}
+
+/**
+ * Take this project's lock address and answer nothing, until the handle's first `update`. A reader
+ * reads no dev server meanwhile, and another take is `in-use` with no holder to name.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export async function reserveDevServerLockAsync(projectRoot: string): Promise<DevServerLockResult> {
+  return await takeAddressAsync(projectRoot, null);
+}
+
+async function takeAddressAsync(
+  projectRoot: string,
+  info: DevServerLockInfo | null
+): Promise<DevServerLockResult> {
+  const { kind, address } = lockAddressFor(projectRoot);
   // One line, then the end of the connection: a reader needs no protocol beyond "read until
   // close". Serialized once per info, so every answer between two updates is byte-identical.
-  let answer = `${JSON.stringify(info)}\n`;
+  let answer = info ? `${JSON.stringify(info)}\n` : '';
 
   if (kind === 'unix') {
     try {
       // Through the shared helper, so the project's `.expo` carries the README that explains the
       // socket file. The socket's own directory is ensured separately, because a project path too
       // long for the kernel puts it outside `.expo` (see `lockAddressFor`).
-      ensureDotExpoProjectDirectoryInitialized(info.projectRoot);
+      ensureDotExpoProjectDirectoryInitialized(projectRoot);
       fs.mkdirSync(path.dirname(address), { recursive: true });
     } catch (error: unknown) {
       return { status: 'failed', address, error: error as NodeJS.ErrnoException };
@@ -182,7 +199,7 @@ function createHandle(
   address: string,
   replacedStale: boolean,
   update: (info: DevServerLockInfo) => void,
-  current: () => DevServerLockInfo
+  current: () => DevServerLockInfo | null
 ): DevServerLockHandle {
   let released = false;
 
@@ -193,7 +210,8 @@ function createHandle(
     released = true;
     process.removeListener('exit', release);
     closeQuietly(server);
-    clearDevRunRecord(current().projectRoot, current().pid);
+    const info = current();
+    if (info) clearDevRunRecord(info.projectRoot, info.pid);
     if (kind === 'unix') {
       try {
         fs.unlinkSync(address);
@@ -223,9 +241,9 @@ function createHandle(
     },
     // @ref ./runRecord — the trace a SIGKILL leaves, cleared by `release`.
     noteServerPid: (port: number, serverPid: number) => {
-      const { projectRoot, pid } = current();
-      if (!released && port === current().port)
-        writeDevRunRecord(projectRoot, { pid, port, serverPid });
+      const info = current();
+      if (!released && port === info?.port)
+        writeDevRunRecord(info.projectRoot, { pid: info.pid, port, serverPid });
     },
   };
 }

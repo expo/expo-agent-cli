@@ -60,6 +60,31 @@ describe(RunLock, () => {
   });
 });
 
+describe('a reserved address', () => {
+  it(`answers nothing and refuses a second run, then answers with the first publish`, async () => {
+    const projectRoot = makeTempProject();
+    const lock = new RunLock(projectRoot);
+
+    expect(await lock.reserveAsync()).toEqual({ status: 'settled' });
+    expect(await readDevServerLockAsync(projectRoot)).toBeNull();
+    expect(await new RunLock(projectRoot).reserveAsync()).toEqual({
+      status: 'in-use',
+      holder: null,
+    });
+
+    await lock.publishAsync({ ...published, phase: 'building', port: 8323 });
+    expect(await readDevServerLockAsync(projectRoot)).toMatchObject({
+      phase: 'building',
+      port: 8323,
+      pid: process.pid,
+    });
+    expect(await loggedEventsAsync()).toContainEqual(
+      expect.objectContaining({ _e: 'cli:dev_lock_acquired', port: 8323, portSource: 'arg' })
+    );
+    lock.apply({ type: 'run-ended' });
+  });
+});
+
 describe(withRunLockAsync, () => {
   it.each([
     ['returns', null],

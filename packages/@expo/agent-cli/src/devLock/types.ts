@@ -62,8 +62,8 @@ export interface DevServerLockHandle {
   replacedStale: boolean;
   /** Stop answering and clean up the address. Safe to call more than once. */
   release(): void;
-  /** What the lock answers now. */
-  readonly info: DevServerLockInfo;
+  /** What the lock answers now; null for an address that is held and answers nothing yet. */
+  readonly info: DevServerLockInfo | null;
   /** Answer every later connection with `info` instead. */
   update(info: DevServerLockInfo): void;
   /**

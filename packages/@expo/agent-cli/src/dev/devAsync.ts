@@ -12,6 +12,7 @@ import {
 } from '../deviceBinding';
 import { isExplicitChoiceRefusal } from '../deviceBinding/errors';
 import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
+import { RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
 import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
@@ -47,9 +48,9 @@ import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedA
 import { recordLastDevRequest } from './lastRequest';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
-import { type DevOptions } from './resolveOptions';
+import { localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
-import { devServerRunningStopAsync } from './runningDevServer';
+import { reserveRunLockAsync } from './runningDevServer';
 import type { OutcomeExitCode } from '../exitCodes';
 
 /** @returns 0 after a successful foreground run or plan, or the detached parent's result. */
@@ -71,12 +72,25 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
     const { devDetachAsync } = require('./detachAsync') as typeof import('./detachAsync');
     return (await devDetachAsync(projectRoot, options)).code;
   }
+  const runLock = new RunLock(projectRoot, localOpenPlatform(options));
+  try {
+    return await planOrRunAsync(projectRoot, options, runLock);
+  } finally {
+    runLock.apply({ type: 'run-ended' });
+  }
+}
+
+async function planOrRunAsync(
+  projectRoot: string,
+  options: DevOptions,
+  runLock: RunLock
+): Promise<OutcomeExitCode> {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // A run stops on a live lock before the last-request record, so a refused request never replaces
-  // the request of the running server. A plan goes on and stops in its port block.
-  const lock = await readDevServerLockAsync(projectRoot);
-  if (lock && options.mode !== 'plan') {
-    throw await devServerRunningStopAsync(projectRoot, lock, options);
+  // A run holds the lock's address from here, so a run that comes second stops before the
+  // last-request record and the device. A plan reads the lock, goes on, and stops in its port block.
+  const lock = options.mode === 'plan' ? await readDevServerLockAsync(projectRoot) : null;
+  if (options.mode !== 'plan') {
+    await reserveRunLockAsync(runLock, projectRoot, options);
   }
   recordLastDevRequest(projectRoot, options);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
@@ -162,7 +176,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   }
 
   // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
-  const run = await executeDevPlanAsync(projectRoot, plan, state, options, acquired);
+  const run = await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
 
   if (options.json) {
     await reportRunResultAsync(projectRoot, run, options);

@@ -3,6 +3,8 @@
 // lock: a second server could not hold it, so `status` and `dev:stop` could not see it.
 
 import {
+  lockAddressFor,
+  probeDevServerLockAsync,
   publishPlannedPortAsync,
   readDevServerLockAsync,
   type DevServerLockInfo,
@@ -10,6 +12,7 @@ import {
 } from '../devLock';
 import { isHeld } from '../devLock/runState';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
+import { Log } from '../log';
 import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
@@ -19,6 +22,7 @@ import type { RunningDevServerPhase } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
+import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { devPlanRequest } from './planRequest';
@@ -44,10 +48,12 @@ export async function runningDevServerAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
   /** Not asked of a server with an EAS session: its stop would end a billed session. */
-  readRebuildNeed: () => Promise<RebuildNeed> = async () => 'none'
+  readRebuildNeed: () => Promise<RebuildNeed> = async () => 'none',
+  /** How long the probe waits for `/status`; the probe's own default when omitted. */
+  probeTimeoutMs?: number
 ): Promise<RunningDevServer> {
   if (lock.phase !== 'serving') return { lock, phase: lock.phase, rebuild: 'none' };
-  const probe = await probeBundlerAsync(lock.url, { projectRoot });
+  const probe = await probeBundlerAsync(lock.url, { projectRoot, timeoutMs: probeTimeoutMs });
   if (!probe.answering || probe.projectRootMatched === false) {
     return { lock, phase: 'starting', rebuild: 'none' };
   }
@@ -74,21 +80,27 @@ async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise
 export async function devServerRunningStopAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
-  options: DevOptions
+  options: DevOptions,
+  { probeTimeoutMs }: { probeTimeoutMs?: number } = {}
 ): Promise<CommandError> {
   const eas = options.deviceBackend === 'eas';
-  const running = await runningDevServerAsync(projectRoot, lock, async () => {
-    if (eas || options.platform === 'web') return 'none';
-    const state = await probeProjectStateAsync(projectRoot, {
-      fingerprintCache: options.fingerprintCache,
-    });
-    const { plan } = await resolveStartPlanAsync(
-      projectRoot,
-      state,
-      devPlanRequest(projectRoot, options)
-    );
-    return readRebuildNeedAsync(projectRoot, options.platform, plan, options);
-  });
+  const running = await runningDevServerAsync(
+    projectRoot,
+    lock,
+    async () => {
+      if (eas || options.platform === 'web') return 'none';
+      const state = await probeProjectStateAsync(projectRoot, {
+        fingerprintCache: options.fingerprintCache,
+      });
+      const { plan } = await resolveStartPlanAsync(
+        projectRoot,
+        state,
+        devPlanRequest(projectRoot, options)
+      );
+      return readRebuildNeedAsync(projectRoot, options.platform, plan, options);
+    },
+    probeTimeoutMs
+  );
   const smokePlatform =
     options.platform === 'web' ? await defaultSmokePlatformAsync(projectRoot) : options.platform;
   return devServerRunningError(running, smokePlatform, {
@@ -154,6 +166,59 @@ export async function takeRunLockAsync(
   const holder = outcome.holder ?? (await readDevServerLockAsync(projectRoot));
   if (!holder) throw lockHeldError();
   throw await devServerRunningStopAsync(projectRoot, holder, options);
+}
+
+/** How often a run that waits asks the holder of the lock's address again. */
+const HOLDER_POLL_MS = 250;
+
+/**
+ * Hold the lock's address from the start of a run, so only the run that holds it records its
+ * request and binds a device. Another run that plans holds the address and answers nothing: this
+ * run waits for it. That run names its dev server, and this run stops on it; or that run ends, and
+ * this run takes the address.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export async function reserveRunLockAsync(
+  lock: RunLock,
+  projectRoot: string,
+  options: DevOptions
+): Promise<void> {
+  // Half of what a `--detach` parent gives its child, so the parent still relays this run's stop.
+  const deadline = Date.now() + env.AGENT_CLI_DETACH_TIMEOUT_MS / 2;
+  for (let waits = false; ; waits = true) {
+    const outcome = await lock.reserveAsync();
+    if (outcome.status !== 'in-use') return;
+    if (outcome.holder) throw await devServerRunningStopAsync(projectRoot, outcome.holder, options);
+    if (!waits) {
+      Log.progress(
+        'Another dev run of this project is starting. This run waits until that run names its dev server or ends.'
+      );
+    }
+    const holder = await holderAnswerAsync(projectRoot, deadline);
+    if (holder === 'silent') throw lockHeldError();
+    // The holder spawned its dev server a moment ago, so this stop does not wait for `/status`: a
+    // `--detach` parent gives its child 2 s to report the stop.
+    if (holder) {
+      throw await devServerRunningStopAsync(projectRoot, holder, options, {
+        probeTimeoutMs: HOLDER_POLL_MS,
+      });
+    }
+  }
+}
+
+/** What the holder of the address answers: its run, null once it let go, or `silent` at the deadline. */
+async function holderAnswerAsync(
+  projectRoot: string,
+  deadline: number
+): Promise<DevServerLockInfo | 'silent' | null> {
+  const { address } = lockAddressFor(projectRoot);
+  for (;;) {
+    const probe = await probeDevServerLockAsync(address);
+    if (probe.info || !probe.connected) return probe.info;
+    if (Date.now() >= deadline) return 'silent';
+    await new Promise((resolve) => setTimeout(resolve, HOLDER_POLL_MS));
+  }
 }
 
 /** The stop on a lock whose holder answered nothing about its run. */

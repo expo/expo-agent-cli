@@ -24,6 +24,7 @@ import { isInteractive } from '../../utils/interactive';
 import { devAsync } from '../devAsync';
 import { findFreePortAsync, resolvePlannedPortAsync } from '../portCollision';
 import { readDevRunRecord, writeDevRunRecord } from '../../devLock/runRecord';
+import { reserveDevServerLockAsync } from '../../devLock/server';
 import { findPortListenerAsync, findPortListenersAsync } from '../portListener';
 import { CALLER_ARGV_ENV } from '../deviceOption';
 import { resolveDevOptions } from '../resolveOptions';
@@ -68,6 +69,10 @@ vi.mock('../../deviceBinding/preview', () => ({ previewExplicitDeviceAsync: vi.f
 vi.mock('../../devLock/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock/client')>()),
   readDevServerLockAsync: vi.fn(async () => null),
+}));
+vi.mock('../../devLock/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../devLock/server')>()),
+  reserveDevServerLockAsync: vi.fn(),
 }));
 vi.mock('../../runtime/bundlerStatus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../runtime/bundlerStatus')>()),
@@ -163,6 +168,11 @@ function mockRunning(port = 8081): DevServerLockInfo {
     projectRoot,
   });
   vi.mocked(readDevServerLockAsync).mockResolvedValue(lock);
+  vi.mocked(reserveDevServerLockAsync).mockResolvedValue({
+    status: 'in-use',
+    address: '',
+    holder: lock,
+  });
   vi.mocked(probeBundlerAsync).mockResolvedValue({
     answering: true,
     projectRootMatched: true,
@@ -239,6 +249,10 @@ beforeEach(() => {
   vol.reset();
   mockReported.length = 0;
   vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+  // memfs holds no socket, so a run of these tests holds no address.
+  vi.mocked(reserveDevServerLockAsync)
+    .mockReset()
+    .mockResolvedValue({ status: 'failed', address: '', error: new Error('no socket') });
   vi.mocked(probeBundlerAsync).mockReset().mockResolvedValue(notAnswering);
   vi.mocked(readLastBuildRecord).mockReturnValue({});
   vi.mocked(runExpoAsync).mockResolvedValue(0);

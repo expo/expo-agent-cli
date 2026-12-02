@@ -2,7 +2,7 @@
 
 import os from 'node:os';
 
-import { withRunLockAsync, type DevServerLockInfo, type RunLock } from '../devLock';
+import type { DevServerLockInfo, RunLock } from '../devLock';
 import { isDevServerStep } from './forwardedArgs';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
@@ -22,9 +22,10 @@ export interface RunSteps {
 }
 
 /**
- * Run `run` under the run's lock, and stop it between steps on SIGINT or SIGTERM. When a step runs
- * before the dev-server step, the run takes the lock first, with phase `building`. Otherwise the
- * dev-server step takes it. A run that loses the take stops there, with `DEV_SERVER_RUNNING`.
+ * Run `run` under the run's lock, and stop it between steps on SIGINT or SIGTERM. The lock ends
+ * with the run. When a step runs before the dev-server step, the run takes the lock first, with
+ * phase `building`. Otherwise the dev-server step takes it. A run that loses the take stops there,
+ * with `DEV_SERVER_RUNNING`. A plan that serves nothing lets go of the address it reserved.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
@@ -33,21 +34,21 @@ export async function withRunAsync<T>(
   plan: StartPlan,
   options: DevOptions,
   easPlatform: DevServerLockInfo['easPlatform'],
-  localOpenPlatform: DevServerLockInfo['localOpenPlatform'],
+  lock: RunLock,
   run: (lock: RunLock, steps: RunSteps) => Promise<T>
 ): Promise<T> {
-  return await withRunLockAsync(
-    projectRoot,
-    async (lock) => {
-      const port = plan.devServerPort?.port;
-      if (port != null && plan.steps.findIndex(isDevServerStep) > 0) {
-        const planned = { port, easPlatform, phase: 'building' } as const;
-        await takeRunLockAsync(lock, projectRoot, planned, options);
-      }
-      return await withSignalsAsync((steps) => run(lock, steps));
-    },
-    { localOpenPlatform }
-  );
+  try {
+    const port = plan.devServerPort?.port;
+    const serving = plan.steps.findIndex(isDevServerStep);
+    if (serving < 0) lock.unreserve();
+    if (port != null && serving > 0) {
+      const planned = { port, easPlatform, phase: 'building' } as const;
+      await takeRunLockAsync(lock, projectRoot, planned, options);
+    }
+    return await withSignalsAsync((steps) => run(lock, steps));
+  } finally {
+    lock.apply({ type: 'run-ended' });
+  }
 }
 
 async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promise<T> {

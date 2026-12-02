@@ -34,7 +34,7 @@ import {
 import { appReachedDevice } from './buildEvidence';
 import { event as devEvent } from './events';
 import { isDevServerStep } from './forwardedArgs';
-import { localOpenPlatform, type DevOptions } from './resolveOptions';
+import type { DevOptions } from './resolveOptions';
 import { DevServerStepRunner } from './runDevServerStep';
 import { withRunAsync, type RunSteps } from './runSteps';
 
@@ -79,7 +79,8 @@ export async function executeDevPlanAsync(
   plan: StartPlan,
   state: ProjectState,
   options: DevOptions,
-  acquired: AcquireResult | null
+  acquired: AcquireResult | null,
+  lock: RunLock
 ): Promise<ExecutedDevPlan> {
   // The Expo CLI's interactive Metro menu needs inherited terminal stdio.
   const output: SubprocessOutput = options.json ? 'capture' : isInteractive() ? 'inherit' : 'tee';
@@ -89,7 +90,7 @@ export async function executeDevPlanAsync(
     plan,
     options,
     server.easPlatform,
-    localOpenPlatform(options),
+    lock,
     (lock, steps) =>
       runPlanStepsAsync(projectRoot, plan, state, options, output, server, {
         lock,
