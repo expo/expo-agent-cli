@@ -4,6 +4,8 @@ import { vol } from 'memfs';
 import os from 'os';
 
 import { acquireDeviceAsync, devicesDisabled, inspectBindingAsync } from '../../deviceBinding';
+import { buildStopAppCommand } from '../../runtime/appProcess';
+import { spawnCaptureAsync } from '../../utils/spawnCapture';
 import { bindingFor, writeBinding } from '../../deviceBinding/__tests__/fakeTools';
 import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import { deviceUnavailableError } from '../../deviceBinding/errors';
@@ -13,7 +15,7 @@ import { readDevServerLockAsync } from '../../devLock/client';
 import type { DevServerLockInfo } from '../../devLock/types';
 import type { FollowUp } from '../../followups';
 import { emitStartPlan } from '../../plan/emit';
-import { readLastBuildRecord, recordLastBuildFingerprint } from '../../plan/lastBuild';
+import { readLastBuildRecord } from '../../plan/lastBuild';
 import { resolveStartPlanAsync } from '../../plan/resolveAsync';
 import { probeProjectStateAsync } from '../../project/probe';
 import { probeBundlerAsync } from '../../runtime/bundlerStatus';
@@ -65,6 +67,10 @@ vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn() }));
 vi.mock('../../utils/expoCli', () => ({ runExpoAsync: vi.fn(), spawnExpoAsync: vi.fn() }));
 vi.mock('../../start/startAsync', () => ({ runDevServerAsync: vi.fn() }));
 vi.mock('../../deviceBinding/preview', () => ({ previewExplicitDeviceAsync: vi.fn() }));
+// The device tools (`simctl`, `adb`) are subprocesses; nothing here may reach a real device.
+vi.mock('../../utils/spawnCapture', () => ({
+  spawnCaptureAsync: vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 })),
+}));
 vi.mock('../../devLock/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock/client')>()),
   readDevServerLockAsync: vi.fn(async () => null),
@@ -100,6 +106,10 @@ vi.mock('../../device/localDevice', () => ({
 vi.mock('../../deviceBinding', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../deviceBinding')>()),
   devicesDisabled: vi.fn(() => true),
+  // Android tools are this machine's; the cases that bind an emulator say they resolve.
+  hostBindsPlatform: vi.fn((platform: string) =>
+    platform === 'ios' ? process.platform === 'darwin' : true
+  ),
   acquireDeviceAsync: vi.fn(),
   inspectBindingAsync: vi.fn(),
 }));
@@ -263,45 +273,26 @@ describe(devAsync, () => {
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
 
-      expect(runExpoAsync).toHaveBeenCalledWith(projectRoot, ['prebuild', '--platform', 'ios'], {
-        signal: expect.any(AbortSignal),
-      });
+      expect(vi.mocked(runExpoAsync).mock.calls).toEqual([
+        [projectRoot, ['prebuild', '--platform', 'ios'], { signal: expect.any(AbortSignal) }],
+        [projectRoot, ['run:ios', '--no-bundler'], { signal: expect.any(AbortSignal) }],
+      ]);
       expect(spawnExpoAsync).not.toHaveBeenCalled();
-      expect(runDevServerAsync).toHaveBeenCalledWith(projectRoot, ['run:ios', '--port', '8081'], {
-        agentSkills: true,
-        output: 'inherit',
-        signal: expect.any(AbortSignal),
-        easPlatform: null,
-        lock: expect.any(RunLock),
-        phase: 'building',
-      });
-      expect(withLeaseExtendedAsync).toHaveBeenCalledTimes(1);
-      expect(withLeaseExtendedAsync).toHaveBeenCalledWith(projectRoot, expect.any(Function));
-    });
-  });
-
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table — the stub `expo` never
-  // prints the Automation refusal.
-  describe('a build step that failed', () => {
-    it(`should record the build when the step failed at the launch after installing the app`, async () => {
-      mockStaleDevClientState();
-      vi.mocked(runDevServerAsync).mockResolvedValue(
-        devServerRun({
-          exitCode: 1,
-          stdout: '› Build Succeeded\n› Installing on iPhone 17 Pro\n› Opening on iPhone 17 Pro',
-          stderr: 'Error: osascript -e tell app "System Events" exited with non-zero code: 1',
-        })
+      expect(runDevServerAsync).toHaveBeenCalledWith(
+        projectRoot,
+        ['start', '--dev-client', '--port', '8081'],
+        {
+          agentSkills: true,
+          output: 'inherit',
+          signal: expect.any(AbortSignal),
+          easPlatform: null,
+          lock: expect.any(RunLock),
+          phase: 'serving',
+          onDevServer: expect.any(Function),
+        }
       );
-
-      await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).rejects.toMatchObject({
-        exitCode: 7,
-        message: expect.stringContaining('the app it built is installed on the simulator already'),
-      });
-
-      expect(recordLastBuildFingerprint).toHaveBeenCalledWith(projectRoot, 'ios', {
-        hash: 'abc123def4567890',
-        sources: null,
-      });
+      expect(withLeaseExtendedAsync).toHaveBeenCalledTimes(2);
+      expect(withLeaseExtendedAsync).toHaveBeenCalledWith(projectRoot, expect.any(Function));
     });
   });
 
@@ -614,6 +605,52 @@ describe(devAsync, () => {
     afterEach(() => {
       vi.mocked(devicesDisabled).mockReturnValue(true);
     });
+
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 8. The build step launches
+    // the app against port 8081; it is stopped before the dev server step, so the open starts it cold.
+    it.each([
+      ['ios', device, 'SIM-1'],
+      [
+        'android',
+        {
+          backend: 'local-android' as const,
+          platform: 'android' as const,
+          serial: 'emulator-5554',
+          origin: { kind: 'explicit' as const },
+        },
+        'emulator-5554',
+      ],
+    ] as const)(
+      `stops the app the %s build step launched, before the dev server starts`,
+      async (platform, bound, deviceId) => {
+        mockStaleDevClientState();
+        vol.fromJSON({
+          [`${projectRoot}/app.json`]: JSON.stringify({
+            expo: {
+              ios: { bundleIdentifier: 'com.example.app' },
+              android: { package: 'com.example.app' },
+            },
+          }),
+        });
+        vi.mocked(acquireDeviceAsync).mockResolvedValue({
+          device: bound,
+          justBooted: false,
+          action: 'created',
+        });
+
+        await devAsync(projectRoot, resolveDevOptions([`--${platform}`, '--local']));
+
+        const stops = vi
+          .mocked(spawnCaptureAsync)
+          .mock.calls.map(([bin, args], index) => ({ bin, args, index }))
+          .filter(({ args }) => args.includes('terminate') || args.includes('force-stop'));
+        expect(stops.map(({ args }) => args)).toEqual([
+          buildStopAppCommand({ platform, deviceId, appId: 'com.example.app' }).args,
+        ]);
+        const stopOrder = vi.mocked(spawnCaptureAsync).mock.invocationCallOrder[stops[0]!.index]!;
+        expect(stopOrder).toBeLessThan(vi.mocked(runDevServerAsync).mock.invocationCallOrder[0]!);
+      }
+    );
 
     it.each(['linux', 'win32'] as const)(
       `acquires nothing for --ios on %s, and pins no step`,
