@@ -567,8 +567,8 @@ async function neverServedErrorAsync(
   }
   // @ref llp/0021-honest-reports.rfc.md §The rules
   // The dev server can die before the lock says `serving`. The handoff still wins. Build output
-  // can hold a `Needs a human` row, so the child's own code row must say that it handed off.
-  if (verdict?.scenario != null && verdict.exitCode === EXIT_NEEDS_HUMAN) {
+  // can hold a whole handoff block, so the child's own exit code must say that it handed off.
+  if (verdict?.scenario != null && child.exit?.code === EXIT_NEEDS_HUMAN) {
     return detachFailureError('needs-human', {
       projectRoot,
       lock: building,
