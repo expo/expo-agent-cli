@@ -66,6 +66,7 @@ describe('a reserved address', () => {
     const lock = new RunLock(projectRoot);
 
     expect(await lock.reserveAsync()).toEqual({ status: 'settled' });
+    expect(lock.state).toEqual({ phase: 'reserved' });
     expect(await readDevServerLockAsync(projectRoot)).toBeNull();
     // Nothing answered is not a wrong answer.
     expect(await loggedEventsAsync()).not.toContainEqual(

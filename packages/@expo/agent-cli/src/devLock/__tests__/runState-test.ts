@@ -13,13 +13,18 @@ const HELD_AT: LockPort = { port: 8081, source: 'arg', since: 1, easPlatform: nu
 /** Where a `published` points. */
 const PUBLISHED_AT: LockPort = { port: 9000, source: 'default', since: 2, easPlatform: 'ios' };
 
-/** A state as a cell names it: phase and EAS open, or `released`. */
-type Cell = ['unlocked' | 'building' | 'serving', EasOpen] | ['finishing', 'running'] | 'released';
+/** A state as a cell names it: phase and EAS open, `reserved`, or `released`. */
+type Cell =
+  | ['unlocked' | 'building' | 'serving', EasOpen]
+  | ['finishing', 'running']
+  | 'reserved'
+  | 'released';
 type Next = Cell | 'illegal';
 const u = (easOpen: EasOpen): Cell => ['unlocked', easOpen];
 const b = (easOpen: EasOpen): Cell => ['building', easOpen];
 const s = (easOpen: EasOpen): Cell => ['serving', easOpen];
 const f: Cell = ['finishing', 'running'];
+const r: Cell = 'reserved';
 const R: Cell = 'released';
 const X: Next = 'illegal';
 
@@ -35,10 +40,12 @@ const EVENTS: [string, RunEvent, PortAfter][] = [
   ['eas-open-returned', { type: 'eas-open-returned' }, 'kept'],
   ['server-exited', { type: 'server-exited' }, 'kept'],
   ['run-ended', { type: 'run-ended' }, 'kept'],
+  ['reserved', { type: 'reserved' }, 'kept'],
+  ['unreserved', { type: 'unreserved' }, 'kept'],
 ];
 
 function state(next: Cell, at: LockPort = HELD_AT): RunState {
-  if (next === 'released') return { phase: 'released' };
+  if (next === 'released' || next === 'reserved') return { phase: next };
   const [phase, easOpen] = next;
   if (phase === 'unlocked') return { phase, easOpen };
   return phase === 'finishing' ? { phase, easOpen: 'running', ...at } : { phase, easOpen, ...at };
@@ -53,17 +60,18 @@ const PORT_AFTER: Record<PortAfter, LockPort> = {
 // One row per state, one column per event in the order of EVENTS.
 // oxfmt-ignore
 const TABLE: [Cell, Next[]][] = [
-  [u('none'),     [b('none'),     s('none'),     u('none'),     u('none'),     u('none'),     u('running'), X,              u('none'),     R]],
-  [u('running'),  [b('running'),  s('running'),  u('running'),  u('running'),  u('running'),  X,            u('returned'),  u('running'),  R]],
-  [u('returned'), [b('returned'), s('returned'), u('returned'), u('returned'), u('returned'), X,            X,              u('returned'), R]],
-  [b('none'),     [b('none'),     s('none'),     u('none'),     b('none'),     s('none'),     b('running'), X,              b('none'),     R]],
-  [b('running'),  [b('running'),  s('running'),  u('running'),  b('running'),  s('running'),  X,            b('returned'),  f,             R]],
-  [b('returned'), [b('returned'), s('returned'), u('returned'), b('returned'), s('returned'), X,            X,              R,             R]],
-  [s('none'),     [b('none'),     s('none'),     u('none'),     s('none'),     s('none'),     s('running'), X,              s('none'),     R]],
-  [s('running'),  [b('running'),  s('running'),  u('running'),  s('running'),  s('running'),  X,            s('returned'),  f,             R]],
-  [s('returned'), [b('returned'), s('returned'), u('returned'), s('returned'), s('returned'), X,            X,              R,             R]],
-  [f,             [X,             X,             X,             f,             f,             X,            R,              X,             R]],
-  [R,             [X,             X,             R,             R,             R,             R,            R,              R,             R]],
+  [u('none'),     [b('none'),     s('none'),     u('none'),     u('none'),     u('none'),     u('running'), X,              u('none'),     R, r, u('none')]],
+  [u('running'),  [b('running'),  s('running'),  u('running'),  u('running'),  u('running'),  X,            u('returned'),  u('running'),  R, X, u('running')]],
+  [u('returned'), [b('returned'), s('returned'), u('returned'), u('returned'), u('returned'), X,            X,              u('returned'), R, X, u('returned')]],
+  [r,             [b('none'),     s('none'),     u('none'),     u('none'),     u('none'),     u('running'), X,              u('none'),     R, X, u('none')]],
+  [b('none'),     [b('none'),     s('none'),     u('none'),     b('none'),     s('none'),     b('running'), X,              b('none'),     R, X, X]],
+  [b('running'),  [b('running'),  s('running'),  u('running'),  b('running'),  s('running'),  X,            b('returned'),  f,             R, X, X]],
+  [b('returned'), [b('returned'), s('returned'), u('returned'), b('returned'), s('returned'), X,            X,              R,             R, X, X]],
+  [s('none'),     [b('none'),     s('none'),     u('none'),     s('none'),     s('none'),     s('running'), X,              s('none'),     R, X, X]],
+  [s('running'),  [b('running'),  s('running'),  u('running'),  s('running'),  s('running'),  X,            s('returned'),  f,             R, X, X]],
+  [s('returned'), [b('returned'), s('returned'), u('returned'), s('returned'), s('returned'), X,            X,              R,             R, X, X]],
+  [f,             [X,             X,             X,             f,             f,             X,            R,              X,             R, X, X]],
+  [R,             [X,             X,             R,             R,             R,             R,            R,              R,             R, X, R]],
 ];
 
 const CASES = TABLE.flatMap(([from, row]) =>

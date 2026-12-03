@@ -6,9 +6,12 @@ import { lockAddressOrEmpty } from './address';
 import { debugEvent, event } from './events';
 import { isHeld, nextRunState, type HeldRunState, type RunEvent, type RunState } from './runState';
 import { acquireDevServerLockAsync, reserveDevServerLockAsync } from './server';
-import type { DevServerLockHandle, DevServerLockInfo } from './types';
+import type { DevServerLockHandle, DevServerLockInfo, DevServerLockReservation } from './types';
 
 type Published = Extract<RunEvent, { type: 'published' }>;
+type Reserved = Extract<RunEvent, { type: 'reserved' }>;
+
+const RESERVED: Reserved = { type: 'reserved' };
 
 /**
  * What a `published` event came to. `in-use`: another live process holds this project's lock;
@@ -32,6 +35,9 @@ export class RunLock {
   readonly #projectRoot: string;
   readonly #localOpenPlatform: DevServerLockInfo['localOpenPlatform'];
   #state: RunState = { phase: 'unlocked', easOpen: 'none' };
+  /** The address of the `reserved` state. */
+  #reservation: DevServerLockReservation | null = null;
+  /** The lock of a held state. */
   #handle: DevServerLockHandle | null = null;
 
   constructor(
@@ -47,39 +53,34 @@ export class RunLock {
   }
 
   /**
-   * Hold the address before the run has a port to name. The lock answers nothing until the first
-   * `published`, and the first event that leaves the run with no lock lets go of the address.
+   * The `reserved` event: hold the address before the run has a port to name. The lock answers
+   * nothing until the first `published`.
    *
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
    */
   async reserveAsync(): Promise<PublishOutcome> {
-    if (this.#handle || this.#state.phase !== 'unlocked') return SETTLED;
-    const take = await acquireAsync(this.#projectRoot, null);
+    if (!nextRunState(this.#state, RESERVED)) return SETTLED;
+    const take = await settleTakeAsync(this.#projectRoot, null);
     if (take.status !== 'acquired') return take;
-    if (this.#state.phase === 'unlocked') this.#handle = take.lock;
-    else take.lock.release();
+    // The run moved on while the take ran: it has no use for the address any more.
+    if (nextRunState(this.#state, RESERVED)) {
+      this.#reservation = take.lock;
+      this.#commit(RESERVED);
+    } else {
+      take.lock.release();
+    }
     return SETTLED;
   }
 
-  /** Let go of a reserved address: the plan serves nothing, so the run never publishes. */
-  unreserve(): void {
-    if (this.#handle?.info !== null) return;
-    this.#handle.release();
-    this.#handle = null;
-  }
-
-  /** The `published` event. Takes the lock first when the run holds none. */
+  /** The `published` event. Takes the lock first when the run holds no address. */
   async publishAsync(published: Published): Promise<PublishOutcome> {
     const next = nextRunState(this.#state, published);
-    if (this.#handle || !next || !isHeld(next)) {
-      const reserved = this.#handle?.info === null;
+    if (this.#reservation || this.#handle || !next || !isHeld(next)) {
       this.#commit(published);
-      const info = this.#handle?.info;
-      if (reserved && info) reportAcquired(this.#handle!.address, info, published.source);
       return SETTLED;
     }
     const info = lockInfo(this.#projectRoot, this.#localOpenPlatform, next);
-    const take = await acquireAsync(this.#projectRoot, info);
+    const take = await settleTakeAsync(this.#projectRoot, info);
     if (take.status !== 'acquired') return take;
     const handle = take.lock;
     reportAcquired(handle.address, info, published.source);
@@ -106,7 +107,7 @@ export class RunLock {
   }
 
   /** Every event but a take. */
-  apply(runEvent: Exclude<RunEvent, Published>): void {
+  apply(runEvent: Exclude<RunEvent, Published | Reserved>): void {
     this.#commit(runEvent);
   }
 
@@ -126,14 +127,23 @@ export class RunLock {
         reason: 'foreign-port',
       });
     }
-    const handle = this.#handle;
-    if (!handle) return;
     if (isHeld(next)) {
-      handle.update(lockInfo(this.#projectRoot, this.#localOpenPlatform, next));
-    } else {
-      this.#handle = null;
-      handle.release();
+      const info = lockInfo(this.#projectRoot, this.#localOpenPlatform, next);
+      if (this.#reservation && runEvent.type === 'published') {
+        // The reserved address answers from here, with no second take.
+        this.#handle = this.#reservation.publish(info);
+        this.#reservation = null;
+        reportAcquired(this.#handle.address, info, runEvent.source);
+      } else {
+        this.#handle?.update(info);
+      }
+      return;
     }
+    if (next.phase === 'reserved') return;
+    this.#reservation?.release();
+    this.#reservation = null;
+    this.#handle?.release();
+    this.#handle = null;
   }
 }
 
@@ -190,11 +200,24 @@ function reportAcquired(
   });
 }
 
-/** Take the lock's address: with `info` to answer, or with none for a run that plans. */
-async function acquireAsync(
+/**
+ * Take the lock's address, and report how the take went: with `info` to answer, or with none for a
+ * run that plans.
+ */
+function settleTakeAsync(
+  projectRoot: string,
+  info: DevServerLockInfo
+): Promise<{ status: 'acquired'; lock: DevServerLockHandle } | PublishOutcome>;
+function settleTakeAsync(
+  projectRoot: string,
+  info: null
+): Promise<{ status: 'acquired'; lock: DevServerLockReservation } | PublishOutcome>;
+async function settleTakeAsync(
   projectRoot: string,
   info: DevServerLockInfo | null
-): Promise<{ status: 'acquired'; lock: DevServerLockHandle } | PublishOutcome> {
+): Promise<
+  { status: 'acquired'; lock: DevServerLockHandle | DevServerLockReservation } | PublishOutcome
+> {
   const address = lockAddressOrEmpty(projectRoot);
   try {
     const result = info

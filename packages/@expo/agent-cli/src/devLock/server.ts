@@ -15,15 +15,21 @@ import { lockAddressFor } from './address';
 import { probeDevServerLockAsync } from './client';
 import { debugEvent } from './events';
 import { clearDevRunRecord, writeDevRunRecord } from './runRecord';
-import type { DevServerLockHandle, DevServerLockInfo } from './types';
+import type { DevServerLockHandle, DevServerLockInfo, DevServerLockReservation } from './types';
 
-export type DevServerLockResult =
-  /** The address is ours, and answers with the info it was acquired with. */
-  | { status: 'acquired'; lock: DevServerLockHandle }
+type TakeResult<Lock> =
+  /** The address is ours. */
+  | { status: 'acquired'; lock: Lock }
   /** Another live process already owns this project's address. `holder` is what it answered. */
   | { status: 'in-use'; address: string; holder: DevServerLockInfo | null }
   /** The address could not be taken at all, e.g. a path the kernel refuses. */
   | { status: 'failed'; address: string; error: NodeJS.ErrnoException };
+
+/** `acquired` answers with the info it was acquired with. */
+export type DevServerLockResult = TakeResult<DevServerLockHandle>;
+
+/** `acquired` answers nothing until its `publish`. */
+export type DevServerLockReservationResult = TakeResult<DevServerLockReservation>;
 
 /**
  * Take this project's lock address and answer every connection with `info`.
@@ -34,23 +40,41 @@ export type DevServerLockResult =
 export async function acquireDevServerLockAsync(
   info: DevServerLockInfo
 ): Promise<DevServerLockResult> {
-  return await takeAddressAsync(info.projectRoot, info);
+  const take = await takeAddressAsync(info.projectRoot, info);
+  return take.status === 'acquired' ? { ...take, lock: createHandle(take.lock, info) } : take;
 }
 
 /**
- * Take this project's lock address and answer nothing, until the handle's first `update`. A reader
+ * Take this project's lock address and answer nothing, until the reservation's `publish`. A reader
  * reads no dev server meanwhile, and another take is `in-use` with no holder to name.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
  */
-export async function reserveDevServerLockAsync(projectRoot: string): Promise<DevServerLockResult> {
-  return await takeAddressAsync(projectRoot, null);
+export async function reserveDevServerLockAsync(
+  projectRoot: string
+): Promise<DevServerLockReservationResult> {
+  const take = await takeAddressAsync(projectRoot, null);
+  if (take.status !== 'acquired') return take;
+  const bound = take.lock;
+  return {
+    ...take,
+    lock: {
+      address: bound.address,
+      replacedStale: bound.replacedStale,
+      release: bound.close,
+      publish: (info) => {
+        bound.answer(info);
+        return createHandle(bound, info);
+      },
+    },
+  };
 }
 
+/** Bind this project's lock address, and answer each connection with `info`, or with nothing. */
 async function takeAddressAsync(
   projectRoot: string,
   info: DevServerLockInfo | null
-): Promise<DevServerLockResult> {
+): Promise<TakeResult<BoundAddress>> {
   const { kind, address } = lockAddressFor(projectRoot);
   // One line, then the end of the connection: a reader needs no protocol beyond "read until
   // close". Serialized once per info, so every answer between two updates is byte-identical.
@@ -139,14 +163,11 @@ async function takeAddressAsync(
     debugEvent('dev_lock_server_error', { address, error: debugEvent.error(serverError) });
   });
 
-  let current = info;
-  const update = (next: DevServerLockInfo) => {
-    current = next;
-    answer = `${JSON.stringify(next)}\n`;
-  };
   return {
     status: 'acquired',
-    lock: createHandle(server, kind, address, replacedStale, update, () => current),
+    lock: holdAddress(server, kind, address, replacedStale, (next) => {
+      answer = `${JSON.stringify(next)}\n`;
+    }),
   };
 }
 
@@ -154,10 +175,7 @@ async function takeAddressAsync(
  * Another process holds the address, or takes it now: macOS answers a bind that lost a
  * simultaneous bind with EEXIST. The winner may not listen yet, so the connection gets a few tries.
  */
-async function lostBindRaceAsync(
-  server: net.Server,
-  address: string
-): Promise<DevServerLockResult> {
+async function lostBindRaceAsync(server: net.Server, address: string): Promise<TakeResult<never>> {
   closeQuietly(server);
   for (let tries = 0; ; tries++) {
     const probe = await probeDevServerLockAsync(address);
@@ -192,26 +210,37 @@ function isOlderThan(file: string, ms: number): boolean {
   }
 }
 
-/** Wrap the listening server in the handle its holder releases. */
-function createHandle(
+/** An address this process listens on, until its one `close`. */
+interface BoundAddress {
+  address: string;
+  replacedStale: boolean;
+  readonly closed: boolean;
+  /** Answer every later connection with `info`. Nothing after the close. */
+  answer(info: DevServerLockInfo): void;
+  /** Stop answering and clean up the address. Safe to call more than once. */
+  close(): void;
+  /** Run `work` in the close, after the last answer and before the address is removed. */
+  onClose(work: () => void): void;
+}
+
+function holdAddress(
   server: net.Server,
   kind: 'unix' | 'pipe',
   address: string,
   replacedStale: boolean,
-  update: (info: DevServerLockInfo) => void,
-  current: () => DevServerLockInfo | null
-): DevServerLockHandle {
-  let released = false;
+  answer: (info: DevServerLockInfo) => void
+): BoundAddress {
+  let closed = false;
+  let closeWork = () => {};
 
-  const release = () => {
-    if (released) {
+  const close = () => {
+    if (closed) {
       return;
     }
-    released = true;
-    process.removeListener('exit', release);
+    closed = true;
+    process.removeListener('exit', close);
     closeQuietly(server);
-    const info = current();
-    if (info) clearDevRunRecord(info.projectRoot, info.pid);
+    closeWork();
     if (kind === 'unix') {
       try {
         fs.unlinkSync(address);
@@ -227,23 +256,46 @@ function createHandle(
   // wrapper forwards terminal signals to the subprocess instead of dying on them
   // (`utils/expoCli.ts`). `exit` covers the rest: an uncaught error, an explicit `process.exit`,
   // or a signal nobody forwarded. It runs synchronously, which is all the cleanup needs.
-  process.once('exit', release);
+  process.once('exit', close);
 
   return {
     address,
     replacedStale,
-    release,
+    get closed() {
+      return closed;
+    },
+    answer: (info) => {
+      if (!closed) answer(info);
+    },
+    close,
+    onClose: (work) => {
+      closeWork = work;
+    },
+  };
+}
+
+/** Wrap an address that answers with `initial` in the handle its holder releases. */
+function createHandle(bound: BoundAddress, initial: DevServerLockInfo): DevServerLockHandle {
+  let current = initial;
+  bound.onClose(() => clearDevRunRecord(current.projectRoot, current.pid));
+
+  return {
+    address: bound.address,
+    replacedStale: bound.replacedStale,
+    release: bound.close,
     get info() {
-      return current();
+      return current;
     },
     update: (info: DevServerLockInfo) => {
-      if (!released) update(info);
+      if (bound.closed) return;
+      current = info;
+      bound.answer(info);
     },
     // @ref ./runRecord — the trace a SIGKILL leaves, cleared by `release`.
     noteServerPid: (port: number, serverPid: number) => {
-      const info = current();
-      if (!released && port === info?.port)
-        writeDevRunRecord(info.projectRoot, { pid: info.pid, port, serverPid });
+      const { projectRoot, pid } = current;
+      if (!bound.closed && port === current.port)
+        writeDevRunRecord(projectRoot, { pid, port, serverPid });
     },
   };
 }

@@ -40,7 +40,7 @@ export async function withRunAsync<T>(
   try {
     const port = plan.devServerPort?.port;
     const serving = plan.steps.findIndex(isDevServerStep);
-    if (serving < 0) lock.unreserve();
+    if (serving < 0) lock.apply({ type: 'unreserved' });
     if (port != null && serving > 0) {
       const planned = { port, easPlatform, phase: 'building' } as const;
       await takeRunLockAsync(lock, projectRoot, planned, options);
