@@ -122,6 +122,9 @@ beforeEach(() => {
   // Whether `dev` binds a device here is a fact about the host; the rule must not read this one's.
   vi.spyOn(deviceBinding, 'hostBindsPlatform').mockReturnValue(true);
   vi.spyOn(devLock, 'readDevServerLockAsync').mockResolvedValue(null);
+  // Status asks the server that answered for its manifest. A machine with a dev server on 8081
+  // would answer for real, and leave a keep-alive socket whose timer a later test counts.
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
   vol.fromJSON({ '/project/package.json': JSON.stringify({ name: 'my-app' }) });
   mockState();
   vi.mocked(readLastBuildRecord).mockReturnValue({});
