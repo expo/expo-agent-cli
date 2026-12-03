@@ -18,7 +18,7 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
   if (result.signal || result.timedOut || result.exitCode === null) {
     return { status: 'failed' };
   }
-  const stdout = result.stdout.trimStart();
+  const stdout = result.stdout.trim();
   const objectStart = tool === 'eas' ? stdout.search(/^[ \t]*\{/m) : -1;
   if (objectStart >= 0) {
     // A package runner can print notices before the EAS object.
@@ -49,7 +49,18 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
 function readEasJson(stdout: string, exitCode: number): WhoamiAnswer | null {
   let payload: unknown;
   try {
-    payload = JSON.parse(stdout);
+    // A runner may prefix a pretty-printed EAS response with one or more
+    // complete JSON log records. Only discard independently valid records.
+    let start = 0;
+    for (let end = stdout.indexOf('\n'); end >= 0; end = stdout.indexOf('\n', start)) {
+      const line = stdout.slice(start, end).trim();
+      if (!line.startsWith('{') || !line.endsWith('}')) {
+        break;
+      }
+      JSON.parse(line);
+      start = end + 1;
+    }
+    payload = JSON.parse(stdout.slice(start));
   } catch {
     return null;
   }

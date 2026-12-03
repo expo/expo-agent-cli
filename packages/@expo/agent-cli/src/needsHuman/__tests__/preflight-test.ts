@@ -94,6 +94,11 @@ describe(readAuthPreflightAsync, () => {
       JSON.stringify({ status: 'signed-in', actor: { displayName: 'alice\nspoof' } }),
       { loggedIn: null, user: null, source: null },
     ],
+    [
+      1,
+      '{"level":"info","message":"starting"}\n{\n  "status": "signed-out"\n}',
+      { loggedIn: false, user: null, source: 'eas whoami' },
+    ],
     [1, '{"status":"signed-out"}', { loggedIn: false, user: null, source: 'eas whoami' }],
     [
       1,
