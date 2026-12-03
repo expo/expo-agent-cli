@@ -5,7 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { flushEventLogger, installEventLogger } from '2g';
 
-import { readDevServerLockAsync } from '../client';
+import { lockAddressFor } from '../address';
+import { probeDevServerLockAsync, readDevServerLockAsync } from '../client';
 import { RunLock, withRunLockAsync } from '../runLock';
 import { cleanupTempProjects, makeTempProject } from './tempProject';
 
@@ -57,6 +58,36 @@ describe(RunLock, () => {
         event: 'published',
       })
     );
+  });
+});
+
+describe('a reserved address', () => {
+  it(`answers nothing and refuses a second run, then answers with the first publish`, async () => {
+    const projectRoot = makeTempProject();
+    const lock = new RunLock(projectRoot);
+
+    expect(await lock.reserveAsync()).toEqual({ status: 'settled' });
+    expect(lock.state).toEqual({ phase: 'reserved' });
+    expect(await readDevServerLockAsync(projectRoot)).toBeNull();
+    // Nothing answered is not a wrong answer.
+    expect(await probeDevServerLockAsync(lockAddressFor(projectRoot).address)).toEqual({
+      status: 'silent',
+    });
+    expect(await new RunLock(projectRoot).reserveAsync()).toEqual({
+      status: 'in-use',
+      holder: null,
+    });
+
+    await lock.publishAsync({ ...published, phase: 'building', port: 8323 });
+    expect(await readDevServerLockAsync(projectRoot)).toMatchObject({
+      phase: 'building',
+      port: 8323,
+      pid: process.pid,
+    });
+    expect(await loggedEventsAsync()).toContainEqual(
+      expect.objectContaining({ _e: 'cli:dev_lock_acquired', port: 8323, portSource: 'arg' })
+    );
+    lock.apply({ type: 'run-ended' });
   });
 });
 

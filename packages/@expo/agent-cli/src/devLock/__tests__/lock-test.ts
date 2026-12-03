@@ -103,8 +103,7 @@ describe('dev server lock', () => {
     // existed. There is no stale answer to read, by construction.
     expect(await readDevServerLockAsync(projectRoot)).toBeNull();
     expect(await probeDevServerLockAsync(lockAddressFor(projectRoot).address)).toEqual({
-      connected: false,
-      info: null,
+      status: 'gone',
     });
   });
 
@@ -284,7 +283,7 @@ describe('dev server lock — a garbled answer', () => {
     const probe = await probeDevServerLockAsync(lockAddressFor(projectRoot).address);
 
     // The connection still proves a live owner; only its payload was unusable.
-    expect(probe).toEqual({ connected: true, info: null });
+    expect(probe).toEqual({ status: 'unreadable' });
     expect(await readDevServerLockAsync(projectRoot)).toBeNull();
   });
 

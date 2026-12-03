@@ -12,6 +12,7 @@ import {
 } from '../deviceBinding';
 import { isExplicitChoiceRefusal } from '../deviceBinding/errors';
 import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
+import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
 import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
@@ -45,11 +46,12 @@ import {
 import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync';
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
+import { claimDetachedLog } from './logFile';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
-import { type DevOptions } from './resolveOptions';
+import { localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
-import { devServerRunningStopAsync } from './runningDevServer';
+import { reserveRunLockAsync } from './runningDevServer';
 import type { OutcomeExitCode } from '../exitCodes';
 
 /** @returns 0 after a successful foreground run or plan, or the detached parent's result. */
@@ -71,12 +73,34 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
     const { devDetachAsync } = require('./detachAsync') as typeof import('./detachAsync');
     return (await devDetachAsync(projectRoot, options)).code;
   }
+  // The one scope of the run's lock: it ends when the run stops while it plans, and when its plan ran.
+  const run = await withRunLockAsync(
+    projectRoot,
+    (runLock) => planOrRunAsync(projectRoot, options, runLock),
+    { localOpenPlatform: localOpenPlatform(options) }
+  );
+  if (run && options.json) {
+    await reportRunResultAsync(projectRoot, run, options);
+  }
+  return 0;
+}
+
+/** @returns the run of the plan, or null for `--plan`. */
+async function planOrRunAsync(
+  projectRoot: string,
+  options: DevOptions,
+  runLock: RunLock
+): Promise<ExecutedDevPlan | null> {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // A run stops on a live lock before the last-request record, so a refused request never replaces
-  // the request of the running server. A plan goes on and stops in its port block.
-  const lock = await readDevServerLockAsync(projectRoot);
-  if (lock && options.mode !== 'plan') {
-    throw await devServerRunningStopAsync(projectRoot, lock, options);
+  // A run holds the lock's address from here, so a run that comes second stops before the
+  // last-request record and the device. A plan reads the lock, goes on, and stops in its port block.
+  let lock: DevServerLockInfo | null = null;
+  if (options.mode === 'plan') {
+    lock = await readDevServerLockAsync(projectRoot);
+  } else {
+    await reserveRunLockAsync(runLock, projectRoot, options);
+    // From here this run is the project's dev run, so its output is the project's log.
+    claimDetachedLog(projectRoot);
   }
   recordLastDevRequest(projectRoot, options);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
@@ -116,7 +140,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
       plan = await withPlannedDevice(projectRoot, plan, acquired, options);
     }
     emitPlanOnly(plan, state, options);
-    return 0;
+    return null;
   }
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken.
@@ -162,13 +186,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   }
 
   // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
-  const run = await executeDevPlanAsync(projectRoot, plan, state, options, acquired);
-
-  if (options.json) {
-    await reportRunResultAsync(projectRoot, run, options);
-  }
-
-  return 0;
+  return await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
 }
 
 async function resolveDevPlanAsync(

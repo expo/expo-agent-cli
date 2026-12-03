@@ -34,7 +34,7 @@ import {
 import { appReachedDevice } from './buildEvidence';
 import { event as devEvent } from './events';
 import { isDevServerStep } from './forwardedArgs';
-import { localOpenPlatform, type DevOptions } from './resolveOptions';
+import type { DevOptions } from './resolveOptions';
 import { DevServerStepRunner } from './runDevServerStep';
 import { withRunAsync, type RunSteps } from './runSteps';
 
@@ -70,7 +70,8 @@ type StepResult = {
 };
 
 /**
- * Execute the announced plan's argv under one run scope. Report ordinary failures after it closes.
+ * Execute the announced plan's argv. The caller's scope ends the run's lock, and ordinary failures
+ * are reported after it closes.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
  */
@@ -79,7 +80,8 @@ export async function executeDevPlanAsync(
   plan: StartPlan,
   state: ProjectState,
   options: DevOptions,
-  acquired: AcquireResult | null
+  acquired: AcquireResult | null,
+  lock: RunLock
 ): Promise<ExecutedDevPlan> {
   // The Expo CLI's interactive Metro menu needs inherited terminal stdio.
   const output: SubprocessOutput = options.json ? 'capture' : isInteractive() ? 'inherit' : 'tee';
@@ -89,8 +91,8 @@ export async function executeDevPlanAsync(
     plan,
     options,
     server.easPlatform,
-    localOpenPlatform(options),
-    (lock, steps) =>
+    lock,
+    (steps) =>
       runPlanStepsAsync(projectRoot, plan, state, options, output, server, {
         lock,
         steps,

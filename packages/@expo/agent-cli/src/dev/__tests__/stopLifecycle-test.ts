@@ -27,7 +27,7 @@ vi.mock('../../devLock', () => {
     lockAddressFor: (projectRoot: string) => ({ address: projectRoot }),
     probeDevServerLockAsync: vi.fn(async (address: string) => {
       const info = await readDevServerLockAsync(address);
-      return { connected: info != null, info };
+      return info ? { status: 'named', info } : { status: 'gone' };
     }),
   };
 });

@@ -1,13 +1,19 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 // The spawn itself (`detached`, `unref`, the file descriptors) is the e2e test's.
 
+import fs from 'fs';
 import { vol } from 'memfs';
 
 import type { BundlerReadyResult } from '../../runtime/waitReady';
 import { needsOpenPlatformGrace, notReadyError, resolveDetachFailure } from '../detachHealth';
 import { buildDetachSpawn } from '../detachAsync';
 import { detachFollowUps, type DevDetachResultJson } from '../detachReport';
-import { detachedLogPath, openDetachedLogSync, readDetachedLogSync } from '../logFile';
+import {
+  claimDetachedLog,
+  detachedLogPath,
+  openDetachedLogSync,
+  readDetachedLogSync,
+} from '../logFile';
 import { resolveDevLogsOptions, DEFAULT_LOG_TAIL_LINES } from '../resolveLogsOptions';
 import { resolveDevOptions } from '../resolveOptions';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
@@ -144,18 +150,23 @@ describe(readDetachedLogSync, () => {
     expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['Bundled 1200ms']);
   });
 
-  it(`truncates the file for a new run`, () => {
+  it(`keeps the project's log until the child's run claims it with its own log`, () => {
     vol.fromJSON({ [detachedLogPath(projectRoot)]: 'from the last run\n' });
 
-    expect(openDetachedLogSync(projectRoot).logFile).toBe(detachedLogPath(projectRoot));
-    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual([]);
+    const { ownLog, fd, env } = openDetachedLogSync(projectRoot);
+    fs.writeSync(fd, 'from this run\n');
+    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['from the last run']);
+
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    claimDetachedLog(projectRoot);
+    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['from this run']);
+    expect(fs.existsSync(ownLog)).toBe(false);
   });
 
   it(`creates the log directory when the project has none`, () => {
     vol.fromJSON({ [`${projectRoot}/package.json`]: '{}' });
 
-    openDetachedLogSync(projectRoot);
-    expect(readDetachedLogSync(projectRoot, 10)).not.toBeNull();
+    expect(fs.existsSync(openDetachedLogSync(projectRoot).ownLog)).toBe(true);
   });
 });
 

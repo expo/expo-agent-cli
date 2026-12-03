@@ -24,12 +24,13 @@ import { isInteractive } from '../../utils/interactive';
 import { devAsync } from '../devAsync';
 import { findFreePortAsync, resolvePlannedPortAsync } from '../portCollision';
 import { readDevRunRecord, writeDevRunRecord } from '../../devLock/runRecord';
+import { reserveDevServerLockAsync } from '../../devLock/server';
 import { findPortListenerAsync, findPortListenersAsync } from '../portListener';
 import { CALLER_ARGV_ENV } from '../deviceOption';
 import { resolveDevOptions } from '../resolveOptions';
 import { isExpoDevServerAsync } from '../stopAsync';
 import { easRunLifecycle } from '../openAppEas';
-import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { fakeReservation, lockInfo } from '../../devLock/__tests__/fakeLock';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 import { Log } from '../../log';
 import { RunLock } from '../../devLock';
@@ -68,6 +69,15 @@ vi.mock('../../deviceBinding/preview', () => ({ previewExplicitDeviceAsync: vi.f
 vi.mock('../../devLock/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock/client')>()),
   readDevServerLockAsync: vi.fn(async () => null),
+}));
+// An HTTP read of the port: another project's Metro on this machine must not decide these tests.
+vi.mock('../../devLock/port', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../devLock/port')>()),
+  servesAnotherProjectAsync: vi.fn(async () => false),
+}));
+vi.mock('../../devLock/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../devLock/server')>()),
+  reserveDevServerLockAsync: vi.fn(),
 }));
 vi.mock('../../runtime/bundlerStatus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../runtime/bundlerStatus')>()),
@@ -163,6 +173,11 @@ function mockRunning(port = 8081): DevServerLockInfo {
     projectRoot,
   });
   vi.mocked(readDevServerLockAsync).mockResolvedValue(lock);
+  vi.mocked(reserveDevServerLockAsync).mockResolvedValue({
+    status: 'in-use',
+    address: '',
+    holder: lock,
+  });
   vi.mocked(probeBundlerAsync).mockResolvedValue({
     answering: true,
     projectRootMatched: true,
@@ -239,6 +254,10 @@ beforeEach(() => {
   vol.reset();
   mockReported.length = 0;
   vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+  // memfs holds no socket, so a run of these tests holds an address with none.
+  vi.mocked(reserveDevServerLockAsync)
+    .mockReset()
+    .mockImplementation(async () => ({ status: 'acquired', lock: fakeReservation() }));
   vi.mocked(probeBundlerAsync).mockReset().mockResolvedValue(notAnswering);
   vi.mocked(readLastBuildRecord).mockReturnValue({});
   vi.mocked(runExpoAsync).mockResolvedValue(0);
@@ -260,8 +279,16 @@ describe(devAsync, () => {
   describe('in a terminal', () => {
     it(`should run every step of a plan that builds with the terminal's own stdio, asking nothing, and renew the device lease around the build`, async () => {
       mockStaleDevClientState();
+      // The run holds the reserved address, so the take before the build makes it answer `building`.
+      let phaseAtServe: string | null = null;
+      vi.mocked(runDevServerAsync).mockImplementation(async (_root, _args, { lock }) => {
+        phaseAtServe = lock.state.phase;
+        return devServerRun();
+      });
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
+
+      expect(phaseAtServe).toBe('building');
 
       expect(vi.mocked(runExpoAsync).mock.calls).toEqual([
         [projectRoot, ['prebuild', '--platform', 'ios'], { signal: expect.any(AbortSignal) }],

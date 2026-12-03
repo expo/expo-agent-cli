@@ -414,7 +414,8 @@ function lockElsewhereClause(lock: DevServerLockInfo | null): string {
 /**
  * Poll until the signalled process and the lock have both gone, the lock says `finishing`, or the
  * budget runs out. The port never gates the answer (llp/0005 §Stopping the app). The lock does:
- * while it answers, other commands still point at a dev server here.
+ * while it answers, other commands still point at a dev server here. An address that the next
+ * run holds while it plans answers nothing, so it is no lock.
  * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  */
 async function waitForStopAsync(
@@ -427,9 +428,11 @@ async function waitForStopAsync(
       probeDevServerLockAsync(lockAddressFor(lock.projectRoot).address),
       isPortFreeAsync(lock.port),
     ]);
-    const lockGone = !probe.connected;
-    const current = probe.info;
+    const current = probe.status === 'named' ? probe.info : null;
     const processGone = !isProcessAlive(lock.pid);
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+    // Once the run that held the lock is gone, a holder that names no run is another run that plans.
+    const lockGone = probe.status === 'gone' || (processGone && probe.status !== 'named');
     const atDeadline = Date.now() + POLL_INTERVAL_MS >= deadline;
     const finishing = current?.pid === lock.pid && current.phase === 'finishing';
     const outcome = { processGone, lockGone, portFree, finishing };
@@ -442,7 +445,7 @@ async function waitForStopAsync(
 
 /**
  * Wait until the finishing run of `lock` says its EAS open returned, or lets go of its lock.
- * A holder that accepts the connection and stays silent still holds the lock.
+ * A holder that accepts the connection and stays silent still holds the lock, while that run lives.
  * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  *
  * @returns false when the start still runs at the deadline.
@@ -456,10 +459,11 @@ async function waitForEasOpenAsync(lock: DevServerLockInfo): Promise<boolean> {
   let announced = false;
   for (;;) {
     const probe = await probeDevServerLockAsync(address);
-    if (
-      !probe.connected ||
-      (probe.info && (probe.info.pid !== lock.pid || probe.info.easOpenFinished))
-    ) {
+    const done =
+      probe.status === 'named'
+        ? probe.info.pid !== lock.pid || probe.info.easOpenFinished
+        : probe.status === 'gone' || !isProcessAlive(lock.pid);
+    if (done) {
       return true;
     }
     if (Date.now() + POLL_INTERVAL_MS >= deadline) return false;

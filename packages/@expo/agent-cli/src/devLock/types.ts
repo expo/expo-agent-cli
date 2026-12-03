@@ -72,3 +72,18 @@ export interface DevServerLockHandle {
    */
   noteServerPid(port: number, serverPid: number): void;
 }
+
+/**
+ * A held address that answers nothing: its run plans, and has no dev server to name.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export interface DevServerLockReservation {
+  address: string;
+  /** Whether a stale socket file of a dead dev server had to be removed to take the address. */
+  replacedStale: boolean;
+  /** Let go of the address. Safe to call more than once. */
+  release(): void;
+  /** Answer every later connection with `info`. The address is the returned lock from then on. */
+  publish(info: DevServerLockInfo): DevServerLockHandle;
+}

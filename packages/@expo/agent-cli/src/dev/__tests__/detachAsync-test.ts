@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import { vol } from 'memfs';
@@ -75,14 +75,22 @@ function readiness(ready = true): BundlerReadyResult {
 
 let child: EventEmitter;
 
-/** A spawn that writes `log` and exits with `exitCode` after 50 ms; null keeps it running. */
+/**
+ * A spawn that writes `log` and exits with `exitCode` after 50 ms; null keeps it running. Its run
+ * claimed the project's log, as a child that holds the lock's address does.
+ */
 function spawnChild(log: string | null, exitCode: number | null = null) {
-  vi.mocked(spawn).mockImplementation(() => {
+  vi.mocked(spawn).mockImplementation(((
+    _command: string,
+    _args: string[],
+    options: SpawnOptions
+  ) => {
+    fs.rmSync(options.env!.__EXPO_AGENT_CLI_DETACHED_LOG!, { force: true });
     if (log != null) writeLog(log);
     child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
     if (exitCode != null) setTimeout(() => child.emit('exit', exitCode, null), 50);
     return child as unknown as ChildProcess;
-  });
+  }) as never);
 }
 
 function writeLog(text: string) {
@@ -574,6 +582,28 @@ describe('the bound device', () => {
     try {
       expect(childArgv).not.toContain('--detach');
       expect(resolveDevOptions(childArgv).callerArgv).toEqual(argv);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // `smoke` raises the budget of a run that builds. The child's wait beside a run that plans is a
+  // part of that budget, so the child must resolve the same one.
+  it("gives the child its parent's budget, also one that the caller raised", async () => {
+    vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+    spawnChild(null, 1);
+
+    await settle(detach({ ...resolveDevOptions(WAIT), detachTimeoutMs: 1_800_000 }));
+
+    const [, args, options] = vi.mocked(spawn).mock.calls[0]! as unknown as [
+      string,
+      string[],
+      { env: Record<string, string> },
+    ];
+    for (const [name, value] of Object.entries(options.env)) vi.stubEnv(name, value);
+    try {
+      const childOptions = resolveDevOptions(args.slice(args.indexOf('dev') + 1));
+      expect(childOptions.detachTimeoutMs).toBe(1_800_000);
     } finally {
       vi.unstubAllEnvs();
     }

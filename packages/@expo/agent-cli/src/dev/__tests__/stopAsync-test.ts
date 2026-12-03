@@ -29,7 +29,7 @@ vi.mock('../../devLock', () => {
     lockAddressFor: (projectRoot: string) => ({ address: projectRoot }),
     probeDevServerLockAsync: vi.fn(async (address: string) => {
       const info = await readDevServerLockAsync(address);
-      return { connected: info != null, info };
+      return info ? { status: 'named', info } : { status: 'gone' };
     }),
   };
 });
@@ -80,7 +80,7 @@ let signalKills = true;
 beforeEach(() => {
   vi.mocked(probeDevServerLockAsync).mockImplementation(async (address) => {
     const info = await readDevServerLockAsync(address);
-    return { connected: info != null, info };
+    return info ? { status: 'named', info } : { status: 'gone' };
   });
   mockPlatform('darwin');
   originalFetch = globalThis.fetch;
@@ -281,7 +281,7 @@ describe(devStopAsync, () => {
 
     it(`should not call a silent lock holder or a slow /status a finished dev --eas run`, async () => {
       lockThenGone(lock({ easPlatform: 'ios' }));
-      vi.mocked(probeDevServerLockAsync).mockResolvedValue({ connected: true, info: null });
+      vi.mocked(probeDevServerLockAsync).mockResolvedValue({ status: 'silent' });
       globalThis.fetch = (async () => {
         throw new DOMException('timed out', 'TimeoutError');
       }) as unknown as typeof fetch;
@@ -532,8 +532,8 @@ describe('dev:stop --eas', () => {
     it(`waits past a silent holder until the open returns, then stops the session`, async () => {
       vi.mocked(probeDevServerLockAsync).mockImplementation(async () =>
         Date.now() < 30_000
-          ? { connected: true, info: null }
-          : { connected: true, info: { ...finishingLock, easOpenFinished: true } }
+          ? { status: 'silent' }
+          : { status: 'named', info: { ...finishingLock, easOpenFinished: true } }
       );
 
       const code = devStopAsync(projectRoot, options({ eas: true }));
@@ -543,9 +543,20 @@ describe('dev:stop --eas', () => {
       expect(JSON.parse(printed()).session).toMatchObject({ id: 'sess-1', stopped: true });
     });
 
+    it(`goes on when the run is gone and a run that plans holds the address in silence`, async () => {
+      vi.mocked(probeDevServerLockAsync).mockResolvedValue({ status: 'silent' });
+      livePids.delete(4242);
+
+      const code = devStopAsync(projectRoot, options({ eas: true }));
+      await vi.advanceTimersByTimeAsync(200_000);
+
+      await expect(code).resolves.toBe(EXIT_OK);
+      expect(JSON.parse(printed()).session).toMatchObject({ id: 'sess-1', stopped: true });
+    });
+
     it(`exits 22 and stops nothing while the start outlasts the wait`, async () => {
       vi.mocked(probeDevServerLockAsync).mockResolvedValue({
-        connected: true,
+        status: 'named',
         info: finishingLock,
       });
 

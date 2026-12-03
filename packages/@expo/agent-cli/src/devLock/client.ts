@@ -39,14 +39,23 @@ export const DEV_LOCK_CONNECT_TIMEOUT_MS = 2000;
 /** Cap on what a reader will buffer, so a socket that streams forever cannot grow this process. */
 const MAX_ANSWER_BYTES = 64 * 1024;
 
-export interface DevLockProbe {
-  /**
-   * The address accepted a connection, so a live process owns it. True even when the answer was
-   * unusable: liveness is the connection, not the payload.
-   */
-  connected: boolean;
-  /** The lock line it answered with, when that line was well formed. */
-  info: DevServerLockInfo | null;
+/**
+ * What a connection to a lock address found. Liveness is the connection, not the payload: each
+ * status but `gone` has a live holder.
+ */
+export type DevLockProbe =
+  /** Nothing accepted the connection: a refused connection, a socket file with no listener, no pipe. */
+  | { status: 'gone' }
+  /** A live holder that wrote nothing: a run that plans, or a holder that did not answer in time. */
+  | { status: 'silent' }
+  /** A live holder that wrote something that is no lock line. */
+  | { status: 'unreadable' }
+  /** A live holder, and the lock line it answered with. */
+  | { status: 'named'; info: DevServerLockInfo };
+
+/** The run that the holder named, or null. */
+export function namedHolder(probe: DevLockProbe): DevServerLockInfo | null {
+  return probe.status === 'named' ? probe.info : null;
 }
 
 /**
@@ -60,43 +69,64 @@ export async function readDevServerLockAsync(
 ): Promise<DevServerLockInfo | null> {
   const { address } = lockAddressFor(projectRoot);
   const probe = await probeDevServerLockAsync(address, { timeoutMs });
-  if (probe.connected && probe.info == null) {
+  if (probe.status === 'unreadable') {
     // Someone is holding this project's address and answering with something else. Worth a debug
     // line, because it is the one case where a live lock cannot be used.
     debugEvent('dev_lock_unreadable', { address });
   }
-  return probe.info;
+  return namedHolder(probe);
+}
+
+/**
+ * Wait for the holder of this project's lock address to say which run it is.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ * @returns the first probe that is `named` or `gone`, or the probe at `deadline`: a holder that
+ *   still names no run.
+ */
+export async function waitForLockHolderAsync(
+  projectRoot: string,
+  { deadline, intervalMs }: { deadline: number; intervalMs: number }
+): Promise<DevLockProbe> {
+  const { address } = lockAddressFor(projectRoot);
+  for (;;) {
+    const probe = await probeDevServerLockAsync(address);
+    if (probe.status === 'named' || probe.status === 'gone' || Date.now() >= deadline) return probe;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
 }
 
 /**
  * Connect to a lock address and read what it answers.
  *
- * Split out from {@link readDevServerLockAsync} because acquisition needs the two halves apart:
- * whether anything is alive there decides if the address may be taken, while what it said only
+ * Whether anything is alive there decides if the address may be taken, while what it said only
  * decides what gets reported.
  */
 export async function probeDevServerLockAsync(
   address: string,
   { timeoutMs = DEV_LOCK_CONNECT_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<DevLockProbe> {
-  return await new Promise<DevLockProbe>((resolve) => {
+  return await new Promise((resolve) => {
     let connected = false;
     let answer = '';
     let settled = false;
 
     const socket = net.connect(address);
 
-    const finish = (probe: DevLockProbe) => {
+    const finish = ({ failed = false } = {}) => {
       if (settled) {
         return;
       }
       settled = true;
       socket.destroy();
-      resolve(probe);
+      const info = failed ? null : parseLockLine(answer);
+      if (!connected) resolve({ status: 'gone' });
+      else if (info) resolve({ status: 'named', info });
+      else resolve({ status: answer.trim() ? 'unreadable' : 'silent' });
     };
 
     socket.setEncoding('utf8');
-    socket.setTimeout(timeoutMs, () => finish({ connected, info: parseLockLine(answer) }));
+    socket.setTimeout(timeoutMs, () => finish());
 
     socket.on('connect', () => {
       connected = true;
@@ -106,12 +136,12 @@ export async function probeDevServerLockAsync(
       // The lock writes exactly one line and ends, so the first newline is the whole answer and
       // there is no reason to wait for the close.
       if (answer.includes('\n') || answer.length >= MAX_ANSWER_BYTES) {
-        finish({ connected, info: parseLockLine(answer) });
+        finish();
       }
     });
     // A refused connection, a socket file with no listener, a missing pipe: all "no dev server".
-    socket.on('error', () => finish({ connected, info: null }));
-    socket.on('close', () => finish({ connected, info: parseLockLine(answer) }));
+    socket.on('error', () => finish({ failed: true }));
+    socket.on('close', () => finish());
   });
 }
 

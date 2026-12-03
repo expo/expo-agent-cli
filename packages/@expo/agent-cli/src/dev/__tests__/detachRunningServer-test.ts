@@ -1,5 +1,5 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import { vol } from 'memfs';
@@ -60,14 +60,22 @@ function lock(pid: number, phase: DevServerLockInfo['phase'] = 'serving'): DevSe
   });
 }
 
-/** A spawned child that writes `log` and exits with `code`; null keeps it running. */
+/**
+ * A spawned child that writes `log` and exits with `code`; null keeps it running. Its run claimed
+ * the project's log, as a child that holds the lock's address does.
+ */
 function spawnChild(log: string[], code: number | null) {
-  vi.mocked(spawn).mockImplementation(() => {
+  vi.mocked(spawn).mockImplementation(((
+    _command: string,
+    _args: string[],
+    options: SpawnOptions
+  ) => {
     const child = Object.assign(new EventEmitter(), { pid: CHILD_PID, unref: vi.fn() });
+    fs.rmSync(options.env!.__EXPO_AGENT_CLI_DETACHED_LOG!, { force: true });
     fs.writeFileSync(logFile, log.length ? `${log.join('\n')}\n` : '');
     if (code != null) setTimeout(() => child.emit('exit', code, null), 50);
     return child as unknown as ChildProcess;
-  });
+  }) as never);
 }
 
 function run(argv: string[], detach: DevDetachOptions = {}) {

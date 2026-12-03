@@ -1,5 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 
+import { RunLock } from '../../devLock';
 import type { StartPlan } from '../../project/types';
 import type { DevOptions } from '../resolveOptions';
 import { withRunAsync } from '../runSteps';
@@ -16,7 +17,7 @@ describe(withRunAsync, () => {
   it(`ends the process at once on a signal between steps`, async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
-    await withRunAsync('/project', plan, options, null, null, async (_lock, steps) => {
+    await withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
       await steps.stepAsync(async () => {});
       process.emit('SIGTERM', 'SIGTERM');
     });
@@ -28,7 +29,7 @@ describe(withRunAsync, () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
     await expect(
-      withRunAsync('/project', plan, options, null, null, async (_lock, steps) => {
+      withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
         await steps.stepAsync(async () => {
           process.emit('SIGINT', 'SIGINT');
         });
@@ -40,7 +41,7 @@ describe(withRunAsync, () => {
 
   it(`aborts the step's signal with DEV_INTERRUPTED before its child exists`, async () => {
     await expect(
-      withRunAsync('/project', plan, options, null, null, (_lock, steps) =>
+      withRunAsync('/project', plan, options, null, new RunLock('/project'), (steps) =>
         steps.stepAsync(async (signal) => {
           process.emit('SIGTERM', 'SIGTERM');
           signal.throwIfAborted();
