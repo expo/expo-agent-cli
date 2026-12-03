@@ -202,7 +202,6 @@ export async function reserveRunLockAsync(
       deadline,
       intervalMs: HOLDER_POLL_MS,
     });
-    if (holder.status === 'silent') throw silentHolderError(waitMs);
     // The holder spawned its dev server a moment ago, so this stop does not wait for `/status`: a
     // `--detach` parent gives its child 2 s to report the stop.
     if (holder.status === 'named') {
@@ -210,6 +209,7 @@ export async function reserveRunLockAsync(
         probeTimeoutMs: HOLDER_POLL_MS,
       });
     }
+    if (holder.status !== 'gone') throw silentHolderError(waitMs);
   }
 }
 

@@ -5,7 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { flushEventLogger, installEventLogger } from '2g';
 
-import { readDevServerLockAsync } from '../client';
+import { lockAddressFor } from '../address';
+import { probeDevServerLockAsync, readDevServerLockAsync } from '../client';
 import { RunLock, withRunLockAsync } from '../runLock';
 import { cleanupTempProjects, makeTempProject } from './tempProject';
 
@@ -69,9 +70,9 @@ describe('a reserved address', () => {
     expect(lock.state).toEqual({ phase: 'reserved' });
     expect(await readDevServerLockAsync(projectRoot)).toBeNull();
     // Nothing answered is not a wrong answer.
-    expect(await loggedEventsAsync()).not.toContainEqual(
-      expect.objectContaining({ _e: 'cli:dev_lock_unreadable' })
-    );
+    expect(await probeDevServerLockAsync(lockAddressFor(projectRoot).address)).toEqual({
+      status: 'silent',
+    });
     expect(await new RunLock(projectRoot).reserveAsync()).toEqual({
       status: 'in-use',
       holder: null,

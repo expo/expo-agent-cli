@@ -12,7 +12,7 @@ import path from 'path';
 
 import { ensureDotExpoProjectDirectoryInitialized } from '../utils/dotExpo';
 import { lockAddressFor } from './address';
-import { probeDevServerLockAsync } from './client';
+import { namedHolder, probeDevServerLockAsync } from './client';
 import { debugEvent } from './events';
 import { clearDevRunRecord, writeDevRunRecord } from './runRecord';
 import type { DevServerLockHandle, DevServerLockInfo, DevServerLockReservation } from './types';
@@ -110,7 +110,7 @@ async function takeAddressAsync(
     if (kind === 'pipe') {
       // A Windows named pipe exists only while the process that created it does, so an address
       // that is taken has a live owner by definition. There is nothing stale to clean up.
-      const { info: holder } = await probeDevServerLockAsync(address);
+      const holder = namedHolder(await probeDevServerLockAsync(address));
       closeQuietly(server);
       return { status: 'in-use', address, holder };
     }
@@ -118,9 +118,9 @@ async function takeAddressAsync(
     // A posix socket *file* outlives its process, so "taken" has two meanings and only a
     // connection can tell them apart.
     const probe = await probeDevServerLockAsync(address);
-    if (probe.connected) {
+    if (probe.status !== 'gone') {
       closeQuietly(server);
-      return { status: 'in-use', address, holder: probe.info };
+      return { status: 'in-use', address, holder: namedHolder(probe) };
     }
 
     // Nothing accepted the connection, so the file is an orphan of a dead dev server. Removing it
@@ -135,7 +135,7 @@ async function takeAddressAsync(
     }
     try {
       // Another take may have replaced the orphan since the probe above.
-      if ((await probeDevServerLockAsync(address)).connected) {
+      if ((await probeDevServerLockAsync(address)).status !== 'gone') {
         return await lostBindRaceAsync(server, address);
       }
       try {
@@ -179,7 +179,9 @@ async function lostBindRaceAsync(server: net.Server, address: string): Promise<T
   closeQuietly(server);
   for (let tries = 0; ; tries++) {
     const probe = await probeDevServerLockAsync(address);
-    if (probe.connected || tries === 5) return { status: 'in-use', address, holder: probe.info };
+    if (probe.status !== 'gone' || tries === 5) {
+      return { status: 'in-use', address, holder: namedHolder(probe) };
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }

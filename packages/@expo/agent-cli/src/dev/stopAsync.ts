@@ -14,7 +14,6 @@ import {
   lockAddressFor,
   probeDevServerLockAsync,
   readDevServerLockAsync,
-  type DevLockProbe,
   type DevServerLockInfo,
 } from '../devLock';
 import { event as cliEvent } from '../events';
@@ -429,9 +428,11 @@ async function waitForStopAsync(
       probeDevServerLockAsync(lockAddressFor(lock.projectRoot).address),
       isPortFreeAsync(lock.port),
     ]);
-    const current = probe.info;
+    const current = probe.status === 'named' ? probe.info : null;
     const processGone = !isProcessAlive(lock.pid);
-    const lockGone = !probe.connected || (processGone && answersNothing(probe));
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+    // Once the run that held the lock is gone, a holder that names no run is another run that plans.
+    const lockGone = probe.status === 'gone' || (processGone && probe.status !== 'named');
     const atDeadline = Date.now() + POLL_INTERVAL_MS >= deadline;
     const finishing = current?.pid === lock.pid && current.phase === 'finishing';
     const outcome = { processGone, lockGone, portFree, finishing };
@@ -440,16 +441,6 @@ async function waitForStopAsync(
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
-}
-
-/**
- * An address that is held and answers nothing. Once the run that held the lock is gone, its holder
- * is another run that plans, and a reader reads no dev server from that run.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
- */
-function answersNothing(probe: DevLockProbe): boolean {
-  return probe.connected && probe.info == null;
 }
 
 /**
@@ -468,11 +459,11 @@ async function waitForEasOpenAsync(lock: DevServerLockInfo): Promise<boolean> {
   let announced = false;
   for (;;) {
     const probe = await probeDevServerLockAsync(address);
-    if (
-      !probe.connected ||
-      (answersNothing(probe) && !isProcessAlive(lock.pid)) ||
-      (probe.info && (probe.info.pid !== lock.pid || probe.info.easOpenFinished))
-    ) {
+    const done =
+      probe.status === 'named'
+        ? probe.info.pid !== lock.pid || probe.info.easOpenFinished
+        : probe.status === 'gone' || !isProcessAlive(lock.pid);
+    if (done) {
       return true;
     }
     if (Date.now() + POLL_INTERVAL_MS >= deadline) return false;

@@ -39,14 +39,23 @@ export const DEV_LOCK_CONNECT_TIMEOUT_MS = 2000;
 /** Cap on what a reader will buffer, so a socket that streams forever cannot grow this process. */
 const MAX_ANSWER_BYTES = 64 * 1024;
 
-export interface DevLockProbe {
-  /**
-   * The address accepted a connection, so a live process owns it. True even when the answer was
-   * unusable: liveness is the connection, not the payload.
-   */
-  connected: boolean;
-  /** The lock line it answered with, when that line was well formed. */
-  info: DevServerLockInfo | null;
+/**
+ * What a connection to a lock address found. Liveness is the connection, not the payload: each
+ * status but `gone` has a live holder.
+ */
+export type DevLockProbe =
+  /** Nothing accepted the connection: a refused connection, a socket file with no listener, no pipe. */
+  | { status: 'gone' }
+  /** A live holder that wrote nothing: a run that plans, or a holder that did not answer in time. */
+  | { status: 'silent' }
+  /** A live holder that wrote something that is no lock line. */
+  | { status: 'unreadable' }
+  /** A live holder, and the lock line it answered with. */
+  | { status: 'named'; info: DevServerLockInfo };
+
+/** The run that the holder named, or null. */
+export function namedHolder(probe: DevLockProbe): DevServerLockInfo | null {
+  return probe.status === 'named' ? probe.info : null;
 }
 
 /**
@@ -59,33 +68,30 @@ export async function readDevServerLockAsync(
   { timeoutMs = DEV_LOCK_CONNECT_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<DevServerLockInfo | null> {
   const { address } = lockAddressFor(projectRoot);
-  const probe = await probeAnswerAsync(address, timeoutMs);
-  if (probe.info == null && probe.answer.trim()) {
+  const probe = await probeDevServerLockAsync(address, { timeoutMs });
+  if (probe.status === 'unreadable') {
     // Someone is holding this project's address and answering with something else. Worth a debug
-    // line, because it is the one case where a live lock cannot be used. A run that plans answers
-    // nothing, which is no dev server and not a wrong answer.
+    // line, because it is the one case where a live lock cannot be used.
     debugEvent('dev_lock_unreadable', { address });
   }
-  return probe.info;
+  return namedHolder(probe);
 }
 
 /**
  * Wait for the holder of this project's lock address to say which run it is.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
- * @returns `named` with its answer, `gone` once nothing holds the address, or `silent` when it
- *   still holds the address and answers nothing at `deadline`.
+ * @returns the first probe that is `named` or `gone`, or the probe at `deadline`: a holder that
+ *   still names no run.
  */
 export async function waitForLockHolderAsync(
   projectRoot: string,
   { deadline, intervalMs }: { deadline: number; intervalMs: number }
-): Promise<{ status: 'named'; info: DevServerLockInfo } | { status: 'gone' | 'silent' }> {
+): Promise<DevLockProbe> {
   const { address } = lockAddressFor(projectRoot);
   for (;;) {
     const probe = await probeDevServerLockAsync(address);
-    if (probe.info) return { status: 'named', info: probe.info };
-    if (!probe.connected) return { status: 'gone' };
-    if (Date.now() >= deadline) return { status: 'silent' };
+    if (probe.status === 'named' || probe.status === 'gone' || Date.now() >= deadline) return probe;
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }
@@ -93,23 +99,13 @@ export async function waitForLockHolderAsync(
 /**
  * Connect to a lock address and read what it answers.
  *
- * Split out from {@link readDevServerLockAsync} because acquisition needs the two halves apart:
- * whether anything is alive there decides if the address may be taken, while what it said only
+ * Whether anything is alive there decides if the address may be taken, while what it said only
  * decides what gets reported.
  */
 export async function probeDevServerLockAsync(
   address: string,
   { timeoutMs = DEV_LOCK_CONNECT_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<DevLockProbe> {
-  const { connected, info } = await probeAnswerAsync(address, timeoutMs);
-  return { connected, info };
-}
-
-/** The probe, with the raw text the holder wrote before the connection ended. */
-async function probeAnswerAsync(
-  address: string,
-  timeoutMs: number
-): Promise<DevLockProbe & { answer: string }> {
   return await new Promise((resolve) => {
     let connected = false;
     let answer = '';
@@ -123,7 +119,10 @@ async function probeAnswerAsync(
       }
       settled = true;
       socket.destroy();
-      resolve({ connected, info: failed ? null : parseLockLine(answer), answer });
+      const info = failed ? null : parseLockLine(answer);
+      if (!connected) resolve({ status: 'gone' });
+      else if (info) resolve({ status: 'named', info });
+      else resolve({ status: answer.trim() ? 'unreadable' : 'silent' });
     };
 
     socket.setEncoding('utf8');

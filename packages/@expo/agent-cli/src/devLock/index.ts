@@ -10,6 +10,7 @@ export { DEV_LOCK_PIPE_PREFIX, DEV_LOCK_SOCKET_NAME, lockAddressFor } from './ad
 export type { DevLockAddress } from './address';
 export {
   DEV_LOCK_CONNECT_TIMEOUT_MS,
+  namedHolder,
   probeDevServerLockAsync,
   readDevServerLockAsync,
   waitForLockHolderAsync,
