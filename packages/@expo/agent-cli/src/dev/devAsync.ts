@@ -95,9 +95,9 @@ async function planOrRunAsync(
     lock = await readDevServerLockAsync(projectRoot);
   } else {
     await reserveRunLockAsync(runLock, projectRoot, options);
+    // From here this run is the project's dev run, so its output is the project's log.
+    claimDetachedLog(projectRoot);
   }
-  // From here this run is the project's dev run, so its output is the project's log.
-  claimDetachedLog(projectRoot);
   recordLastDevRequest(projectRoot, options);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
   const orphan = await findUntrackedDevServerAsync(projectRoot, lock, options);
