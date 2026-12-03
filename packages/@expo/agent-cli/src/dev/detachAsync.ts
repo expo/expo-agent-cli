@@ -59,6 +59,7 @@ import {
 import { CALLER_ARGV_ENV } from './deviceOption';
 import { event } from './events';
 import {
+  childLogPath,
   detachedLogPath,
   openDetachedLogSync,
   printDetachedLogPath,
@@ -392,10 +393,10 @@ async function sessionForExistingRunAsync(
 }
 
 function spawnDetachedChild(projectRoot: string, options: DevOptions) {
-  const { logFile, fd } = openDetachedLogSync(projectRoot);
+  const { ownLog, fd, env: logEnv } = openDetachedLogSync(projectRoot);
   const { command, args } = buildDetachSpawn(resolveBinPath(), options.detachArgv);
 
-  event('detach_spawn', { logFile, argv: args });
+  event('detach_spawn', { logFile: ownLog, argv: args });
   const child = spawn(command, args, {
     cwd: projectRoot,
     detached: true,
@@ -408,6 +409,7 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
       __EXPO_AGENT_CLI_INTERNAL_INVOCATION: '1',
       __EXPO_AGENT_CLI_DETACHED: '1',
       [CALLER_ARGV_ENV]: JSON.stringify(options.callerArgv),
+      ...logEnv,
     },
   });
   fs.closeSync(fd);
@@ -424,7 +426,12 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
     childGone.abort();
   });
   return {
-    logFile,
+    /** The child's own log until its run claimed the project's log, then the project's log. */
+    get logFile(): string {
+      return childLogPath(projectRoot, ownLog);
+    },
+    /** For a child that stopped on another run: its own log has no reader after its verdict. */
+    discardOwnLog: () => fs.rmSync(ownLog, { force: true }),
     pid: child.pid ?? null,
     signal: childGone.signal,
     hasExited: () => state.status === 'exited',
@@ -457,7 +464,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
 
   const child = spawnDetachedChild(projectRoot, options);
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
-  const { logFile, hasExited } = child;
+  const { hasExited } = child;
   if (printLogPath) printDetachedLogPath(projectRoot);
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
@@ -473,7 +480,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   }
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, false);
   // A run that ended in its build holds no lock any more, and its log says why.
-  if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, logFile);
+  if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, child.logFile);
   if (wait.kind !== 'serving') {
     throw await neverServedErrorAsync(
       context,
@@ -551,10 +558,13 @@ async function neverServedErrorAsync(
   const { projectRoot, options, startedAt } = context;
   // A device refusal in the child ends it before any lock, and reaches the caller unchanged.
   const verdict = child.exit
-    ? await waitForChildVerdictAsync(projectRoot)
-    : readChildVerdictSync(projectRoot);
+    ? await waitForChildVerdictAsync(projectRoot, undefined, child.logFile)
+    : readChildVerdictSync(projectRoot, undefined, child.logFile);
   const relayed = relayedSpawnRefusal(verdict);
-  if (relayed) return relayed;
+  if (relayed) {
+    child.discardOwnLog();
+    return relayed;
+  }
   if (building == null) {
     return notStartedError(
       projectRoot,
@@ -592,10 +602,10 @@ async function followForeignLockAsync(
   lock: DevServerLockInfo
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
-  const verdict = await waitForChildVerdictAsync(projectRoot, startedAt);
+  const verdict = await waitForChildVerdictAsync(projectRoot, startedAt, child.logFile);
   const device = relayedDeviceError(verdict);
   if (device) throw device;
-  // Another spawn can truncate this child's log, so its exit code also names the refusal.
+  // The verdict wait can end before the child wrote its stop, so its exit code also names it.
   const refusedOnLock =
     verdict?.code === 'DEV_SERVER_RUNNING' || child.exit?.code === EXIT_OUTCOME_FAILED;
   if (!refusedOnLock) {
@@ -608,6 +618,7 @@ async function followForeignLockAsync(
       options.platform
     );
   }
+  child.discardOwnLog();
   if (!followsRunning(context.onRunning, options, lock)) {
     throw (
       relayedSpawnRefusal(verdict) ?? (await devServerRunningStopAsync(projectRoot, lock, options))

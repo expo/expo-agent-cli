@@ -46,6 +46,7 @@ import {
 import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync';
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
+import { claimDetachedLog } from './logFile';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
 import { localOpenPlatform, type DevOptions } from './resolveOptions';
@@ -95,6 +96,8 @@ async function planOrRunAsync(
   } else {
     await reserveRunLockAsync(runLock, projectRoot, options);
   }
+  // From here this run is the project's dev run, so its output is the project's log.
+  claimDetachedLog(projectRoot);
   recordLastDevRequest(projectRoot, options);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
   const orphan = await findUntrackedDevServerAsync(projectRoot, lock, options);

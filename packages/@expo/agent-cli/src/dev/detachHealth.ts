@@ -131,14 +131,15 @@ const VERDICT_WAIT_MS = 2_000;
  */
 export async function waitForChildVerdictAsync(
   projectRoot: string,
-  since?: number
+  since?: number,
+  logFile?: string
 ): Promise<DetachedChildVerdict | null> {
-  let verdict = readChildVerdictSync(projectRoot, since);
+  let verdict = readChildVerdictSync(projectRoot, since, logFile);
   const deadline = Date.now() + VERDICT_WAIT_MS;
   // The code row is the last line `reportCmdError` writes, so a verdict with one is complete.
   while (verdict?.scenario == null && verdict?.code == null && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, OPEN_PLATFORM_POLL_MS));
-    verdict = readChildVerdictSync(projectRoot, since) ?? verdict;
+    verdict = readChildVerdictSync(projectRoot, since, logFile) ?? verdict;
   }
   return verdict;
 }
@@ -234,18 +235,20 @@ export function resolveDetachFailure({
 
 export function readChildVerdictSync(
   projectRoot: string,
-  since?: number
+  since?: number,
+  /** A spawned child's own log; the project's log when omitted. */
+  logFile = detachedLogPath(projectRoot)
 ): DetachedChildVerdict | null {
   // A reused foreground server can have an earlier detached run's log beside it. Keep this
   // freshness rule the same as resolveDevServerReach's, and recheck it on each read.
   if (since != null) {
     try {
-      if (fs.statSync(detachedLogPath(projectRoot)).mtimeMs < since) return null;
+      if (fs.statSync(logFile).mtimeMs < since) return null;
     } catch {
       return null;
     }
   }
-  const read = readDetachedLogSync(projectRoot, VERDICT_LOG_LINES);
+  const read = readDetachedLogSync(projectRoot, VERDICT_LOG_LINES, logFile);
   return read == null ? null : parseDetachedChildVerdict(read.lines);
 }
 
@@ -302,7 +305,7 @@ export function detachFailureError(
           } before this command could report it.`
         : `The dev server on ${lock.url} stopped answering before this command could report it.`,
       `Why: a detached run is two processes, and only this one is being read. The bundler answered while the other one was starting, and it is not there now — so "ready" would be a claim about a moment that has passed.`,
-      `How: read what it printed with "${PROGRAM_PREFIX} dev:logs" (the file is ${logFile}), fix what it names, and start it again with "${PROGRAM_PREFIX} dev --${platform}${easFlag} --detach --wait-ready". Running "${PROGRAM_PREFIX} dev --${platform}${easFlag}" in this terminal shows the same start in the foreground, which is the quickest way to watch it fail.${eas ? ` ${easKeptSentence(eas)}` : ''}${logTail(projectRoot)}`,
+      `How: read what it printed with "${PROGRAM_PREFIX} dev:logs" (the file is ${logFile}), fix what it names, and start it again with "${PROGRAM_PREFIX} dev --${platform}${easFlag} --detach --wait-ready". Running "${PROGRAM_PREFIX} dev --${platform}${easFlag}" in this terminal shows the same start in the foreground, which is the quickest way to watch it fail.${eas ? ` ${easKeptSentence(eas)}` : ''}${logTail(projectRoot, logFile)}`,
     ].join('\n')
   );
   error.exitCode = EXIT_OUTCOME_FAILED;
@@ -317,8 +320,8 @@ const FAILURE_LOG_LINES = 20;
  *
  * @ref llp/0008-guardrails.rfc.md §Untrusted-content marking
  */
-function logTail(projectRoot: string): string {
-  const read = readDetachedLogSync(projectRoot, FAILURE_LOG_LINES);
+function logTail(projectRoot: string, logFile?: string): string {
+  const read = readDetachedLogSync(projectRoot, FAILURE_LOG_LINES, logFile);
   return read?.lines.length
     ? `\n\nWhat the dev server printed:\n${wrapUntrustedAppOutput(read.lines.join('\n'))}`
     : '';
@@ -406,7 +409,7 @@ export function notStartedError(
     [
       `The detached dev server did not start${pid == null ? '' : ` (pid ${pid})`}.`,
       `Why: a dev server this CLI starts publishes its port on the project's lock as soon as it is listening, and ${how}. Without that lock nothing can find the dev server, so reporting one here would name a server no other command could reach.`,
-      `How: read what it printed in ${logFile}, or run "${PROGRAM_PREFIX} dev --${platform}" in this terminal to watch the same start happen in the foreground.${logTail(projectRoot)}`,
+      `How: read what it printed in ${logFile}, or run "${PROGRAM_PREFIX} dev --${platform}" in this terminal to watch the same start happen in the foreground.${logTail(projectRoot, logFile)}`,
     ].join('\n')
   );
   error.suggestedCommand = `${PROGRAM_PREFIX} dev:logs`;

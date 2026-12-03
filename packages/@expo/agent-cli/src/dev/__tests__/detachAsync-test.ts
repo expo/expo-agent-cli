@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import { vol } from 'memfs';
@@ -75,14 +75,22 @@ function readiness(ready = true): BundlerReadyResult {
 
 let child: EventEmitter;
 
-/** A spawn that writes `log` and exits with `exitCode` after 50 ms; null keeps it running. */
+/**
+ * A spawn that writes `log` and exits with `exitCode` after 50 ms; null keeps it running. Its run
+ * claimed the project's log, as a child that holds the lock's address does.
+ */
 function spawnChild(log: string | null, exitCode: number | null = null) {
-  vi.mocked(spawn).mockImplementation(() => {
+  vi.mocked(spawn).mockImplementation(((
+    _command: string,
+    _args: string[],
+    options: SpawnOptions
+  ) => {
+    fs.rmSync(options.env!.__EXPO_AGENT_CLI_DETACHED_LOG!, { force: true });
     if (log != null) writeLog(log);
     child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
     if (exitCode != null) setTimeout(() => child.emit('exit', exitCode, null), 50);
     return child as unknown as ChildProcess;
-  });
+  }) as never);
 }
 
 function writeLog(text: string) {
