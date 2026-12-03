@@ -114,7 +114,7 @@ function newestSourceMtime(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name !== '__tests__' && entry.name !== '__mocks__') {
+      if (!['__tests__', '__mocks__', '__fixtures__'].includes(entry.name)) {
         newest = Math.max(newest, newestSourceMtime(full));
       }
     } else if (/\.(ts|tsx|json)$/.test(entry.name)) {
