@@ -22,9 +22,13 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
   if (tool === 'eas') {
     // Package runners can print a notice before the CLI writes its JSON object.
     // A bracketed log prefix such as "[dotenv@17] injecting env" is also a notice.
-    const start = stdout.search(/^[ \t]*(?:\{|\[(?![\w@./:-]+\][ \t]+\S))/m);
+    const start = stdout.search(/^[ \t]*(?:\{|\[(?![\w@./: -]+\][ \t]+\S))/m);
     if (start >= 0) {
-      return readEasJson(stdout.slice(start), result.exitCode);
+      const answer = readEasJson(stdout.slice(start), result.exitCode);
+      if (answer) {
+        return answer;
+      }
+      return { status: looksLikeWrapperCrash({ tool, ...result }) ? 'unavailable' : 'failed' };
     }
   }
 
@@ -41,15 +45,15 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
   return { status: /^Not logged in\s*$/m.test(said) ? 'signed-out' : 'failed' };
 }
 
-function readEasJson(stdout: string, exitCode: number): WhoamiAnswer {
+function readEasJson(stdout: string, exitCode: number): WhoamiAnswer | null {
   let payload: unknown;
   try {
     payload = JSON.parse(stdout);
   } catch {
-    return { status: 'failed' };
+    return null;
   }
   if (!payload || typeof payload !== 'object' || !('status' in payload)) {
-    return { status: 'failed' };
+    return null;
   }
   // An indeterminate lookup and future unknown statuses carry no identity.
   if (exitCode === 1 && (payload.status === 'signed-out' || payload.status === 'token-rejected')) {
