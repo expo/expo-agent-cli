@@ -19,21 +19,22 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
     return { status: 'failed' };
   }
   const stdout = result.stdout.trimStart();
-  if (tool === 'eas') {
-    // Package runners can print a notice before the CLI writes its JSON object.
-    // A bracketed log prefix such as "[dotenv@17] injecting env" is also a notice.
-    const start = stdout.search(/^[ \t]*(?:\{|\[(?![\w@./: -]+\][ \t]+\S))/m);
-    if (start >= 0) {
-      const answer = readEasJson(stdout.slice(start), result.exitCode);
-      if (answer) {
-        return answer;
-      }
-      return { status: looksLikeWrapperCrash({ tool, ...result }) ? 'unavailable' : 'failed' };
+  const objectStart = tool === 'eas' ? stdout.search(/^[ \t]*\{/m) : -1;
+  if (objectStart >= 0) {
+    // A package runner can print notices before the EAS object.
+    const answer = readEasJson(stdout.slice(objectStart), result.exitCode);
+    if (answer) {
+      return answer;
     }
   }
-
   if (looksLikeWrapperCrash({ tool, ...result })) {
     return { status: 'unavailable' };
+  }
+  // A line starting with '[' can be a runner label or an unexpected JSON array.
+  // Labels have unquoted text inside the brackets and a diagnostic after them.
+  const arrayStart = /^[ \t]*\[(?![^"{}[\]\r\n]+\][ \t]*[^\s])/m;
+  if (objectStart >= 0 || (tool === 'eas' && arrayStart.test(stdout))) {
+    return { status: 'failed' };
   }
   if (result.exitCode === 0) {
     return { status: 'signed-in', user: parseWhoamiUser(result.stdout) };
@@ -55,24 +56,34 @@ function readEasJson(stdout: string, exitCode: number): WhoamiAnswer | null {
   if (!payload || typeof payload !== 'object' || !('status' in payload)) {
     return null;
   }
-  // An indeterminate lookup and future unknown statuses carry no identity.
-  if (exitCode === 1 && (payload.status === 'signed-out' || payload.status === 'token-rejected')) {
-    return { status: payload.status };
+  if (exitCode !== 0 && exitCode !== 1) {
+    // EAS uses only 0 and 1. A launcher may report its own status in JSON.
+    return null;
   }
-  if (exitCode === 0 && payload.status === 'signed-in' && 'actor' in payload) {
-    const actor = payload.actor;
-    if (
-      actor &&
-      typeof actor === 'object' &&
-      'displayName' in actor &&
-      typeof actor.displayName === 'string' &&
-      actor.displayName.trim() &&
-      !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(actor.displayName)
-    ) {
-      return { status: 'signed-in', user: actor.displayName };
+  switch (payload.status) {
+    case 'signed-out':
+    case 'token-rejected':
+      return { status: exitCode === 1 ? payload.status : 'failed' };
+    case 'indeterminate':
+      return { status: 'failed' };
+    case 'signed-in': {
+      const actor = 'actor' in payload ? payload.actor : null;
+      if (
+        exitCode === 0 &&
+        actor &&
+        typeof actor === 'object' &&
+        'displayName' in actor &&
+        typeof actor.displayName === 'string' &&
+        actor.displayName.trim() &&
+        !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(actor.displayName)
+      ) {
+        return { status: 'signed-in', user: actor.displayName };
+      }
+      return { status: 'failed' };
     }
+    default:
+      return null;
   }
-  return { status: 'failed' };
 }
 
 /**

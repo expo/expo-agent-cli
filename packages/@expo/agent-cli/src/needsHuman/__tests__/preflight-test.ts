@@ -81,7 +81,7 @@ describe(readAuthPreflightAsync, () => {
     ],
     [
       0,
-      '[runner init] loading\n{"status":"signed-in","actor":{"displayName":"Zoë Robot"}}',
+      '[INFO]: Starting\n{"status":"signed-in","actor":{"displayName":"Zoë Robot"}}',
       { loggedIn: true, user: 'Zoë Robot', source: 'eas whoami' },
     ],
     [
@@ -112,28 +112,31 @@ describe(readAuthPreflightAsync, () => {
     await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual(expected);
   });
 
-  it('falls back to the configured token when a wrapper reports a JSON error', async () => {
-    withPinnedEasCli();
-    process.env.EXPO_TOKEN = 'set';
-    mockWhoami({ exitCode: 127, stdout: '{"error":"command not found"}' });
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
-      loggedIn: true,
-      user: null,
-      source: 'EXPO_TOKEN',
-    });
-  });
+  it.each(['{"error":"command not found"}', '{"status":"error","message":"command not found"}'])(
+    'falls back to the configured token when a wrapper reports %s',
+    async (stdout) => {
+      withPinnedEasCli();
+      process.env.EXPO_TOKEN = 'set';
+      mockWhoami({ exitCode: 127, stdout });
+      await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
+        loggedIn: true,
+        user: null,
+        source: 'EXPO_TOKEN',
+      });
+    }
+  );
 
-  it('skips a notice printed above the answer', async () => {
-    withPinnedEasCli();
-    mockWhoami({
-      exitCode: 0,
-      stdout: '[runner init] A new version of eas-cli is available\nalice@example.com\n',
-    });
-
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
-      user: 'alice@example.com',
-    });
-  });
+  it.each(['[runner init] loading', '[INFO]: Starting', '[2026-12-03 12:00:00] starting'])(
+    'reads both EAS formats after the runner notice %s',
+    async (notice) => {
+      withPinnedEasCli();
+      for (const response of ['alice', '{"status":"signed-in","actor":{"displayName":"alice"}}']) {
+        resetAuthPreflightCache();
+        mockWhoami({ exitCode: 0, stdout: `${notice}\n${response}\n` });
+        await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({ user: 'alice' });
+      }
+    }
+  );
 
   // The case that made the parser wrong: on a machine belonging to more than a personal account,
   // `eas whoami` prints an account list *below* the name, so the last line is a role and not a
