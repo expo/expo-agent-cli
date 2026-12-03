@@ -586,6 +586,28 @@ describe('the bound device', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  // `smoke` raises the budget of a run that builds. The child's wait beside a run that plans is a
+  // part of that budget, so the child must resolve the same one.
+  it("gives the child its parent's budget, also one that the caller raised", async () => {
+    vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+    spawnChild(null, 1);
+
+    await settle(detach({ ...resolveDevOptions(WAIT), detachTimeoutMs: 1_800_000 }));
+
+    const [, args, options] = vi.mocked(spawn).mock.calls[0]! as unknown as [
+      string,
+      string[],
+      { env: Record<string, string> },
+    ];
+    for (const [name, value] of Object.entries(options.env)) vi.stubEnv(name, value);
+    try {
+      const childOptions = resolveDevOptions(args.slice(args.indexOf('dev') + 1));
+      expect(childOptions.detachTimeoutMs).toBe(1_800_000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 /** The log of a detached `dev --eas` child: its pid on line 1, then its plan. */

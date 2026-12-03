@@ -15,7 +15,12 @@ import {
 vi.unmock('fs');
 vi.unmock('node:fs');
 
-const options = { platform: 'ios', deviceBackend: 'local', callerArgv: ['--ios'] } as DevOptions;
+const options = {
+  platform: 'ios',
+  deviceBackend: 'local',
+  callerArgv: ['--ios'],
+  detachTimeoutMs: 120_000,
+} as DevOptions;
 const planned = { port: 8341, phase: 'building', easPlatform: null } as const;
 
 afterEach(() => cleanupTempProjects());
@@ -75,6 +80,23 @@ describe(takeRunLockAsync, () => {
       lock.apply({ type: 'run-ended' });
     }
   );
+
+  it(`stops after half of the run's detach budget on a holder that names no run`, async () => {
+    const projectRoot = makeTempProject();
+    const planner = new RunLock(projectRoot);
+    await reserveRunLockAsync(planner, projectRoot, options);
+
+    await expect(
+      reserveRunLockAsync(new RunLock(projectRoot), projectRoot, {
+        ...options,
+        detachTimeoutMs: 2000,
+      })
+    ).rejects.toMatchObject({
+      code: 'DEV_LOCK_HELD',
+      message: expect.stringContaining('named no dev server for 1 s'),
+    });
+    planner.apply({ type: 'run-ended' });
+  });
 
   it(`lets go of the reserved address for a plan that serves nothing`, async () => {
     const projectRoot = makeTempProject();

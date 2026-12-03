@@ -409,6 +409,9 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
       __EXPO_AGENT_CLI_INTERNAL_INVOCATION: '1',
       __EXPO_AGENT_CLI_DETACHED: '1',
       [CALLER_ARGV_ENV]: JSON.stringify(options.callerArgv),
+      // The child's wait beside a run that plans is a part of this run's budget, which a caller
+      // can raise (`smoke`, for a build).
+      AGENT_CLI_DETACH_TIMEOUT_MS: String(options.detachTimeoutMs),
       ...logEnv,
     },
   });

@@ -21,7 +21,6 @@ import type { RunningDevServerPhase, StartPlan } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
-import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { isDevServerStep } from './forwardedArgs';
@@ -228,7 +227,7 @@ async function takeOrStopAsync(
   takeAsync: () => Promise<PublishOutcome>
 ): Promise<void> {
   // Half of what a `--detach` parent gives its child, so the parent still relays this run's stop.
-  const waitMs = env.AGENT_CLI_DETACH_TIMEOUT_MS / 2;
+  const waitMs = options.detachTimeoutMs / 2;
   const deadline = Date.now() + waitMs;
   for (let waits = false; ; waits = true) {
     const outcome = await takeAsync();
