@@ -2,6 +2,7 @@
 // The spawn itself (`detached`, `unref`, the file descriptors) is the e2e test's.
 
 import fs from 'fs';
+import path from 'path';
 import { vol } from 'memfs';
 
 import type { BundlerReadyResult } from '../../runtime/waitReady';
@@ -13,6 +14,8 @@ import {
   detachedLogPath,
   openDetachedLogSync,
   readDetachedLogSync,
+  readLogFileSync,
+  releaseOwnLogSync,
 } from '../logFile';
 import { resolveDevLogsOptions, DEFAULT_LOG_TAIL_LINES } from '../resolveLogsOptions';
 import { resolveDevOptions } from '../resolveOptions';
@@ -150,23 +153,66 @@ describe(readDetachedLogSync, () => {
     expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['Bundled 1200ms']);
   });
 
-  it(`keeps the project's log until the child's run claims it with its own log`, () => {
+  it(`gives the child one log for its whole life, which its run makes the project's log too`, () => {
     vol.fromJSON({ [detachedLogPath(projectRoot)]: 'from the last run\n' });
 
-    const { ownLog, fd, env } = openDetachedLogSync(projectRoot);
-    fs.writeSync(fd, 'from this run\n');
+    const { logFile, fd, env } = openDetachedLogSync(projectRoot);
+    fs.writeSync(fd, 'before the claim\n');
     expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['from the last run']);
 
-    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
-    claimDetachedLog(projectRoot);
-    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['from this run']);
-    expect(fs.existsSync(ownLog)).toBe(false);
+    claimDetachedLog(projectRoot, env);
+    fs.writeSync(fd, 'after the claim\n');
+    const lines = ['before the claim', 'after the claim'];
+    expect(readLogFileSync(logFile, 10)!.lines).toEqual(lines);
+    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(lines);
+
+    releaseOwnLogSync(projectRoot, logFile);
+    expect(fs.readdirSync(path.dirname(logFile))).toEqual([
+      path.basename(detachedLogPath(projectRoot)),
+    ]);
+    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(lines);
+  });
+
+  it(`keeps the own log, and the project's log as it was, when the claim fails`, () => {
+    vol.fromJSON({ [detachedLogPath(projectRoot)]: 'from the last run\n' });
+    const { logFile, fd, env } = openDetachedLogSync(projectRoot);
+    fs.writeSync(fd, 'from this run\n');
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    });
+
+    claimDetachedLog(projectRoot, env);
+    releaseOwnLogSync(projectRoot, logFile);
+
+    expect(readDetachedLogSync(projectRoot, 10)!.lines).toEqual(['from the last run']);
+    expect(readLogFileSync(logFile, 10)!.lines).toEqual(['from this run']);
+    expect(fs.readdirSync(path.dirname(logFile)).sort()).toEqual(
+      [detachedLogPath(projectRoot), logFile].map((file) => path.basename(file)).sort()
+    );
+  });
+
+  it(`removes a leftover own log once it is a day old`, () => {
+    const dir = path.dirname(detachedLogPath(projectRoot));
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    vol.fromJSON({
+      [detachedLogPath(projectRoot)]: 'the project log\n',
+      [path.join(dir, 'dev-detached.999998.log')]: 'a start that failed long ago\n',
+      [path.join(dir, 'dev-detached.999999.log')]: 'a start that failed now\n',
+    });
+    fs.utimesSync(detachedLogPath(projectRoot), old, old);
+    fs.utimesSync(path.join(dir, 'dev-detached.999998.log'), old, old);
+
+    const { logFile } = openDetachedLogSync(projectRoot);
+
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      ['dev-detached.999999.log', 'dev-detached.log', path.basename(logFile)].sort()
+    );
   });
 
   it(`creates the log directory when the project has none`, () => {
     vol.fromJSON({ [`${projectRoot}/package.json`]: '{}' });
 
-    expect(fs.existsSync(openDetachedLogSync(projectRoot).ownLog)).toBe(true);
+    expect(fs.existsSync(openDetachedLogSync(projectRoot).logFile)).toBe(true);
   });
 });
 

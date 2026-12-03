@@ -18,7 +18,7 @@ import { otherPlatformSessionAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
-import { detachedLogPath } from '../logFile';
+import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
 import { CALLER_ARGV_ENV } from '../deviceOption';
 import { resolveDevOptions, type DevOptions } from '../resolveOptions';
@@ -79,14 +79,23 @@ let child: EventEmitter;
  * A spawn that writes `log` and exits with `exitCode` after 50 ms; null keeps it running. Its run
  * claimed the project's log, as a child that holds the lock's address does.
  */
-function spawnChild(log: string | null, exitCode: number | null = null) {
+function spawnChild(
+  log: string | null,
+  exitCode: number | null = null,
+  { projectLog = null }: { projectLog?: string | null } = {}
+) {
   vi.mocked(spawn).mockImplementation(((
     _command: string,
     _args: string[],
     options: SpawnOptions
   ) => {
-    fs.rmSync(options.env!.__EXPO_AGENT_CLI_DETACHED_LOG!, { force: true });
+    claimDetachedLog(projectRoot, options.env);
     if (log != null) writeLog(log);
+    // Another run made the project's log its own: the child's log keeps only its own name.
+    if (projectLog != null) {
+      fs.rmSync(logFile);
+      writeLog(projectLog);
+    }
     child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
     if (exitCode != null) setTimeout(() => child.emit('exit', exitCode, null), 50);
     return child as unknown as ChildProcess;
@@ -607,6 +616,42 @@ describe('the bound device', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log.
+describe("a child whose log is not the project's log", () => {
+  const OTHER_RUN = 'Detached dev run, pid 777.\n  Dev server: port 8394, because 8081 is taken.\n';
+  const ownLogs = () =>
+    fs.readdirSync(path.dirname(logFile)).filter((name) => name !== path.basename(logFile));
+
+  // A claim that failed: the child serves, and the project's log is still the older one.
+  it("reads a run that serves from the child's own log, and keeps that log", async () => {
+    spawnChild(servingPlan, null, { projectLog: OTHER_RUN });
+
+    await settle(detach(WAIT, {}));
+
+    const report = JSON.parse(String(vi.mocked(Log.log).mock.calls.at(-1)![0]));
+    expect(report.portMoved).toBeNull();
+    expect(
+      ownLogs().map((name) => fs.readFileSync(path.join(logFile, '..', name), 'utf8'))
+    ).toEqual([servingPlan]);
+  });
+
+  // A run that waited for this child took the project's log.
+  it("reports a child that never named its run from the child's own log, and keeps that log", async () => {
+    vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+    spawnChild('Detached dev run, pid 4242.\nthe child said why\n', 1, { projectLog: OTHER_RUN });
+
+    const error = await settle(detach(WAIT));
+
+    expect(error).toMatchObject({
+      code: 'DEV_DETACH_FAILED',
+      suggestedCommand: 'npx @expo/agent-cli dev --ios',
+    });
+    expect(error.message).toContain('the child said why');
+    expect(error.message).not.toContain('pid 777');
+    expect(error.message).toContain(path.join(path.dirname(logFile), ownLogs()[0]!));
   });
 });
 

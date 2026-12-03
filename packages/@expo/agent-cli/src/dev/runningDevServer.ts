@@ -23,6 +23,7 @@ import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
+import { WAITS_BESIDE_PLANNING_RUN } from './childVerdict';
 import { isDevServerStep } from './forwardedArgs';
 import { devPlanRequest } from './planRequest';
 import type { DevOptions } from './resolveOptions';
@@ -233,11 +234,7 @@ async function takeOrStopAsync(
     const outcome = await takeAsync();
     if (outcome.status !== 'in-use') return;
     if (outcome.holder) throw await devServerRunningStopAsync(projectRoot, outcome.holder, options);
-    if (!waits) {
-      Log.progress(
-        'Another dev run of this project is starting. This run waits until that run names its dev server or ends.'
-      );
-    }
+    if (!waits) Log.progress(WAITS_BESIDE_PLANNING_RUN);
     const holder = await waitForLockHolderAsync(projectRoot, {
       deadline,
       intervalMs: HOLDER_POLL_MS,

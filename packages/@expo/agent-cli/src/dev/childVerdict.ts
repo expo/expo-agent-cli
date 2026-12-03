@@ -173,6 +173,15 @@ export function detachedPidLine(pid: number): string {
   return `Detached dev run, pid ${pid}.`;
 }
 
+/**
+ * What a run prints when it waits beside a run that plans. A `--detach` parent relays it from the
+ * log of its child, which is the one place that says so.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export const WAITS_BESIDE_PLANNING_RUN =
+  'Another dev run of this project is starting. This run waits until that run names its dev server or ends.';
+
 const PID_LINE = /^Detached dev run, pid (\d+)\.$/;
 
 /** The pid line 1 of the child's log names, or null. */

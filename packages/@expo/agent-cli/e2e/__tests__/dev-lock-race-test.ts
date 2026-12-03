@@ -98,12 +98,12 @@ async function startWaitingRunAsync(
   });
   const output = collectOutput(child);
   const exit = waitForExitAsync(child, output);
-  // A `--detach` child says it in a log of its own, never in the log of the run that it waits for.
-  let said = '';
-  const waits = () =>
-    (said = `${output.all}${detachedLogs(projectRoot)}`).includes('This run waits');
+  // The run says it on its own stderr. A `--detach` run relays it from the log of its child, which
+  // is a log of that child's own, never the log of the run that it waits for.
+  const waits = () => output.stderr.includes('This run waits');
   expect(await waitForAsync(waits, 30_000), output.all).toBe(true);
   expect(child.exitCode).toBeNull();
+  const said = detachedLogs(projectRoot);
   return { child, exit, detachedChild: Number(/^Detached dev run, pid (\d+)\./m.exec(said)?.[1]) };
 }
 
@@ -266,6 +266,46 @@ describe('a dev run that starts while another dev run plans', () => {
       gate.open();
       busy.close();
       if (second) await killAsync(second.child);
+    }
+  });
+
+  // The run that waited takes the project's log. The refused run's report must still be about its
+  // own child (ENG-29669).
+  it('reports a refused dev --detach run from the log of its own child', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const gate = await gatePlanningAsync(projectRoot);
+    const busy = net.createServer();
+    await new Promise<void>((resolve) => busy.listen(0, resolve));
+    const busyPort = (busy.address() as net.AddressInfo).port;
+    const env = { STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' };
+    const first = executeAgentCliAsync(
+      projectRoot,
+      ['dev', '--web', '--no-open', '--port', String(busyPort), '--detach', '--json'],
+      { env, reject: false }
+    );
+    let second: Awaited<ReturnType<typeof startWaitingRunAsync>> | null = null;
+    try {
+      await gate.reachedAsync();
+      second = await startWaitingRunAsync(projectRoot, ['--web', '--detach'], env);
+
+      gate.open();
+
+      const served = await second.exit;
+      expect(served.exitCode, served.all).toBe(0);
+      const { error } = JSON.parse((await first).stdout);
+      expect(error.code).toBe('DEV_DETACH_FAILED');
+      expect(error.message).toContain(`Port ${busyPort} is taken`);
+      expect(error.message).not.toContain(
+        `Detached dev run, pid ${JSON.parse(served.stdout).pid}.`
+      );
+      // The report names the log that holds that output, and the file is there to read.
+      const named = /read what it printed in (\S+\.log)/.exec(error.message)?.[1];
+      expect(fs.readFileSync(named!, 'utf8')).toContain(`Port ${busyPort} is taken`);
+    } finally {
+      gate.open();
+      busy.close();
+      if (second) await killAsync(second.child);
+      await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], { reject: false });
     }
   });
 

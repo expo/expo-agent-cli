@@ -25,43 +25,86 @@ export function printDetachedLogPath(projectRoot: string): void {
 /** Names a `--detach` child's own log to that child. */
 const OWN_LOG_ENV = '__EXPO_AGENT_CLI_DETACHED_LOG';
 
+/** An own log, or the link a claim makes from it: `dev-detached.<pid>.log`, with `.link` or not. */
+const OWN_LOG_NAME = /^dev-detached\.\d+\.log(\.link)?$/;
+
+/** An own log this old has no reader: no `--detach` parent waits for its child for a day. */
+const LEFTOVER_LOG_AGE_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Open a log of the child's own, beside the project's log. Two starts in one instant then never
- * write one file. The child's run makes it the project's log ({@link claimDetachedLog}). The caller
- * closes `fd` once the child owns it, and spawns the child with `env`.
+ * Open a `--detach` child's own log, beside the project's log. The child writes this one file for
+ * its whole life, so two starts in one instant never write one file, and the parent that spawned
+ * the child reads `logFile` and no other log. The child's run makes it the project's log too
+ * ({@link claimDetachedLog}). The caller closes `fd` once the child owns it, spawns the child with
+ * `env`, and calls {@link releaseOwnLogSync} at its end.
  */
 export function openDetachedLogSync(projectRoot: string): {
-  ownLog: string;
+  logFile: string;
   fd: number;
   env: Record<string, string>;
 } {
   const projectLog = detachedLogPath(projectRoot);
-  fs.mkdirSync(path.dirname(projectLog), { recursive: true });
-  const ownLog = projectLog.replace(/\.log$/, `.${process.pid}.log`);
-  return { ownLog, fd: fs.openSync(ownLog, 'w'), env: { [OWN_LOG_ENV]: ownLog } };
+  const dir = path.dirname(projectLog);
+  fs.mkdirSync(dir, { recursive: true });
+  removeLeftoverLogsSync(dir);
+  const logFile = projectLog.replace(/\.log$/, `.${process.pid}.log`);
+  return { logFile, fd: fs.openSync(logFile, 'w'), env: { [OWN_LOG_ENV]: logFile } };
 }
 
-/**
- * In a `--detach` child: make this run's own log the project's log. A run calls it once it holds
- * the lock's address, so a run that waits for another run, or stops on it, never writes that run's
- * log.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
- */
-export function claimDetachedLog(projectRoot: string): void {
-  const ownLog = process.env[OWN_LOG_ENV];
-  if (!ownLog) return;
-  delete process.env[OWN_LOG_ENV];
-  try {
-    fs.renameSync(ownLog, detachedLogPath(projectRoot));
-  } catch {
-    // The run goes on, and its output stays in the log of its own.
+/** An own log stays when its parent was killed, or when a failure report names it. */
+function removeLeftoverLogsSync(dir: string): void {
+  for (const name of fs.readdirSync(dir)) {
+    if (!OWN_LOG_NAME.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > LEFTOVER_LOG_AGE_MS) fs.rmSync(file);
+    } catch {
+      // Another start removed it.
+    }
   }
 }
 
-/** Where a child's output is now: its own log until its run claimed the project's log. */
-export function childLogPath(projectRoot: string, ownLog: string): string {
-  return fs.existsSync(ownLog) ? ownLog : detachedLogPath(projectRoot);
+/**
+ * In a `--detach` child: make the project's log a second name of this run's own log. A run calls it
+ * once it holds the lock's address, so a run that waits for another run, or stops on it, never
+ * touches that run's log. The own log keeps its path, so the parent reads one file before and after.
+ *
+ * @param env the child's environment, as its parent spawned it.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export function claimDetachedLog(projectRoot: string, env: NodeJS.ProcessEnv = process.env): void {
+  const ownLog = env[OWN_LOG_ENV];
+  if (!ownLog) return;
+  delete env[OWN_LOG_ENV];
+  // A link beside the own log, moved over the project's log: a reader finds the old log or this one.
+  const link = `${ownLog}.link`;
+  try {
+    fs.rmSync(link, { force: true });
+    fs.linkSync(ownLog, link);
+    fs.renameSync(link, detachedLogPath(projectRoot));
+  } catch {
+    // The run goes on. Its parent reads the own log, and the project's log stays the older one.
+    try {
+      fs.rmSync(link, { force: true });
+    } catch {
+      // A leftover link is removed with the leftover own logs.
+    }
+  }
+}
+
+/**
+ * At the end of a parent whose child named its run: remove the own log's name. It stays when the
+ * project's log is another file, which is a claim that failed: the own log is then the one name of
+ * the child's log.
+ */
+export function releaseOwnLogSync(projectRoot: string, ownLog: string): void {
+  try {
+    const own = fs.statSync(ownLog, { bigint: true });
+    const project = fs.statSync(detachedLogPath(projectRoot), { bigint: true });
+    if (own.ino === project.ino && own.dev === project.dev) fs.rmSync(ownLog);
+  } catch {
+    // No own log, or no project log: nothing to remove.
+  }
 }
 
 export interface DetachedLogRead {
@@ -72,16 +115,13 @@ export interface DetachedLogRead {
   truncated: boolean;
 }
 
-/**
- * Null when the project has no log. Strips escape codes: Metro's colours and cursor moves.
- *
- * @param logFile a child's own log, for the parent that spawned it; the project's log when omitted.
- */
-export function readDetachedLogSync(
-  projectRoot: string,
-  tail: number,
-  logFile = detachedLogPath(projectRoot)
-): DetachedLogRead | null {
+/** Null when the project has no log. Strips escape codes: Metro's colours and cursor moves. */
+export function readDetachedLogSync(projectRoot: string, tail: number): DetachedLogRead | null {
+  return readLogFileSync(detachedLogPath(projectRoot), tail);
+}
+
+/** {@link readDetachedLogSync} for one file: a child's own log, for the parent that spawned it. */
+export function readLogFileSync(logFile: string, tail: number): DetachedLogRead | null {
   let raw: string;
   try {
     raw = fs.readFileSync(logFile, 'utf8');
