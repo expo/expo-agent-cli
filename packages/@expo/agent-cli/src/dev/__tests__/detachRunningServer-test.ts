@@ -12,7 +12,7 @@ import { event as cliEvent } from '../../events';
 import { probeBundlerAsync } from '../../runtime/bundlerStatus';
 import { waitForBundlerReadyAsync } from '../../runtime/waitReady';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
-import { detachedLogPath } from '../logFile';
+import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
 import { reopenEasAsync } from '../reopenEas';
 import { resolveDevOptions } from '../resolveOptions';
@@ -71,7 +71,7 @@ function spawnChild(log: string[], code: number | null) {
     options: SpawnOptions
   ) => {
     const child = Object.assign(new EventEmitter(), { pid: CHILD_PID, unref: vi.fn() });
-    fs.rmSync(options.env!.__EXPO_AGENT_CLI_DETACHED_LOG!, { force: true });
+    claimDetachedLog(projectRoot, options.env);
     fs.writeFileSync(logFile, log.length ? `${log.join('\n')}\n` : '');
     if (code != null) setTimeout(() => child.emit('exit', code, null), 50);
     return child as unknown as ChildProcess;

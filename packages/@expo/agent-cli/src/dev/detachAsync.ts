@@ -41,6 +41,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN, EXIT_OUTCOME_FAILED } from '../exitCodes';
+import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
@@ -50,6 +51,7 @@ import {
   parseDetachedChildPid,
   parseDetachedChildVerdict,
   VERDICT_LOG_LINES,
+  WAITS_BESIDE_PLANNING_RUN,
 } from './childVerdict';
 import {
   childStartsSessionSync,
@@ -59,11 +61,12 @@ import {
 import { CALLER_ARGV_ENV } from './deviceOption';
 import { event } from './events';
 import {
-  childLogPath,
   detachedLogPath,
   openDetachedLogSync,
   printDetachedLogPath,
   readDetachedLogSync,
+  readLogFileSync,
+  releaseOwnLogSync,
   type DetachedLogRead,
 } from './logFile';
 import { isProcessAlive } from './processLiveness';
@@ -230,7 +233,10 @@ async function followRunningAsync(
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, true);
   if (wait.kind === 'build-ended' || wait.kind === 'unobserved') {
     // A foreground run writes no detached log, so an older child's verdict is not this run's.
-    const verdict = await waitForChildVerdictAsync(projectRoot, Date.parse(lock.startedAt));
+    const verdict = await waitForChildVerdictAsync(
+      detachedLogPath(projectRoot),
+      Date.parse(lock.startedAt)
+    );
     throw relayedDeviceError(verdict) ?? buildEndedError(lock, verdict?.exitCode ?? null);
   }
   return await reuseRunningAsync({ ...context, readyBy: wait.readyBy }, wait.lock);
@@ -347,10 +353,13 @@ async function checkReuseFailureAsync(
   statusAnswering: boolean | null = null
 ): Promise<void> {
   const { projectRoot, options } = context;
-  const stopped = await waitFailureAsync(projectRoot, hasExited(), Date.parse(lock.startedAt));
+  const stopped = await waitFailureAsync(
+    detachedLogPath(projectRoot),
+    hasExited(),
+    Date.parse(lock.startedAt)
+  );
   if (stopped || statusAnswering === false) {
     throw detachFailureError(stopped?.failure ?? 'not-answering', {
-      projectRoot,
       lock,
       logFile: detachedLogPath(projectRoot),
       verdict: stopped?.verdict ?? null,
@@ -393,10 +402,10 @@ async function sessionForExistingRunAsync(
 }
 
 function spawnDetachedChild(projectRoot: string, options: DevOptions) {
-  const { ownLog, fd, env: logEnv } = openDetachedLogSync(projectRoot);
+  const { logFile, fd, env: logEnv } = openDetachedLogSync(projectRoot);
   const { command, args } = buildDetachSpawn(resolveBinPath(), options.detachArgv);
 
-  event('detach_spawn', { logFile: ownLog, argv: args });
+  event('detach_spawn', { logFile, argv: args });
   const child = spawn(command, args, {
     cwd: projectRoot,
     detached: true,
@@ -429,12 +438,15 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
     childGone.abort();
   });
   return {
-    /** The child's own log until its run claimed the project's log, then the project's log. */
-    get logFile(): string {
-      return childLogPath(projectRoot, ownLog);
-    },
-    /** For a child that stopped on another run: its own log has no reader after its verdict. */
-    discardOwnLog: () => fs.rmSync(ownLog, { force: true }),
+    /**
+     * The child's own log: one path for its whole life, and the one log this run reads for it. A
+     * report names it only for a child that never named its run; then it stays for the reader.
+     */
+    logFile,
+    /** For a child that named its run: the project's log holds the file, so this name can go. */
+    releaseLog: () => releaseOwnLogSync(projectRoot, logFile),
+    /** For a child that stopped on another run: its log has no reader after its verdict. */
+    discardLog: () => fs.rmSync(logFile, { force: true }),
     pid: child.pid ?? null,
     signal: childGone.signal,
     hasExited: () => state.status === 'exited',
@@ -450,8 +462,7 @@ function remainingMs({ readyBy }: DetachContext): number {
 }
 
 async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
-  const { projectRoot, options, startedAt, readyBy, print, printLogPath, smokePlatform } =
-    beforeLock;
+  const { projectRoot, options, startedAt, readyBy, printLogPath } = beforeLock;
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
   // Reusing a running server gets the same refusal from reopenEasAsync.
   const easPlatform = easOpenPlatform(options);
@@ -469,28 +480,43 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { hasExited } = child;
   if (printLogPath) printDetachedLogPath(projectRoot);
+  const stopRelay = printLogPath ? relayChildWait(child.logFile) : () => {};
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy,
     hasExited,
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
-  });
+  }).finally(stopRelay);
   // A build moved the deadline of the waits after it.
   const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {
     return await followForeignLockAsync(context, child, wait.lock);
   }
+  if (!('lock' in wait)) throw await neverServedErrorAsync(context, child, null);
+  // The child named its run, and its run made the project's log its own before that. So the
+  // reports from here name the project's log, and the own log's second name goes at the end.
+  try {
+    return await reportNamedChildAsync(context, child, wait, easPlatform, keptSessionId);
+  } finally {
+    child.releaseLog();
+  }
+}
+
+/** The report of a spawned child whose lock this run saw. */
+async function reportNamedChildAsync(
+  context: DetachContext,
+  child: DetachedChild,
+  wait: Extract<Awaited<ReturnType<typeof waitForDetachedStartupAsync>>, { lock: unknown }>,
+  easPlatform: 'ios' | 'android' | null,
+  keptSessionId: string | null
+): Promise<DetachedRun> {
+  const { projectRoot, options, startedAt, print, smokePlatform } = context;
+  const { hasExited } = child;
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, false);
   // A run that ended in its build holds no lock any more, and its log says why.
-  if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, child.logFile);
-  if (wait.kind !== 'serving') {
-    throw await neverServedErrorAsync(
-      context,
-      child,
-      wait.kind === 'build-ended' ? wait.lock : null
-    );
-  }
+  if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, detachedLogPath(projectRoot));
+  if (wait.kind !== 'serving') throw await neverServedErrorAsync(context, child, wait.lock);
 
   let lock = wait.lock;
   const childPid = lock.pid;
@@ -561,16 +587,15 @@ async function neverServedErrorAsync(
   const { projectRoot, options, startedAt } = context;
   // A device refusal in the child ends it before any lock, and reaches the caller unchanged.
   const verdict = child.exit
-    ? await waitForChildVerdictAsync(projectRoot, undefined, child.logFile)
-    : readChildVerdictSync(projectRoot, undefined, child.logFile);
+    ? await waitForChildVerdictAsync(child.logFile)
+    : readChildVerdictSync(child.logFile);
   const relayed = relayedSpawnRefusal(verdict);
   if (relayed) {
-    child.discardOwnLog();
+    child.discardLog();
     return relayed;
   }
   if (building == null) {
     return notStartedError(
-      projectRoot,
       child.logFile,
       child.exit,
       child.pid,
@@ -583,9 +608,8 @@ async function neverServedErrorAsync(
   // can hold a whole handoff block, so the child's own exit code must say that it handed off.
   if (verdict?.scenario != null && child.exit?.code === EXIT_NEEDS_HUMAN) {
     return detachFailureError('needs-human', {
-      projectRoot,
       lock: building,
-      logFile: child.logFile,
+      logFile: detachedLogPath(projectRoot),
       verdict,
       childExit: child.exit,
       platform: options.platform,
@@ -605,7 +629,7 @@ async function followForeignLockAsync(
   lock: DevServerLockInfo
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
-  const verdict = await waitForChildVerdictAsync(projectRoot, startedAt, child.logFile);
+  const verdict = await waitForChildVerdictAsync(child.logFile, startedAt);
   const device = relayedDeviceError(verdict);
   if (device) throw device;
   // The verdict wait can end before the child wrote its stop, so its exit code also names it.
@@ -613,7 +637,6 @@ async function followForeignLockAsync(
     verdict?.code === 'DEV_SERVER_RUNNING' || child.exit?.code === EXIT_OUTCOME_FAILED;
   if (!refusedOnLock) {
     throw notStartedError(
-      projectRoot,
       child.logFile,
       child.exit,
       child.pid,
@@ -621,7 +644,7 @@ async function followForeignLockAsync(
       options.platform
     );
   }
-  child.discardOwnLog();
+  child.discardLog();
   if (!followsRunning(context.onRunning, options, lock)) {
     throw (
       relayedSpawnRefusal(verdict) ?? (await devServerRunningStopAsync(projectRoot, lock, options))
@@ -670,14 +693,13 @@ async function childGoneErrorAsync(
   eas: DetachEas | null,
   gone: DevServerGone['gone']
 ): Promise<CommandError> {
-  const { projectRoot, options } = context;
-  const stopped = await waitFailureAsync(projectRoot, gone === 'exited');
+  const { options } = context;
+  const stopped = await waitFailureAsync(child.logFile, gone === 'exited');
   return detachFailureError(
     stopped?.failure ?? (gone === 'exited' ? 'child-exited' : 'not-answering'),
     {
-      projectRoot,
       lock,
-      logFile: child.logFile,
+      logFile: detachedLogPath(context.projectRoot),
       verdict: stopped?.verdict ?? null,
       childExit: child.exit,
       platform: options.platform,
@@ -690,7 +712,6 @@ async function childGoneErrorAsync(
 function reuseGoneError(context: DetachContext, lock: DevServerLockInfo): CommandError {
   const { projectRoot, options } = context;
   return detachFailureError('child-exited', {
-    projectRoot,
     lock,
     logFile: detachedLogPath(projectRoot),
     verdict: null,
@@ -710,7 +731,6 @@ async function checkSpawnedReadinessAsync(
   | { status: 'ready'; lock: DevServerLockInfo; projectRootMatched: true | null }
 > {
   const { projectRoot, options } = context;
-  const { logFile } = child;
   if (!options.waitReady) return { status: 'unchecked', lock };
   const checked = await waitForDetachedReadyAsync(projectRoot, lock, {
     timeoutMs: remainingMs(context),
@@ -721,14 +741,14 @@ async function checkSpawnedReadinessAsync(
   lock = checked.lock;
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
   // Metro exited and the child still binds its session: there is no dev server to call not ready.
+  const logFile = detachedLogPath(projectRoot);
   if (lock.phase === 'finishing') throw lostDevServerError(lock, logFile);
   const { result } = checked;
   if (!result.ready || result.projectRootMatched === false) {
     // Prefer the child's failure to the readiness timeout.
-    const stopped = await waitFailureAsync(projectRoot, childIsGone());
+    const stopped = await waitFailureAsync(child.logFile, childIsGone());
     if (stopped) {
       throw detachFailureError(stopped.failure, {
-        projectRoot,
         lock,
         logFile,
         verdict: stopped.verdict,
@@ -750,14 +770,13 @@ async function checkSpawnedHealthAsync(
   ready: boolean | null
 ): Promise<DetachedLogRead | null> {
   const { projectRoot, options } = context;
-  const { logFile } = child;
   // @ref llp/0021-honest-reports.rfc.md §The rules
   // The probe can outlast the child. Read its state and log only after that await, so a handoff
   // written while the probe was pending outranks the probe's generic "not answering" result.
   const statusAnswering =
     ready === true ? await isOwnBundlerAnsweringAsync(projectRoot, lock.url) : null;
   // One read of the whole log, for the phase, the verdict and the report's port move.
-  const log = readDetachedLogSync(projectRoot, WHOLE_LOG);
+  const log = readLogFileSync(child.logFile, WHOLE_LOG);
   const opensPlatform = log != null && childOpensPlatform(log.lines);
   let verdict = log == null ? null : parseDetachedChildVerdict(log.lines.slice(-VERDICT_LOG_LINES));
   let failure = resolveDetachFailure({
@@ -768,6 +787,7 @@ async function checkSpawnedHealthAsync(
 
   if (failure == null && needsOpenPlatformGrace({ ready, opensPlatform })) {
     const grace = await watchOpenPlatformGraceAsync(projectRoot, lock.url, {
+      logFile: child.logFile,
       hasExited: childIsGone,
       budgetMs: Math.min(
         OPEN_PLATFORM_GRACE_MS,
@@ -785,13 +805,12 @@ async function checkSpawnedHealthAsync(
     // Both the final probe and the grace window can observe an exit before the handoff is
     // readable. Give either path the same bounded wait, once, and prefer the child's own verdict.
     if (verdict?.scenario == null && childIsGone()) {
-      verdict = await waitForChildVerdictAsync(projectRoot);
+      verdict = await waitForChildVerdictAsync(child.logFile);
       failure = verdict?.scenario != null ? 'needs-human' : 'child-exited';
     }
     throw detachFailureError(failure, {
-      projectRoot,
       lock,
-      logFile,
+      logFile: detachedLogPath(projectRoot),
       verdict,
       childExit: child.exit,
       platform: options.platform,
@@ -799,7 +818,30 @@ async function checkSpawnedHealthAsync(
     });
   }
 
-  return log;
+  // The report names the project's log, not the path this run read it at.
+  return log && { ...log, logFile: detachedLogPath(projectRoot) };
+}
+
+const CHILD_WAIT_POLL_MS = 250;
+
+/** A child with more lines than this is past its start: it did not wait, or it waits no more. */
+const CHILD_START_LINES = 3;
+
+/**
+ * Say on this run's stderr that the child waits beside a run that plans. Only the child's own log
+ * says so, and the wait can last half of this run's budget.
+ *
+ * @returns the stop of the watch.
+ */
+function relayChildWait(logFile: string): () => void {
+  const timer = setInterval(() => {
+    const log = readLogFileSync(logFile, WHOLE_LOG);
+    const waits = log?.lines.includes(WAITS_BESIDE_PLANNING_RUN) === true;
+    if (waits) Log.progress(WAITS_BESIDE_PLANNING_RUN);
+    if (waits || (log != null && log.totalLines >= CHILD_START_LINES)) clearInterval(timer);
+  }, CHILD_WAIT_POLL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 /**
