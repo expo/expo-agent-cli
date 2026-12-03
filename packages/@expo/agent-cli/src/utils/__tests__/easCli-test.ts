@@ -26,7 +26,6 @@ import {
   projectDeclaresEasCli,
   resolveEasCli,
   resolveEasCliOrThrow,
-  resolveInstalledEasWhoami,
 } from '../easCli';
 import { CommandError } from '../errors';
 import { resetInvokerCache } from '../invoker';
@@ -198,38 +197,6 @@ function globalEasCli(version: string, { name = 'eas-cli', binDir = '/usr/local/
   vol.symlinkSync(`${packageDir}/bin/run`, `${binDir}/eas`);
 }
 
-describe(resolveInstalledEasWhoami, () => {
-  it.each([
-    ['27.11.0', false],
-    ['28.0.0', true],
-  ] as const)('uses the verified global EAS %s', (version, supportsWhoamiJson) => {
-    project({ name: 'app' });
-    globalEasCli(version);
-    expect(resolveInstalledEasWhoami(projectRoot, { PATH: PATH_WITH_RUNNER })).toMatchObject({
-      command: path.join('/usr/local/bin', 'eas'),
-      source: 'global-eas',
-      supportsWhoamiJson,
-    });
-  });
-  it('uses the hoisted install of a project pin even with a newer global EAS', () => {
-    const app = path.join(projectRoot, 'apps', 'mobile');
-    const root = path.join(projectRoot, 'node_modules', 'eas-cli');
-    globalEasCli('28.0.0');
-    vol.fromJSON({
-      [path.join(app, 'package.json')]: '{"dependencies":{"eas-cli":"*"}}',
-      [path.join(root, 'package.json')]:
-        '{"name":"eas-cli","version":"27.11.0","bin":{"eas":"./bin/run"}}',
-      [path.join(root, 'bin', 'run')]: '',
-    });
-    expect(resolveInstalledEasWhoami(app, { PATH: PATH_WITH_RUNNER })).toMatchObject({
-      command: process.execPath,
-      prefixArgs: [path.join(root, 'bin', 'run')],
-      source: 'project-eas',
-      supportsWhoamiJson: false,
-    });
-  });
-});
-
 describe(findGlobalEasCli, () => {
   it(`should take a global eas-cli at 25.0.0 or newer, and spawn it without a runner`, () => {
     project({ name: 'app' });
@@ -244,6 +211,7 @@ describe(findGlobalEasCli, () => {
       runner: 'npx',
       pinned: false,
       global: true,
+      supportsWhoamiJson: false,
     });
   });
 

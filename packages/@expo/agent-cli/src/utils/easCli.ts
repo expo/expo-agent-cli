@@ -36,7 +36,7 @@ import fs from 'fs';
 import path from 'path';
 import semver from 'semver';
 
-import { readJsonFileSync, resolvePackageRootSync } from '../project/nodeModules';
+import { readJsonFileSync } from '../project/nodeModules';
 import { CommandError } from './errors';
 import { type Invoker } from './invoker';
 import { resolvePackageRunnerForProject } from './packageRunner';
@@ -82,6 +82,8 @@ export interface EasCli {
    * Never set together with `pinned`: the project's pin wins over a global install.
    */
   global: boolean;
+  /** Whether the selected executable supports the EAS 28 whoami response. */
+  supportsWhoamiJson?: boolean;
 }
 
 /**
@@ -230,17 +232,6 @@ export function findGlobalEasCli({ env }: { env?: NodeJS.ProcessEnv } = {}): str
   return globalEasInstallation(env)?.command ?? null;
 }
 
-function readEasInstallation(root: string) {
-  const manifest = readJsonFileSync<{ name?: unknown; version?: unknown; bin?: { eas?: unknown } }>(
-    path.join(root, 'package.json')
-  );
-  if (manifest?.name !== EAS_CLI_PACKAGE || typeof manifest.version !== 'string') return null;
-  const version = semver.valid(manifest.version);
-  if (!version) return null;
-  const entry = typeof manifest.bin?.eas === 'string' ? path.resolve(root, manifest.bin.eas) : null;
-  return { version, entry };
-}
-
 function globalEasInstallation(env?: NodeJS.ProcessEnv) {
   // Not supported on Windows: npm installs an `eas.cmd` shim there, not a symlink into the package.
   if (process.platform === 'win32') {
@@ -253,49 +244,25 @@ function globalEasInstallation(env?: NodeJS.ProcessEnv) {
   try {
     const file = fs.realpathSync(bin);
     const root = nearestPackageRoot(file);
-    const installed = root && readEasInstallation(root);
-    if (!installed || !semver.gte(installed.version, EAS_CLI_GLOBAL_MIN_VERSION)) return null;
+    if (!root) return null;
+    const manifest = readJsonFileSync<{
+      name?: unknown;
+      version?: unknown;
+      bin?: { eas?: unknown };
+    }>(path.join(root, 'package.json'));
+    if (manifest?.name !== EAS_CLI_PACKAGE || typeof manifest.version !== 'string') return null;
+    const version = semver.valid(manifest.version);
+    if (!version || semver.lt(version, EAS_CLI_GLOBAL_MIN_VERSION)) return null;
     return {
       command: bin,
-      version: installed.version,
-      verifiedEntry: installed.entry === path.resolve(file),
+      supportsWhoamiJson:
+        semver.gte(version, '28.0.0') &&
+        typeof manifest.bin?.eas === 'string' &&
+        path.resolve(root, manifest.bin.eas) === path.resolve(file),
     };
   } catch {
     return null;
   }
-}
-
-/** Bind the output format to the installation that will actually run. Never start a package runner here. */
-export function resolveInstalledEasWhoami(projectRoot: string, env?: NodeJS.ProcessEnv) {
-  const minimumJsonVersion = '28.0.0';
-  if (!projectDeclaresEasCli(projectRoot)) {
-    const global = globalEasInstallation(env);
-    return (
-      global && {
-        command: global.command,
-        prefixArgs: [],
-        source: 'global-eas' as const,
-        supportsWhoamiJson: global.verifiedEntry && semver.gte(global.version, minimumJsonVersion),
-      }
-    );
-  }
-  try {
-    const root = resolvePackageRootSync(projectRoot, EAS_CLI_PACKAGE);
-    if (!root) return null;
-    const installed = readEasInstallation(root);
-    const entry = path.join(root, 'bin', 'run');
-    if (installed?.entry === path.resolve(entry) && fs.statSync(entry).isFile()) {
-      return {
-        command: process.execPath,
-        prefixArgs: [entry],
-        source: 'project-eas' as const,
-        supportsWhoamiJson: semver.gte(installed.version, minimumJsonVersion),
-      };
-    }
-  } catch {
-    // A missing or unreadable installation uses the existing package runner.
-  }
-  return null;
 }
 
 /** Directory containing the nearest package manifest. */
@@ -335,10 +302,10 @@ export function easCliInvocation(
 ): EasCli {
   const runner = resolvePackageRunnerForProject(projectRoot, { env });
   const pinned = projectDeclaresEasCli(projectRoot);
-  const globalEas = pinned ? null : findGlobalEasCli({ env });
+  const globalEas = pinned ? null : globalEasInstallation(env);
   if (globalEas) {
     return {
-      command: globalEas,
+      ...globalEas,
       prefixArgs: [],
       source: EAS_CLI_BIN,
       runner: runner.runner,

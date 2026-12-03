@@ -10,7 +10,7 @@
 // and the caller falls back to recognising the failure when it happens (layer 3).
 
 import { readWhoamiAnswer } from './whoami';
-import { resolveInstalledEasWhoami } from '../utils/easCli';
+import { easCliArgs, mayDownloadEasCli, resolveEasCli } from '../utils/easCli';
 import { resolveProjectBin } from '../utils/projectBin';
 import { spawnSubprocessAsync, type SubprocessResult } from '../utils/subprocess';
 
@@ -108,12 +108,12 @@ async function probeAsync(projectRoot: string, timeoutMs: number): Promise<AuthP
  * exactly the way a signed-out one does, and reading that as "signed out" would hand the user a
  * login they do not need — and, worse, would stop a command that had every right to run.
  *
- * Only an installed EAS CLI is eligible. A declared dependency might not be installed yet.
+ * Ask EAS only for a project pin or a global install, so an unpinned runner stays off the network.
  */
 async function askEasAsync(projectRoot: string, timeoutMs: number): Promise<Asked> {
-  const cli = resolveInstalledEasWhoami(projectRoot);
-  if (!cli) return null;
-  const args = [...cli.prefixArgs, 'whoami'];
+  const cli = resolveEasCli(projectRoot);
+  if (!cli || mayDownloadEasCli(cli)) return null;
+  const args = easCliArgs(cli, ['whoami']);
   if (cli.supportsWhoamiJson) args.push('--json');
   const result = await spawnSubprocessAsync(cli.command, args, {
     cwd: projectRoot,

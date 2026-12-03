@@ -830,18 +830,3 @@ export async function freePortAsync(): Promise<number> {
   await new Promise((resolve) => server.close(resolve));
   return port;
 }
-
-/** Install the same script behind the package entry point used by auth preflight. */
-export async function installEasWhoamiFixtureAsync(
-  projectRoot: string,
-  script: string,
-  version = '22.4.0'
-) {
-  const root = path.join(projectRoot, 'node_modules', 'eas-cli');
-  await fs.promises.mkdir(path.join(root, 'bin'), { recursive: true });
-  await fs.promises.writeFile(
-    path.join(root, 'package.json'),
-    JSON.stringify({ name: 'eas-cli', version, bin: { eas: './bin/run' } })
-  );
-  await fs.promises.writeFile(path.join(root, 'bin', 'run'), script);
-}

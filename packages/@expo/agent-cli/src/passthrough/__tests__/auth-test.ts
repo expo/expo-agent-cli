@@ -277,20 +277,16 @@ describe(agentCliPassthrough, () => {
 });
 
 describe(authCliLabel, () => {
-  it('quotes each token in the reported invocation', () => {
+  it('quotes a global executable path in the reported invocation', () => {
     const cli = {
-      tool: 'eas',
-      source: 'project-eas',
-      command: '/node tools/node',
-      prefixArgs: ["/Ada's app/eas-cli/bin/run"],
-    } as const;
-    expect(authCliLabel({ ...cli, prefixArgs: [...cli.prefixArgs] })).toBe(
-      String.raw`'/node tools/node' '/Ada'\''s app/eas-cli/bin/run'`
-    );
+      tool: 'eas' as const,
+      source: 'global-eas' as const,
+      command: "/Ada's tools/eas",
+      prefixArgs: [],
+    };
+    expect(authCliLabel(cli)).toBe(String.raw`'/Ada'\''s tools/eas'`);
     mockPlatform('win32');
-    expect(authCliLabel({ ...cli, prefixArgs: [...cli.prefixArgs] })).toBe(
-      "& '/node tools/node' '/Ada''s app/eas-cli/bin/run'"
-    );
+    expect(authCliLabel(cli)).toBe("& '/Ada''s tools/eas'");
   });
 
   it(`should name the CLI and where it came from`, () => {

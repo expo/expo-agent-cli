@@ -12,7 +12,6 @@ import path from 'path';
 import {
   executeAgentCliAsync,
   getTemporaryPath,
-  installEasWhoamiFixtureAsync,
   installStubBinAsync,
   isolatedPath,
   pathEnvVars,
@@ -184,21 +183,25 @@ describe('auth commands outside an Expo project', () => {
     expect(result.stderr).not.toContain(path.join(os.homedir(), '.expo', 'state.json'));
   });
 
-  it.each([
+  it.skipIf(process.platform === 'win32').each([
     ['27.11.0', 'alice', ['whoami']],
     ['28.0.0', 'Zoë Robot', ['whoami', '--json']],
-  ] as const)('uses the installed EAS %s for whoami --json', async (version, user, args) => {
+  ] as const)('uses global EAS %s for whoami --json', async (version, user, args) => {
     const dir = await setupBareDirAsync([]);
+    const pkg = path.join(dir, 'global', 'eas-cli');
+    const entry = path.join(pkg, 'bin', 'run');
+    await fs.promises.mkdir(path.dirname(entry), { recursive: true });
     await fs.promises.writeFile(
-      path.join(dir, 'package.json'),
-      '{"devDependencies":{"eas-cli":"*"}}'
+      path.join(pkg, 'package.json'),
+      JSON.stringify({ name: 'eas-cli', version, bin: { eas: 'bin/run' } })
     );
-    const script = `
+    const script = `#!/usr/bin/env node
       const args = process.argv.slice(2);
       require('fs').appendFileSync(${JSON.stringify(path.join(dir, LOG_NAME))}, JSON.stringify({bin:'installed-eas', args}) + '\\n');
       console.log(args.includes('--json') ? JSON.stringify({status:'signed-in',actor:{displayName:'Zoë Robot'}}) : 'alice');
     `;
-    await installEasWhoamiFixtureAsync(dir, script, version);
+    await fs.promises.writeFile(entry, script, { mode: 0o755 });
+    await fs.promises.symlink(entry, path.join(dir, 'path-bin', 'eas'));
     const result = await executeAgentCliAsync(dir, ['whoami', '--json'], { env: isolatedEnv(dir) });
     expect(JSON.parse(result.stdout)).toMatchObject({ loggedIn: true, user, source: 'eas whoami' });
     expect(readInvocations(dir)).toEqual([{ bin: 'installed-eas', args }]);

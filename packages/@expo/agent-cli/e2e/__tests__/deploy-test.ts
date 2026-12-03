@@ -11,7 +11,6 @@ import path from 'node:path';
 import {
   executeAgentCliAsync,
   getTemporaryPath,
-  installEasWhoamiFixtureAsync,
   installStubBinAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -190,7 +189,6 @@ async function setupAsync(
   // through to the project's `expo whoami` (`src/needsHuman/preflight.ts` §askEasAsync). One test
   // below passes `pinEasCli: false` for the other shape.
   if (pinEasCli) {
-    await installEasWhoamiFixtureAsync(projectRoot, STUB_EAS);
     const manifestPath = path.join(projectRoot, 'package.json');
     const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
     manifest.devDependencies = { ...manifest.devDependencies, 'eas-cli': '^22.0.0' };
@@ -366,8 +364,12 @@ describe('@expo/agent-cli deploy', () => {
       expect(readStubExpoInvocations(projectRoot)).toEqual([
         { args: ['export', '--platform', 'web'], cwd: projectRoot, ci: '1', isTTY: false },
       ]);
-      // Preflight runs the installed CLI directly. Only the upload needs the runner.
+      // Every EAS run goes through the package runner — the auth preflight's `whoami` as much as the
+      // upload — with `--yes` and the package spec ahead of the command word. The spec is bare,
+      // because this project declares `eas-cli`: `@latest` would run a different version and ask the
+      // registry to find out which (`src/utils/easCli.ts`).
       expect(readStubNpxInvocations(projectRoot)).toEqual([
+        { args: ['--yes', 'eas-cli', 'whoami'], cwd: projectRoot },
         { args: ['--yes', 'eas-cli', 'deploy', '--non-interactive'], cwd: projectRoot },
       ]);
       // The upload runs non-interactively, because nothing can answer a prompt here.

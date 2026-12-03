@@ -29,7 +29,7 @@ import { PROGRAM_PREFIX } from '../programName';
 
 import type { Command } from '../types';
 import { quoteArgument } from '../utils/consent';
-import { easCliInvocation, resolveInstalledEasWhoami } from '../utils/easCli';
+import { easCliInvocation } from '../utils/easCli';
 import { getExpoHomeDirectory } from '../utils/expoHome';
 import { type Invoker } from '../utils/invoker';
 import { resolvePackageRunner } from '../utils/packageRunner';
@@ -54,15 +54,8 @@ export type AuthTool = 'expo' | 'eas';
  *
  * `runner-eas` rather than `npx-eas`: which runner runs the package is the caller's, not this CLI's,
  * so naming npm in the contract would be wrong under Bun (`src/utils/packageRunner.ts`).
- *
- * Captured whoami can run an installed EAS CLI directly to use its versioned output contract.
  */
-export type AuthCliSource =
-  | 'project-eas'
-  | 'project-expo'
-  | 'global-eas'
-  | 'runner-eas'
-  | 'runner-expo';
+export type AuthCliSource = 'project-expo' | 'global-eas' | 'runner-eas' | 'runner-expo';
 
 /** The invocation one auth command resolves to. */
 export interface AuthCli {
@@ -113,16 +106,11 @@ const EXPO_CLI_PACKAGE = 'expo';
  */
 export async function resolveAuthCliAsync(
   projectRoot: string,
-  { env, whoamiJson }: { env?: NodeJS.ProcessEnv; whoamiJson?: boolean } = {}
+  { env }: { env?: NodeJS.ProcessEnv } = {}
 ): Promise<AuthCli> {
   const projectExpo = projectBin(projectRoot, 'expo');
   if (projectExpo) {
     return { tool: 'expo', source: 'project-expo', command: projectExpo, prefixArgs: [] };
-  }
-
-  if (whoamiJson) {
-    const installed = resolveInstalledEasWhoami(projectRoot, env);
-    if (installed) return { ...installed, tool: 'eas' };
   }
 
   // The ungated invocation, because this function's contract is to always answer with something to
@@ -130,7 +118,13 @@ export async function resolveAuthCliAsync(
   // truer sentence than any guess this module could make.
   const easCli = easCliInvocation(projectRoot, { env });
   if (easCli.global) {
-    return { tool: 'eas', source: 'global-eas', command: easCli.command, prefixArgs: [] };
+    return {
+      tool: 'eas',
+      source: 'global-eas',
+      supportsWhoamiJson: easCli.supportsWhoamiJson,
+      command: easCli.command,
+      prefixArgs: [],
+    };
   }
   return {
     tool: 'eas',
@@ -285,7 +279,7 @@ export function agentCliAuthPassthrough(command: string): Command {
       const cli =
         command === 'register'
           ? resolveRegisterCli(projectRoot)
-          : await resolveAuthCliAsync(projectRoot, { whoamiJson });
+          : await resolveAuthCliAsync(projectRoot);
 
       event('auth_passthrough', {
         command,

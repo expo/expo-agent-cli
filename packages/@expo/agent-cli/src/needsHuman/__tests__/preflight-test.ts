@@ -25,18 +25,27 @@ function mockWhoami(result: Partial<subprocess.SubprocessResult>) {
     .mockResolvedValue({ exitCode: 0, stdout: '', stderr: '', ...result });
 }
 
-const projectEas = path.join(projectRoot, 'node_modules', 'eas-cli');
-const easEntry = path.join(projectEas, 'bin', 'run');
+/**
+ * A real `PATH` entry of this process, so the resolver finds the runner under memfs.
+ *
+ * The preflight resolves against `process.env.PATH`; planting the file at a directory this machine
+ * actually lists is what makes the lookup hermetic (`src/utils/easCli.ts` §resolveEasCli).
+ */
+const RUNNER_DIR = (process.env.PATH ?? '/usr/local/bin').split(path.delimiter)[0]!;
 
-function withPinnedEasCli(files: Record<string, string> = {}, version = '22.4.0') {
+/**
+ * A project that **pins** `eas-cli`, one of the two shapes this preflight asks EAS about; the other
+ * is a recent global `eas-cli` on `PATH`.
+ *
+ * Without either, the answer is a package runner — `npx --yes eas-cli`, a package install to read
+ * `~/.expo/state.json` on a cold cache. A `status` section is not worth that, so it asks only where
+ * no download can happen (`src/needsHuman/preflight.ts` §askEasAsync).
+ */
+function withPinnedEasCli(files: Record<string, string> = {}) {
   vol.fromJSON({
     [`${projectRoot}/package.json`]: JSON.stringify({ devDependencies: { 'eas-cli': '22.4.0' } }),
-    [path.join(projectEas, 'package.json')]: JSON.stringify({
-      name: 'eas-cli',
-      version,
-      bin: { eas: 'bin/run' },
-    }),
-    [easEntry]: '',
+    [path.join(RUNNER_DIR, 'npx')]: '#!/bin/sh',
+    [path.join(RUNNER_DIR, 'npx.cmd')]: '#!/bin/sh',
     ...files,
   });
 }
@@ -72,27 +81,25 @@ describe(readAuthPreflightAsync, () => {
   ] as const)(
     'reads a verified EAS 28 response at exit %s: %s',
     async (exitCode, stdout, loggedIn, user, rejected) => {
-      withPinnedEasCli({}, '28.0.0');
+      const root = path.join(projectRoot, 'global', 'eas-cli');
+      const entry = path.join(root, 'bin', 'run');
+      const bin = path.join(RUNNER_DIR, 'eas');
+      vol.fromJSON({
+        [path.join(root, 'package.json')]:
+          '{"name":"eas-cli","version":"28.0.0","bin":{"eas":"bin/run"}}',
+        [entry]: '#!/usr/bin/env node',
+      });
+      vol.mkdirSync(RUNNER_DIR, { recursive: true });
+      vol.symlinkSync(entry, bin);
       process.env.EXPO_TOKEN = 'configured';
       const spawn = mockWhoami({ exitCode, stdout, stderr: 'The bearer token is invalid.' });
       const answer = await readAuthPreflightAsync(projectRoot);
       expect(answer).toMatchObject({ loggedIn, user });
       expect(!!answer.tokenRejected).toBe(rejected);
       expect(spawn).toHaveBeenCalledTimes(1);
-      expect(spawn).toHaveBeenCalledWith(
-        process.execPath,
-        [easEntry, 'whoami', '--json'],
-        expect.anything()
-      );
+      expect(spawn).toHaveBeenCalledWith(bin, ['whoami', '--json'], expect.anything());
     }
   );
-
-  it('skips an uninstalled pin without downloading EAS', async () => {
-    vol.fromJSON({ [`${projectRoot}/package.json`]: '{"dependencies":{"eas-cli":"^28"}}' });
-    const spawn = mockWhoami({});
-    await readAuthPreflightAsync(projectRoot);
-    expect(spawn).not.toHaveBeenCalled();
-  });
 
   it('skips a notice printed above the answer', async () => {
     withPinnedEasCli();
@@ -164,6 +171,8 @@ describe(readAuthPreflightAsync, () => {
   it('never spends a package install to read a local session file', async () => {
     vol.fromJSON({
       [`${projectRoot}/package.json`]: JSON.stringify({ dependencies: { expo: '~54.0.0' } }),
+      [path.join(RUNNER_DIR, 'npx')]: '#!/bin/sh',
+      [path.join(RUNNER_DIR, 'npx.cmd')]: '#!/bin/sh',
     });
     const spawned = mockWhoami({ exitCode: 0, stdout: 'alice\n' });
 
@@ -275,14 +284,20 @@ describe(readAuthPreflightAsync, () => {
       expo: Partial<subprocess.SubprocessResult>;
     }) {
       withPinnedEasCli({ [`${projectRoot}/node_modules/.bin/expo`]: '#!/bin/sh' });
-      return vi.spyOn(subprocess, 'spawnSubprocessAsync').mockImplementation(
-        async (command: string, args: string[] = []) =>
-          ({
-            exitCode: 0,
-            stdout: '',
-            stderr: '',
-            ...(args[0] === easEntry ? answers.eas : answers.expo),
-          }) as never
+      return (
+        vi
+          .spyOn(subprocess, 'spawnSubprocessAsync')
+          // Which CLI is being asked is in the *argv* now, not in the command: the EAS side is the
+          // runner plus the package spec, and the Expo side is still the project's own bin.
+          .mockImplementation(
+            async (command: string, args: string[] = []) =>
+              ({
+                exitCode: 0,
+                stdout: '',
+                stderr: '',
+                ...(args.some((arg) => arg.startsWith('eas-cli')) ? answers.eas : answers.expo),
+              }) as never
+          )
       );
     }
 
@@ -410,8 +425,10 @@ describe(readAuthPreflightAsync, () => {
     await readAuthPreflightAsync(projectRoot, { timeoutMs: 1234 });
 
     expect(spawned).toHaveBeenCalledWith(
-      process.execPath,
-      [easEntry, 'whoami'],
+      'npx',
+      // The bare spec, because this project pins the CLI: `eas-cli@latest` would run a different
+      // version and ask the registry to find out which (`src/utils/easCli.ts`).
+      ['--yes', 'eas-cli', 'whoami'],
       expect.objectContaining({ timeoutMs: 1234 })
     );
   });

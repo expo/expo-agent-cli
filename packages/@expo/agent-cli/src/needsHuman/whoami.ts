@@ -10,7 +10,7 @@ type WhoamiAnswer =
   | { status: 'failed' }
   | { status: 'unavailable' };
 
-/** Decode the EAS machine response, or the human response from older pins and Expo CLI. */
+/** Decode the EAS machine response, or the human response from other EAS invocations and Expo CLI. */
 export function readWhoamiAnswer(
   result: SubprocessResult,
   format: 'eas-json' | 'eas' | 'expo'
