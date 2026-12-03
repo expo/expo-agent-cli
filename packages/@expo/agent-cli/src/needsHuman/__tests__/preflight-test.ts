@@ -117,6 +117,18 @@ describe(readAuthPreflightAsync, () => {
     await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual(expected);
   });
 
+  it.each([
+    [0, 'alice', { loggedIn: true, user: 'alice', source: 'eas whoami' }],
+    [1, 'Not logged in', { loggedIn: false, user: null, source: 'eas whoami' }],
+  ] as const)(
+    'reads legacy EAS output after a JSON runner record: %s %s',
+    async (exitCode, response, expected) => {
+      withPinnedEasCli();
+      mockWhoami({ exitCode, stdout: `{"level":"info"}\n${response}` });
+      await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual(expected);
+    }
+  );
+
   it.each(['{"error":"command not found"}', '{"status":"error","message":"command not found"}'])(
     'falls back to the configured token when a wrapper reports %s',
     async (stdout) => {
@@ -131,17 +143,19 @@ describe(readAuthPreflightAsync, () => {
     }
   );
 
-  it.each(['[runner init] loading', '[INFO]: Starting', '[2026-12-03 12:00:00] starting'])(
-    'reads both EAS formats after the runner notice %s',
-    async (notice) => {
-      withPinnedEasCli();
-      for (const response of ['alice', '{"status":"signed-in","actor":{"displayName":"alice"}}']) {
-        resetAuthPreflightCache();
-        mockWhoami({ exitCode: 0, stdout: `${notice}\n${response}\n` });
-        await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({ user: 'alice' });
-      }
+  it.each([
+    '[runner init] loading',
+    '[INFO]: Starting',
+    '[2026-12-03 12:00:00] starting',
+    '{"level":"info"}\n[INFO]: Starting',
+  ])('reads both EAS formats after the runner notice %s', async (notice) => {
+    withPinnedEasCli();
+    for (const response of ['alice', '{"status":"signed-in","actor":{"displayName":"alice"}}']) {
+      resetAuthPreflightCache();
+      mockWhoami({ exitCode: 0, stdout: `${notice}\n${response}\n` });
+      await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({ user: 'alice' });
     }
-  );
+  });
 
   // The case that made the parser wrong: on a machine belonging to more than a personal account,
   // `eas whoami` prints an account list *below* the name, so the last line is a role and not a

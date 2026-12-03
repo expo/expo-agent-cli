@@ -18,11 +18,11 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
   if (result.signal || result.timedOut || result.exitCode === null) {
     return { status: 'failed' };
   }
-  const stdout = result.stdout.trim();
-  const objectStart = tool === 'eas' ? stdout.search(/^[ \t]*\{/m) : -1;
-  if (objectStart >= 0) {
-    // A package runner can print notices before the EAS object.
-    const answer = readEasJson(stdout.slice(objectStart), result.exitCode);
+  const output =
+    tool === 'eas' ? easWhoamiOutput(result.stdout) : { json: false, stdout: result.stdout };
+  const { stdout } = output;
+  if (output.json) {
+    const answer = readEasJson(stdout, result.exitCode);
     if (answer) {
       return answer;
     }
@@ -30,41 +30,56 @@ export function readWhoamiAnswer(result: SubprocessResult, tool: 'eas' | 'expo')
   if (looksLikeWrapperCrash({ tool, ...result })) {
     return { status: 'unavailable' };
   }
-  // A line starting with '[' can be a runner label or an unexpected JSON array.
-  // Labels have unquoted text inside the brackets and a diagnostic after them.
-  const arrayStart = /^[ \t]*\[(?![^"{}[\]\r\n]+\][ \t]*[^\s])/m;
-  if (objectStart >= 0 || (tool === 'eas' && arrayStart.test(stdout))) {
+  if (output.json) {
     return { status: 'failed' };
   }
   if (result.exitCode === 0) {
-    return { status: 'signed-in', user: parseWhoamiUser(result.stdout) };
+    return { status: 'signed-in', user: parseWhoamiUser(stdout) };
   }
-  const said = stripVTControlCharacters(`${result.stdout}\n${result.stderr}`);
+  const said = stripVTControlCharacters(`${stdout}\n${result.stderr}`);
   if (/The bearer token is invalid\./.test(said)) {
     return { status: 'token-rejected' };
   }
   return { status: /^Not logged in\s*$/m.test(said) ? 'signed-out' : 'failed' };
 }
 
-function readEasJson(stdout: string, exitCode: number): WhoamiAnswer | null {
-  let payload: unknown;
-  try {
-    // A runner may prefix a pretty-printed EAS response with one or more
-    // complete JSON log records. Only discard independently valid records.
-    let start = 0;
-    for (let end = stdout.indexOf('\n'); end >= 0; end = stdout.indexOf('\n', start)) {
-      const line = stdout.slice(start, end).trim();
-      if (!line.startsWith('{') || !line.endsWith('}')) {
-        break;
-      }
-      JSON.parse(line);
-      start = end + 1;
+/** Locate the response after any runner notices, keeping legacy human output intact. */
+function easWhoamiOutput(stdout: string): { json: boolean; stdout: string } {
+  const lines = stdout.trim().split('\n');
+  let first = 0;
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim();
+    if (!line.startsWith('{') && !line.startsWith('[')) {
+      continue;
     }
-    payload = JSON.parse(stdout.slice(start));
+    // A runner label such as "[INFO]: Starting" can precede either format.
+    if (/^\[[^"{}[\]\r\n]+\][ \t]*\S/.test(line)) {
+      continue;
+    }
+    if (index < lines.length - 1 && line.startsWith('{') && line.endsWith('}')) {
+      const record = parseObject(line);
+      if (record && !('status' in record)) {
+        first = index + 1;
+        continue;
+      }
+    }
+    return { json: true, stdout: lines.slice(index).join('\n') };
+  }
+  return { json: false, stdout: lines.slice(first).join('\n') };
+}
+
+function parseObject(text: string): object | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
   } catch {
     return null;
   }
-  if (!payload || typeof payload !== 'object' || !('status' in payload)) {
+}
+
+function readEasJson(stdout: string, exitCode: number): WhoamiAnswer | null {
+  const payload = parseObject(stdout);
+  if (!payload || !('status' in payload)) {
     return null;
   }
   if (exitCode !== 0 && exitCode !== 1) {
