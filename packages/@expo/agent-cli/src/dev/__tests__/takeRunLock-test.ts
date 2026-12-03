@@ -33,14 +33,16 @@ describe(takeRunLockAsync, () => {
     lock.apply({ type: 'run-ended' });
   });
 
-  it.each([
+  const TAKES = [
     ['at its start', (lock: RunLock, root: string) => reserveRunLockAsync(lock, root, options)],
     [
       'before a step',
       (lock: RunLock, root: string) =>
         takeRunLockAsync(lock, root, { ...planned, port: 8343 }, options),
     ],
-  ])(`stops a run %s on a lock another run answers on`, async (_when, takeAsync) => {
+  ] as const;
+
+  it.each(TAKES)(`stops a run %s on a lock another run answers on`, async (_when, takeAsync) => {
     const projectRoot = makeTempProject();
     const holder = new RunLock(projectRoot);
     await takeRunLockAsync(holder, projectRoot, planned, options);
@@ -52,6 +54,24 @@ describe(takeRunLockAsync, () => {
     });
     holder.apply({ type: 'run-ended' });
   });
+
+  it.each(TAKES)(
+    `waits %s for a run that plans, and takes the address once that run ends`,
+    async (_when, takeAsync) => {
+      const projectRoot = makeTempProject();
+      const planner = new RunLock(projectRoot);
+      await reserveRunLockAsync(planner, projectRoot, options);
+      const lock = new RunLock(projectRoot);
+
+      const taken = takeAsync(lock, projectRoot);
+      setTimeout(() => planner.apply({ type: 'run-ended' }), 100);
+      await taken;
+
+      expect(lock.state.phase).not.toBe('unlocked');
+      expect(await new RunLock(projectRoot).reserveAsync()).toMatchObject({ status: 'in-use' });
+      lock.apply({ type: 'run-ended' });
+    }
+  );
 
   it(`lets go of the reserved address before the steps of a plan that serves nothing`, async () => {
     const projectRoot = makeTempProject();
