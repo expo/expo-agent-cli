@@ -211,6 +211,7 @@ describe(findGlobalEasCli, () => {
       runner: 'npx',
       pinned: false,
       global: true,
+      supportsWhoamiJson: false,
     });
   });
 

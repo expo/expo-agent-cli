@@ -233,7 +233,7 @@ async function readPlatformAsync(
     );
   }
   if (options.easProject?.kind === 'unlinked') {
-    return unknown(platform, null, unlinkedReason(projectRoot, options.easProject, options.auth));
+    return unknown(platform, null, unlinkedReason(projectRoot, options.easProject));
   }
 
   const deadline = options.timeoutMs ?? easBuildLookupTimeoutMs(easCli);
@@ -273,15 +273,10 @@ async function readPlatformAsync(
 /** Names the same `eas init` forms as `assertEasProjectConfiguredAsync`. */
 function unlinkedReason(
   projectRoot: string,
-  easProject: Extract<EasProjectLink, { kind: 'unlinked' }>,
-  auth: AuthStatus | null
+  easProject: Extract<EasProjectLink, { kind: 'unlinked' }>
 ): string {
   const config = easProject.source ?? 'its app config';
-  // With no account name (signed in by EXPO_TOKEN alone), the command keeps a visible hole.
-  const account = auth?.user ?? '<account-name>';
-  const unknownAccount =
-    !auth?.user && auth?.loggedIn === true ? ' (the signed-in account is unknown; name yours)' : '';
-  return `this project is not linked to an EAS project — ${config} names no extra.eas.projectId, so EAS was not asked; link it once with "${easCommandPrefix(projectRoot)} init --account ${account} --non-interactive"${unknownAccount} (or --id <project-id> for one that exists)`;
+  return `this project is not linked to an EAS project — ${config} names no extra.eas.projectId, so EAS was not asked; link it once with "${easCommandPrefix(projectRoot)} init --account <account-name> --non-interactive" (or --id <project-id> for one that exists)`;
 }
 
 /** One platform's network answer: the hash that was asked about, and what came back. */

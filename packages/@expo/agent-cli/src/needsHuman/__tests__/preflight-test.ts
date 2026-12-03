@@ -69,6 +69,38 @@ describe(readAuthPreflightAsync, () => {
     });
   });
 
+  it.each([
+    [0, '{"status":"signed-in","actor":{"displayName":"Zoë Robot"}}', true, 'Zoë Robot', false],
+    [1, '{"status":"signed-out"}', false, null, false],
+    [1, '{"status":"token-rejected"}', false, null, true],
+    [1, '{"status":"indeterminate"}', null, null, false],
+    [0, 'alice', null, null, false],
+    [1, 'Not logged in', null, null, false],
+    [0, '{"status":"signed-out"}', null, null, false],
+    [1, '{"status":"signed-in","actor":{"displayName":"alice"}}', null, null, false],
+  ] as const)(
+    'reads a verified EAS 28 response at exit %s: %s',
+    async (exitCode, stdout, loggedIn, user, rejected) => {
+      const root = path.join(projectRoot, 'global', 'eas-cli');
+      const entry = path.join(root, 'bin', 'run');
+      const bin = path.join(RUNNER_DIR, 'eas');
+      vol.fromJSON({
+        [path.join(root, 'package.json')]:
+          '{"name":"eas-cli","version":"28.0.0","bin":{"eas":"bin/run"}}',
+        [entry]: '#!/usr/bin/env node',
+      });
+      vol.mkdirSync(RUNNER_DIR, { recursive: true });
+      vol.symlinkSync(entry, bin);
+      process.env.EXPO_TOKEN = 'configured';
+      const spawn = mockWhoami({ exitCode, stdout, stderr: 'The bearer token is invalid.' });
+      const answer = await readAuthPreflightAsync(projectRoot);
+      expect(answer).toMatchObject({ loggedIn, user });
+      expect(!!answer.tokenRejected).toBe(rejected);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn).toHaveBeenCalledWith(bin, ['whoami', '--json'], expect.anything());
+    }
+  );
+
   it('skips a notice printed above the answer', async () => {
     withPinnedEasCli();
     mockWhoami({
@@ -113,7 +145,7 @@ describe(readAuthPreflightAsync, () => {
     ['coloured', '\u001b[33mNot logged in\u001b[39m\n'],
   ])('reports a signed-out machine as signed out (%s)', async (_, stderr) => {
     withPinnedEasCli();
-    mockWhoami({ exitCode: 1, stderr });
+    mockWhoami({ exitCode: 1, stdout: '[INFO]', stderr });
 
     await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
       loggedIn: false,
@@ -222,6 +254,7 @@ describe(readAuthPreflightAsync, () => {
     process.env.EXPO_TOKEN = 'bogus';
     mockWhoami({
       exitCode: 1,
+      stdout: '{"level":"info"}',
       stderr: 'The bearer token is invalid.\n    Error: GraphQL request failed.\n',
     });
 

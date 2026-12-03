@@ -613,7 +613,9 @@ describe('@expo/agent-cli status', () => {
       ]);
       expect(iosOf(report).reason).toContain('not linked to an EAS project');
       expect(iosOf(report).reason).toContain('app.json names no extra.eas.projectId');
-      expect(iosOf(report).reason).toContain('eas-cli init --account e2e-user --non-interactive');
+      expect(iosOf(report).reason).toContain(
+        'eas-cli init --account <account-name> --non-interactive'
+      );
       expect(easCommands(projectRoot)).toEqual(['whoami']);
       expect(report.errors).toEqual({});
     });

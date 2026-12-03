@@ -4,6 +4,7 @@ import path from 'path';
 
 import { agentCliPassthrough } from '..';
 import * as Log from '../../log';
+import { quoteArgument } from '../../utils/consent';
 import { runExpoAsync } from '../../utils/expoCli';
 import { runInheritedAsync } from '../../utils/inheritedRun';
 import { resetPackageRunnerCache } from '../../utils/packageRunner';
@@ -276,6 +277,18 @@ describe(agentCliPassthrough, () => {
 });
 
 describe(authCliLabel, () => {
+  it('quotes a global executable path in the reported invocation', () => {
+    const cli = {
+      tool: 'eas' as const,
+      source: 'global-eas' as const,
+      command: "/Ada's tools/eas",
+      prefixArgs: [],
+    };
+    expect(authCliLabel(cli)).toBe(String.raw`'/Ada'\''s tools/eas'`);
+    mockPlatform('win32');
+    expect(authCliLabel(cli)).toBe("& '/Ada''s tools/eas'");
+  });
+
   it(`should name the CLI and where it came from`, () => {
     expect(
       authCliLabel({
@@ -298,6 +311,6 @@ describe(authCliLabel, () => {
     ).toBe('bunx eas-cli');
     expect(
       authCliLabel({ tool: 'expo', source: 'project-expo', command: expoBin, prefixArgs: [] })
-    ).toBe(expoBin);
+    ).toBe(quoteArgument(expoBin));
   });
 });

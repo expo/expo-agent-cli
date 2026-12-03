@@ -150,6 +150,7 @@ describe('the flags this CLI writes onto a command line', () => {
     // `--template` and `--example` in `src/new/createExpo.ts` were verified outside this repo
     // [observed — live, 2026-09-16: `npx --yes create-expo@latest <dir> --yes --no-install`
     // with `--template blank-typescript` and `--example with-router` both scaffolded and exited 0].
+    // Verified against published eas-cli 28.0.0: whoami --json returned signed-out at exit 1.
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
@@ -170,6 +171,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--json  src/docs/autoSync.ts",
           "--json  src/impact/runtimeVersion.ts",
           "--json  src/install/resolveOptions.ts",
+          "--json  src/needsHuman/preflight.ts",
           "--json  src/patch/backends.ts",
           "--json  src/patch/patchPackage.ts",
           "--no-bundler  src/device/installDevBuild.ts",
