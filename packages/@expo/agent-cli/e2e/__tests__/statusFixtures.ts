@@ -12,6 +12,7 @@ import { WebSocketServer } from 'ws';
 import { BOOTED_SIMULATOR, installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
 import {
   executeAgentCliAsync,
+  installEasWhoamiFixtureAsync,
   installStubBinAsync,
   installStubEasRunnerAsync,
   installStubFingerprintAsync,
@@ -367,6 +368,10 @@ export async function pinEasCliAsync(projectRoot: string): Promise<void> {
   const manifestPath = path.join(projectRoot, 'package.json');
   const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
   manifest.devDependencies = { ...manifest.devDependencies, 'eas-cli': '^22.0.0' };
+  await installEasWhoamiFixtureAsync(
+    projectRoot,
+    `require(${JSON.stringify(path.join(projectRoot, '.stub-bin', 'eas-stub.js'))});`
+  );
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 }
 

@@ -36,6 +36,7 @@ import fs from 'fs';
 import path from 'path';
 import semver from 'semver';
 
+import { readJsonFileSync, resolvePackageRootSync } from '../project/nodeModules';
 import { CommandError } from './errors';
 import { type Invoker } from './invoker';
 import { resolvePackageRunnerForProject } from './packageRunner';
@@ -226,6 +227,21 @@ function declaresEasCli(field: unknown): boolean {
  * costs the speed and never the command.
  */
 export function findGlobalEasCli({ env }: { env?: NodeJS.ProcessEnv } = {}): string | null {
+  return globalEasInstallation(env)?.command ?? null;
+}
+
+function readEasInstallation(root: string) {
+  const manifest = readJsonFileSync<{ name?: unknown; version?: unknown; bin?: { eas?: unknown } }>(
+    path.join(root, 'package.json')
+  );
+  if (manifest?.name !== EAS_CLI_PACKAGE || typeof manifest.version !== 'string') return null;
+  const version = semver.valid(manifest.version);
+  if (!version) return null;
+  const entry = typeof manifest.bin?.eas === 'string' ? path.resolve(root, manifest.bin.eas) : null;
+  return { version, entry };
+}
+
+function globalEasInstallation(env?: NodeJS.ProcessEnv) {
   // Not supported on Windows: npm installs an `eas.cmd` shim there, not a symlink into the package.
   if (process.platform === 'win32') {
     return null;
@@ -235,25 +251,56 @@ export function findGlobalEasCli({ env }: { env?: NodeJS.ProcessEnv } = {}): str
     return null;
   }
   try {
-    const manifest = nearestPackageJson(fs.realpathSync(bin));
-    if (manifest?.name !== EAS_CLI_PACKAGE || typeof manifest.version !== 'string') {
-      return null;
-    }
-    const version = semver.valid(manifest.version);
-    return version && semver.gte(version, EAS_CLI_GLOBAL_MIN_VERSION) ? bin : null;
+    const file = fs.realpathSync(bin);
+    const root = nearestPackageRoot(file);
+    const installed = root && readEasInstallation(root);
+    if (!installed || !semver.gte(installed.version, EAS_CLI_GLOBAL_MIN_VERSION)) return null;
+    return { command: bin, version: installed.version, verifiedEntry: installed.entry === file };
   } catch {
     return null;
   }
 }
 
-/** The `package.json` of the package a file is in: the first one found walking up from it. */
-function nearestPackageJson(file: string): { name?: unknown; version?: unknown } | null {
+/** Bind the output format to the installation that will actually run. Never start a package runner here. */
+export function resolveInstalledEasWhoami(projectRoot: string, env?: NodeJS.ProcessEnv) {
+  const minimumJsonVersion = '28.0.0';
+  if (!projectDeclaresEasCli(projectRoot)) {
+    const global = globalEasInstallation(env);
+    return (
+      global && {
+        command: global.command,
+        prefixArgs: [],
+        source: 'global-eas' as const,
+        supportsWhoamiJson: global.verifiedEntry && semver.gte(global.version, minimumJsonVersion),
+      }
+    );
+  }
+  try {
+    const root = resolvePackageRootSync(projectRoot, EAS_CLI_PACKAGE);
+    if (!root) return null;
+    const installed = readEasInstallation(root);
+    const entry = path.join(root, 'bin', 'run');
+    if (installed?.entry === entry && fs.statSync(entry).isFile()) {
+      return {
+        command: process.execPath,
+        prefixArgs: [entry],
+        source: 'project-eas' as const,
+        supportsWhoamiJson: semver.gte(installed.version, minimumJsonVersion),
+      };
+    }
+  } catch {
+    // A missing or unreadable installation uses the existing package runner.
+  }
+  return null;
+}
+
+/** Directory containing the nearest package manifest. */
+function nearestPackageRoot(file: string): string | null {
   let dir = path.dirname(file);
   while (true) {
     const candidate = path.join(dir, 'package.json');
     if (fs.existsSync(candidate)) {
-      const parsed: unknown = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-      return parsed != null && typeof parsed === 'object' ? parsed : null;
+      return dir;
     }
     const parent = path.dirname(dir);
     if (parent === dir) {

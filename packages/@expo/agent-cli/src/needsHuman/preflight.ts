@@ -10,8 +10,7 @@
 // and the caller falls back to recognising the failure when it happens (layer 3).
 
 import { readWhoamiAnswer } from './whoami';
-
-import { easCliArgs, mayDownloadEasCli, resolveEasCli } from '../utils/easCli';
+import { resolveInstalledEasWhoami } from '../utils/easCli';
 import { resolveProjectBin } from '../utils/projectBin';
 import { spawnSubprocessAsync, type SubprocessResult } from '../utils/subprocess';
 
@@ -109,33 +108,19 @@ async function probeAsync(projectRoot: string, timeoutMs: number): Promise<AuthP
  * exactly the way a signed-out one does, and reading that as "signed out" would hand the user a
  * login they do not need — and, worse, would stop a command that had every right to run.
  *
- * **Only when the CLI is already here.** Without a project pin or a recent global `eas-cli`, the
- * resolver's answer is a package runner — `npx --yes eas-cli`, a package install to read
- * `~/.expo/state.json` on a cold cache. The two rungs *below*
- * this one, the project's own `expo whoami` and `EXPO_TOKEN`, answer the same question from the same
- * file for free. Each `status` section has a short budget and this is one of them, so this is the one
- * EAS-backed caller that declines to spend a download: it asks only when the project pins the CLI,
- * where the runner resolves it out of `node_modules` in about a third of a second, or when a global
- * install answers directly. It is the same
- * judgement `askProjectExpoAsync` below already makes for `expo`.
+ * Only an installed EAS CLI is eligible. A declared dependency might not be installed yet.
  */
 async function askEasAsync(projectRoot: string, timeoutMs: number): Promise<Asked> {
-  const easCli = resolveEasCli(projectRoot);
-  if (!easCli || mayDownloadEasCli(easCli)) {
-    return null;
-  }
-
-  const result = await spawnSubprocessAsync(
-    easCli.command,
-    easCliArgs(easCli, ['whoami', '--json']),
-    {
-      cwd: projectRoot,
-      output: 'capture',
-      timeoutMs,
-    }
-  );
-
-  return fromWhoami(result, 'eas whoami');
+  const cli = resolveInstalledEasWhoami(projectRoot);
+  if (!cli) return null;
+  const args = [...cli.prefixArgs, 'whoami'];
+  if (cli.supportsWhoamiJson) args.push('--json');
+  const result = await spawnSubprocessAsync(cli.command, args, {
+    cwd: projectRoot,
+    output: 'capture',
+    timeoutMs,
+  });
+  return fromWhoami(result, cli.supportsWhoamiJson ? 'eas-json' : 'eas');
 }
 
 /**
@@ -162,7 +147,7 @@ async function askProjectExpoAsync(projectRoot: string, timeoutMs: number): Prom
     timeoutMs,
     env: { CI: '1' },
   });
-  return fromWhoami(result, 'expo whoami');
+  return fromWhoami(result, 'expo');
 }
 
 /**
@@ -170,8 +155,9 @@ async function askProjectExpoAsync(projectRoot: string, timeoutMs: number): Prom
  * is signed in. A rejected `EXPO_TOKEN` is "signed out", which is exactly the case a bare "the
  * variable is set" would get wrong.
  */
-function fromWhoami(result: SubprocessResult, source: 'eas whoami' | 'expo whoami'): Asked {
-  const answer = readWhoamiAnswer(result, source === 'eas whoami' ? 'eas' : 'expo');
+function fromWhoami(result: SubprocessResult, format: 'eas-json' | 'eas' | 'expo'): Asked {
+  const source = format === 'expo' ? 'expo whoami' : 'eas whoami';
+  const answer = readWhoamiAnswer(result, format);
   switch (answer.status) {
     case 'signed-in':
       return { loggedIn: true, user: answer.user, source };

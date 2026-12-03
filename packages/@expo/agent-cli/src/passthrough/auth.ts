@@ -28,7 +28,7 @@ import type { OutcomeExitCode } from '../exitCodes';
 import { PROGRAM_PREFIX } from '../programName';
 
 import type { Command } from '../types';
-import { easCliInvocation } from '../utils/easCli';
+import { easCliInvocation, resolveInstalledEasWhoami } from '../utils/easCli';
 import { getExpoHomeDirectory } from '../utils/expoHome';
 import { type Invoker } from '../utils/invoker';
 import { resolvePackageRunner } from '../utils/packageRunner';
@@ -54,16 +54,19 @@ export type AuthTool = 'expo' | 'eas';
  * `runner-eas` rather than `npx-eas`: which runner runs the package is the caller's, not this CLI's,
  * so naming npm in the contract would be wrong under Bun (`src/utils/packageRunner.ts`).
  *
- * `project-eas` is **gone** (wave 18): the runner resolves the project's own `eas-cli` when the
- * project has one. `global-eas` is the machine's own `eas-cli`, taken only when the first `eas` on
- * `PATH` resolves to that package at a recent enough version (`src/utils/easCli.ts`).
- * `project-expo` stays, because the Expo side is unchanged.
+ * Captured whoami can run an installed EAS CLI directly to use its versioned output contract.
  */
-export type AuthCliSource = 'project-expo' | 'global-eas' | 'runner-eas' | 'runner-expo';
+export type AuthCliSource =
+  | 'project-eas'
+  | 'project-expo'
+  | 'global-eas'
+  | 'runner-eas'
+  | 'runner-expo';
 
 /** The invocation one auth command resolves to. */
 export interface AuthCli {
   tool: AuthTool;
+  supportsWhoamiJson?: boolean;
   source: AuthCliSource;
   /** The executable to spawn. */
   command: string;
@@ -109,11 +112,16 @@ const EXPO_CLI_PACKAGE = 'expo';
  */
 export async function resolveAuthCliAsync(
   projectRoot: string,
-  { env }: { env?: NodeJS.ProcessEnv } = {}
+  { env, whoamiJson }: { env?: NodeJS.ProcessEnv; whoamiJson?: boolean } = {}
 ): Promise<AuthCli> {
   const projectExpo = projectBin(projectRoot, 'expo');
   if (projectExpo) {
     return { tool: 'expo', source: 'project-expo', command: projectExpo, prefixArgs: [] };
+  }
+
+  if (whoamiJson) {
+    const installed = resolveInstalledEasWhoami(projectRoot, env);
+    if (installed) return { ...installed, tool: 'eas' };
   }
 
   // The ungated invocation, because this function's contract is to always answer with something to
@@ -264,10 +272,11 @@ export function agentCliAuthPassthrough(command: string): Command {
       // reason this module exists.
       const projectRoot = findUpProjectRootOrCwd(process.cwd());
       // `register` resolves down its own chain, because the EAS CLI has no `register` to offer it.
+      const whoamiJson = command === 'whoami' && argvRequestsJson(args);
       const cli =
         command === 'register'
           ? resolveRegisterCli(projectRoot)
-          : await resolveAuthCliAsync(projectRoot);
+          : await resolveAuthCliAsync(projectRoot, { whoamiJson });
 
       event('auth_passthrough', {
         command,
@@ -283,7 +292,7 @@ export function agentCliAuthPassthrough(command: string): Command {
 
       // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
       // Both EAS output formats and Expo's human output map to this CLI's public envelope.
-      if (command === 'whoami' && argvRequestsJson(args)) {
+      if (whoamiJson) {
         return await printWhoamiJsonAsync(projectRoot, cli, args);
       }
 
@@ -345,10 +354,9 @@ async function printWhoamiJsonAsync(
 
   // Only this CLI's own `--json`, before any `--`: what follows the separator is the other CLI's.
   const separator = args.indexOf('--');
-  const forwarded =
-    cli.tool === 'eas'
-      ? args
-      : args.filter((arg, i) => arg !== '--json' || (separator >= 0 && i > separator));
+  const forwarded = cli.supportsWhoamiJson
+    ? args
+    : args.filter((arg, i) => arg !== '--json' || (separator >= 0 && i > separator));
   const result = await spawnSubprocessAsync(
     cli.command,
     [...cli.prefixArgs, 'whoami', ...forwarded],
@@ -356,7 +364,7 @@ async function printWhoamiJsonAsync(
   );
 
   const source = `${cli.tool} whoami`;
-  const answer = readWhoamiAnswer(result, cli.tool);
+  const answer = readWhoamiAnswer(result, cli.supportsWhoamiJson ? 'eas-json' : cli.tool);
   const { outputTail } = require('../deploy/parseOutput') as typeof import('../deploy/parseOutput');
   const { wrapUntrustedAppOutput } =
     require('../runtime/untrusted') as typeof import('../runtime/untrusted');

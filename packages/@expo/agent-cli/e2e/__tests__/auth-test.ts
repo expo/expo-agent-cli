@@ -12,6 +12,7 @@ import path from 'path';
 import {
   executeAgentCliAsync,
   getTemporaryPath,
+  installEasWhoamiFixtureAsync,
   installStubBinAsync,
   isolatedPath,
   pathEnvVars,
@@ -110,10 +111,6 @@ if (verb === 'whoami' && process.env.STUB_WHOAMI === 'network') {
 if (verb === 'whoami' && process.env.STUB_WHOAMI === 'killed') {
   process.kill(process.pid, 'SIGTERM');
 }
-if (spec.startsWith('eas-cli') && verb === 'whoami' && rest[2] === '--json') {
-  process.stdout.write(JSON.stringify({status: 'signed-in', actor: {id: 'member', type: 'User', displayName: 'team-member'}, accounts: [{name: 'organization'}]}));
-  process.exit(0);
-}
 if (spec.startsWith('eas-cli') && verb === 'whoami') {
   process.stdout.write('alice\\nalice@example.com\\n\\nAccounts:\\n• alice (Role: Owner)\\n');
 }
@@ -187,6 +184,26 @@ describe('auth commands outside an Expo project', () => {
     expect(result.stderr).not.toContain(path.join(os.homedir(), '.expo', 'state.json'));
   });
 
+  it.each([
+    ['27.11.0', 'alice', ['whoami']],
+    ['28.0.0', 'Zoë Robot', ['whoami', '--json']],
+  ] as const)('uses the installed EAS %s for whoami --json', async (version, user, args) => {
+    const dir = await setupBareDirAsync([]);
+    await fs.promises.writeFile(
+      path.join(dir, 'package.json'),
+      '{"devDependencies":{"eas-cli":"*"}}'
+    );
+    const script = `
+      const args = process.argv.slice(2);
+      require('fs').appendFileSync(${JSON.stringify(path.join(dir, LOG_NAME))}, JSON.stringify({bin:'installed-eas', args}) + '\\n');
+      console.log(args.includes('--json') ? JSON.stringify({status:'signed-in',actor:{displayName:'Zoë Robot'}}) : 'alice');
+    `;
+    await installEasWhoamiFixtureAsync(dir, script, version);
+    const result = await executeAgentCliAsync(dir, ['whoami', '--json'], { env: isolatedEnv(dir) });
+    expect(JSON.parse(result.stdout)).toMatchObject({ loggedIn: true, user, source: 'eas whoami' });
+    expect(readInvocations(dir)).toEqual([{ bin: 'installed-eas', args }]);
+  });
+
   it(`should answer whoami --json with one object`, async () => {
     const dir = await setupBareDirAsync(['eas']);
 
@@ -196,12 +213,13 @@ describe('auth commands outside an Expo project', () => {
 
     expect(JSON.parse(result.stdout)).toEqual({
       loggedIn: true,
-      user: 'team-member',
+      user: 'alice',
       source: 'eas whoami',
       sessionFile: path.join(os.homedir(), '.expo', 'state.json'),
       cli: expect.stringContaining('eas'),
     });
-    expect(readInvocations(dir)[0]?.args).toEqual(['--yes', 'eas-cli', 'whoami', '--json']);
+    // The runner's eventual EAS version is unknown.
+    expect(readInvocations(dir)[0]?.args).toEqual(['--yes', 'eas-cli', 'whoami']);
   });
 
   // A `--json` after `--` belongs to the forwarded CLI, as it does for every other command
@@ -386,22 +404,31 @@ describe('auth commands outside an Expo project', () => {
 });
 
 describe('auth commands inside an Expo project', () => {
-  it(`should keep forwarding to the project's own expo CLI`, async () => {
-    const projectRoot = await fs.promises.realpath(await setupFixtureAsync('go-app'));
-    const script = path.join(projectRoot, 'expo-auth-stub.js');
-    await fs.promises.writeFile(script, stubScriptFor('expo'));
-    await installStubBinAsync(path.join(projectRoot, 'node_modules', '.bin'), 'expo', script);
+  it.each([{ args: [] }, { args: ['--json'] }])(
+    `uses the project's own expo CLI for whoami $args`,
+    async ({ args }) => {
+      const projectRoot = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+      const script = path.join(projectRoot, 'expo-auth-stub.js');
+      await fs.promises.writeFile(script, stubScriptFor('expo'));
+      await installStubBinAsync(path.join(projectRoot, 'node_modules', '.bin'), 'expo', script);
 
-    const result = await executeAgentCliAsync(projectRoot, ['whoami'], {
-      env: isolatedEnv(projectRoot),
-    });
+      const result = await executeAgentCliAsync(projectRoot, ['whoami', ...args], {
+        env: isolatedEnv(projectRoot),
+      });
 
-    expect(readInvocations(projectRoot)).toEqual([
-      { bin: 'expo', args: ['whoami'], cwd: expect.any(String) },
-    ]);
-    // No note, because nothing surprising happened: the project's CLI answered about the project.
-    expect(result.stderr).not.toContain('Using the EAS CLI');
-  });
+      if (args.length)
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          loggedIn: true,
+          user: 'alice',
+          source: 'expo whoami',
+        });
+      expect(readInvocations(projectRoot)).toEqual([
+        { bin: 'expo', args: ['whoami'], cwd: expect.any(String) },
+      ]);
+      // No note, because nothing surprising happened: the project's CLI answered about the project.
+      expect(result.stderr).not.toContain('Using the EAS CLI');
+    }
+  );
 
   it(`should prefer the project's expo even when it also has an eas`, async () => {
     const projectRoot = await fs.promises.realpath(await setupFixtureAsync('go-app'));

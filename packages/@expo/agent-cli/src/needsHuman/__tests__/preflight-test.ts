@@ -25,27 +25,18 @@ function mockWhoami(result: Partial<subprocess.SubprocessResult>) {
     .mockResolvedValue({ exitCode: 0, stdout: '', stderr: '', ...result });
 }
 
-/**
- * A real `PATH` entry of this process, so the resolver finds the runner under memfs.
- *
- * The preflight resolves against `process.env.PATH`; planting the file at a directory this machine
- * actually lists is what makes the lookup hermetic (`src/utils/easCli.ts` §resolveEasCli).
- */
-const RUNNER_DIR = (process.env.PATH ?? '/usr/local/bin').split(path.delimiter)[0]!;
+const projectEas = path.join(projectRoot, 'node_modules', 'eas-cli');
+const easEntry = path.join(projectEas, 'bin', 'run');
 
-/**
- * A project that **pins** `eas-cli`, one of the two shapes this preflight asks EAS about; the other
- * is a recent global `eas-cli` on `PATH`.
- *
- * Without either, the answer is a package runner — `npx --yes eas-cli`, a package install to read
- * `~/.expo/state.json` on a cold cache. A `status` section is not worth that, so it asks only where
- * no download can happen (`src/needsHuman/preflight.ts` §askEasAsync).
- */
-function withPinnedEasCli(files: Record<string, string> = {}) {
+function withPinnedEasCli(files: Record<string, string> = {}, version = '22.4.0') {
   vol.fromJSON({
     [`${projectRoot}/package.json`]: JSON.stringify({ devDependencies: { 'eas-cli': '22.4.0' } }),
-    [path.join(RUNNER_DIR, 'npx')]: '#!/bin/sh',
-    [path.join(RUNNER_DIR, 'npx.cmd')]: '#!/bin/sh',
+    [path.join(projectEas, 'package.json')]: JSON.stringify({
+      name: 'eas-cli',
+      version,
+      bin: { eas: 'bin/run' },
+    }),
+    [easEntry]: '',
     ...files,
   });
 }
@@ -70,91 +61,49 @@ describe(readAuthPreflightAsync, () => {
   });
 
   it.each([
-    [
-      0,
-      JSON.stringify({
-        status: 'signed-in',
-        actor: { id: 'member', type: 'User', displayName: 'alice' },
-        accounts: [{ name: 'team' }],
-      }),
-      { loggedIn: true, user: 'alice', source: 'eas whoami' },
-    ],
-    [
-      0,
-      '[INFO]: Starting\n{"status":"signed-in","actor":{"displayName":"Zoë Robot"}}',
-      { loggedIn: true, user: 'Zoë Robot', source: 'eas whoami' },
-    ],
-    [
-      1,
-      'Runner notice\n{"status":"signed-out"}',
-      { loggedIn: false, user: null, source: 'eas whoami' },
-    ],
-    [
-      0,
-      JSON.stringify({ status: 'signed-in', actor: { displayName: 'alice\nspoof' } }),
-      { loggedIn: null, user: null, source: null },
-    ],
-    [
-      1,
-      '{"level":"info","message":"starting"}\n{\n  "status": "signed-out"\n}',
-      { loggedIn: false, user: null, source: 'eas whoami' },
-    ],
-    [1, '{"status":"signed-out"}', { loggedIn: false, user: null, source: 'eas whoami' }],
-    [
-      1,
-      '{"status":"token-rejected"}',
-      { loggedIn: false, user: null, source: 'eas whoami', tokenRejected: true },
-    ],
-    [1, '{"status":"indeterminate"}', { loggedIn: null, user: null, source: null }],
-    [0, '{"status":"signed-in","actor":{}}', { loggedIn: null, user: null, source: null }],
-    [0, '{"status":"signed-out"}', { loggedIn: null, user: null, source: null }],
-    [0, 'Runner notice\n["[runner@1.2] starting"]', { loggedIn: null, user: null, source: null }],
-    [0, '{"status":', { loggedIn: null, user: null, source: null }],
-  ] as const)('reads the EAS machine answer at exit %i: %s', async (exitCode, stdout, expected) => {
-    withPinnedEasCli();
-    process.env.EXPO_TOKEN = 'set';
-    mockWhoami({ exitCode, stdout, stderr: 'The bearer token is invalid.\nStack backtrace:' });
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual(expected);
+    [0, '{"status":"signed-in","actor":{"displayName":"Zoë Robot"}}', true, 'Zoë Robot', false],
+    [1, '{"status":"signed-out"}', false, null, false],
+    [1, '{"status":"token-rejected"}', false, null, true],
+    [1, '{"status":"indeterminate"}', null, null, false],
+    [0, 'alice', null, null, false],
+    [1, 'Not logged in', null, null, false],
+    [0, '{"status":"signed-out"}', null, null, false],
+    [1, '{"status":"signed-in","actor":{"displayName":"alice"}}', null, null, false],
+  ] as const)(
+    'reads a verified EAS 28 response at exit %s: %s',
+    async (exitCode, stdout, loggedIn, user, rejected) => {
+      withPinnedEasCli({}, '28.0.0');
+      process.env.EXPO_TOKEN = 'configured';
+      const spawn = mockWhoami({ exitCode, stdout, stderr: 'The bearer token is invalid.' });
+      const answer = await readAuthPreflightAsync(projectRoot);
+      expect(answer).toMatchObject({ loggedIn, user });
+      expect(!!answer.tokenRejected).toBe(rejected);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn).toHaveBeenCalledWith(
+        process.execPath,
+        [easEntry, 'whoami', '--json'],
+        expect.anything()
+      );
+    }
+  );
+
+  it('skips an uninstalled pin without downloading EAS', async () => {
+    vol.fromJSON({ [`${projectRoot}/package.json`]: '{"dependencies":{"eas-cli":"^28"}}' });
+    const spawn = mockWhoami({});
+    await readAuthPreflightAsync(projectRoot);
+    expect(spawn).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [0, 'alice', { loggedIn: true, user: 'alice', source: 'eas whoami' }],
-    [1, 'Not logged in', { loggedIn: false, user: null, source: 'eas whoami' }],
-  ] as const)(
-    'reads legacy EAS output after a JSON runner record: %s %s',
-    async (exitCode, response, expected) => {
-      withPinnedEasCli();
-      mockWhoami({ exitCode, stdout: `{"level":"info"}\n${response}` });
-      await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual(expected);
-    }
-  );
-
-  it.each(['{"error":"command not found"}', '{"status":"error","message":"command not found"}'])(
-    'falls back to the configured token when a wrapper reports %s',
-    async (stdout) => {
-      withPinnedEasCli();
-      process.env.EXPO_TOKEN = 'set';
-      mockWhoami({ exitCode: 127, stdout });
-      await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
-        loggedIn: true,
-        user: null,
-        source: 'EXPO_TOKEN',
-      });
-    }
-  );
-
-  it.each([
-    '[runner init] loading',
-    '[INFO]: Starting',
-    '[2026-12-03 12:00:00] starting',
-    '{"level":"info"}\n[INFO]: Starting',
-  ])('reads both EAS formats after the runner notice %s', async (notice) => {
+  it('skips a notice printed above the answer', async () => {
     withPinnedEasCli();
-    for (const response of ['alice', '{"status":"signed-in","actor":{"displayName":"alice"}}']) {
-      resetAuthPreflightCache();
-      mockWhoami({ exitCode: 0, stdout: `${notice}\n${response}\n` });
-      await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({ user: 'alice' });
-    }
+    mockWhoami({
+      exitCode: 0,
+      stdout: 'A new version of eas-cli is available\nalice@example.com\n',
+    });
+
+    await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
+      user: 'alice@example.com',
+    });
   });
 
   // The case that made the parser wrong: on a machine belonging to more than a personal account,
@@ -189,7 +138,7 @@ describe(readAuthPreflightAsync, () => {
     ['coloured', '\u001b[33mNot logged in\u001b[39m\n'],
   ])('reports a signed-out machine as signed out (%s)', async (_, stderr) => {
     withPinnedEasCli();
-    mockWhoami({ exitCode: 1, stderr });
+    mockWhoami({ exitCode: 1, stdout: '[INFO]', stderr });
 
     await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
       loggedIn: false,
@@ -215,8 +164,6 @@ describe(readAuthPreflightAsync, () => {
   it('never spends a package install to read a local session file', async () => {
     vol.fromJSON({
       [`${projectRoot}/package.json`]: JSON.stringify({ dependencies: { expo: '~54.0.0' } }),
-      [path.join(RUNNER_DIR, 'npx')]: '#!/bin/sh',
-      [path.join(RUNNER_DIR, 'npx.cmd')]: '#!/bin/sh',
     });
     const spawned = mockWhoami({ exitCode: 0, stdout: 'alice\n' });
 
@@ -298,6 +245,7 @@ describe(readAuthPreflightAsync, () => {
     process.env.EXPO_TOKEN = 'bogus';
     mockWhoami({
       exitCode: 1,
+      stdout: '{"level":"info"}',
       stderr: 'The bearer token is invalid.\n    Error: GraphQL request failed.\n',
     });
 
@@ -327,20 +275,14 @@ describe(readAuthPreflightAsync, () => {
       expo: Partial<subprocess.SubprocessResult>;
     }) {
       withPinnedEasCli({ [`${projectRoot}/node_modules/.bin/expo`]: '#!/bin/sh' });
-      return (
-        vi
-          .spyOn(subprocess, 'spawnSubprocessAsync')
-          // Which CLI is being asked is in the *argv* now, not in the command: the EAS side is the
-          // runner plus the package spec, and the Expo side is still the project's own bin.
-          .mockImplementation(
-            async (command: string, args: string[] = []) =>
-              ({
-                exitCode: 0,
-                stdout: '',
-                stderr: '',
-                ...(args.some((arg) => arg.startsWith('eas-cli')) ? answers.eas : answers.expo),
-              }) as never
-          )
+      return vi.spyOn(subprocess, 'spawnSubprocessAsync').mockImplementation(
+        async (command: string, args: string[] = []) =>
+          ({
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            ...(args[0] === easEntry ? answers.eas : answers.expo),
+          }) as never
       );
     }
 
@@ -468,10 +410,8 @@ describe(readAuthPreflightAsync, () => {
     await readAuthPreflightAsync(projectRoot, { timeoutMs: 1234 });
 
     expect(spawned).toHaveBeenCalledWith(
-      'npx',
-      // The bare spec, because this project pins the CLI: `eas-cli@latest` would run a different
-      // version and ask the registry to find out which (`src/utils/easCli.ts`).
-      ['--yes', 'eas-cli', 'whoami', '--json'],
+      process.execPath,
+      [easEntry, 'whoami'],
       expect.objectContaining({ timeoutMs: 1234 })
     );
   });
