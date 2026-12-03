@@ -98,13 +98,23 @@ async function startWaitingRunAsync(
   });
   const output = collectOutput(child);
   const exit = waitForExitAsync(child, output);
-  const said = () =>
-    `${output.all}${readProjectFile(projectRoot, DETACHED_LOG_PATH) ?? ''}`.includes(
-      'This run waits'
-    );
-  expect(await waitForAsync(said, 30_000), output.all).toBe(true);
+  // A `--detach` child says it in a log of its own, never in the log of the run that it waits for.
+  let said = '';
+  const waits = () =>
+    (said = `${output.all}${detachedLogs(projectRoot)}`).includes('This run waits');
+  expect(await waitForAsync(waits, 30_000), output.all).toBe(true);
   expect(child.exitCode).toBeNull();
-  return { child, exit };
+  return { child, exit, detachedChild: Number(/^Detached dev run, pid (\d+)\./m.exec(said)?.[1]) };
+}
+
+/** What every detached log of the project holds: the project's log, and each child's own log. */
+function detachedLogs(projectRoot: string): string {
+  const dir = path.join(projectRoot, path.dirname(DETACHED_LOG_PATH));
+  if (!fs.existsSync(dir)) return '';
+  return fs
+    .readdirSync(dir)
+    .map((name) => fs.readFileSync(path.join(dir, name), 'utf8'))
+    .join('');
 }
 
 /** Whether a process accepts a connection at the lock's address. */
@@ -169,8 +179,7 @@ describe('a dev run that starts while another dev run plans', () => {
           data: { port, pid: first.pid },
         });
         if (detach.length) {
-          const line1 = fs.readFileSync(path.join(projectRoot, DETACHED_LOG_PATH), 'utf8');
-          const child = Number(/^Detached dev run, pid (\d+)\./.exec(line1)?.[1]);
+          const child = second.detachedChild;
           await waitForAsync(() => !isAlive(child), 10_000);
           expect(isAlive(child)).toBe(false);
         }
@@ -185,6 +194,47 @@ describe('a dev run that starts while another dev run plans', () => {
       }
     }
   );
+
+  // Port 8081 is busy, so the plan of the run that serves moves its port. Its parent reads the move
+  // from the project's log, which a run that waits must leave alone.
+  it('keeps the log of the run that serves when two dev --detach runs start together', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const gate = await gatePlanningAsync(projectRoot);
+    const busy = net.createServer();
+    await new Promise<void>((resolve) => {
+      busy.once('error', () => resolve());
+      busy.listen(8081, () => resolve());
+    });
+    const env = { STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' };
+    const first = executeAgentCliAsync(
+      projectRoot,
+      ['dev', '--web', '--no-open', '--detach', '--json'],
+      { env, reject: false }
+    );
+    let second: Awaited<ReturnType<typeof startWaitingRunAsync>> | null = null;
+    try {
+      await gate.reachedAsync();
+      second = await startWaitingRunAsync(projectRoot, ['--web', '--detach'], env);
+
+      gate.open();
+
+      const served = JSON.parse((await first).stdout);
+      expect((await second.exit).exitCode).toBe(20);
+      expect(served.portMoved).toEqual({ from: 8081, to: served.port });
+      const log = readProjectFile(projectRoot, DETACHED_LOG_PATH) ?? '';
+      expect(log.split('\n')[0]).toBe(`Detached dev run, pid ${served.pid}.`);
+      expect(log).not.toContain('This run waits');
+      // The run that waited leaves no log of its own behind.
+      expect(fs.readdirSync(path.join(projectRoot, path.dirname(DETACHED_LOG_PATH)))).toEqual([
+        path.basename(DETACHED_LOG_PATH),
+      ]);
+    } finally {
+      gate.open();
+      if (busy.listening) busy.close();
+      if (second) await killAsync(second.child);
+      await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], { reject: false });
+    }
+  });
 
   it('goes on once the run that plans is refused', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
