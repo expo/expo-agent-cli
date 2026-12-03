@@ -35,7 +35,7 @@ export async function withRunAsync<T>(
   options: DevOptions,
   easPlatform: DevServerLockInfo['easPlatform'],
   lock: RunLock,
-  run: (lock: RunLock, steps: RunSteps) => Promise<T>
+  run: (steps: RunSteps) => Promise<T>
 ): Promise<T> {
   try {
     const port = plan.devServerPort?.port;
@@ -45,7 +45,7 @@ export async function withRunAsync<T>(
       const planned = { port, easPlatform, phase: 'building' } as const;
       await takeRunLockAsync(lock, projectRoot, planned, options);
     }
-    return await withSignalsAsync((steps) => run(lock, steps));
+    return await withSignalsAsync(run);
   } finally {
     lock.apply({ type: 'run-ended' });
   }

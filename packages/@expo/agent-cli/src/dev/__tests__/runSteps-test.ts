@@ -17,17 +17,10 @@ describe(withRunAsync, () => {
   it(`ends the process at once on a signal between steps`, async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
-    await withRunAsync(
-      '/project',
-      plan,
-      options,
-      null,
-      new RunLock('/project'),
-      async (_lock, steps) => {
-        await steps.stepAsync(async () => {});
-        process.emit('SIGTERM', 'SIGTERM');
-      }
-    );
+    await withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
+      await steps.stepAsync(async () => {});
+      process.emit('SIGTERM', 'SIGTERM');
+    });
 
     expect(exit).toHaveBeenCalledWith(143);
   });
@@ -36,26 +29,19 @@ describe(withRunAsync, () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
     await expect(
-      withRunAsync(
-        '/project',
-        plan,
-        options,
-        null,
-        new RunLock('/project'),
-        async (_lock, steps) => {
-          await steps.stepAsync(async () => {
-            process.emit('SIGINT', 'SIGINT');
-          });
-          steps.assertNotInterrupted();
-        }
-      )
+      withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
+        await steps.stepAsync(async () => {
+          process.emit('SIGINT', 'SIGINT');
+        });
+        steps.assertNotInterrupted();
+      })
     ).rejects.toMatchObject({ code: 'DEV_INTERRUPTED', exitCode: 130 });
     expect(exit).not.toHaveBeenCalled();
   });
 
   it(`aborts the step's signal with DEV_INTERRUPTED before its child exists`, async () => {
     await expect(
-      withRunAsync('/project', plan, options, null, new RunLock('/project'), (_lock, steps) =>
+      withRunAsync('/project', plan, options, null, new RunLock('/project'), (steps) =>
         steps.stepAsync(async (signal) => {
           process.emit('SIGTERM', 'SIGTERM');
           signal.throwIfAborted();

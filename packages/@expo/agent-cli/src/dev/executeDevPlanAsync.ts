@@ -91,7 +91,7 @@ export async function executeDevPlanAsync(
     options,
     server.easPlatform,
     lock,
-    (lock, steps) =>
+    (steps) =>
       runPlanStepsAsync(projectRoot, plan, state, options, output, server, {
         lock,
         steps,

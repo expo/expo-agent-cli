@@ -73,18 +73,19 @@ export async function readDevServerLockAsync(
  * Wait for the holder of this project's lock address to say which run it is.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
- * @returns its answer, null once nothing holds the address, or `silent` when it still holds the
- *   address and answers nothing at `deadline`.
+ * @returns `named` with its answer, `gone` once nothing holds the address, or `silent` when it
+ *   still holds the address and answers nothing at `deadline`.
  */
 export async function waitForLockHolderAsync(
   projectRoot: string,
   { deadline, intervalMs }: { deadline: number; intervalMs: number }
-): Promise<DevServerLockInfo | 'silent' | null> {
+): Promise<{ status: 'named'; info: DevServerLockInfo } | { status: 'gone' | 'silent' }> {
   const { address } = lockAddressFor(projectRoot);
   for (;;) {
     const probe = await probeDevServerLockAsync(address);
-    if (probe.info || !probe.connected) return probe.info;
-    if (Date.now() >= deadline) return 'silent';
+    if (probe.info) return { status: 'named', info: probe.info };
+    if (!probe.connected) return { status: 'gone' };
+    if (Date.now() >= deadline) return { status: 'silent' };
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }

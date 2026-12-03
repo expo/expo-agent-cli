@@ -202,11 +202,11 @@ export async function reserveRunLockAsync(
       deadline,
       intervalMs: HOLDER_POLL_MS,
     });
-    if (holder === 'silent') throw silentHolderError(waitMs);
+    if (holder.status === 'silent') throw silentHolderError(waitMs);
     // The holder spawned its dev server a moment ago, so this stop does not wait for `/status`: a
     // `--detach` parent gives its child 2 s to report the stop.
-    if (holder) {
-      throw await devServerRunningStopAsync(projectRoot, holder, options, {
+    if (holder.status === 'named') {
+      throw await devServerRunningStopAsync(projectRoot, holder.info, options, {
         probeTimeoutMs: HOLDER_POLL_MS,
       });
     }
@@ -232,7 +232,7 @@ function silentHolderError(silentForMs: number): CommandError {
   return devLockHeldError([
     `Another process holds this project's dev-server lock and named no dev server for ${Math.round(silentForMs / 1000)} s, so nothing was started.`,
     `Why: one project has one dev run. A dev run holds the lock and says nothing while it plans, and a device boot can keep it there for minutes. Until it names its dev server, "${STATUS_COMMAND}" does not show it and "${PROGRAM_PREFIX} dev:stop" does not stop it.`,
-    `How: run "${STATUS_COMMAND}" until it shows the dev run, then run this command again. To end a run that still plans, end its process.`,
+    `How: run "${STATUS_COMMAND}". It shows the dev run once that run serves. When it shows none, that run still plans or ended with no dev server: run this command again. To end a run that still plans, end its process.`,
   ]);
 }
 
