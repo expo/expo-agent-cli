@@ -20,6 +20,8 @@
 //   the log the moment the dev server is up finds the local address and no tunnel.
 // - STUB_EXPO_STDERR: text to write to stderr before exiting, for the failures a wrapper reads out
 //   of the real CLI's output (e.g. its non-interactive stop)
+// - STUB_EXPO_STDOUT: text to write to stdout at the start, for the output of a build. A reader of
+//   the log must not take it for this CLI's own lines.
 // - STUB_EXPO_NO_PORT_REPORT: `start` and `run:*` report no port, even the one `--port` named, the
 //   way a dev server that is still compiling has reported none yet, or a report the run cannot read.
 // - STUB_EXPO_PORT_BUSY: a port number. `start` without `--port` stops the way the real CLI stops
@@ -71,9 +73,9 @@
 // - STUB_EXPO_DIE_AFTER_STATUS_MS: with STUB_EXPO_LISTEN, `start` exits 1 this many milliseconds
 //   after it has answered the **first** `GET /status`, printing the macOS Automation refusal the
 //   real CLI dies of. That ordering is F140's whole shape and the reason it is keyed on the request
-//   rather than on the clock: the readiness probe *is* that request, so the death is guaranteed to
-//   land after the claim rather than racing it [observed — 2026-08-28, `friction/run9`: `/status`
-//   answered at ~450ms and the process was gone at ~700ms].
+//   rather than on the clock [observed — 2026-08-28, `friction/run9`: `/status` answered at ~450ms
+//   and the process was gone at ~700ms]. The first request is the run's own check of the reported
+//   port, so the death can land before the run's lock says `serving`, or after it.
 'use strict';
 
 const fs = require('node:fs');
@@ -178,6 +180,10 @@ if (
   );
   process.stderr.write(`Error: could not open the app on ${device}\n`);
   process.exit(1);
+}
+
+if (process.env.STUB_EXPO_STDOUT) {
+  process.stdout.write(process.env.STUB_EXPO_STDOUT + '\n');
 }
 
 // `expo run:* --no-bundler` builds, installs and launches the app, then exits: it starts no dev

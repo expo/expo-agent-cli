@@ -10,7 +10,11 @@ import path from 'node:path';
 import { list as listSessions, tap } from '2g/api';
 
 import { PORT_WATCH_TIMEOUT_MS } from '../../src/devLock/port';
+import { EXIT_NEEDS_HUMAN } from '../../src/exitCodes';
+import { needsHumanOf } from '../../src/needsHuman/error';
+import { findNeedsHumanScenario } from '../../src/needsHuman/registry';
 import { rerunDevCommand } from '../../src/plan/rerun';
+import { formatErrorCodeRow, formatNeedsHumanBlock } from '../../src/utils/errors';
 import {
   collectOutput,
   executeAgentCliAsync,
@@ -827,8 +831,8 @@ describe('@expo/agent-cli dev --detach', () => {
       scenario: 'expo-prompt',
     },
     {
-      // `run:ios` still launches through AppleScript, and the refusal lands just after `/status`
-      // answered, inside the grace window.
+      // `run:ios` still launches through AppleScript, and the refusal lands 400 ms after the first
+      // `/status` answer. The lock says `serving` by then, or still `building`: both hand on.
       name: 'a launch that dies just after its bundler answered',
       fixture: 'bare-app',
       flags: ['--wait-ready', '--local'],
@@ -837,6 +841,20 @@ describe('@expo/agent-cli dev --detach', () => {
         STUB_EXPO_LISTEN: '1',
         STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
         STUB_EXPO_DIE_AFTER_STATUS_MS: '400',
+      },
+      scenario: 'macos-automation',
+    },
+    {
+      // The same refusal with no `/status` answer before it, so the lock says `building` to the end.
+      name: 'a launch that dies before its bundler answered',
+      fixture: 'bare-app',
+      flags: ['--wait-ready', '--local'],
+      env: {
+        STUB_EXPO_DEV_SERVER_PORT: '8395',
+        STUB_EXPO_DELAY_MS: '1500',
+        STUB_EXPO_EXIT_CODE: '1',
+        STUB_EXPO_STDERR:
+          'Error: osascript -e tell app "System Events" to count processes exited with non-zero code: 1',
       },
       scenario: 'macos-automation',
     },
@@ -867,6 +885,59 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(result.stdout).not.toContain('"ready": true');
         expect(result.all).not.toContain('Bundler      ready');
       } finally {
+        await cleanUpDetachedAsync(projectRoot);
+      }
+    }
+  );
+
+  // Build output is not the child's verdict: only a child that exits 7 handed off.
+  it.each([
+    { ends: 'fails', kill: false, env: { STUB_EXPO_DELAY_MS: '1500', STUB_EXPO_EXIT_CODE: '1' } },
+    // A killed child has no exit code. The code row in the build output must not stand in for it.
+    { ends: 'is killed', kill: true, env: { STUB_EXPO_DELAY_MS: '5000' } },
+  ])(
+    'reports a build that $ends as failed when its output holds a handoff block',
+    async ({ kill, env }) => {
+      const projectRoot = await setupFixtureAsync('bare-app');
+      await installStubFingerprintAsync(projectRoot);
+      const codeRow = formatErrorCodeRow('NEEDS_HUMAN', EXIT_NEEDS_HUMAN);
+      const block = [
+        ...formatNeedsHumanBlock(
+          needsHumanOf(findNeedsHumanScenario('expo-login')!, { detectedBy: 'exit-signature' })
+        ),
+        codeRow,
+      ].join('\n');
+      const parent = spawnAgentCli(
+        projectRoot,
+        ['dev', '--ios', '--detach', '--wait-ready', '--local', '--json'],
+        {
+          env: {
+            ...stubExpoEnv(projectRoot),
+            STUB_EXPO_DEV_SERVER_PORT: '8398',
+            STUB_EXPO_STDOUT: block,
+            ...env,
+          },
+        }
+      );
+      const output = collectOutput(parent);
+
+      try {
+        if (kill) {
+          const logFile = path.join(projectRoot, DETACHED_LOG_PATH);
+          const printed = () =>
+            fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes(codeRow);
+          expect(await waitForAsync(printed, 30_000)).toBe(true);
+          process.kill((await readDevLockAsync(projectRoot))!.pid, 'SIGKILL');
+        }
+        const result = await waitForExitAsync(parent, output);
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(JSON.parse(result.stdout).error).toMatchObject({
+          code: 'DEV_DETACH_FAILED',
+          needsHuman: null,
+        });
+      } finally {
+        await killAsync(parent);
         await cleanUpDetachedAsync(projectRoot);
       }
     }
