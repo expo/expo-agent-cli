@@ -294,18 +294,20 @@ describe(readEasBuildsStatusAsync, () => {
     expect(lookUpCachedBuildAsync).not.toHaveBeenCalled();
   });
 
-  it(`should leave the account as a hole when the signed-in account has no name`, async () => {
-    const status = await readEasBuildsStatusAsync(projectRoot, {
-      auth: { loggedIn: true, user: null, source: 'EXPO_TOKEN' },
-      projectHash: PROJECT_HASH,
-      easProject: { kind: 'unlinked', source: 'app.json' },
-    });
+  it.each([null, 'CI builder (robot)', 'alice'])(
+    'leaves the project owner unspecified for actor %s',
+    async (user) => {
+      const status = await readEasBuildsStatusAsync(projectRoot, {
+        auth: { loggedIn: true, user, source: user ? 'eas whoami' : 'EXPO_TOKEN' },
+        projectHash: PROJECT_HASH,
+        easProject: { kind: 'unlinked', source: 'app.json' },
+      });
 
-    expect(iosOf(status.platforms).reason).toContain(
-      'init --account <account-name> --non-interactive'
-    );
-    expect(iosOf(status.platforms).reason).toContain('the signed-in account is unknown');
-  });
+      expect(iosOf(status.platforms).reason).toContain(
+        'init --account <account-name> --non-interactive'
+      );
+    }
+  );
 
   it(`should not claim a session when nothing answered the auth check`, async () => {
     const status = await readEasBuildsStatusAsync(projectRoot, {

@@ -4,6 +4,7 @@ import path from 'path';
 
 import { agentCliPassthrough } from '..';
 import * as Log from '../../log';
+import { quoteArgument } from '../../utils/consent';
 import { runExpoAsync } from '../../utils/expoCli';
 import { runInheritedAsync } from '../../utils/inheritedRun';
 import { resetPackageRunnerCache } from '../../utils/packageRunner';
@@ -276,6 +277,22 @@ describe(agentCliPassthrough, () => {
 });
 
 describe(authCliLabel, () => {
+  it('quotes each token in the reported invocation', () => {
+    const cli = {
+      tool: 'eas',
+      source: 'project-eas',
+      command: '/node tools/node',
+      prefixArgs: ["/Ada's app/eas-cli/bin/run"],
+    } as const;
+    expect(authCliLabel({ ...cli, prefixArgs: [...cli.prefixArgs] })).toBe(
+      String.raw`'/node tools/node' '/Ada'\''s app/eas-cli/bin/run'`
+    );
+    mockPlatform('win32');
+    expect(authCliLabel({ ...cli, prefixArgs: [...cli.prefixArgs] })).toBe(
+      "& '/node tools/node' '/Ada''s app/eas-cli/bin/run'"
+    );
+  });
+
   it(`should name the CLI and where it came from`, () => {
     expect(
       authCliLabel({
@@ -298,6 +315,6 @@ describe(authCliLabel, () => {
     ).toBe('bunx eas-cli');
     expect(
       authCliLabel({ tool: 'expo', source: 'project-expo', command: expoBin, prefixArgs: [] })
-    ).toBe(expoBin);
+    ).toBe(quoteArgument(expoBin));
   });
 });
