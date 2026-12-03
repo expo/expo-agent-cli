@@ -110,11 +110,17 @@ async function startWaitingRunAsync(
 /** What every detached log of the project holds: the project's log, and each child's own log. */
 function detachedLogs(projectRoot: string): string {
   const dir = path.join(projectRoot, path.dirname(DETACHED_LOG_PATH));
-  if (!fs.existsSync(dir)) return '';
-  return fs
-    .readdirSync(dir)
+  return detachedLogNames(projectRoot)
     .map((name) => fs.readFileSync(path.join(dir, name), 'utf8'))
     .join('');
+}
+
+/** The detached logs of the project. The `expo` CLI keeps its own logs in the same directory. */
+function detachedLogNames(projectRoot: string): string[] {
+  const dir = path.join(projectRoot, path.dirname(DETACHED_LOG_PATH));
+  const stem = path.basename(DETACHED_LOG_PATH, '.log');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((name) => name.startsWith(`${stem}.`));
 }
 
 /** Whether a process accepts a connection at the lock's address. */
@@ -225,9 +231,7 @@ describe('a dev run that starts while another dev run plans', () => {
       expect(log.split('\n')[0]).toBe(`Detached dev run, pid ${served.pid}.`);
       expect(log).not.toContain('This run waits');
       // The run that waited leaves no log of its own behind.
-      expect(fs.readdirSync(path.join(projectRoot, path.dirname(DETACHED_LOG_PATH)))).toEqual([
-        path.basename(DETACHED_LOG_PATH),
-      ]);
+      expect(detachedLogNames(projectRoot)).toEqual([path.basename(DETACHED_LOG_PATH)]);
     } finally {
       gate.open();
       if (busy.listening) busy.close();
