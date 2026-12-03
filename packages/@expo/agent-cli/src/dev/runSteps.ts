@@ -3,11 +3,10 @@
 import os from 'node:os';
 
 import type { DevServerLockInfo, RunLock } from '../devLock';
-import { isDevServerStep } from './forwardedArgs';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
 import type { DevOptions } from './resolveOptions';
-import { takeRunLockAsync } from './runningDevServer';
+import { takeRunLockForPlanAsync } from './runningDevServer';
 
 /** A signal waits for a running step to end, so a run marks its steps. */
 export interface RunSteps {
@@ -22,10 +21,9 @@ export interface RunSteps {
 }
 
 /**
- * Run `run` under the run's lock, and stop it between steps on SIGINT or SIGTERM. The lock ends
- * with the run. When a step runs before the dev-server step, the run takes the lock first, with
- * phase `building`. Otherwise the dev-server step takes it. A run that loses the take stops there,
- * with `DEV_SERVER_RUNNING`. A plan that serves nothing lets go of the address it reserved.
+ * Run the steps of `plan`, and stop them between steps on SIGINT or SIGTERM. The run's lock first
+ * says what the plan needs of it ({@link takeRunLockForPlanAsync}). The lock ends with its own
+ * scope, in `devAsync`.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
@@ -37,18 +35,8 @@ export async function withRunAsync<T>(
   lock: RunLock,
   run: (steps: RunSteps) => Promise<T>
 ): Promise<T> {
-  try {
-    const port = plan.devServerPort?.port;
-    const serving = plan.steps.findIndex(isDevServerStep);
-    if (serving < 0) lock.apply({ type: 'unreserved' });
-    if (port != null && serving > 0) {
-      const planned = { port, easPlatform, phase: 'building' } as const;
-      await takeRunLockAsync(lock, projectRoot, planned, options);
-    }
-    return await withSignalsAsync(run);
-  } finally {
-    lock.apply({ type: 'run-ended' });
-  }
+  await takeRunLockForPlanAsync(lock, projectRoot, plan, easPlatform, options);
+  return await withSignalsAsync(run);
 }
 
 async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promise<T> {

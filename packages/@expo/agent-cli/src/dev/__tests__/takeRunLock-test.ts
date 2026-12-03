@@ -5,8 +5,11 @@ import { RunLock, readDevServerLockAsync } from '../../devLock';
 import { cleanupTempProjects, makeTempProject } from '../../devLock/__tests__/tempProject';
 import type { StartPlan } from '../../project/types';
 import type { DevOptions } from '../resolveOptions';
-import { reserveRunLockAsync, takeRunLockAsync } from '../runningDevServer';
-import { withRunAsync } from '../runSteps';
+import {
+  reserveRunLockAsync,
+  takeRunLockAsync,
+  takeRunLockForPlanAsync,
+} from '../runningDevServer';
 
 // The suite-wide `fs` mock is memfs, which the kernel cannot bind a socket inside.
 vi.unmock('fs');
@@ -73,16 +76,16 @@ describe(takeRunLockAsync, () => {
     }
   );
 
-  it(`lets go of the reserved address before the steps of a plan that serves nothing`, async () => {
+  it(`lets go of the reserved address for a plan that serves nothing`, async () => {
     const projectRoot = makeTempProject();
     const lock = new RunLock(projectRoot);
     await reserveRunLockAsync(lock, projectRoot, options);
     const plan = { steps: [] } as unknown as StartPlan;
 
-    await withRunAsync(projectRoot, plan, options, null, lock, async () => {
-      const second = new RunLock(projectRoot);
-      expect(await second.reserveAsync()).toEqual({ status: 'settled' });
-      second.apply({ type: 'run-ended' });
-    });
+    await takeRunLockForPlanAsync(lock, projectRoot, plan, null, options);
+
+    const second = new RunLock(projectRoot);
+    expect(await second.reserveAsync()).toEqual({ status: 'settled' });
+    second.apply({ type: 'run-ended' });
   });
 });

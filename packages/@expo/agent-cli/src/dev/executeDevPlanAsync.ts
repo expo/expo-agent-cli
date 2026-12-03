@@ -70,7 +70,8 @@ type StepResult = {
 };
 
 /**
- * Execute the announced plan's argv under one run scope. Report ordinary failures after it closes.
+ * Execute the announced plan's argv. The caller's scope ends the run's lock, and ordinary failures
+ * are reported after it closes.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
  */

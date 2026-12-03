@@ -17,13 +17,14 @@ import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { NativePlatform, RebuildNeed } from '../plan/types';
 import { probeProjectStateAsync } from '../project/probe';
-import type { RunningDevServerPhase } from '../project/types';
+import type { RunningDevServerPhase, StartPlan } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
+import { isDevServerStep } from './forwardedArgs';
 import { devPlanRequest } from './planRequest';
 import type { DevOptions } from './resolveOptions';
 import { RUN_PHASE, runningRow } from './runPhase';
@@ -167,6 +168,28 @@ export async function takeRunLockAsync(
   await takeOrStopAsync(projectRoot, options, () =>
     publishPlannedPortAsync(lock, projectRoot, planned)
   );
+}
+
+/**
+ * What the run's lock does before the first step of `plan`. A plan that serves nothing names no dev
+ * server, so the run lets go of the address. A plan with a step before its dev-server step takes
+ * the lock now, with phase `building`. Otherwise the dev-server step takes it.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export async function takeRunLockForPlanAsync(
+  lock: RunLock,
+  projectRoot: string,
+  plan: StartPlan,
+  easPlatform: DevServerLockInfo['easPlatform'],
+  options: DevOptions
+): Promise<void> {
+  const port = plan.devServerPort?.port;
+  const serving = plan.steps.findIndex(isDevServerStep);
+  if (serving < 0) return lock.apply({ type: 'unreserved' });
+  if (port != null && serving > 0) {
+    await takeRunLockAsync(lock, projectRoot, { port, easPlatform, phase: 'building' }, options);
+  }
 }
 
 /**

@@ -12,7 +12,7 @@ import {
 } from '../deviceBinding';
 import { isExplicitChoiceRefusal } from '../deviceBinding/errors';
 import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
-import { RunLock } from '../devLock';
+import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
 import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
@@ -73,20 +73,24 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
     const { devDetachAsync } = require('./detachAsync') as typeof import('./detachAsync');
     return (await devDetachAsync(projectRoot, options)).code;
   }
-  const runLock = new RunLock(projectRoot, localOpenPlatform(options));
-  try {
-    return await planOrRunAsync(projectRoot, options, runLock);
-  } finally {
-    // For a run that stops while it plans. `withRunAsync` ends the lock of a run that executes its plan.
-    runLock.apply({ type: 'run-ended' });
+  // The one scope of the run's lock: it ends when the run stops while it plans, and when its plan ran.
+  const run = await withRunLockAsync(
+    projectRoot,
+    (runLock) => planOrRunAsync(projectRoot, options, runLock),
+    { localOpenPlatform: localOpenPlatform(options) }
+  );
+  if (run && options.json) {
+    await reportRunResultAsync(projectRoot, run, options);
   }
+  return 0;
 }
 
+/** @returns the run of the plan, or null for `--plan`. */
 async function planOrRunAsync(
   projectRoot: string,
   options: DevOptions,
   runLock: RunLock
-): Promise<OutcomeExitCode> {
+): Promise<ExecutedDevPlan | null> {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   // A run holds the lock's address from here, so a run that comes second stops before the
   // last-request record and the device. A plan reads the lock, goes on, and stops in its port block.
@@ -136,7 +140,7 @@ async function planOrRunAsync(
       plan = await withPlannedDevice(projectRoot, plan, acquired, options);
     }
     emitPlanOnly(plan, state, options);
-    return 0;
+    return null;
   }
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken.
@@ -182,13 +186,7 @@ async function planOrRunAsync(
   }
 
   // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
-  const run = await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
-
-  if (options.json) {
-    await reportRunResultAsync(projectRoot, run, options);
-  }
-
-  return 0;
+  return await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
 }
 
 async function resolveDevPlanAsync(
