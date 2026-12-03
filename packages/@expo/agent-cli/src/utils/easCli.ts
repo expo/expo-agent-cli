@@ -255,7 +255,11 @@ function globalEasInstallation(env?: NodeJS.ProcessEnv) {
     const root = nearestPackageRoot(file);
     const installed = root && readEasInstallation(root);
     if (!installed || !semver.gte(installed.version, EAS_CLI_GLOBAL_MIN_VERSION)) return null;
-    return { command: bin, version: installed.version, verifiedEntry: installed.entry === file };
+    return {
+      command: bin,
+      version: installed.version,
+      verifiedEntry: installed.entry === path.resolve(file),
+    };
   } catch {
     return null;
   }
@@ -280,7 +284,7 @@ export function resolveInstalledEasWhoami(projectRoot: string, env?: NodeJS.Proc
     if (!root) return null;
     const installed = readEasInstallation(root);
     const entry = path.join(root, 'bin', 'run');
-    if (installed?.entry === entry && fs.statSync(entry).isFile()) {
+    if (installed?.entry === path.resolve(entry) && fs.statSync(entry).isFile()) {
       return {
         command: process.execPath,
         prefixArgs: [entry],
