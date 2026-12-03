@@ -13,7 +13,7 @@ import { readDevServerLockAsync } from '../../devLock/client';
 import type { DevServerLockInfo } from '../../devLock/types';
 import type { FollowUp } from '../../followups';
 import { emitStartPlan } from '../../plan/emit';
-import { readLastBuildRecord, recordLastBuildFingerprint } from '../../plan/lastBuild';
+import { readLastBuildRecord } from '../../plan/lastBuild';
 import { resolveStartPlanAsync } from '../../plan/resolveAsync';
 import { probeProjectStateAsync } from '../../project/probe';
 import { probeBundlerAsync } from '../../runtime/bundlerStatus';
@@ -263,45 +263,26 @@ describe(devAsync, () => {
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
 
-      expect(runExpoAsync).toHaveBeenCalledWith(projectRoot, ['prebuild', '--platform', 'ios'], {
-        signal: expect.any(AbortSignal),
-      });
+      expect(vi.mocked(runExpoAsync).mock.calls).toEqual([
+        [projectRoot, ['prebuild', '--platform', 'ios'], { signal: expect.any(AbortSignal) }],
+        [projectRoot, ['run:ios', '--no-bundler'], { signal: expect.any(AbortSignal) }],
+      ]);
       expect(spawnExpoAsync).not.toHaveBeenCalled();
-      expect(runDevServerAsync).toHaveBeenCalledWith(projectRoot, ['run:ios', '--port', '8081'], {
-        agentSkills: true,
-        output: 'inherit',
-        signal: expect.any(AbortSignal),
-        easPlatform: null,
-        lock: expect.any(RunLock),
-        phase: 'building',
-      });
-      expect(withLeaseExtendedAsync).toHaveBeenCalledTimes(1);
-      expect(withLeaseExtendedAsync).toHaveBeenCalledWith(projectRoot, expect.any(Function));
-    });
-  });
-
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table — the stub `expo` never
-  // prints the Automation refusal.
-  describe('a build step that failed', () => {
-    it(`should record the build when the step failed at the launch after installing the app`, async () => {
-      mockStaleDevClientState();
-      vi.mocked(runDevServerAsync).mockResolvedValue(
-        devServerRun({
-          exitCode: 1,
-          stdout: '› Build Succeeded\n› Installing on iPhone 17 Pro\n› Opening on iPhone 17 Pro',
-          stderr: 'Error: osascript -e tell app "System Events" exited with non-zero code: 1',
-        })
+      expect(runDevServerAsync).toHaveBeenCalledWith(
+        projectRoot,
+        ['start', '--dev-client', '--port', '8081'],
+        {
+          agentSkills: true,
+          output: 'inherit',
+          signal: expect.any(AbortSignal),
+          easPlatform: null,
+          lock: expect.any(RunLock),
+          phase: 'serving',
+          onDevServer: expect.any(Function),
+        }
       );
-
-      await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).rejects.toMatchObject({
-        exitCode: 7,
-        message: expect.stringContaining('the app it built is installed on the simulator already'),
-      });
-
-      expect(recordLastBuildFingerprint).toHaveBeenCalledWith(projectRoot, 'ios', {
-        hash: 'abc123def4567890',
-        sources: null,
-      });
+      expect(withLeaseExtendedAsync).toHaveBeenCalledTimes(2);
+      expect(withLeaseExtendedAsync).toHaveBeenCalledWith(projectRoot, expect.any(Function));
     });
   });
 

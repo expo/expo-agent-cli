@@ -134,7 +134,8 @@ describe('@expo/agent-cli dev', () => {
       expect(result.all).not.toContain('Nothing ran');
       expect(invocationArgs(projectRoot)).toEqual([
         ['prebuild', '--platform', 'ios'],
-        ['run:ios', ...PORT_ARGS],
+        ['run:ios', '--no-bundler'],
+        ['start', '--dev-client', ...PORT_ARGS],
       ]);
       // The stub announces itself on stdout, which the plan shares.
       const planAt = result.stdout.indexOf('Smart start plan');
@@ -154,13 +155,14 @@ describe('@expo/agent-cli dev', () => {
         env: { CI: undefined },
       });
 
-      const [prebuild, run] = readStubExpoInvocations(projectRoot);
+      const [prebuild, run, start] = readStubExpoInvocations(projectRoot);
       expect(prebuild!.args).toEqual(['prebuild', '--platform', 'ios']);
       expect(prebuild!.ci).toBe('1');
-      expect(run!.args).toEqual(['run:ios', ...PORT_ARGS]);
-      expect(run!.ci).toBeNull();
-      expect(prebuild!.isTTY).toBe(false);
-      expect(run!.isTTY).toBe(false);
+      expect(run!.args).toEqual(['run:ios', '--no-bundler']);
+      expect(run!.ci).toBe('1');
+      expect(start!.args).toEqual(['start', '--dev-client', ...PORT_ARGS]);
+      expect(start!.ci).toBeNull();
+      expect([prebuild, run, start].map((step) => step!.isTTY)).toEqual([false, false, false]);
     });
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — another project's dev
@@ -293,8 +295,7 @@ describe('@expo/agent-cli dev', () => {
     });
 
     // @ref llp/0005-runtime-loop-tools.rfc.md §Pointing an app at this dev server
-    // The connect URL names the port the step serves on, because `expo run:*` takes `--port` too
-    // (llp/0004 §A busy port).
+    // The connect URL names the port the dev-server step serves on (llp/0004 §A busy port).
     it('names the port the plan will really serve on', async () => {
       const projectRoot = await setupAsync('dev-client-app');
       const result = await executeAgentCliAsync(projectRoot, [
@@ -307,7 +308,8 @@ describe('@expo/agent-cli dev', () => {
 
       expect(result.stderr).not.toContain('were not passed on');
       expect(readStubExpoInvocations(projectRoot).at(-1)!.args).toEqual([
-        'run:ios',
+        'start',
+        '--dev-client',
         '--port',
         '8901',
       ]);
@@ -316,17 +318,25 @@ describe('@expo/agent-cli dev', () => {
       expect(connectLine).toContain('8901');
     });
 
-    it('says which options a plan that ends in a build does not pass on', async () => {
+    it('passes the expo start options to the dev server of a plan that builds', async () => {
       const projectRoot = await setupAsync('dev-client-app');
       const result = await executeAgentCliAsync(projectRoot, [
         'dev',
         '--ios',
         '--local',
         '--plan',
+        '--json',
         '--tunnel',
       ]);
 
-      expect(result.stderr).toContain('so these options were not passed on: --tunnel.');
+      expect(result.stderr).not.toContain('were not passed on');
+      expect(JSON.parse(result.stdout).steps.at(-1).argv).toEqual([
+        'expo',
+        'start',
+        '--dev-client',
+        '--tunnel',
+        ...PORT_ARGS,
+      ]);
     });
   });
 
@@ -340,7 +350,8 @@ describe('@expo/agent-cli dev', () => {
       expect(result.exitCode).toBe(0);
       expect(invocationArgs(projectRoot)).toEqual([
         ['prebuild', '--platform', 'ios'],
-        ['run:ios', ...PORT_ARGS],
+        ['run:ios', '--no-bundler'],
+        ['start', '--dev-client', ...PORT_ARGS],
       ]);
       // The built platform gets the v2 record with sources (llp/0011 §The record has to hold the
       // sources). The other keeps its meaning: a bare hash string reads as `sources: null`.
@@ -351,9 +362,9 @@ describe('@expo/agent-cli dev', () => {
     });
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table
-    // `expo run:*` builds, installs and launches in one subprocess. A launch failure must not make
-    // the next plan compile again.
-    it('records the build when the launch after it failed, so the next plan skips it', async () => {
+    // The build step runs without a bundler, so a launch failure after the install does not stop
+    // the run: the dev-server step opens the app, and the next plan does not build again.
+    it('records the build when the launch after it failed, and goes on to serve', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
       const env = { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_RUN_LAUNCH_FAILS: '1' };
 
@@ -362,17 +373,16 @@ describe('@expo/agent-cli dev', () => {
         reject: false,
       });
 
-      expect(built.exitCode).toBe(1);
+      expect(built.exitCode, built.all).toBe(0);
       expect(invocationArgs(projectRoot)).toEqual([
         ['prebuild', '--platform', 'ios'],
-        ['run:ios', ...PORT_ARGS],
+        ['run:ios', '--no-bundler'],
+        ['start', '--dev-client', ...PORT_ARGS],
       ]);
       expect(readLastBuildFile(projectRoot)).toMatchObject({
         ios: { hash: CHANGED_HASH },
       });
-      expect(built.stderr).toContain(
-        'the app it built is installed on the device, so that build is recorded'
-      );
+      expect(built.stderr).toContain('most likely the launch');
 
       const next = await executeAgentCliAsync(projectRoot, ['dev', '--plan', '--ios', '--json'], {
         env,
@@ -383,7 +393,32 @@ describe('@expo/agent-cli dev', () => {
       ]);
     });
 
-    // `Build Succeeded` alone records nothing. A checked-in `ios/` makes `run:ios` the only step.
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 9. An app without
+    // `expo-dev-client` builds and serves in one step, so a launch failure ends the run. The app is
+    // on the device by then, so the build is recorded and the failure says so.
+    it('records the build of a serving run step whose launch failed, and says so', async () => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      // A checked-in `ios/` and no `expo-dev-client`: the plan is the one step `run:ios`.
+      await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
+      await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
+      await editJsonAsync(path.join(projectRoot, 'package.json'), (pkg) => {
+        delete pkg.dependencies['expo-dev-client'];
+      });
+
+      const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local'], {
+        env: { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_RUN_LAUNCH_FAILS: '1' },
+        reject: false,
+      });
+
+      expect(result.exitCode, result.all).toBe(1);
+      expect(invocationArgs(projectRoot)).toEqual([['run:ios', ...PORT_ARGS]]);
+      expect(readLastBuildFile(projectRoot)).toMatchObject({ ios: { hash: CHANGED_HASH } });
+      expect(result.stderr).toContain(
+        'the app it built is installed on the device, so that build is recorded'
+      );
+    });
+
+    // `Build Succeeded` alone records nothing. A checked-in `ios/` makes `run:ios` the first step.
     it('records no build for a step that failed before it installed anything', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
       await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
@@ -399,7 +434,7 @@ describe('@expo/agent-cli dev', () => {
       });
 
       expect(result.exitCode).toBe(1);
-      expect(invocationArgs(projectRoot)).toEqual([['run:ios', ...PORT_ARGS]]);
+      expect(invocationArgs(projectRoot)).toEqual([['run:ios', '--no-bundler']]);
       expect(readLastBuildFile(projectRoot)).toEqual({
         ios: RECORDED_HASH,
         android: RECORDED_HASH,
@@ -466,7 +501,7 @@ describe('@expo/agent-cli dev', () => {
   describe('the plan after the project changes', () => {
     const HASH_FROM_PROJECT = { STUB_FINGERPRINT_HASH_FROM_PROJECT: '1' };
     const SERVE = [['expo', 'start', '--dev-client', ...PORT_ARGS]];
-    const BUILD = [['expo', 'run:ios', ...PORT_ARGS]];
+    const BUILD = [['expo', 'run:ios', '--no-bundler'], ...SERVE];
     const PREBUILD_AND_BUILD = [['expo', 'prebuild', '--platform', 'ios'], ...BUILD];
 
     const editAppConfig = (projectRoot: string, edit: (expo: any) => void) =>
@@ -1097,7 +1132,12 @@ describe('@expo/agent-cli dev', () => {
     it('says building on the lock while the install runs, and serving when it serves', async () => {
       const { projectRoot, env } = await setupInstallAsync();
       const child = spawnAgentCli(projectRoot, ['dev', '--android', '--local'], {
-        env: { ...env, STUB_EXPO_DELAY_MS: '5000', STUB_EXPO_DEV_SERVER_PORT: '8097' },
+        env: {
+          ...env,
+          STUB_EXPO_BUILD_DELAY_MS: '5000',
+          STUB_EXPO_DELAY_MS: '5000',
+          STUB_EXPO_DEV_SERVER_PORT: '8097',
+        },
       });
 
       try {
@@ -1193,7 +1233,8 @@ describe('@expo/agent-cli dev', () => {
       for (const [index, root] of [first!, second!].entries()) {
         expect(invocationArgs(root)).toEqual([
           ['prebuild', '--platform', 'ios'],
-          ['run:ios', ...PORT_ARGS, '--device', udids[index]],
+          ['run:ios', '--no-bundler', '--device', udids[index]],
+          ['start', '--dev-client', ...PORT_ARGS],
         ]);
       }
       const booted = readXcrun()
@@ -1261,8 +1302,12 @@ describe('@expo/agent-cli dev', () => {
       );
       expect(ports).toEqual(expect.arrayContaining([5554, 5556]));
       for (const [index, root] of [first!, second!].entries()) {
-        const pinned = ['run:android', ...PORT_ARGS, '--device', `emulator-${ports[index]}`];
-        expect(invocationArgs(root)).toEqual([['prebuild', '--platform', 'android'], pinned]);
+        const pinned = ['run:android', '--no-bundler', '--device', `emulator-${ports[index]}`];
+        expect(invocationArgs(root)).toEqual([
+          ['prebuild', '--platform', 'android'],
+          pinned,
+          ['start', '--dev-client', ...PORT_ARGS],
+        ]);
         // The plan the run announced is the pinned one, not the one from before the bind.
         const [announced, ...more] = startPlanEvents(eventsOf(root));
         expect(more).toEqual([]);
@@ -1284,7 +1329,7 @@ describe('@expo/agent-cli dev', () => {
         const run = JSON.parse(bound.stdout).steps.find(
           (step: { id: string }) => step.id === 'run'
         );
-        expect(run.argv).toEqual(['expo', 'run:android', ...PORT_ARGS, '--device', serial]);
+        expect(run.argv).toEqual(['expo', 'run:android', '--no-bundler', '--device', serial]);
       }
       expect(Object.keys(readBindings(home, '-android-local-android.json'))).toHaveLength(2);
     });

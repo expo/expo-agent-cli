@@ -138,8 +138,7 @@ describe('@expo/agent-cli dev, with devices on', () => {
       expect(plan.steps.find((step: { id: string }) => step.id === 'run').argv).toEqual([
         'expo',
         'run:android',
-        '--port',
-        '8091',
+        '--no-bundler',
         '--device',
         EMULATOR_SERIAL,
       ]);
@@ -232,6 +231,56 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
         expect(openedUrls()).toEqual([expect.stringMatching(/^devclient:\/\/\?__expo_url=/)]);
       } finally {
         await stopAsync(projectRoot, env);
+      }
+    },
+    60_000
+  );
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Risks — Risk 8. The build step launches
+  // the app against port 8081, so `dev` stops it, and its own open starts the app cold.
+  it.each(
+    (['android', 'ios'] as const).filter(
+      (platform) => platform !== 'ios' || process.platform === 'darwin'
+    )
+  )(
+    'stops the app the %s build step launched, before it opens it',
+    async (platform) => {
+      const setup =
+        platform === 'android'
+          ? await setupAsync('dev-client-fresh-app', DEV_CLIENT_ID)
+          : await setupIosAsync('dev-client-fresh-app');
+      const { projectRoot, env } = setup;
+      const deviceCalls = 'adb' in setup ? setup.adb.calls : setup.xcrun.calls;
+      await writeDevClientAppJsonAsync(projectRoot, platform);
+      // A checked-in native directory: the plan has no prebuild, only the build and the dev server.
+      await fs.promises.mkdir(path.join(projectRoot, platform), { recursive: true });
+      await fs.promises.writeFile(path.join(projectRoot, platform, 'placeholder'), '');
+
+      const [stop, open] =
+        platform === 'android' ? ['force-stop', 'start'] : ['terminate', 'openurl'];
+      const child = spawnAgentCli(projectRoot, ['dev', `--${platform}`, '--local'], {
+        env: {
+          ...env,
+          // A hash no build was made from, so the plan builds.
+          STUB_FINGERPRINT_HASH: 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344',
+          STUB_EXPO_LISTEN: '1',
+          // Longer than the wait below: the dev server lives until the test ends it.
+          STUB_EXPO_DELAY_MS: '120000',
+        },
+      });
+      try {
+        // The open comes after the dev server answers, so it is the last act to wait for.
+        const opened = () => deviceCalls().some((args) => args.includes(open));
+        expect(await waitForAsync(opened, 30_000)).toBe(true);
+        expect(readStubExpoInvocations(projectRoot).map(({ args }) => args[0])).toEqual([
+          `run:${platform}`,
+          'start',
+        ]);
+        const acts = deviceCalls().filter((args) => args.includes(stop) || args.includes(open));
+        expect(acts.map((args) => (args.includes(stop) ? stop : open))).toEqual([stop, open]);
+        expect(acts[0]!.join(' ')).toContain(DEV_CLIENT_ID);
+      } finally {
+        await killAsync(child);
       }
     },
     60_000
