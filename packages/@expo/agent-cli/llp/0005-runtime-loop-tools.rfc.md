@@ -723,13 +723,13 @@ A failed install stops the run as `failed`, and nothing is opened.
 
 **The device judges a development build, not the exit code.** `expo run:ios` activates the Simulator window through AppleScript after it installs, and that throws on a Mac with no Automation grant. `smoke` does not need the window. After a non-zero exit, the run asks the device whether the app is there: yes is `ok`. When the device cannot be asked, the exit code decides.
 
-#### Android needs an application id the app config does not have
+#### The native project can supply the app id
 
-The install check needs the app's id. On iOS it is `ios.bundleIdentifier`; on Android it is `android.package`, which many projects never declare. So on Android a second source is read when the app config names none: the `applicationId` that `expo prebuild` wrote into `android/app/build.gradle`. A declared `android.package` wins over the Gradle file. Gradle never runs; the file is read as text.
+Smoke prefers the app config's `ios.bundleIdentifier` or `android.package`. If it has no ID on Android, smoke reads the `applicationId` from `android/app/build.gradle`. For local iOS smoke reads `project.pbxproj` with `plutil`. The iOS fallback needs one Xcode project, one application target, and the same literal bundle ID in every configuration of that target. An SDK-specific override or a variable leaves the bundle ID unknown. Extensions have their own targets and IDs.
 
 #### An app that cannot be named still has to be installed
 
-No app id is not "no app" (row 6). For a development build, a missing id is the normal state of a project that was never prebuilt for the platform: `expo prebuild` writes both `android.package` and `android/app/build.gradle`. The id is needed only to ask "is it already there". `expo run:<platform>` needs none, because it resolves the id from the config it writes. After that first build the id is declared, and later runs check normally.
+Row 6 installs the development build when smoke cannot resolve its ID. Smoke needs that ID to check for an existing installation. `expo run:<platform>` can resolve the native target during its build. A later smoke run can check for the installed app once the config or native project gives it a usable ID.
 
 Expo Go is excluded (row 7): an Expo Go download with no app to look for would be a guess. An Expo Go target always has its constant id, so row 7 is a guard. A plan that cannot be read has no kind and installs nothing (row 3): it can be an Expo Go project, so a development build would be a guess too.
 
