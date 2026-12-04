@@ -8,6 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 
 import { devClientConnectUrl } from '../../src/navigate/connectUrl';
+import { STALE_TARGET_SETTLE_MS } from '../../src/runtime/appLoaded';
 import {
   cloudBindingFile,
   installStubEasAsync,
@@ -1119,12 +1120,14 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     }
   });
 
-  // The budget outlasts the empty polls after the reopen, so a 22 is a wait that ignored a target.
-  const REOPEN_WAIT_MS = 6000;
+  // The budget outlasts the settle window, so a 22 is a wait that ignored a target.
+  const REOPEN_WAIT_MS = STALE_TARGET_SETTLE_MS + 5000;
 
   // An EAS re-run opens the app again. A development build gets the launcher URL, which reloads an
-  // attached app, so only a target that appears after the reopen proves it. Expo Go gets its route
-  // link, which keeps the loaded app and its target.
+  // attached app. The reloaded app can keep the target id of the old one, as an Android session does
+  // [observed live, 2026-12-04], so the target from before the reopen counts after the settle window,
+  // and a new target counts at once. Expo Go gets its route link, which keeps the loaded app and its
+  // target.
   it.each([
     ['keeps the Expo Go target, which counts', 'go-app', 'cloud-app', 0],
     [
@@ -1134,12 +1137,12 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
       0,
     ],
     [
-      'exits 22 when a development build lists only the target from before the reopen',
+      'passes on the target from before the reopen once the settle window has elapsed',
       'dev-client-fresh-app',
       'cloud-app',
-      22,
+      STALE_TARGET_SETTLE_MS,
     ],
-  ])('an EAS re-run with --wait-ready %s', async (_case, fixture, targetId, exitCode) => {
+  ])('an EAS re-run with --wait-ready %s', async (_case, fixture, targetId, atLeastMs) => {
     const projectRoot = await setupAsync(fixture);
     const devClient = fixture !== 'go-app';
     if (devClient) {
@@ -1187,11 +1190,8 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           reject: false,
         }
       );
-      expect(again.exitCode, again.stderr).toBe(exitCode);
-      if (exitCode === 22) {
-        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(REOPEN_WAIT_MS);
-        expect(JSON.parse(again.stdout).error.code).toBe('DEV_DETACH_APP_NOT_ATTACHED');
-      }
+      expect(again.exitCode, again.stderr).toBe(0);
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(atLeastMs);
     } finally {
       await cleanUpAsync(projectRoot);
     }
