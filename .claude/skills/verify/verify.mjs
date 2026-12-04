@@ -173,7 +173,7 @@ async function execCli(argv, { echo = false, killAfter = 600 } = {}) {
 }
 
 /** Write one evidence file for a result of `execCli`. */
-function record(run, result, label, note) {
+function record(run, result, label, ...notes) {
   const sequence = fs.readdirSync(run.evidenceDir).filter((name) => /^\d{3}-/.test(name)).length;
   const safeLabel = (label ?? result.argv.join('_')).replace(/[^\w.:=-]+/g, '_').slice(0, 80);
   const evidence = path.join(
@@ -190,7 +190,7 @@ function record(run, result, label, note) {
       `$ expo-agent-cli ${result.argv.join(' ')}`,
       `cwd: ${projectDir}`,
       `${exit} in ${result.durationMs}ms`,
-      ...(note ? [note] : []),
+      ...notes.filter(Boolean),
       '',
       '--- stdout ---',
       result.stdout,
@@ -201,15 +201,27 @@ function record(run, result, label, note) {
   process.stderr.write(`verify: ${exit} · evidence ${evidence}\n`);
 }
 
-/** Repeat a read-only command until `accept(result)` is true. Returns the last result. */
+/**
+ * Repeat a read-only command until `accept(result)` is true. Returns the matching result, or else
+ * the last attempt that finished: the deadline can cut the last attempt off with no output.
+ */
 async function poll(argv, accept, { timeout, interval, killAfter = 60 }) {
   const deadline = Date.now() + timeout * 1000;
+  let finished = null;
   for (let attempts = 1; ; attempts++) {
     // An attempt does not run past the deadline.
     const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
     const result = await execCli(argv, { killAfter: Math.min(killAfter, left) });
+    if (result.killedAfter === null) finished = result;
     const matched = accept(result);
-    if (matched || Date.now() + interval * 1000 >= deadline) return { result, matched, attempts };
+    if (matched) return { result, matched, attempts, finalAttemptNote: null };
+    if (Date.now() + interval * 1000 >= deadline) {
+      const finalAttemptNote =
+        finished && result.killedAfter !== null
+          ? `final attempt: verify killed the command after ${result.killedAfter}s. Output below is from the last completed attempt.`
+          : null;
+      return { result: finished ?? result, matched, attempts, finalAttemptNote };
+    }
     await new Promise((resolve) => setTimeout(resolve, interval * 1000));
   }
 }
@@ -320,15 +332,19 @@ async function runCommand(args) {
     record(run, result, values.label);
     return result.code;
   }
-  const { result, matched, attempts } = await poll(argv, ({ stdout }) => pattern.test(stdout), {
-    timeout: seconds(values.timeout, '--timeout'),
-    interval: 4,
-    killAfter: killAfter ?? 60,
-  });
+  const { result, matched, attempts, finalAttemptNote } = await poll(
+    argv,
+    ({ stdout }) => pattern.test(stdout),
+    {
+      timeout: seconds(values.timeout, '--timeout'),
+      interval: 4,
+      killAfter: killAfter ?? 60,
+    }
+  );
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   const outcome = `${matched ? 'matched' : 'did not match'} /${values.until}/ after ${attempts} attempts`;
-  record(run, result, values.label, `until: ${outcome}`);
+  record(run, result, values.label, `until: ${outcome}`, finalAttemptNote);
   process.stderr.write(`verify: ${outcome}\n`);
   return matched ? result.code : NO_RESULT;
 }
@@ -382,11 +398,15 @@ async function waitServer(args) {
   const run = requireRun();
   const minutes = seconds(args[0] ?? 25, 'wait-server');
   const serverOf = ({ stdout }) => ownServer(parseJson(stdout)?.devServer);
-  const { result, matched } = await poll(STATUS, (status) => serverOf(status) !== null, {
-    timeout: minutes * 60,
-    interval: 15,
-  });
-  record(run, result, 'wait-server');
+  const { result, matched, finalAttemptNote } = await poll(
+    STATUS,
+    (status) => serverOf(status) !== null,
+    {
+      timeout: minutes * 60,
+      interval: 15,
+    }
+  );
+  record(run, result, 'wait-server', finalAttemptNote);
   if (!matched) {
     process.stderr.write(
       `verify: no dev server after ${minutes} minutes. Run "verify.mjs run -- dev:logs".\n`

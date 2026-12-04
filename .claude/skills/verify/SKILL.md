@@ -97,7 +97,7 @@ node $V run --until "screen=explore" -- runtime:tree --all --ios
 node $V run --label smoke-android -- smoke --android --no-start --json
 ```
 
-- `--until <regex>` repeats a read-only command every 4 seconds until its stdout matches, for at most `--timeout` seconds (default 180). It prints and records the last attempt. It exits `124` when nothing matched.
+- `--until <regex>` repeats a read-only command every 4 seconds until its stdout matches, for at most `--timeout` seconds (default 180). It prints and records the matching attempt. When nothing matches, it exits `124`. If the final attempt was killed, the evidence records the kill and preserves the last completed attempt's output when available.
 - `run` kills a command that does not exit in time, and then exits `124`. The limit is 600 seconds, and 60 seconds for each attempt of `--until`. `--kill-after <seconds>` changes it. The evidence file records the kill. A kill is a finding about the CLI: report it.
 - `124` and `125` are the helper's own codes. `124`: no result. `125`: the helper could not do its work, for example no run in progress, a wrong option, or a stale bundle. In `run`, every other exit code is the exit code of the CLI.
 - `wait-server [minutes]` is the same loop on `status --json`. It ends when this project's dev server answers, and exits `124` after the limit (default 25 minutes).

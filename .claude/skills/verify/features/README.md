@@ -35,7 +35,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Capture the user action and the state after it, not only the last output.
 - CLI proof is the evidence file that `run` names: the argv, exit code, stdout and stderr.
 - Device proof adds a second read: `status`, `runtime:tree --all`, `runtime:eval`, or the smoke screenshot. Examples: `status` after `dev --detach` shows `dev server  running`; `runtime:eval` shows the value a `runtime:tap` set.
-- Check that the app under test is the development build: `navigate --json` reports `"target": "dev-build"`.
+- Check that the app under test is the development build: `navigate --json` reports `connect[0].target: "dev-build"`, and its `target` sentence names `development build (dev.expo.easexample)`.
 - Prove a failure too when the change touches one: a broken bundle must give `smoke` exit 20, and a route that does not exist must give `navigate` exit 1.
 - `dev --plan` prints a plan and runs nothing. Confirm that with `status`.
 - Record the sub-feature ID and the platform with each evidence file, for example `--label navigate-open-android`.
