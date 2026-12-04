@@ -1,0 +1,180 @@
+// @ref llp/0035-one-device-per-worktree.rfc.md §Readers
+// A session that ended out of band still scopes the readers, because the binding is a file. The
+// readers ask the EAS service only when no app of the session is on the dev server.
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { runtimeTarget } from '../runtimeTargetFixtures';
+import { startStubDevServerAsync } from '../stubDevServer';
+import {
+  installStubEasAsync,
+  stubEasCommands,
+  writeCloudBindingAsync,
+  writeCloudSessionFileAsync,
+} from '../stubEas';
+import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
+import { BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+
+const apps = {
+  /** A stale app on the local simulator, on the same dev server. */
+  local: runtimeTarget('local', { deviceName: BOOTED_SIMULATOR.name, appId: 'host.exp.Exponent' }),
+  session: runtimeTarget('session', { deviceName: 'iPhone 17' }),
+  androidSession: runtimeTarget('androidSession', {
+    deviceName: 'sdk_gphone64_x86_64 - 15 - API 35',
+    appId: 'host.exp.exponent',
+  }),
+};
+type Platform = 'ios' | 'android';
+
+async function setupAsync(platform: Platform, status: string) {
+  const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+  await installStubEasAsync(root);
+  await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR], bind: false });
+  await writeCloudBindingAsync(expoHomeOf(root), root, { platform, id: 'A' });
+  await writeCloudSessionFileAsync(root, 'A');
+  const store = path.join(root, '.stub-sessions.json');
+  fs.writeFileSync(
+    store,
+    JSON.stringify([
+      {
+        id: 'A',
+        type: 'agent-device',
+        platform: platform.toUpperCase(),
+        status,
+        createdAt: new Date().toISOString(),
+      },
+    ])
+  );
+  // The last `dev` opened its app on the session, as `dev --<platform> --eas` records.
+  await fs.promises.mkdir(path.join(root, '.expo'), { recursive: true });
+  await fs.promises.writeFile(
+    path.join(root, '.expo', 'agent-cli-last-dev.json'),
+    JSON.stringify({
+      version: 1,
+      platform,
+      port: null,
+      buildBackend: null,
+      runTarget: null,
+      deviceBackend: 'eas',
+    })
+  );
+  return { root, env: { AGENT_CLI_NO_DEVICE: '0', STUB_SIM_STORE: store, STUB_SIM_SESSIONS: '0' } };
+}
+
+const cases: {
+  command: string[];
+  platform: Platform;
+  status: 'STOPPED' | 'IN_PROGRESS';
+  targets: (keyof typeof apps)[];
+  exitCode: number;
+  code: string | null;
+}[] = [
+  // Ended: every reader names the session and the command that binds a new one.
+  {
+    command: ['runtime:tree'],
+    platform: 'ios',
+    status: 'STOPPED',
+    targets: [],
+    exitCode: 20,
+    code: 'NO_BOUND_DEVICE',
+  },
+  {
+    command: ['runtime:tree'],
+    platform: 'ios',
+    status: 'STOPPED',
+    targets: ['local'],
+    exitCode: 20,
+    code: 'NO_BOUND_DEVICE',
+  },
+  {
+    command: ['runtime:errors'],
+    platform: 'android',
+    status: 'STOPPED',
+    targets: [],
+    exitCode: 20,
+    code: 'NO_BOUND_DEVICE',
+  },
+  {
+    command: ['runtime:reload'],
+    platform: 'ios',
+    status: 'STOPPED',
+    targets: [],
+    exitCode: 20,
+    code: 'NO_BOUND_DEVICE',
+  },
+  {
+    command: ['runtime:reload'],
+    platform: 'android',
+    status: 'STOPPED',
+    targets: [],
+    exitCode: 20,
+    code: 'NO_BOUND_DEVICE',
+  },
+  // Up with no app: the readers keep their own answer.
+  {
+    command: ['runtime:tree'],
+    platform: 'ios',
+    status: 'IN_PROGRESS',
+    targets: [],
+    exitCode: 22,
+    code: 'NO_APP_CONNECTED',
+  },
+  {
+    command: ['runtime:errors'],
+    platform: 'android',
+    status: 'IN_PROGRESS',
+    targets: [],
+    exitCode: 22,
+    code: 'NO_APP_CONNECTED',
+  },
+  // The session's app is here: the read asks the service nothing.
+  {
+    command: ['runtime:eval', '"read"'],
+    platform: 'ios',
+    status: 'STOPPED',
+    targets: ['local', 'session'],
+    exitCode: 0,
+    code: null,
+  },
+  {
+    command: ['runtime:eval', '"read"'],
+    platform: 'android',
+    status: 'STOPPED',
+    targets: ['androidSession'],
+    exitCode: 0,
+    code: null,
+  },
+];
+
+it.each(cases)(
+  '$command.0 on a $status $platform session with apps [$targets] exits $exitCode',
+  async ({ command, platform, status, targets, exitCode, code }) => {
+    const { root, env } = await setupAsync(platform, status);
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: targets.map((id) => apps[id]),
+      inspectorEvaluate: (expression) => (expression.includes('read') ? 'read' : undefined),
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [...command, '--dev-server-url', server.url, '--json'],
+        { reject: false, env }
+      );
+      expect(result.exitCode, result.all).toBe(exitCode);
+      if (code == null) {
+        expect(stubEasCommands(root)).toEqual([]);
+        return;
+      }
+      const { error } = JSON.parse(result.stdout);
+      expect(error.code).toBe(code);
+      if (code === 'NO_BOUND_DEVICE') {
+        expect(error.message).toContain(`The bound ${platform} EAS session is ended.`);
+        expect(error.suggestedCommand).toContain(`dev --${platform} --eas`);
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  60_000
+);

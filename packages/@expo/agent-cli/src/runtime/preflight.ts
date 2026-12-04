@@ -34,6 +34,7 @@
 
 import { resolveTargetSelectionAsync } from './resolveTargetSelection';
 import { liveCloudBindings } from '../deviceBinding/cloud';
+import { cloudSessionRefusalAsync } from '../deviceBinding/cloudRung';
 import * as Log from '../log';
 import type { NavigatePlatform } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
@@ -185,7 +186,9 @@ const APP_RECONNECT_POLL_MS = 250;
  *
  * @throws {CommandError} `NO_DEV_SERVER` when nothing answers and the command needs one,
  * `NO_APP_CONNECTED` when the dev server runs and names no runtime this command may read,
- * `APP_NOT_LOADED` when the runtime that the command reads answered that no bundle ran.
+ * `APP_NOT_LOADED` when the runtime that the command reads answered that no bundle ran,
+ * `NO_BOUND_DEVICE` when the scope is this worktree's EAS session, no app of it is here, and the
+ * service says that the session ended.
  */
 export async function preflightRuntimeAsync(
   {
@@ -276,6 +279,9 @@ export async function preflightRuntimeAsync(
     deviceInventory,
   };
 
+  if (need !== 'optional') {
+    await refuseEndedSessionAsync(targetSelection, classifiedTargets, context.projectRoot);
+  }
   if (need === 'debugger-target' && targets.length === 0) {
     throw noAppConnectedError({ devServerUrl: url, retryMs: retryBudgetMs, cloud, platform });
   }
@@ -313,6 +319,31 @@ async function bundleStepAsync(
   if (waitedMs == null) return;
   if (!readsEmptyRuntime) throw appNotLoadedError({ ...refusal, waitedMs });
   Log.warn(emptyRuntimeWarning(refusal.devServerUrl));
+}
+
+/**
+ * @ref llp/0035-one-device-per-worktree.rfc.md §Readers
+ * The binding is a file, so a bound session that ended out of band still scopes the run. Ask the
+ * service only when no app of the session is here, so a normal read makes no extra call.
+ */
+async function refuseEndedSessionAsync(
+  targetSelection: TargetSelection,
+  classifiedTargets: ClassifiedTargets,
+  projectRoot: string | null | undefined
+): Promise<void> {
+  if (
+    !targetSelection.bound ||
+    targetSelection.device?.backend !== 'cloud' ||
+    classifiedTargets.read.length > 0 ||
+    projectRoot == null
+  ) {
+    return;
+  }
+  const refusal = await cloudSessionRefusalAsync(
+    projectRoot,
+    targetSelection.platform?.value ?? null
+  );
+  if (refusal) throw refusal;
 }
 
 /** Say on stderr which device the command reads, and which apps it skips. */
