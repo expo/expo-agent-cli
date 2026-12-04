@@ -1,4 +1,5 @@
 import { vol } from 'memfs';
+import path from 'node:path';
 
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 import { spawnCaptureAsync } from '../../utils/spawnCapture';
@@ -49,7 +50,7 @@ it.each([
   ).resolves.toMatchObject({ installWithKind: 'native-build', appId: expected });
   expect(spawnCaptureAsync).toHaveBeenCalledWith(
     'plutil',
-    ['-convert', 'json', '-o', '-', projectFile],
+    ['-convert', 'json', '-o', '-', path.normalize(projectFile)],
     expect.objectContaining({ timeoutMs: expect.any(Number) })
   );
 });
