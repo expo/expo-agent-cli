@@ -89,6 +89,8 @@ describe('the flags this CLI writes onto a command line', () => {
     // — and it was [observed — live, 2026-08-30: `plutil -extract CFBundleIdentifier raw -o -
     // <sim>/…/ExpoGo.app/Info.plist` printed `host.exp.Exponent` and exited 0, and the same call
     // against a development build's bundle printed `com.example.app`].
+    // The smoke fallback also uses the system binary [observed — live, 2026-12-04:
+    // `plutil -convert json -o - project.pbxproj` returned the app's build configurations].
     //
     // **Ten rows arrived at once and only three of them are new flags** [2026-09-04]. The other
     // seven were already on command lines this CLI writes, and the extractor could not see them:
@@ -210,6 +212,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "-avd  src/deviceBinding/android.ts",
           "-b  src/deviceBinding/ios.ts",
           "-bool  src/device/approveScheme.ts",
+          "-convert  src/smoke/deps/nativeIosAppId.ts",
           "-d  src/device/installExpoGo.ts",
           "-extract  src/device/expoGoVersion.ts",
           "-extract  src/device/installedApps.ts",
@@ -223,6 +226,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "-no-snapshot-save  src/deviceBinding/android.ts",
           "-o  src/device/expoGoVersion.ts",
           "-o  src/device/installedApps.ts",
+          "-o  src/smoke/deps/nativeIosAppId.ts",
           "-p  src/device/screenshot.ts",
           "-p  src/toolchain/detect.ts",
           "-ports  src/deviceBinding/android.ts",

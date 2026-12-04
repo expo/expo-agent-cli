@@ -4,6 +4,7 @@ import { PROGRAM_PREFIX } from '../../programName';
 import { firstLine } from '../../utils/text';
 import type { StartPlan } from '../../project/types';
 import type { SmokeOptions } from '../resolveOptions';
+import { readNativeIosAppIdAsync } from './nativeIosAppId';
 
 export interface SmokeTarget {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
@@ -67,10 +68,13 @@ export async function resolveSmokeTargetAsync(
     return unknown;
   }
 
-  // Every rule but `expo-go` opens the app the config names.
   const expoGo = plan.rule === 'expo-go';
-  const configured = expoGo ? null : readConfiguredAppId(projectRoot, options.platform);
-  const appId = expoGo ? EXPO_GO_APP_ID[options.platform] : configured;
+  const appId = expoGo
+    ? EXPO_GO_APP_ID[options.platform]
+    : (readConfiguredAppId(projectRoot, options.platform) ??
+      (options.platform === 'ios' && route !== 'required'
+        ? await readNativeIosAppIdAsync(projectRoot)
+        : null));
 
   return {
     buildLocation: plan.buildLocation,
