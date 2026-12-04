@@ -103,6 +103,26 @@ export async function cloudRungAsync(
   return { kind: 'device', device: verdict.device };
 }
 
+/**
+ * Why this worktree's EAS session cannot hold an app, for a reader whose scope is the session and
+ * that found no app of it: the rung's own refusal, such as an ended session. Null when the session
+ * is up or the probe could not tell. It extends no lease.
+ */
+export async function cloudSessionRefusalAsync(
+  projectRoot: string,
+  platform: CloudPlatform | null,
+  now: Date = new Date()
+): Promise<CommandError | null> {
+  const { bindings } = readCloudBindings(projectRoot);
+  const probe = await probeCloudSessionAsync({
+    projectRoot,
+    platform,
+    boundIds: boundIdsFor(bindings, platform, now),
+  });
+  const verdict = cloudVerdict(bindings, probe, platform, now);
+  return verdict.kind === 'refuse' ? verdict.error : null;
+}
+
 /** What the probe and this worktree's bindings together say to do. Pure. */
 export function cloudVerdict(
   bindings: CloudBinding[],
