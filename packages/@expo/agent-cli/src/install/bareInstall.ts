@@ -5,7 +5,7 @@
 import { createForProject, resolveWorkspaceRoot } from '@expo/package-manager';
 
 import * as Log from '../log';
-import { missingDependenciesSync } from '../project/expoApp';
+import { describeMissing, missingDependenciesSync } from '../project/expoApp';
 import { CommandError } from '../utils/errors';
 
 /**
@@ -61,11 +61,11 @@ function asSpawnFailure(error: unknown): SpawnFailure {
 }
 
 function stillUnresolvedError(command: string, cwd: string, missing: string[]): CommandError {
-  const names = missing.join(', ');
+  const names = describeMissing(missing);
   return new CommandError(
     'DEPENDENCIES_NOT_INSTALLED',
     [
-      `"${command}" exited 0 in ${cwd}, but ${names} still does not resolve from this project, so its dependencies are not installed.`,
+      `"${command}" exited 0 in ${cwd}, but no node_modules of this project or a directory above it holds ${names}, so its dependencies are not installed.`,
       `Why: what that install installed does not include ${names}, for example a workspace that does not list this package.`,
       `How: install this project with its package manager directly, and check that package.json and the lockfile list ${names}.`,
     ].join('\n')

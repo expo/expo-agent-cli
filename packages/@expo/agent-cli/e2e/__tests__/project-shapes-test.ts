@@ -551,9 +551,13 @@ async function clonedAppAsync(): Promise<string> {
 // adds a package, expo resolves and the new package does not: a config plugin of that package then
 // fails inside the build, so that state gets the same answer.
 describe.each([
-  ['with nothing installed', clonedAppAsync],
-  ['with one declared package not installed', () => setupFixtureAsync('broken-app')],
-])('an Expo app %s', (_shape, uninstalledAppAsync) => {
+  ['with nothing installed', clonedAppAsync, 'expo and 1 other package'],
+  [
+    'with one declared package not installed',
+    () => setupFixtureAsync('broken-app'),
+    'fake-native-module',
+  ],
+])('an Expo app %s', (_shape, uninstalledAppAsync, missing) => {
   // A command that acts on the app stops before it plans or spawns: each would otherwise fail inside
   // an Expo tool that cannot read the SDK, and name a fix that does not install the dependencies.
   it.each([
@@ -572,6 +576,7 @@ describe.each([
     expect(result.stderr).toContain(
       "This project's dependencies are not installed, so nothing ran."
     );
+    expect(result.stderr).toContain(`Why: package.json declares ${missing}, which`);
     expect(result.stderr).toMatch(new RegExp(`^Try: ${INSTALL_DEPENDENCIES_COMMAND}$`, 'm'));
   });
 

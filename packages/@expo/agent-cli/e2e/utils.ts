@@ -251,7 +251,7 @@ export async function installStubExpoAsync(projectRoot: string): Promise<void> {
  * Declare a package in the project's package.json and put it in `node_modules`, the way an install
  * does. A package that is only declared is the state after a merge, which commands refuse.
  */
-export async function installPackageAsync(
+export async function installStubPackageAsync(
   projectRoot: string,
   name: string,
   version: string,

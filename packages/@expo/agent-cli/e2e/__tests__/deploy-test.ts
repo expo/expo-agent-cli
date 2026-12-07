@@ -17,7 +17,7 @@ import {
   stubExpoEnv,
   readEvents,
   readJsonLines,
-  installPackageAsync,
+  installStubPackageAsync,
 } from '../utils';
 
 /** The shape `deploy --json` prints, per `src/deploy/types.ts`. */
@@ -190,7 +190,7 @@ async function setupAsync(
   // through to the project's `expo whoami` (`src/needsHuman/preflight.ts` §askEasAsync). One test
   // below passes `pinEasCli: false` for the other shape.
   if (pinEasCli) {
-    await installPackageAsync(projectRoot, 'eas-cli', '^22.0.0', 'devDependencies');
+    await installStubPackageAsync(projectRoot, 'eas-cli', '^22.0.0', 'devDependencies');
   }
   const binDir = path.join(projectRoot, '.stub-bin');
   await fs.promises.mkdir(binDir, { recursive: true });
