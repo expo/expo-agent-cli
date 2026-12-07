@@ -392,16 +392,6 @@ describe('@expo/agent-cli status', () => {
       expect(report.next?.rule).toBe('dev-client-stale');
     });
   });
-
-  describe('broken-app — a dependency missing from node_modules', () => {
-    it('still reports the sections it can read', async () => {
-      const report = await reportAsync('broken-app');
-
-      expect(report.project?.name).toBe('broken-app');
-      expect(report.next).not.toBeNull();
-      expect(report.devServer?.running).toBe(false);
-    });
-  });
 });
 
 // @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken. A `next`

@@ -144,7 +144,7 @@ describe(chooseNextAction, () => {
       name: 'names the bare install, not a device, for an app whose dependencies are not installed',
       facts: { state: { ...state, app: 'dependencies-not-installed' } },
       command: INSTALL_DEPENDENCIES_COMMAND,
-      why: expect.stringContaining('the dependencies are not installed'),
+      why: expect.stringContaining('node_modules does not hold'),
     },
     {
       name: 'names a new app, not a device, for a directory that is not an Expo app',

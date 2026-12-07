@@ -1,6 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
 // The second wrong-directory failure, and the one `NO_PROJECT` cannot catch: there *is* a
-// package.json here, it is just not an app. Everything in this file reads one file synchronously,
+// package.json here, it is just not an app. Everything in this file reads the disk synchronously,
 // because it runs at the top of a command — before the probe, before the plan, before anything is
 // spawned — and a command that must not act on this directory must not do work here first.
 //
@@ -12,7 +12,8 @@ import path from 'path';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { findUpProjectRootOrAssert } from '../utils/findUp';
-import { resolvePackageRootSync } from './nodeModules';
+import { listDependencyNames, readJsonFileSync, resolvePackageRootSync } from './nodeModules';
+import type { ProjectPackageJson } from './nodeModules';
 import type { AppState } from './types';
 
 /** The command that creates an app, named on the `Try:` line and in the `How:` sentence. */
@@ -82,12 +83,41 @@ export function findUpExpoAppRootOrAssert(cwd: string): string {
 export const INSTALL_DEPENDENCIES_COMMAND = `${PROGRAM_PREFIX} install`;
 
 /**
- * Whether this is an Expo app whose dependencies are not installed: its package.json declares
- * `expo`, and no `expo` resolves from the project root or a directory above it, where a workspace
- * hoists it. A fresh clone or a new git worktree is in this state.
+ * The packages that the package.json of an Expo app declares, as dependency or dev dependency, and
+ * that do not resolve from the project root or a directory above it, where a workspace hoists them.
+ * All of them in a fresh clone or a new git worktree. Some of them after a merge or a checkout that
+ * added a package: a config plugin of that package then fails inside the build. Empty for a
+ * directory that is not an Expo app.
  */
-export function dependenciesMissingSync(projectRoot: string): boolean {
-  return readAppStateSync(projectRoot) === 'dependencies-not-installed';
+export function missingDependenciesSync(projectRoot: string): string[] {
+  if (!declaresExpoSync(projectRoot)) {
+    return [];
+  }
+  return listDependencyNames(
+    readJsonFileSync<ProjectPackageJson>(path.join(projectRoot, 'package.json'))
+  ).filter((name) => !isInstalledSync(projectRoot, name));
+}
+
+/**
+ * A package with its package.json, or a symlink to a folder: a `link:` dependency may point to a
+ * folder with no package.json, and pnpm, yarn and bun install it as that symlink.
+ */
+function isInstalledSync(projectRoot: string, name: string): boolean {
+  if (resolvePackageRootSync(projectRoot, name) != null) {
+    return true;
+  }
+  for (let dir = projectRoot; ; dir = path.dirname(dir)) {
+    const entry = path.join(dir, 'node_modules', ...name.split('/'));
+    if (
+      fs.lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink() &&
+      fs.statSync(entry, { throwIfNoEntry: false })?.isDirectory()
+    ) {
+      return true;
+    }
+    if (path.dirname(dir) === dir) {
+      return false;
+    }
+  }
 }
 
 /**
@@ -98,25 +128,32 @@ export function readAppStateSync(projectRoot: string): AppState {
   if (!declaresExpoSync(projectRoot)) {
     return 'not-expo-app';
   }
-  return resolvePackageRootSync(projectRoot, 'expo') ? 'ready' : 'dependencies-not-installed';
+  return missingDependenciesSync(projectRoot).length ? 'dependencies-not-installed' : 'ready';
 }
 
 /**
  * The stop of a command that cannot run until the dependencies are installed.
  *
+ * @param missing the packages that do not resolve, from {@link missingDependenciesSync}.
  * @param outcome what did not happen, e.g. "nothing was installed".
  */
-export function dependenciesNotInstalledError(outcome: string): CommandError {
+export function dependenciesNotInstalledError(missing: string[], outcome: string): CommandError {
   const error = new CommandError(
     'DEPENDENCIES_NOT_INSTALLED',
     [
       `This project's dependencies are not installed, so ${outcome}.`,
-      `Why: package.json declares expo, and no expo resolves from this project or any directory above it. Every Expo tool reads the SDK and the project's packages from node_modules.`,
+      `Why: package.json declares ${describeMissing(missing)}, which no node_modules of this project or a directory above it holds. Every Expo tool reads the SDK, the config plugins and the project's packages from node_modules.`,
       `How: run "${INSTALL_DEPENDENCIES_COMMAND}" with no arguments. It installs the lockfile. Then run this command again.`,
     ].join('\n')
   );
   error.suggestedCommand = INSTALL_DEPENDENCIES_COMMAND;
   return error;
+}
+
+/** "expo", or "expo-sqlite and 2 other packages". */
+export function describeMissing([first, ...rest]: string[]): string {
+  if (!rest.length) return first ?? 'packages';
+  return `${first} and ${rest.length} other package${rest.length === 1 ? '' : 's'}`;
 }
 
 /**
@@ -125,7 +162,8 @@ export function dependenciesNotInstalledError(outcome: string): CommandError {
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
  */
 export function assertDependenciesInstalledSync(projectRoot: string): void {
-  if (dependenciesMissingSync(projectRoot)) {
-    throw dependenciesNotInstalledError('nothing ran');
+  const missing = missingDependenciesSync(projectRoot);
+  if (missing.length) {
+    throw dependenciesNotInstalledError(missing, 'nothing ran');
   }
 }

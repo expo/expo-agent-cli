@@ -2,7 +2,7 @@ import { refreshDocsAfterInstallAsync } from '../docs/autoSync';
 import { buildInstallFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { FollowUp } from '../followups/types';
 import * as Log from '../log';
-import { dependenciesMissingSync, dependenciesNotInstalledError } from '../project/expoApp';
+import { dependenciesNotInstalledError, missingDependenciesSync } from '../project/expoApp';
 import type { InstallImpactReport } from '../project/types';
 import {
   autoSyncSkillsAsync,
@@ -35,12 +35,13 @@ interface InstallRun {
  */
 export async function installAsync(projectRoot: string, plan: InstallPlan): Promise<number> {
   // @ref llp/0010-agent-conventions.rfc.md §Forwarded codes, and the exception — only the bare
-  // form runs, because every other form is `expo install`, which cannot read the SDK yet.
-  const dependenciesMissing = dependenciesMissingSync(projectRoot);
-  if (dependenciesMissing && plan.expoArgs.length > 0) {
-    throw dependenciesNotInstalledError('nothing was installed or checked');
+  // form runs: it installs the lockfile, which is the one answer to this state, and every other
+  // form is `expo install`, which cannot read the SDK on a fresh clone.
+  const missing = missingDependenciesSync(projectRoot);
+  if (missing.length && plan.expoArgs.length > 0) {
+    throw dependenciesNotInstalledError(missing, 'nothing was installed or checked');
   }
-  const { exitCode, checkPayload, checkOutput } = dependenciesMissing
+  const { exitCode, checkPayload, checkOutput } = missing.length
     ? {
         exitCode: await runBareInstallAsync(projectRoot, plan.json),
         checkPayload: null,

@@ -48,9 +48,10 @@ export interface ProjectState {
    * - `not-expo-app`: the `package.json` declares no `expo`, which is what makes a package an Expo
    *   app. **Declared, not installed**, and deliberately so: reading the installed package instead
    *   would call every fresh clone "not an Expo app" (§Not an Expo app).
-   * - `dependencies-not-installed`: it declares `expo`, and no `expo` resolves from the project root
-   *   or a directory above it. A fresh clone or a new git worktree, whose every installed fact below
-   *   is then absent (§Dependencies not installed).
+   * - `dependencies-not-installed`: it declares `expo`, and a declared package does not resolve from
+   *   the project root or a directory above it. A fresh clone or a new git worktree, whose every
+   *   installed fact below is then absent, or a merge that added a package (§Dependencies not
+   *   installed).
    * - `ready`: an Expo app with its dependencies installed.
    *
    * @see llp/0004-smart-start-and-project-state.rfc.md
