@@ -632,9 +632,12 @@ async function followForeignLockAsync(
   const verdict = await waitForChildVerdictAsync(child.logFile, startedAt);
   const device = relayedDeviceError(verdict);
   if (device) throw device;
-  // The verdict wait can end before the child wrote its stop, so its exit code also names it.
+  // The verdict wait can end before the child wrote its stop, so its exit code also names it. A
+  // child that wrote another code failed on its own, such as a taken `--port`, which exits with the
+  // same code: that failure is the report, not the lock of the run that started after it.
   const refusedOnLock =
-    verdict?.code === 'DEV_SERVER_RUNNING' || child.exit?.code === EXIT_OUTCOME_FAILED;
+    verdict?.code === 'DEV_SERVER_RUNNING' ||
+    (verdict?.code == null && child.exit?.code === EXIT_OUTCOME_FAILED);
   if (!refusedOnLock) {
     throw notStartedError(
       child.logFile,
