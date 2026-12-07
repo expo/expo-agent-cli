@@ -77,6 +77,7 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
       commandSocketReconnected: true,
       targetOutcomes: [],
       bundleServed: false,
+      otherPlatforms: [],
     },
     appMismatch: null,
     appMismatchKind: null,

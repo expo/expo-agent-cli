@@ -108,3 +108,66 @@ it('smoke takes an Android bundle as proof when Page.reload kept the context bes
     await server.close();
   }
 });
+
+// One dev server with no detached log, and an app of each platform on it: a broadcast reloads both.
+// Expo Go's app id places each app on its platform.
+describe("smoke beside the other platform's app", () => {
+  const ios = app('ios', 'iPhone 17');
+  const android = runtimeTarget('android', {
+    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    appId: 'host.exp.exponent',
+  });
+  const other = { ios: 'android', android: 'ios' } as const;
+
+  it.each(['ios', 'android'] as const)('reloads only its own app (--%s)', async (platform) => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [ios, android],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=android' },
+      reloadTargets: 'stale',
+      inspectorEvaluate: () => 1,
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', `--${platform}`, ...attachArgs(server.url), '--no-start', '--timeout', '10s'],
+        { reject: false }
+      );
+      expect(server.pageReloads(), result.all).toEqual([platform]);
+      expect(server.broadcasts()).toBe(0);
+      expect(JSON.parse(result.stdout).reload).toMatchObject({
+        disposition: 'reloaded',
+        verifiedBy: 'debugger-context-replaced',
+        otherPlatforms: [other[platform]],
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('names runtime:stop for the other platform when its own app cannot take Page.reload', async () => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [ios, android],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=android' },
+      reloadTargets: 'stale',
+      inspectorSocket: 'no-debugger',
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', '--android', ...attachArgs(server.url), '--no-start', '--timeout', '10s'],
+        { reject: false }
+      );
+      expect(result.exitCode, result.all).toBe(22);
+      expect(server.broadcasts()).toBe(1);
+      expect(result.stderr).toContain(
+        'Run "npx @expo/agent-cli runtime:stop --ios", then run this gate again.'
+      );
+    } finally {
+      await server.close();
+    }
+  });
+});

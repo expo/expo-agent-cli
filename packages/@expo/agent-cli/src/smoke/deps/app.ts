@@ -134,6 +134,9 @@ async function reloadApp(
     knownTargetIds: prepared.targets.map((target) => target.id),
     commandSocketReconnected: rungOne.churn.reconnected > 0,
     targetOutcomes: rungOne.attempt.method === 'page-reload' ? rungOne.attempt.outcomes : [],
+    otherPlatforms: [
+      ...new Set(prepared.classifiedTargets.otherPlatform.map((entry) => entry.platform)),
+    ],
   };
   const settled = settleRungOne(rungOne);
   if (!settled.ran) {

@@ -8,6 +8,7 @@ import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../follo
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
+import { PROGRAM_PREFIX } from '../programName';
 import { describeSkippedApps } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
@@ -131,20 +132,23 @@ function explainOutcome(run: SmokeRun): string {
   const how =
     run.outcome === 'failed'
       ? `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`
-      : run.appMismatchKind === 'stale-build'
-        ? // @ref llp/0005 §The app under test is the build of the project on disk
-          'The app answered, and it is the build from before a native change, so every reading above is about the old build. Looking again reads the same build. Run the first "Suggested next:" command, which builds the app again, then run this gate again.'
-        : `Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on. ${
-            run.appMismatchKind === 'expo-go-version'
-              ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
-                'The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.'
-              : run.appMismatch != null
-                ? // @ref llp/0009 §the no-useless-re-run rule.
-                  'The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.'
-                : run.runtimeSupported === false
-                  ? 'This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.'
-                  : 'Looking again is the honest next step, with a longer --timeout when a first build was still running.'
-          }`;
+      : culprit?.id === 'reload' && run.reload.otherPlatforms.length > 0
+        ? // @ref llp/0005 §The app under test is the code on disk
+          `An app on ${run.reload.otherPlatforms.join(' and ')} loads from the same dev server, so the reload could not be proved on this app alone, and looking again meets the same app. Run ${run.reload.otherPlatforms.map((platform) => `"${PROGRAM_PREFIX} runtime:stop --${platform}"`).join(' and ')}, then run this gate again.`
+        : run.appMismatchKind === 'stale-build'
+          ? // @ref llp/0005 §The app under test is the build of the project on disk
+            'The app answered, and it is the build from before a native change, so every reading above is about the old build. Looking again reads the same build. Run the first "Suggested next:" command, which builds the app again, then run this gate again.'
+          : `Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on. ${
+              run.appMismatchKind === 'expo-go-version'
+                ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
+                  'The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.'
+                : run.appMismatch != null
+                  ? // @ref llp/0009 §the no-useless-re-run rule.
+                    'The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.'
+                  : run.runtimeSupported === false
+                    ? 'This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.'
+                    : 'Looking again is the honest next step, with a longer --timeout when a first build was still running.'
+            }`;
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
 }
 

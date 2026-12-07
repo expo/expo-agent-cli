@@ -722,43 +722,56 @@ describe("runtime:reload beside another worktree's iOS app", () => {
   });
 });
 
-it("runtime:reload does not take another platform's churn as its proof", async () => {
-  const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
-  const server = await startStubDevServerAsync({
-    projectRoot: root,
-    targets: [
-      runtimeTarget('go-ios', {
-        deviceName: 'iPhone 17',
-        appId: 'host.exp.Exponent',
-      }),
-      runtimeTarget('go-android', {
-        deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
-        appId: 'host.exp.exponent',
-      }),
-    ],
-    messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
-    reloadTargets: 'stale',
-  });
-  try {
-    const result = await executeAgentCliAsync(
-      root,
-      [
-        'runtime:reload',
-        '--ios',
-        '--dev-server-url',
-        server.url,
-        '--method',
-        'dev-server',
-        ...RELOAD_FLAGS,
-      ],
-      { reject: false }
-    );
-    const report = JSON.parse(result.stdout);
-    expect(report.reloaded, result.all).toBe(false);
-    expect(report.attempts[0].reason).toContain("outside this run's scope");
-    expect(result.stderr).not.toContain('--eas');
-    expect(result.stderr).not.toContain('tunnel');
-  } finally {
-    await server.close();
-  }
+// A broadcast reaches the other platform's app too, so its churn is not this app's proof.
+describe("runtime:reload beside the other platform's app", () => {
+  const targets = [
+    runtimeTarget('go-ios', { deviceName: 'iPhone 17', appId: 'host.exp.Exponent' }),
+    runtimeTarget('go-android', {
+      deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+      appId: 'host.exp.exponent',
+    }),
+  ];
+
+  it.each([
+    { inspectorSocket: 'live' as const, pageReloads: ['go-ios'], broadcasts: 0, reloaded: true },
+    { inspectorSocket: 'no-debugger' as const, pageReloads: [], broadcasts: 1, reloaded: false },
+  ])(
+    'sends Page.reload to its own app, and broadcasts only when none can be sent ($inspectorSocket)',
+    async ({ inspectorSocket, pageReloads, broadcasts, reloaded }) => {
+      const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+      const server = await startStubDevServerAsync({
+        projectRoot: root,
+        targets,
+        messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
+        reloadTargets: 'stale',
+        inspectorSocket,
+      });
+      try {
+        const result = await executeAgentCliAsync(
+          root,
+          [
+            'runtime:reload',
+            '--ios',
+            '--dev-server-url',
+            server.url,
+            '--method',
+            'dev-server',
+            ...RELOAD_FLAGS,
+          ],
+          { reject: false }
+        );
+        expect(server.pageReloads(), result.all).toEqual(pageReloads);
+        expect(server.broadcasts()).toBe(broadcasts);
+        const report = JSON.parse(result.stdout);
+        expect(report.reloaded).toBe(reloaded);
+        if (!reloaded) {
+          expect(report.attempts[0].reason).toContain("outside this run's scope");
+          expect(result.stderr).not.toContain('--eas');
+          expect(result.stderr).not.toContain('tunnel');
+        }
+      } finally {
+        await server.close();
+      }
+    }
+  );
 });

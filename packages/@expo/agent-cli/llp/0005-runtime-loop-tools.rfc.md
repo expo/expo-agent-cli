@@ -340,15 +340,15 @@ The broadcast needs no platform tool, app id or device, and keeps state that is 
 
 `getpeers` is the handshake: an answer lists the clients and proves the protocol version. Silence means "does not speak this version", never "no peers".
 
-`--method` takes `auto` (default), `dev-server`, `runtime` or `device`. `auto` is a ladder: rung 1 is the broadcast, or `Page.reload` while the scope skips an app; rung 2 is the relaunch.
+`--method` takes `auto` (default), `dev-server`, `runtime` or `device`. `auto` is a ladder: rung 1 is the broadcast, or `Page.reload` while the scope skips an app or, off `--eas`, another platform's app is listed; rung 2 is the relaunch.
 
-| Mechanism                        | Chosen when                                                    | `method` / attempt `method`  | Own `verifiedBy`            | Page id kept | Unproved when pinned                  |
-| -------------------------------- | -------------------------------------------------------------- | ---------------------------- | --------------------------- | ------------ | ------------------------------------- |
-| Broadcast on `/message`          | `auto` or `dev-server`; the scope skips no app                 | `dev-server` / `dev-server`  | `message-socket-peers`      | no           | exit 22 if delivered, else 20         |
-| `Page.reload` to each own target | `auto` or `dev-server`; the scope skips an app (§Target owner) | `dev-server` / `page-reload` | `debugger-context-replaced` | yes          | exit 22 if a target answered, else 20 |
-| Local relaunch                   | `device`, or `auto` when rung 1 climbs, without `--eas`        | `device` / `device`          | `app-relaunch`              | yes          | —                                     |
-| EAS relaunch                     | the same, with `--eas` (§Cloud simulator)                      | `device` / `device`          | none                        | yes          | —                                     |
-| `expo.reloadAppAsync(reason)`    | `runtime` only                                                 | `runtime` / `runtime`        | `debugger-context-replaced` | yes          | exit 22 if called, else 20            |
+| Mechanism                        | Chosen when                                                                                                     | `method` / attempt `method`  | Own `verifiedBy`            | Page id kept | Unproved when pinned                  |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------- | --------------------------- | ------------ | ------------------------------------- |
+| Broadcast on `/message`          | `auto` or `dev-server`; neither `Page.reload` condition holds                                                   | `dev-server` / `dev-server`  | `message-socket-peers`      | no           | exit 22 if delivered, else 20         |
+| `Page.reload` to each own target | `auto` or `dev-server`; the scope skips an app (§Target owner), or off `--eas` another platform's app is listed | `dev-server` / `page-reload` | `debugger-context-replaced` | yes          | exit 22 if a target answered, else 20 |
+| Local relaunch                   | `device`, or `auto` when rung 1 climbs, without `--eas`                                                         | `device` / `device`          | `app-relaunch`              | yes          | —                                     |
+| EAS relaunch                     | the same, with `--eas` (§Cloud simulator)                                                                       | `device` / `device`          | none                        | yes          | —                                     |
+| `expo.reloadAppAsync(reason)`    | `runtime` only                                                                                                  | `runtime` / `runtime`        | `debugger-context-replaced` | yes          | exit 22 if called, else 20            |
 
 Rung 1 is decided on one observation after the bundle gate: a fresh target list and the device facts that place it. That observation serves dispatch, evidence, counts and the relaunch. When the read fails, or a device tool stops answering, the run keeps the preflight observation (in `smoke`, the last list its own reads placed).
 
@@ -363,6 +363,10 @@ Rung 1 ends in one of five outcomes. Under `auto`, the outcome decides whether t
 | unprovable    | no own target can keep the `Page.reload` marker, so no `Page.reload` was sent                                                                                                        | no              | yes           |
 
 When a mechanism ran, the shared observations of §What proves a reload decide the exit. An `acted` attempt says how many apps outside the scope it reached. Its failure text names no `--eas` and no tunnel on a local run. An `unprovable` run under a pinned `--method dev-server` says so and names `--method device`.
+
+Beside another platform's app, the broadcast would reload that app too, so its churn is not this app's proof. When no own target can take `Page.reload` (Expo Go for Android), and the scope skips no app, and the fresh read placed every app, rung 1 sends the broadcast after all, and its outcome is `acted`. On `--eas` the broadcast stays: `Page.reload` beside the other platform has no EAS proof. Tests: `src/runtime/reload/__tests__/rungOne-test.ts` "sends Page.reload beside the other platform's app, and broadcasts when it sends none" and "broadcasts beside the other platform's app on an EAS Simulator scope"; `e2e/__tests__/runtime-target-selection-test.ts` "sends Page.reload to its own app, and broadcasts only when none can be sent"; `e2e/__tests__/smoke-target-selection-test.ts` "reloads only its own app".
+
+When `smoke` stops inconclusive at `reload` beside another platform's app, looking again meets the same app. `reload.otherPlatforms` names those platforms, and the How line names `runtime:stop --<other platform>`, then `smoke` again. Test: `e2e/__tests__/smoke-target-selection-test.ts` "names runtime:stop for the other platform when its own app cannot take Page.reload".
 
 `Page.reload` targets share one deadline: the remaining budget, at most 8 s. The broadcast watches its peers for at most 8 s. So a rung 1 that climbs leaves the rest of `--timeout` to the relaunch.
 
@@ -572,7 +576,7 @@ The phase is the first rung of `runtime:reload` only, in the same process (§How
 
 `unproved` is not `failed`: nothing shows a fault in the app, only that the session read is unknown ([[0021-honest-reports]] §The rules).
 
-`reload.verifiedBy` follows §What proves a reload, and it is never `app-relaunch`. `reload` also carries `knownTargetIds`, `freshTargets`, `commandSocketReconnected`, `targetOutcomes` and `bundleServed`.
+`reload.verifiedBy` follows §What proves a reload, and it is never `app-relaunch`. `reload` also carries `knownTargetIds`, `freshTargets`, `commandSocketReconnected`, `targetOutcomes`, `bundleServed` and `otherPlatforms`.
 
 `reload` runs before `route`, because a reload sends the app back to its initial route. A `reloaded` disposition means the app acted (`reloaded: true` in §What proves a reload), not that it came back. Such a reload owes the settle and the runtime poll of a fresh launch (§The device that can open the app). An `unproved` reload owes neither.
 

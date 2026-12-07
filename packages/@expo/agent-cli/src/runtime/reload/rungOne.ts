@@ -3,9 +3,10 @@
 // Rung 1 of `runtime:reload`, which is also the `smoke` gate's reload.
 //
 // The dev server relays a broadcast to every app that loads from its port. While the run's scope
-// skips an app (another worktree's, or one beside the bound device), a broadcast would reload that
-// app too. Then rung 1 sends CDP `Page.reload` to this worktree's own targets instead, and proves it
-// on those targets. Everything that follows from that choice is decided here, once.
+// skips an app (another worktree's, or one beside the bound device), or another platform's app
+// loads from the port off EAS, a broadcast would reload that app too. Then rung 1 sends CDP `Page.reload` to
+// this worktree's own targets instead, and proves it on those targets. Everything that follows from
+// that choice is decided here, once.
 
 import type { NativePlatform } from '../../plan/types';
 import { probeDevServerAsync } from '../devServer';
@@ -269,10 +270,15 @@ export type RungOnePolicy = {
   bundleBlockers: { skipped: SkippedApp[]; undetermined: number };
   /** Listed apps outside `read` that the broadcast also reaches: other-platform and unplaced ones. */
   reachedOutside: number;
+  /**
+   * A `Page.reload` that sent nothing is followed by the broadcast: no app is skipped, and the
+   * fresh read placed every app, so the broadcast reaches only own and other-platform apps.
+   */
+  broadcastIfNoneSent: boolean;
   /** The platforms whose served bundle proves the reload: never one an app outside `read` can fetch. */
   bundlePlatforms: NativePlatform[] | 'any';
 } &
-  /** `page-reload` exactly when the scope skips an app. */
+  /** `page-reload` exactly when the scope skips an app, or off EAS, another platform's app is listed. */
   (
     | { mechanism: 'broadcast' | 'page-reload' }
     /**
@@ -298,7 +304,11 @@ export function rungOnePolicy(
 ): RungOnePolicy {
   const scoped: NativePlatform[] | 'any' =
     targetSelection.platform == null ? 'any' : [targetSelection.platform.value];
-  const broadcast = classifiedTargets.skipped.length === 0;
+  const skips = classifiedTargets.skipped.length > 0;
+  // An EAS Simulator scope keeps the broadcast beside the other platform's app: unproved on EAS.
+  const besideOtherPlatform =
+    classifiedTargets.otherPlatform.length > 0 && targetSelection.device?.backend !== 'cloud';
+  const broadcast = !skips && !besideOtherPlatform;
   const reached = [
     ...classifiedTargets.otherPlatform.map((entry) => entry.platform),
     ...classifiedTargets.undetermined.map(() => null),
@@ -319,7 +329,8 @@ export function rungOnePolicy(
       skipped: skippedAppsOf(classifiedTargets),
       undetermined: classifiedTargets.undetermined.length,
     },
-    reachedOutside: broadcast ? reached.length : 0,
+    reachedOutside: skips ? 0 : reached.length,
+    broadcastIfNoneSent: !broadcast && !skips && unread == null,
     bundlePlatforms:
       outside.length === 0 && scoped === 'any'
         ? 'any'
@@ -462,12 +473,24 @@ export async function runRungOneAsync(
         churn: CHURN_NOT_ASKED,
         relaunchWhy: `${policy.unread}, so no broadcast was sent and the app was relaunched instead`,
       };
-    case 'page-reload':
-      return await reloadOwnTargetsAsync(devServerUrl, {
+    case 'page-reload': {
+      const started = Date.now();
+      const reloaded = await reloadOwnTargetsAsync(devServerUrl, {
         policy,
         own: classifiedTargets.read,
-        deadline: Date.now() + Math.min(Math.max(0, budgetMs), PAGE_RELOAD_PROOF_MS),
+        otherPlatform: classifiedTargets.otherPlatform.length,
+        deadline: started + Math.min(Math.max(0, budgetMs), PAGE_RELOAD_PROOF_MS),
       });
+      // Expo Go for Android keeps no marker. Beside another platform's app only, the broadcast
+      // still reloads it, and the shared observations decide.
+      return policy.broadcastIfNoneSent && sentNothing(reloaded)
+        ? await broadcastAsync(devServerUrl, {
+            policy,
+            connectedApps: targets.length,
+            budgetMs: budgetMs - (Date.now() - started),
+          })
+        : reloaded;
+    }
     case 'broadcast':
       return await broadcastAsync(devServerUrl, {
         policy,
@@ -535,6 +558,15 @@ async function broadcastAsync(
       };
 }
 
+function sentNothing(outcome: RungOneOutcome): boolean {
+  return (
+    outcome.attempt.method === 'page-reload' &&
+    outcome.attempt.outcomes.every(
+      (each) => each.outcome === 'unsupported' || each.outcome === 'unmarkable'
+    )
+  );
+}
+
 /** How long one own target has to answer `Page.reload`. */
 const PAGE_RELOAD_ANSWER_MS = 4000;
 
@@ -548,7 +580,12 @@ const PAGE_RELOAD_ANSWER_MS = 4000;
  */
 async function reloadOwnTargetsAsync(
   devServerUrl: string,
-  { policy, own, deadline }: { policy: RungOnePolicy; own: CdpTarget[]; deadline: number }
+  {
+    policy,
+    own,
+    otherPlatform,
+    deadline,
+  }: { policy: RungOnePolicy; own: CdpTarget[]; otherPlatform: number; deadline: number }
 ): Promise<RungOneOutcome> {
   const provedOne = new AbortController();
   const outcomes = await Promise.all(
@@ -580,12 +617,11 @@ async function reloadOwnTargetsAsync(
   const attempt = targetProofAttempt(
     'page-reload',
     outcomes,
-    `${clause}${notes.length ? ` (${notes.join('; ')})` : ''}. No broadcast was sent, because the dev server relays it to every app, and this run skips ${policy.bundleBlockers.skipped.length} of them (\`skippedApps\`).`
+    `${clause}${notes.length ? ` (${notes.join('; ')})` : ''}. No broadcast was sent, because the dev server relays it to every app, and ${notOwn(policy.bundleBlockers.skipped.length, otherPlatform)}.`
   );
   const churn = {
     ...CHURN_NOT_ASKED,
-    reason:
-      "the dev server's command socket was not asked: the scope skips an app, and a broadcast reaches every app",
+    reason: `the dev server's command socket was not asked: a broadcast reaches every app, and ${notOwn(policy.bundleBlockers.skipped.length, otherPlatform)}`,
   };
   return kind === 'proved'
     ? { kind, proof: 'debugger-context-replaced', attempt, churn }
@@ -595,6 +631,17 @@ async function reloadOwnTargetsAsync(
         churn,
         relaunchWhy: `${clause}, so the app was relaunched on this worktree's device instead`,
       };
+}
+
+/** The apps on the dev server that are not this run's, as the reason a broadcast was not sent. */
+function notOwn(skipped: number, otherPlatform: number): string {
+  const apps = (count: number) => `${count} app${count === 1 ? '' : 's'}`;
+  return [
+    skipped > 0 ? `this run skips ${apps(skipped)} (\`skippedApps\`)` : null,
+    otherPlatform > 0 ? `${apps(otherPlatform)} on the other platform also load from it` : null,
+  ]
+    .filter((part) => part != null)
+    .join(', and ');
 }
 
 /** `Page.reload` to one own target, proved on it. The first target proved stops the other checks. */
