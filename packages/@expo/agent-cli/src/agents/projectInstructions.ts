@@ -59,15 +59,20 @@ export async function refreshProjectInstructionsAsync(
       if (error.code === 'ENOENT') return null;
       throw error;
     });
-  if (contents == null || !contents.split('\n').includes(BLOCK_START)) return;
+  if (contents == null) return;
+  // Git for Windows checks files out with CRLF line endings, and the markers are matched by line.
+  const crlf = contents.includes('\r\n');
+  const lf = crlf ? contents.replace(/\r\n/g, '\n') : contents;
+  if (!lf.split('\n').includes(BLOCK_START)) return;
   const filePath = await resolveAgentsMdPathAsync(projectRoot);
   const packageJson = await readProjectPackageJsonAsync(projectRoot);
-  const next = applyManagedBlock(
-    contents,
+  const rewritten = applyManagedBlock(
+    lf,
     generateAgentsMdBlock({
       projectName: packageJson?.name ?? null,
       linkedSkills: await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs),
     })
   );
+  const next = crlf ? rewritten.replace(/\n/g, '\r\n') : rewritten;
   if (next !== contents) await fs.promises.writeFile(filePath, next);
 }

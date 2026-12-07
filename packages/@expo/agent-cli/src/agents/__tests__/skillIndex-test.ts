@@ -108,6 +108,20 @@ describe('Indexing linked package skills', () => {
     expect(pruned).not.toContain('| expo-sqlite | usage |');
   });
 
+  // Git for Windows checks files out with CRLF line endings by default (core.autocrlf).
+  it('should rewrite a block in a CRLF file and keep its line endings', async () => {
+    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
+    const oldBlock = applyManagedBlock(null, '- Expo Go: compatible\n' + renderSkillIndex([]));
+    vol.writeFileSync('/app/AGENTS.md', `User rules\n\n${oldBlock}`.replace(/\n/g, '\r\n'));
+
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+
+    const refreshed = vol.readFileSync('/app/AGENTS.md', 'utf8') as string;
+    expect(refreshed).not.toContain('Expo Go: compatible');
+    expect(refreshed).toContain('| expo-sqlite | usage |');
+    expect(refreshed.replace(/\r\n/g, '')).not.toContain('\n');
+  });
+
   it('should not create instruction files or edit an unmanaged file', async () => {
     await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
     expect(vol.existsSync('/app/AGENTS.md')).toBe(false);
