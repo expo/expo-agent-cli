@@ -164,7 +164,7 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
     if (tsConfigPath != null || hasTypeScriptSourcesSync(projectRoot)) {
       // @ref llp/0010-agent-conventions.rfc.md §The fourth: `typecheck` — one cause, one code.
       if (dependenciesMissingSync(projectRoot)) {
-        throw dependenciesNotInstalledError('nothing was type-checked');
+        throw dependenciesNotInstalledError(projectRoot, 'nothing was type-checked');
       }
       throw compilerMissingError(tsConfigPath != null, lookupProjectBin(projectRoot, 'tsc'));
     }

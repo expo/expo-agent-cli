@@ -17,6 +17,7 @@ import {
   installStubFingerprintAsync,
   readEvents,
   setupFixtureAsync,
+  installPackageAsync,
 } from '../utils';
 
 /** The shape `status --json` prints, per `src/status/types.ts`. */
@@ -364,10 +365,7 @@ export async function initGitRepoAsync(projectRoot: string): Promise<void> {
  * has to be a project that pins the CLI, which is also the shape where that spawn is cheap.
  */
 export async function pinEasCliAsync(projectRoot: string): Promise<void> {
-  const manifestPath = path.join(projectRoot, 'package.json');
-  const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
-  manifest.devDependencies = { ...manifest.devDependencies, 'eas-cli': '^22.0.0' };
-  await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  await installPackageAsync(projectRoot, 'eas-cli', '^22.0.0', 'devDependencies');
 }
 
 /**

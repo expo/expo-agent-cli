@@ -12,7 +12,7 @@ import path from 'path';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { findUpProjectRootOrAssert } from '../utils/findUp';
-import { resolvePackageRootSync } from './nodeModules';
+import { listDependencyNames, resolvePackageRootSync } from './nodeModules';
 import type { AppState } from './types';
 
 /** The command that creates an app, named on the `Try:` line and in the `How:` sentence. */
@@ -82,10 +82,27 @@ export function findUpExpoAppRootOrAssert(cwd: string): string {
 export const INSTALL_DEPENDENCIES_COMMAND = `${PROGRAM_PREFIX} install`;
 
 /**
- * Whether this is an Expo app whose dependencies are not installed: its package.json declares
- * `expo`, and no `expo` resolves from the project root or a directory above it, where a workspace
- * hoists it. A fresh clone or a new git worktree is in this state.
+ * The packages that package.json declares, as dependency or dev dependency, and that do not
+ * resolve from the project root or a directory above it, where a workspace hoists them. All of
+ * them in a fresh clone or a new git worktree. Some of them after a merge or a checkout that
+ * added a package: a config plugin of that package then fails inside the build.
  */
+export function missingDependenciesSync(projectRoot: string): string[] {
+  let packageJson: {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  try {
+    packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  return listDependencyNames(packageJson).filter(
+    (name) => resolvePackageRootSync(projectRoot, name) == null
+  );
+}
+
+/** Whether this is an Expo app with a declared package that is not installed. */
 export function dependenciesMissingSync(projectRoot: string): boolean {
   return readAppStateSync(projectRoot) === 'dependencies-not-installed';
 }
@@ -98,7 +115,7 @@ export function readAppStateSync(projectRoot: string): AppState {
   if (!declaresExpoSync(projectRoot)) {
     return 'not-expo-app';
   }
-  return resolvePackageRootSync(projectRoot, 'expo') ? 'ready' : 'dependencies-not-installed';
+  return missingDependenciesSync(projectRoot).length ? 'dependencies-not-installed' : 'ready';
 }
 
 /**
@@ -106,17 +123,24 @@ export function readAppStateSync(projectRoot: string): AppState {
  *
  * @param outcome what did not happen, e.g. "nothing was installed".
  */
-export function dependenciesNotInstalledError(outcome: string): CommandError {
+export function dependenciesNotInstalledError(projectRoot: string, outcome: string): CommandError {
   const error = new CommandError(
     'DEPENDENCIES_NOT_INSTALLED',
     [
       `This project's dependencies are not installed, so ${outcome}.`,
-      `Why: package.json declares expo, and no expo resolves from this project or any directory above it. Every Expo tool reads the SDK and the project's packages from node_modules.`,
+      `Why: package.json declares ${describeMissing(missingDependenciesSync(projectRoot))}, which no node_modules of this project or a directory above it holds. Every Expo tool reads the SDK, the config plugins and the project's packages from node_modules.`,
       `How: run "${INSTALL_DEPENDENCIES_COMMAND}" with no arguments. It installs the lockfile. Then run this command again.`,
     ].join('\n')
   );
   error.suggestedCommand = INSTALL_DEPENDENCIES_COMMAND;
   return error;
+}
+
+/** "expo", or "expo-sqlite and 2 other packages". */
+function describeMissing(names: string[]): string {
+  const [first, ...rest] = names;
+  if (!rest.length) return first ?? 'packages';
+  return `${first} and ${rest.length} other package${rest.length === 1 ? '' : 's'}`;
 }
 
 /**
@@ -126,6 +150,6 @@ export function dependenciesNotInstalledError(outcome: string): CommandError {
  */
 export function assertDependenciesInstalledSync(projectRoot: string): void {
   if (dependenciesMissingSync(projectRoot)) {
-    throw dependenciesNotInstalledError('nothing ran');
+    throw dependenciesNotInstalledError(projectRoot, 'nothing ran');
   }
 }

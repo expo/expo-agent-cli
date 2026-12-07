@@ -42,7 +42,7 @@ export const NO_APP: Record<NoAppRule, NoAppState> = {
   // dev-client install and a first build for a project that may already declare and have both.
   'dependencies-not-installed': {
     reasons: [
-      `This project's dependencies are not installed: its package.json declares "expo", and no installed expo resolves from it.`,
+      `This project's dependencies are not installed: its package.json declares a package, "expo" or another, that no node_modules holds.`,
       `Every other fact of the plan is read from node_modules, so nothing is planned until "${INSTALL_DEPENDENCIES_COMMAND}" installs them.`,
     ],
     command: INSTALL_DEPENDENCIES_COMMAND,

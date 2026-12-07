@@ -248,6 +248,28 @@ export async function installStubExpoAsync(projectRoot: string): Promise<void> {
 }
 
 /**
+ * Declare a package in the project's package.json and put it in `node_modules`, the way an install
+ * does. A package that is only declared is the state after a merge, which commands refuse.
+ */
+export async function installPackageAsync(
+  projectRoot: string,
+  name: string,
+  version: string,
+  field: 'dependencies' | 'devDependencies' = 'dependencies'
+): Promise<void> {
+  const manifestPath = path.join(projectRoot, 'package.json');
+  const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+  manifest[field] = { ...manifest[field], [name]: version };
+  await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  const packageRoot = path.join(projectRoot, 'node_modules', ...name.split('/'));
+  await fs.promises.mkdir(packageRoot, { recursive: true });
+  await fs.promises.writeFile(
+    path.join(packageRoot, 'package.json'),
+    JSON.stringify({ name, version: version.replace(/^[~^]/, '') })
+  );
+}
+
+/**
  * Write the `node_modules/.bin/fingerprint` shims for a fixture that ships the stub
  * `@expo/fingerprint` package, so the project-state probe finds a fingerprint CLI to spawn.
  *

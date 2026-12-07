@@ -38,7 +38,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   // form runs, because every other form is `expo install`, which cannot read the SDK yet.
   const dependenciesMissing = dependenciesMissingSync(projectRoot);
   if (dependenciesMissing && plan.expoArgs.length > 0) {
-    throw dependenciesNotInstalledError('nothing was installed or checked');
+    throw dependenciesNotInstalledError(projectRoot, 'nothing was installed or checked');
   }
   const { exitCode, checkPayload, checkOutput } = dependenciesMissing
     ? {

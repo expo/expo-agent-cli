@@ -27,6 +27,7 @@ import {
   readLastBuildFile,
   readEvents,
   freePortAsync,
+  installPackageAsync,
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import {
@@ -518,10 +519,7 @@ describe('@expo/agent-cli dev', () => {
         expo.ios = { ...expo.ios, bundleIdentifier: 'com.example.changed' };
       });
     const installObserve = (projectRoot: string) =>
-      editDependencies(projectRoot, (dependencies) => ({
-        ...dependencies,
-        'expo-observe': '~57.0.19',
-      }));
+      installPackageAsync(projectRoot, 'expo-observe', '~57.0.19');
 
     it.each<[string, (projectRoot: string) => Promise<void>, string | null, unknown[]]>([
       ['starts the dev server and nothing else while nothing changed', async () => {}, null, SERVE],

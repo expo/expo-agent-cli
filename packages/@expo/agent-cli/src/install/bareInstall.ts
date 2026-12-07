@@ -5,7 +5,7 @@
 import { createForProject, resolveWorkspaceRoot } from '@expo/package-manager';
 
 import * as Log from '../log';
-import { dependenciesMissingSync } from '../project/expoApp';
+import { missingDependenciesSync } from '../project/expoApp';
 import { CommandError } from '../utils/errors';
 
 /**
@@ -16,7 +16,7 @@ import { CommandError } from '../utils/errors';
  *
  * @returns the package manager's exit code.
  * @throws {CommandError} `PACKAGE_MANAGER_NOT_FOUND` when the manager could not be started, and
- * `DEPENDENCIES_NOT_INSTALLED` when it exited 0 and `expo` still does not resolve.
+ * `DEPENDENCIES_NOT_INSTALLED` when it exited 0 and a declared package still does not resolve.
  */
 export async function runBareInstallAsync(projectRoot: string, json: boolean): Promise<number> {
   const cwd = resolveWorkspaceRoot(projectRoot) ?? projectRoot;
@@ -38,10 +38,11 @@ export async function runBareInstallAsync(projectRoot: string, json: boolean): P
     printCaptured(json, failure);
     exitCode = failure.status ?? 1;
   }
-  // @ref llp/0021-honest-reports.rfc.md — a 0 exit is not the answer; an expo that resolves is. No
-  // Try: line, because running the bare install again would only repeat this.
-  if (exitCode === 0 && dependenciesMissingSync(projectRoot)) {
-    throw stillUnresolvedError(command, cwd);
+  // @ref llp/0021-honest-reports.rfc.md — a 0 exit is not the answer; declared packages that
+  // resolve are. No Try: line, because running the bare install again would only repeat this.
+  const missing = exitCode === 0 ? missingDependenciesSync(projectRoot) : [];
+  if (missing.length) {
+    throw stillUnresolvedError(command, cwd, missing);
   }
   return exitCode;
 }
@@ -59,13 +60,14 @@ function asSpawnFailure(error: unknown): SpawnFailure {
   return typeof error === 'object' && error != null ? (error as SpawnFailure) : {};
 }
 
-function stillUnresolvedError(command: string, cwd: string): CommandError {
+function stillUnresolvedError(command: string, cwd: string, missing: string[]): CommandError {
+  const names = missing.join(', ');
   return new CommandError(
     'DEPENDENCIES_NOT_INSTALLED',
     [
-      `"${command}" exited 0 in ${cwd}, but expo still does not resolve from this project, so its dependencies are not installed.`,
-      `Why: what that install installed does not include this project's expo, for example a workspace that does not list this package.`,
-      `How: install this project with its package manager directly, and check that package.json and the lockfile list expo.`,
+      `"${command}" exited 0 in ${cwd}, but ${names} still does not resolve from this project, so its dependencies are not installed.`,
+      `Why: what that install installed does not include ${names}, for example a workspace that does not list this package.`,
+      `How: install this project with its package manager directly, and check that package.json and the lockfile list ${names}.`,
     ].join('\n')
   );
 }

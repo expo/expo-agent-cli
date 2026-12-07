@@ -525,29 +525,35 @@ describe('a package.json that is not an Expo app', () => {
   });
 });
 
-describe('an Expo app whose dependencies are not installed', () => {
-  // `expo` in package.json makes this an Expo app, so it is never refused as NOT_EXPO_APP. But the
-  // plan reads expo-dev-client and the fingerprint from node_modules, so without them it would plan
-  // a dev-client install and a new build. The answer is the bare install, first.
-  async function uninstalledAppAsync(): Promise<string> {
-    const directory = await fs.promises.realpath(
-      await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agent-cli-uninstalled-'))
-    );
-    await fs.promises.writeFile(
-      path.join(directory, 'package.json'),
-      JSON.stringify(
-        {
-          name: 'cloned',
-          version: '1.0.0',
-          dependencies: { expo: '~54.0.0', 'expo-dev-client': '~6.0.0' },
-        },
-        null,
-        2
-      )
-    );
-    return directory;
-  }
+/** A fresh clone: package.json declares expo, and nothing is installed. */
+async function clonedAppAsync(): Promise<string> {
+  const directory = await fs.promises.realpath(
+    await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agent-cli-uninstalled-'))
+  );
+  await fs.promises.writeFile(
+    path.join(directory, 'package.json'),
+    JSON.stringify(
+      {
+        name: 'cloned',
+        version: '1.0.0',
+        dependencies: { expo: '~54.0.0', 'expo-dev-client': '~6.0.0' },
+      },
+      null,
+      2
+    )
+  );
+  return directory;
+}
 
+// `expo` in package.json makes this an Expo app, so it is never refused as NOT_EXPO_APP. But the
+// plan reads expo-dev-client and the fingerprint from node_modules, so without them it would plan
+// a dev-client install and a new build. The answer is the bare install, first. After a merge that
+// adds a package, expo resolves and the new package does not: a config plugin of that package then
+// fails inside the build, so that state gets the same answer.
+describe.each([
+  ['with nothing installed', clonedAppAsync],
+  ['with one declared package not installed', () => setupFixtureAsync('broken-app')],
+])('an Expo app %s', (_shape, uninstalledAppAsync) => {
   // A command that acts on the app stops before it plans or spawns: each would otherwise fail inside
   // an Expo tool that cannot read the SDK, and name a fix that does not install the dependencies.
   it.each([
