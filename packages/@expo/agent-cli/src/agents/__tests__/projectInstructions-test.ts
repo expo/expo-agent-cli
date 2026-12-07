@@ -55,6 +55,10 @@ describe('Refreshing the managed block after a skill sync', () => {
     expect(refreshed).not.toContain('Expo Go: compatible');
     expect(refreshed).toContain('| expo-sqlite | usage |');
     expect(refreshed.replace(/\r\n/g, '')).not.toContain('\n');
+
+    vol.writeFileSync('/app/AGENTS.md', refreshed.replace(/\r\n$/, ''));
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(refreshed.replace(/\r\n$/, ''));
   });
 
   // Setup appends an LF block to a CRLF file, so a Windows checkout can hold both line endings.

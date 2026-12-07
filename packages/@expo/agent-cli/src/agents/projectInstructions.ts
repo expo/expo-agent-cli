@@ -68,12 +68,13 @@ export async function refreshProjectInstructionsAsync(
       await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs)
     )
   ).split('\n');
-  const eol = lines[start]!.endsWith('\r') ? '\r' : '';
-  const block = rewritten
-    .slice(start, rewritten.indexOf(BLOCK_END, start) + 1)
-    .map((line) => line + eol);
   const end = bare.indexOf(BLOCK_END, start);
-  const next = [...lines.slice(0, start), ...block, ...lines.slice(end + 1)].join('\n');
+  const block = rewritten.slice(start, rewritten.indexOf(BLOCK_END, start) + 1);
+  // The end marker keeps its own ending, since a file can end on it without a newline.
+  const eol = lines[start]!.endsWith('\r') ? '\r' : '';
+  const lastEol = lines[end]!.endsWith('\r') ? '\r' : '';
+  const blockLines = block.map((line, i) => line + (i === block.length - 1 ? lastEol : eol));
+  const next = [...lines.slice(0, start), ...blockLines, ...lines.slice(end + 1)].join('\n');
   if (next !== contents) await fs.promises.writeFile(filePath, next);
 }
 
