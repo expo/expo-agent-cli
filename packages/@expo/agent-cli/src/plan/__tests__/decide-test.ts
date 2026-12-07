@@ -890,7 +890,7 @@ describe(decideStartPlan, () => {
         'No bare native directories, so the native project comes from prebuild (CNG).',
         'expo-dev-client is a dependency.',
         'Expo Go cannot run this project: react-native-mmkv is not bundled in Expo Go.',
-        'No development build recorded for ios, so a build is needed.',
+        'No development build recorded for ios.',
       ]);
     });
   });
@@ -1297,6 +1297,23 @@ describe('the EAS device', () => {
       'EAS already has a finished "development-simulator" build for this fingerprint (build-1), so nothing is built: the EAS Simulator session installs that build.'
     );
     expect(plan.steps[0]!.reason).toContain('one is started that installs the build by id');
+  });
+
+  // N2-42, N2-51, N3-18: the plan said "a build is needed" beside "nothing is built".
+  it.each([
+    ['no recorded build', {}],
+    ['a recorded build of another fingerprint', recorded('ios', 'another-hash')],
+  ])(`says no build is needed when it rests on an EAS build, with %s`, (_, lastBuild) => {
+    const plan = decideStartPlan(createDevClientState(), {
+      ...eas,
+      buildBackend: backend('eas'),
+      easBuild: { id: 'build-1', profile: 'development-simulator' },
+      lastBuild,
+    });
+
+    const text = [...plan.reasons, ...plan.steps.map((step) => step.reason)].join('\n');
+    expect(text).toContain('so nothing is built');
+    expect(text).not.toMatch(/build is needed/);
   });
 
   it(`ignores a found build when the device is local — a local simulator has to have the app`, () => {

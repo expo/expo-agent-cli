@@ -618,6 +618,9 @@ interface Freshness {
 /**
  * Compare the project fingerprint against the last build `@expo/agent-cli` recorded for the platform.
  *
+ * Each sentence states a fact and no conclusion: a stale fingerprint can still end in no build,
+ * when EAS already has one, so the plan's steps say what is built.
+ *
  * Anything short of a proven match is planned as a build. A missing fingerprint (the
  * `fingerprint` CLI is unavailable or failed) and a missing record both mean "cannot prove the
  * installed app matches this project".
@@ -653,10 +656,10 @@ function describeFreshness(
 
   const recorded = lastBuild[platform];
   if (recorded == null) {
-    return freshness(false, `No development build recorded for ${platform}, so a build is needed.`);
+    return freshness(false, `No development build recorded for ${platform}.`);
   }
   if (recorded.hash !== hash) {
-    const summary = `The project fingerprint (${shortHash(hash)}) differs from the last recorded build (${shortHash(recorded.hash)}), so a new build is needed.`;
+    const summary = `The project fingerprint (${shortHash(hash)}) differs from the last recorded build (${shortHash(recorded.hash)}).`;
     const impact = classifyAgainstRecordedBuild(platform, recorded, state.fingerprint);
     // `null` is the comparison saying it could not tell — an older record that stored only a hash,
     // or a fingerprint run that returned no sources. Its own sentence says which, and it is worth
