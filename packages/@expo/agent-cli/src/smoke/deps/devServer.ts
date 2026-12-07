@@ -69,7 +69,8 @@ async function startDevServer(
   server: DevServerState
 ): ReturnType<SmokeDeps['startDevServer']> {
   const { projectRoot, options } = ctx;
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke — the start binds a local device.
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke — the start binds a local device,
+  // so a refused session of the last `dev` stops it first.
   if (ctx.cloudRoute.current !== 'required' && lastDevSession(projectRoot, options.platform)) {
     const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
     if (refusal) {

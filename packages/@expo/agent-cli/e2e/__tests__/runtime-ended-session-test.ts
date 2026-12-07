@@ -191,8 +191,8 @@ it.each(cases)(
   60_000
 );
 
-// `smoke` binds a local device when it finds none, in its own boot or in the dev server it starts.
-// The session of the last `dev` is not replaced.
+// After the session of the last `dev` ends, `smoke` binds no local device in its boot or in the dev
+// server it starts. The phase fails with the refusal.
 it.each([
   { platform: 'ios', devServer: 'running', phase: 'boot-device' },
   { platform: 'android', devServer: 'running', phase: 'boot-device' },
