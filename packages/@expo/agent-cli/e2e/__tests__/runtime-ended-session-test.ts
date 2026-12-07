@@ -207,7 +207,7 @@ it.each([
         ? await startStubDevServerAsync({ projectRoot: root, targets: [] })
         : null;
     const release = server ? await holdLockForAsync(root, server) : () => {};
-    const port = await freePortAsync();
+    const port = server ? null : await freePortAsync();
     try {
       const result = await executeAgentCliAsync(
         root,
@@ -220,7 +220,11 @@ it.each([
         ],
         {
           reject: false,
-          env: { ...env, ...startedDevServerEnv(port), AGENT_CLI_COLD_ATTACH_MS: '200' },
+          env: {
+            ...env,
+            ...(port == null ? {} : startedDevServerEnv(port)),
+            AGENT_CLI_COLD_ATTACH_MS: '200',
+          },
         }
       );
       expect(result.exitCode, result.all).toBe(20);
