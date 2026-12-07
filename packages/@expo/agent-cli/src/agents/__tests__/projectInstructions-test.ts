@@ -1,6 +1,6 @@
 import { vol } from 'memfs';
 
-import { applyManagedBlock } from '../agentsMd';
+import { applyManagedBlock, BLOCK_START } from '../agentsMd';
 import { refreshProjectInstructionsAsync } from '../projectInstructions';
 import { renderSkillIndex } from '../skillIndex';
 import type { DiscoveredSkill } from '../../skills/types';
@@ -55,6 +55,21 @@ describe('Refreshing the managed block after a skill sync', () => {
     expect(refreshed).not.toContain('Expo Go: compatible');
     expect(refreshed).toContain('| expo-sqlite | usage |');
     expect(refreshed.replace(/\r\n/g, '')).not.toContain('\n');
+  });
+
+  // Setup appends an LF block to a CRLF file, so a Windows checkout can hold both line endings.
+  it('should keep the bytes outside the block and the line ending of the block in a mixed file', async () => {
+    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
+    const oldBlock = applyManagedBlock(null, '- Expo Go: compatible\n' + renderSkillIndex([]));
+    vol.writeFileSync('/app/AGENTS.md', `User rules\r\n\r\n${oldBlock}\nFooter\n`);
+
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+
+    const refreshed = vol.readFileSync('/app/AGENTS.md', 'utf8') as string;
+    expect(refreshed).not.toContain('Expo Go: compatible');
+    expect(refreshed).toMatch(/^User rules\r\n\r\n<!-- BEGIN[^\r]*\n/);
+    expect(refreshed).toMatch(/-->\n\nFooter\n$/);
+    expect(applyManagedBlock(refreshed, 'x').split(BLOCK_START)).toHaveLength(2);
   });
 
   it('should not create instruction files or edit an unmanaged file', async () => {

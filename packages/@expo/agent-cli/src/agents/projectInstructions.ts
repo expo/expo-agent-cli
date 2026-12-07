@@ -9,6 +9,7 @@ import type { DiscoveredSkill } from '../skills/types';
 import {
   AGENTS_MD_FILE,
   applyManagedBlock,
+  BLOCK_END,
   BLOCK_START,
   resolveAgentsMdPathAsync,
   writeManagedBlockAsync,
@@ -53,19 +54,26 @@ export async function refreshProjectInstructionsAsync(
       throw error;
     });
   if (contents == null) return;
-  // Git for Windows checks files out with CRLF line endings, and the markers are matched by line.
-  const crlf = contents.includes('\r\n');
-  const lf = crlf ? contents.replace(/\r\n/g, '\n') : contents;
-  if (!lf.split('\n').includes(BLOCK_START)) return;
+  // Git for Windows checks files out with CRLF line endings, and setup appends an LF block, so
+  // markers are matched without `\r`, the block keeps its own line ending, and the rest is kept.
+  const lines = contents.split('\n');
+  const bare = lines.map((line) => line.replace(/\r$/, ''));
+  const start = bare.indexOf(BLOCK_START);
+  if (start < 0) return;
   const filePath = await resolveAgentsMdPathAsync(projectRoot);
   const rewritten = applyManagedBlock(
-    lf,
+    bare.join('\n'),
     await renderBlockAsync(
       projectRoot,
       await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs)
     )
-  );
-  const next = crlf ? rewritten.replace(/\n/g, '\r\n') : rewritten;
+  ).split('\n');
+  const eol = lines[start]!.endsWith('\r') ? '\r' : '';
+  const block = rewritten
+    .slice(start, rewritten.indexOf(BLOCK_END, start) + 1)
+    .map((line) => line + eol);
+  const end = bare.indexOf(BLOCK_END, start);
+  const next = [...lines.slice(0, start), ...block, ...lines.slice(end + 1)].join('\n');
   if (next !== contents) await fs.promises.writeFile(filePath, next);
 }
 
