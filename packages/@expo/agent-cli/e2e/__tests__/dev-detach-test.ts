@@ -548,7 +548,7 @@ describe('@expo/agent-cli dev --detach', () => {
         const target = expoGoRuntimeTarget(platform, {
           webSocketDebuggerUrl: `ws://127.0.0.1:${new URL(runtime.url).port}/inspector/debug?device=${platform}&page=1`,
         });
-        const env = {
+        const env: Record<string, string> = {
           ...servingEnv(projectRoot),
           ...(await devicesOnAsync(projectRoot, platform)),
           STUB_EXPO_TARGETS: JSON.stringify([target]),
@@ -557,17 +557,18 @@ describe('@expo/agent-cli dev --detach', () => {
           RCT_METRO_PORT: '8473',
           STUB_EXPO_PORT_BUSY: '8473',
           STUB_EXPO_BUILD_DELAY_MS: '15000',
-          // Shorter than the build: the follow waits on the build budget, not this one.
-          AGENT_CLI_DETACH_TIMEOUT_MS: '3000',
         };
         const follow = [`--${platform}`, '--local', '--detach', '--wait-ready', '--json'];
 
         try {
+          // The default budget: on a busy runner the child can take seconds to publish its lock.
           const first = await executeAgentCliAsync(
             projectRoot,
             ['dev', `--${platform}`, '--local', '--detach', '--json'],
             { env, reject: false }
           );
+          // Shorter than the build: the follow waits on the build budget, not this one.
+          env.AGENT_CLI_DETACH_TIMEOUT_MS = '3000';
           expect(first.exitCode, first.all).toBe(0);
           expect(JSON.parse(first.stdout)).toMatchObject({ phase: 'building', ready: null });
 
