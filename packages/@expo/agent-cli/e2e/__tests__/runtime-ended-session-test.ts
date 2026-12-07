@@ -37,7 +37,7 @@ async function setupAsync(platform: Platform, status: string) {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
   await installStubEasAsync(root);
   await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR], bind: false });
-  // A local emulator is up and unbound, so a run that falls back to a local device finds one.
+  // A stub `adb` under a fake SDK, so a run that falls back to a local device uses no real Android tool.
   const adb = await installStubAdbAsync(root, 'host.exp.exponent', { bound: false });
   await writeCloudBindingAsync(expoHomeOf(root), root, { platform, id: 'A' });
   await writeCloudSessionFileAsync(root, 'A');
