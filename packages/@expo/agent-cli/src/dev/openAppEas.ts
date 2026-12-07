@@ -141,7 +141,8 @@ export async function openAppOnEasAsync(
   }
   // The session's own open leaves an Android development build on the launcher home screen
   // (ENG-29348), so that case sends the launcher URL as for a session that was already up.
-  if (session.started && (options.expoGo || platform === 'ios')) {
+  const sessionOpenLoadsApp = options.expoGo || platform === 'ios';
+  if (session.started && sessionOpenLoadsApp) {
     event('open_app_eas_opened', { platform, sessionId: session.sessionId, started: true });
     return { ...base, opened: true, reason: null };
   }

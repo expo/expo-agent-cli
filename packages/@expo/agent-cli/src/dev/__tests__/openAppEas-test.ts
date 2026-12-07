@@ -334,13 +334,17 @@ describe(openAppOnEasAsync, () => {
 
   // ENG-29348: the session's own open left an Android development build on the launcher home screen.
   it.each([
-    ['an Android development build', { platform: 'android', expoGo: false }, true],
-    ['an iOS development build', { platform: 'ios', expoGo: false }, false],
+    [
+      'an Android development build',
+      { platform: 'android', expoGo: false, buildId: 'build-1' },
+      true,
+    ],
+    ['an iOS development build', { platform: 'ios', expoGo: false, buildId: 'build-1' }, false],
     ['Expo Go on Android', { platform: 'android', expoGo: true }, false],
   ] as const)(
     `after it starts a session for %s, sends the launcher URL only for an Android development build`,
     async (_case, app, sends) => {
-      const report = await open({ ...app, buildId: 'build-1' });
+      const report = await open(app);
 
       expect(report).toMatchObject({ opened: true, started: true, sessionId: STARTED });
       expect(vi.mocked(openRouteAsync).mock.calls.map(([, options]) => options.route)).toEqual(
