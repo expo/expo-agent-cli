@@ -312,6 +312,48 @@ describe('@expo/agent-cli agents:setup', () => {
     );
   });
 
+  // The stub `expo install` installs nothing, so the test writes what the package manager would.
+  it('should refresh only the managed block after `install` changes the project facts', async () => {
+    await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), '# User rules\n');
+    await executeAgentCliAsync(projectRoot, [
+      'agents:setup',
+      '--yes',
+      '--no-plugins',
+      '--agent',
+      'claude-code',
+    ]);
+    const before = readProjectFile(projectRoot, 'AGENTS.md')!;
+    expect(before).toContain('- Dev client: `expo-dev-client` is not installed');
+    // A line the user added after setup: only setup migrates Expo commands outside the block.
+    const userText = '# User rules\n\nRun `npx expo start` to start.\n\n';
+    await fs.promises.writeFile(
+      path.join(projectRoot, 'AGENTS.md'),
+      before.replace('# User rules\n\n', userText)
+    );
+    const devClientDir = path.join(projectRoot, 'node_modules', 'expo-dev-client');
+    await fs.promises.mkdir(devClientDir);
+    await fs.promises.writeFile(
+      path.join(devClientDir, 'package.json'),
+      '{"name":"expo-dev-client","version":"6.0.0"}'
+    );
+    const packageJsonPath = path.join(projectRoot, 'package.json');
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    packageJson.dependencies['expo-dev-client'] = '6.0.0';
+    await fs.promises.writeFile(packageJsonPath, JSON.stringify(packageJson));
+
+    await executeAgentCliAsync(projectRoot, ['install', 'expo-dev-client', '--json']);
+
+    const after = readProjectFile(projectRoot, 'AGENTS.md')!;
+    expect(after).toContain('- Dev client: `expo-dev-client` is installed');
+    expect(after.split(BLOCK_START)[0]).toBe(userText);
+  });
+
+  it('should not create AGENTS.md on `install` in a project without the managed block', async () => {
+    await executeAgentCliAsync(projectRoot, ['install', 'expo-dev-client', '--json']);
+
+    expect(readProjectFile(projectRoot, 'AGENTS.md')).toBeNull();
+  });
+
   it('should not refresh either instruction file when setup opts out', async () => {
     await executeAgentCliAsync(projectRoot, [
       'agents:setup',

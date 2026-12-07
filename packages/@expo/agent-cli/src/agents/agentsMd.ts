@@ -84,6 +84,30 @@ export async function writeManagedBlockAsync(
   return { path: AGENTS_MD_FILE, action: contents == null ? 'created' : 'updated' };
 }
 
+/**
+ * Replace an existing managed block and change nothing else: no file is created, no block is
+ * appended, and the text outside the markers is not migrated.
+ */
+export async function refreshManagedBlockAsync(
+  projectRoot: string,
+  renderBody: () => Promise<string>
+): Promise<AgentsMdResult | null> {
+  const filePath = await resolveAgentsMdPathAsync(projectRoot);
+  const contents = await fs.promises.readFile(filePath, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (contents == null || !contents.split('\n').includes(BLOCK_START)) {
+    return null;
+  }
+  const next = applyManagedBlock(contents, await renderBody());
+  if (next === contents) {
+    return { path: AGENTS_MD_FILE, action: 'skipped' };
+  }
+  await fs.promises.writeFile(filePath, next);
+  return { path: AGENTS_MD_FILE, action: 'updated' };
+}
+
 /** Keep template examples consistent with the managed commands, including Bun runners. */
 function rewriteExpoCommands(contents: string): string {
   return (

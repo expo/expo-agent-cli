@@ -1,3 +1,4 @@
+import { refreshProjectInstructionsAsync } from '../agents/projectInstructions';
 import { refreshDocsAfterInstallAsync } from '../docs/autoSync';
 import { buildInstallFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { FollowUp } from '../followups/types';
@@ -78,11 +79,28 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   }
 
   if (!plan.check) {
+    await refreshInstructionsAsync(projectRoot, plan.json);
     await refreshDocsAfterInstallAsync(projectRoot);
   }
 
   await reportAsync(projectRoot, plan, { exitCode, impact, checkPayload, checkOutput });
   return exitCode;
+}
+
+/**
+ * @ref llp/0006-agent-native-cli-surface.rfc.md §Shared instruction files
+ * An install changes facts the AGENTS.md managed block states, such as the dev client and Expo Go
+ * lines. Best-effort, like the other post-install steps: a block it cannot rewrite fails no install.
+ */
+async function refreshInstructionsAsync(projectRoot: string, silent: boolean): Promise<void> {
+  try {
+    const result = await refreshProjectInstructionsAsync(projectRoot);
+    if (result?.action === 'updated' && !silent) {
+      Log.progress(`Updated the managed block in ${result.path}.`);
+    }
+  } catch (error: any) {
+    if (!silent) Log.warn(`Skipping the AGENTS.md refresh: ${error.message}`);
+  }
 }
 
 /**
