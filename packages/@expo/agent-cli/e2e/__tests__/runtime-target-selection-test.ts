@@ -764,7 +764,11 @@ describe("runtime:reload beside the other platform's app", () => {
         expect(server.broadcasts()).toBe(broadcasts);
         const report = JSON.parse(result.stdout);
         expect(report.reloaded).toBe(reloaded);
-        if (!reloaded) {
+        if (reloaded) {
+          expect(report.attempts[0].reason).toContain(
+            '1 app on the other platform also loads from it.'
+          );
+        } else {
           expect(report.attempts[0].reason).toContain("outside this run's scope");
           expect(result.stderr).not.toContain('--eas');
           expect(result.stderr).not.toContain('tunnel');

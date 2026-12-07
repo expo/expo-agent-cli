@@ -638,7 +638,9 @@ function notOwn(skipped: number, otherPlatform: number): string {
   const apps = (count: number) => `${count} app${count === 1 ? '' : 's'}`;
   return [
     skipped > 0 ? `this run skips ${apps(skipped)} (\`skippedApps\`)` : null,
-    otherPlatform > 0 ? `${apps(otherPlatform)} on the other platform also load from it` : null,
+    otherPlatform > 0
+      ? `${apps(otherPlatform)} on the other platform also load${otherPlatform === 1 ? 's' : ''} from it`
+      : null,
   ]
     .filter((part) => part != null)
     .join(', and ');
