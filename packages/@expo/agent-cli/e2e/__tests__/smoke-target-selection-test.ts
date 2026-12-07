@@ -117,7 +117,6 @@ describe("smoke beside the other platform's app", () => {
     deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
     appId: 'host.exp.exponent',
   });
-  const other = { ios: 'android', android: 'ios' } as const;
 
   it.each(['ios', 'android'] as const)('reloads only its own app (--%s)', async (platform) => {
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
@@ -139,8 +138,34 @@ describe("smoke beside the other platform's app", () => {
       expect(JSON.parse(result.stdout).reload).toMatchObject({
         disposition: 'reloaded',
         verifiedBy: 'debugger-context-replaced',
-        otherPlatforms: [other[platform]],
+        reachedOtherPlatforms: [],
       });
+    } finally {
+      await server.close();
+    }
+  });
+
+  // The other app is not the cause when this app took Page.reload and did not prove it.
+  it('names no runtime:stop when its own app answered Page.reload and kept its context', async () => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [ios, android],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=android' },
+      reloadTargets: 'stale',
+      pageReload: 'keeps-context',
+      inspectorEvaluate: () => 1,
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', '--android', ...attachArgs(server.url), '--no-start', '--timeout', '10s'],
+        { reject: false }
+      );
+      expect(result.exitCode, result.all).toBe(22);
+      expect(server.pageReloads()).toEqual(['android']);
+      expect(result.stderr).not.toContain('runtime:stop');
+      expect(JSON.parse(result.stdout).reload.reachedOtherPlatforms).toEqual([]);
     } finally {
       await server.close();
     }
@@ -163,6 +188,7 @@ describe("smoke beside the other platform's app", () => {
       );
       expect(result.exitCode, result.all).toBe(22);
       expect(server.broadcasts()).toBe(1);
+      expect(JSON.parse(result.stdout).reload.reachedOtherPlatforms).toEqual(['ios']);
       expect(result.stderr).toContain(
         'Run "npx @expo/agent-cli runtime:stop --ios", then run this gate again.'
       );

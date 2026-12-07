@@ -366,7 +366,7 @@ When a mechanism ran, the shared observations of §What proves a reload decide t
 
 Beside another platform's app, the broadcast would reload that app too, so its churn is not this app's proof. When no own target can take `Page.reload` (Expo Go for Android), and the scope skips no app, and the fresh read placed every app, rung 1 sends the broadcast after all, and its outcome is `acted`. On `--eas` the broadcast stays: `Page.reload` beside the other platform has no EAS proof. Tests: `src/runtime/reload/__tests__/rungOne-test.ts` "sends Page.reload beside the other platform's app, and broadcasts when it sends none" and "broadcasts beside the other platform's app on an EAS Simulator scope"; `e2e/__tests__/runtime-target-selection-test.ts` "sends Page.reload to its own app, and broadcasts only when none can be sent"; `e2e/__tests__/smoke-target-selection-test.ts` "reloads only its own app".
 
-When `smoke` stops inconclusive at `reload` beside another platform's app, looking again meets the same app. `reload.otherPlatforms` names those platforms, and the How line names `runtime:stop --<other platform>`, then `smoke` again. Test: `e2e/__tests__/smoke-target-selection-test.ts` "names runtime:stop for the other platform when its own app cannot take Page.reload".
+When `smoke`'s broadcast also reached another platform's app and nothing else proved the reload, looking again meets the same app. `reload.reachedOtherPlatforms` names those platforms, and the How line names `runtime:stop --<other platform>`, then `smoke` again. After a `Page.reload` the list is empty and the How line names no `runtime:stop`: the other app is not why this app's proof did not come. Tests: `e2e/__tests__/smoke-target-selection-test.ts` "names runtime:stop for the other platform when its own app cannot take Page.reload" and "names no runtime:stop when its own app answered Page.reload and kept its context".
 
 `Page.reload` targets share one deadline: the remaining budget, at most 8 s. The broadcast watches its peers for at most 8 s. So a rung 1 that climbs leaves the rest of `--timeout` to the relaunch.
 
@@ -576,7 +576,7 @@ The phase is the first rung of `runtime:reload` only, in the same process (§How
 
 `unproved` is not `failed`: nothing shows a fault in the app, only that the session read is unknown ([[0021-honest-reports]] §The rules).
 
-`reload.verifiedBy` follows §What proves a reload, and it is never `app-relaunch`. `reload` also carries `knownTargetIds`, `freshTargets`, `commandSocketReconnected`, `targetOutcomes`, `bundleServed` and `otherPlatforms`.
+`reload.verifiedBy` follows §What proves a reload, and it is never `app-relaunch`. `reload` also carries `knownTargetIds`, `freshTargets`, `commandSocketReconnected`, `targetOutcomes`, `bundleServed` and `reachedOtherPlatforms`.
 
 `reload` runs before `route`, because a reload sends the app back to its initial route. A `reloaded` disposition means the app acted (`reloaded: true` in §What proves a reload), not that it came back. Such a reload owes the settle and the runtime poll of a fresh launch (§The device that can open the app). An `unproved` reload owes neither.
 

@@ -44,7 +44,7 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
         reloadJson.commandSocketReconnected = result.commandSocketReconnected;
         reloadJson.targetOutcomes = result.targetOutcomes;
         reloadJson.bundleServed = result.bundleServed;
-        reloadJson.otherPlatforms = result.otherPlatforms;
+        reloadJson.reachedOtherPlatforms = result.reachedOtherPlatforms;
         if (result.ok) {
           reloadJson.disposition = 'reloaded';
           reloadJson.verifiedBy = result.verifiedBy;

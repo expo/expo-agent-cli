@@ -20,7 +20,7 @@ export function noReload(): SmokeReloadJson {
     commandSocketReconnected: null,
     targetOutcomes: [],
     bundleServed: null,
-    otherPlatforms: [],
+    reachedOtherPlatforms: [],
   };
 }
 

@@ -131,7 +131,7 @@ export function reloaded(overrides: Partial<Answer<'reloadApp'>> = {}): Answer<'
     commandSocketReconnected: true,
     targetOutcomes: [],
     bundleServed: false,
-    otherPlatforms: [],
+    reachedOtherPlatforms: [],
     reason: null,
     ...overrides,
   };

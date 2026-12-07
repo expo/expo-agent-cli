@@ -132,9 +132,9 @@ function explainOutcome(run: SmokeRun): string {
   const how =
     run.outcome === 'failed'
       ? `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`
-      : culprit?.id === 'reload' && run.reload.otherPlatforms.length > 0
+      : culprit?.id === 'reload' && run.reload.reachedOtherPlatforms.length > 0
         ? // @ref llp/0005 §The app under test is the code on disk
-          `An app on ${run.reload.otherPlatforms.join(' and ')} loads from the same dev server, so the reload could not be proved on this app alone, and looking again meets the same app. Run ${run.reload.otherPlatforms.map((platform) => `"${PROGRAM_PREFIX} runtime:stop --${platform}"`).join(' and ')}, then run this gate again.`
+          `The reload also reached the app on ${run.reload.reachedOtherPlatforms.join(' and ')}, because this app could not take a reload of its own, and looking again meets the same app. Run ${run.reload.reachedOtherPlatforms.map((platform) => `"${PROGRAM_PREFIX} runtime:stop --${platform}"`).join(' and ')}, then run this gate again.`
         : run.appMismatchKind === 'stale-build'
           ? // @ref llp/0005 §The app under test is the build of the project on disk
             'The app answered, and it is the build from before a native change, so every reading above is about the old build. Looking again reads the same build. Run the first "Suggested next:" command, which builds the app again, then run this gate again.'

@@ -189,7 +189,7 @@ export interface SmokeDeps {
     commandSocketReconnected: boolean;
     targetOutcomes: SmokeReloadJson['targetOutcomes'];
     bundleServed: boolean;
-    otherPlatforms: SmokeReloadJson['otherPlatforms'];
+    reachedOtherPlatforms: SmokeReloadJson['reachedOtherPlatforms'];
     reason: string | null;
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
