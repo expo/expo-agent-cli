@@ -135,11 +135,11 @@ export async function refreshSkillIndexAsync(
   if (next !== contents) await fs.promises.writeFile(filePath, next);
 }
 
-/** A scoped package keeps its readable `@`; the link text escapes it instead. */
+/** Keep the `@` and `+` of scoped and pnpm store paths, so the raw link is the real path. */
 function markdownHref(filePath: string): string {
   return filePath
     .split('/')
-    .map((segment) => encodeURIComponent(segment).replace(/^%40/, '@'))
+    .map((segment) => encodeURIComponent(segment).replace(/%40/g, '@').replace(/%2B/g, '+'))
     .join('/');
 }
 

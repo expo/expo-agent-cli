@@ -72,12 +72,12 @@ describe('Indexing linked package skills', () => {
       {
         packageName: 'pkg|<tag>\n@secret',
         name: 'x`y',
-        path: 'node_modules/@scope/pkg/skills/usage/SKILL.md',
+        path: 'node_modules/.pnpm/@scope+pkg@1.0.0/node_modules/@scope/pkg/skills/usage/SKILL.md',
       },
     ]);
     // `@` keeps a link from becoming a Claude import, and still opens the file it names.
     expect(table).toContain(
-      '[node_modules/&#64;scope/pkg/skills/usage/SKILL.md](node_modules/@scope/pkg/skills/usage/SKILL.md)'
+      '[node_modules/.pnpm/&#64;scope+pkg&#64;1.0.0/node_modules/&#64;scope/pkg/skills/usage/SKILL.md](node_modules/.pnpm/@scope+pkg@1.0.0/node_modules/@scope/pkg/skills/usage/SKILL.md)'
     );
     expect(table).toContain('pkg&#124;&lt;tag&gt; &#64;secret');
     expect(table).not.toContain('\n@secret');
