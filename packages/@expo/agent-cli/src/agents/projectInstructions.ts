@@ -14,7 +14,7 @@ import {
   writeManagedBlockAsync,
 } from './agentsMd';
 import { generateAgentsMdBlock } from './content';
-import { collectLinkedSkillsAsync } from './skillIndex';
+import { collectLinkedSkillsAsync, type LinkedSkill } from './skillIndex';
 import type { AgentsMdResult } from './types';
 
 /** Shared by setup and scaffolding, including projects whose dependencies are not installed. */
@@ -22,7 +22,6 @@ export async function writeProjectInstructionsAsync(
   projectRoot: string,
   discovered?: DiscoveredSkill[] | null
 ): Promise<AgentsMdResult> {
-  const packageJson = await readProjectPackageJsonAsync(projectRoot);
   discovered ??= await discoverSkillsAsync(projectRoot).catch(() => null);
   const linkedSkills =
     discovered == null
@@ -32,13 +31,7 @@ export async function writeProjectInstructionsAsync(
           discovered,
           getAllAgents().map((agent) => agent.skillsDir)
         );
-  return writeManagedBlockAsync(
-    projectRoot,
-    generateAgentsMdBlock({
-      projectName: packageJson?.name ?? null,
-      linkedSkills,
-    })
-  );
+  return writeManagedBlockAsync(projectRoot, await renderBlockAsync(projectRoot, linkedSkills));
 }
 
 /**
@@ -65,14 +58,21 @@ export async function refreshProjectInstructionsAsync(
   const lf = crlf ? contents.replace(/\r\n/g, '\n') : contents;
   if (!lf.split('\n').includes(BLOCK_START)) return;
   const filePath = await resolveAgentsMdPathAsync(projectRoot);
-  const packageJson = await readProjectPackageJsonAsync(projectRoot);
   const rewritten = applyManagedBlock(
     lf,
-    generateAgentsMdBlock({
-      projectName: packageJson?.name ?? null,
-      linkedSkills: await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs),
-    })
+    await renderBlockAsync(
+      projectRoot,
+      await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs)
+    )
   );
   const next = crlf ? rewritten.replace(/\n/g, '\r\n') : rewritten;
   if (next !== contents) await fs.promises.writeFile(filePath, next);
+}
+
+async function renderBlockAsync(
+  projectRoot: string,
+  linkedSkills: LinkedSkill[] | null
+): Promise<string> {
+  const packageJson = await readProjectPackageJsonAsync(projectRoot);
+  return generateAgentsMdBlock({ projectName: packageJson?.name ?? null, linkedSkills });
 }
