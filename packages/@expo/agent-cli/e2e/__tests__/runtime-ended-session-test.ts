@@ -12,8 +12,9 @@ import {
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
-import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
-import { BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+import { executeAgentCliAsync, expoHomeOf, holdLockForAsync, setupFixtureAsync } from '../utils';
+import { BOOTED_SIMULATOR, installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
+import { attachArgs, phaseOf } from './smokeFixtures';
 
 const apps = {
   /** A stale app on the local simulator, on the same dev server. */
@@ -30,6 +31,8 @@ async function setupAsync(platform: Platform, status: string) {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
   await installStubEasAsync(root);
   await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR], bind: false });
+  // A local emulator is up and unbound, so a run that falls back to a local device finds one.
+  const adb = await installStubAdbAsync(root, 'host.exp.exponent', { bound: false });
   await writeCloudBindingAsync(expoHomeOf(root), root, { platform, id: 'A' });
   await writeCloudSessionFileAsync(root, 'A');
   const store = path.join(root, '.stub-sessions.json');
@@ -58,7 +61,10 @@ async function setupAsync(platform: Platform, status: string) {
       deviceBackend: 'eas',
     })
   );
-  return { root, env: { AGENT_CLI_NO_DEVICE: '0', STUB_SIM_STORE: store, STUB_SIM_SESSIONS: '0' } };
+  return {
+    root,
+    env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_SIM_STORE: store, STUB_SIM_SESSIONS: '0' },
+  };
 }
 
 const cases: {
@@ -173,6 +179,32 @@ it.each(cases)(
         expect(error.suggestedCommand).toContain(`dev --${platform} --eas`);
       }
     } finally {
+      await server.close();
+    }
+  },
+  60_000
+);
+
+// `smoke` boots a local device when it finds none; the session of the last `dev` is not replaced.
+it.each(['ios', 'android'] as const)(
+  'smoke --%s on an ended session names the session and boots nothing',
+  async (platform) => {
+    const { root, env } = await setupAsync(platform, 'STOPPED');
+    const server = await startStubDevServerAsync({ projectRoot: root, targets: [] });
+    const release = await holdLockForAsync(root, server);
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', `--${platform}`, ...attachArgs(server.url)],
+        { reject: false, env: { ...env, AGENT_CLI_COLD_ATTACH_MS: '200' } }
+      );
+      expect(result.exitCode, result.all).toBe(20);
+      const boot = phaseOf(JSON.parse(result.stdout), 'boot-device');
+      expect(boot.status).toBe('failed');
+      expect(boot.reason).toContain(`The bound ${platform} EAS session is ended.`);
+      expect(boot.reason).toContain(`dev --${platform} --eas`);
+    } finally {
+      release();
       await server.close();
     }
   },

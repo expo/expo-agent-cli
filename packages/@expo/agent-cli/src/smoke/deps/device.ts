@@ -1,6 +1,7 @@
 import path from 'path';
 
 import type { EnsureEasSessionReport } from '../../dev/easSession';
+import { lastDevSession } from '../../dev/lastRequest';
 import {
   acquireDeviceAsync,
   acquireLine,
@@ -91,8 +92,23 @@ async function bootDevice(
   bound: DeviceState
 ): ReturnType<SmokeDeps['bootDevice']> {
   const { projectRoot, options } = ctx;
-  ctx.setDevice(null);
   const platform = options.platform;
+  // @ref src/navigate/device §resolveDeviceAsync — the session of the last `dev` is the device, and
+  // one that gave no device is refused, not replaced by a local one.
+  if (lastDevSession(projectRoot, platform)) {
+    const { reason } = await ctx.deviceAsync();
+    return {
+      ok: false,
+      deviceId: null,
+      backend: null,
+      choice: null,
+      reason:
+        reason == null
+          ? `the ${platform} EAS session of the last "dev" came up while this run looked for it, so run this command again`
+          : whatAndHow(reason),
+    };
+  }
+  ctx.setDevice(null);
   if (devicesDisabled()) {
     return {
       ok: false,
