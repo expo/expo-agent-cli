@@ -102,10 +102,12 @@ describe(runSetupAsync, () => {
     });
   });
 
-  it('should name the linked skills directory in the block', async () => {
+  it('should link the package skill file in the block', async () => {
     await runSetupAsync(projectRoot, options());
 
-    expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toContain('.claude/skills');
+    expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toContain(
+      '(node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
+    );
   });
 
   it('should report an unchanged block as skipped on a second run', async () => {
@@ -126,9 +128,10 @@ describe(runSetupAsync, () => {
     expect(syncSkillsAsync).not.toHaveBeenCalled();
     expect(resolveAgentsAsync).not.toHaveBeenCalled();
     expect(report.skills).toBeNull();
-    // The cached selection still names the directory the skills are linked into.
     expect(report.agents).toEqual(['claude-code']);
-    expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toContain('.claude/skills');
+    expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toContain(
+      '(node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
+    );
   });
 
   it('should skip AGENTS.md with agentsMd disabled', async () => {

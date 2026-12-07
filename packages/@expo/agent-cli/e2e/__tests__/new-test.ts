@@ -234,7 +234,7 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     );
     const instructions = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
     expect(instructions).toContain('| fake-module-with-skills | usage |');
-    expect(instructions).toContain('(.agents/skills/usage/SKILL.md)');
+    expect(instructions).toContain('(node_modules/fake-module-with-skills/skills/usage/SKILL.md)');
     expect(fs.existsSync(cache)).toBe(false);
   });
 

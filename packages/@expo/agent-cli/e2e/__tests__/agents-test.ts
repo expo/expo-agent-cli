@@ -3,6 +3,7 @@
 // `@expo/agent-cli agents:setup` links the agent skills and maintains one managed block in the project's
 // AGENTS.md. These tests run it through the CLI it is published as, on a copy of the
 // `skills-app` fixture.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -101,8 +102,10 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(agentsMd).toContain('@expo/agent-cli runtime:eval');
     expect(agentsMd).toContain('@expo/agent-cli navigate');
     expect(agentsMd).toContain('@expo/agent-cli skills:list');
-    // The linked skills location.
-    expect(agentsMd).toContain('[.claude/skills/usage/SKILL.md](.claude/skills/usage/SKILL.md)');
+    // The package's own skill file.
+    expect(agentsMd).toContain(
+      '[node_modules/fake-module-with-skills/skills/usage/SKILL.md](node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
+    );
     expect(readProjectFile(projectRoot, 'CLAUDE.md')).toBe('@AGENTS.md\n');
   });
 
@@ -153,7 +156,7 @@ describe('@expo/agent-cli agents:setup', () => {
     );
     const instructions = readProjectFile(projectRoot, 'AGENTS.md')!;
     expect(instructions).toContain('Use `bunx @expo/agent-cli install expo-camera`.');
-    expect(instructions).toContain('[.grok/skills/usage/SKILL.md](.grok/skills/usage/SKILL.md)');
+    expect(instructions).toContain('(node_modules/fake-module-with-skills/skills/usage/SKILL.md)');
   });
 
   it('should preserve user content outside the managed block', async () => {
@@ -312,6 +315,36 @@ describe('@expo/agent-cli agents:setup', () => {
     );
   });
 
+  // AGENTS.md is committed and the agent links are gitignored, so a new worktree has no links.
+  it('should link only skill files that exist in a new git worktree', async () => {
+    await executeAgentCliAsync(projectRoot, [
+      'agents:setup',
+      '--yes',
+      '--no-plugins',
+      '--agent',
+      'claude-code',
+    ]);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], {
+        cwd,
+        stdio: 'pipe',
+      });
+    git(projectRoot, 'init', '-q');
+    git(projectRoot, 'add', '-A');
+    git(projectRoot, 'commit', '-q', '-m', 'setup');
+    const worktree = `${projectRoot}-worktree`;
+    git(projectRoot, 'worktree', 'add', '-q', '--detach', worktree);
+    try {
+      expect(fs.existsSync(path.join(worktree, '.claude/skills/usage'))).toBe(false);
+      const index = readProjectFile(worktree, 'AGENTS.md')!.split('## Package skills')[1]!;
+      const links = [...index.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
+      expect(links).toEqual(['node_modules/fake-module-with-skills/skills/usage/SKILL.md']);
+      expect(fs.existsSync(path.join(worktree, links[0]!))).toBe(true);
+    } finally {
+      await fs.promises.rm(worktree, { recursive: true, force: true });
+    }
+  });
+
   it('should not refresh either instruction file when setup opts out', async () => {
     await executeAgentCliAsync(projectRoot, [
       'agents:setup',
@@ -370,7 +403,7 @@ describe('@expo/agent-cli agents:setup', () => {
       ]);
       const contents = readProjectFile(projectRoot, 'CLAUDE.md')!;
       expect(contents).toContain(BLOCK_START);
-      expect(contents).toContain('.claude/skills/usage/SKILL.md');
+      expect(contents).toContain('(node_modules/fake-module-with-skills/skills/usage/SKILL.md)');
       expect(contents).not.toContain('@AGENTS.md');
       await executeAgentCliAsync(projectRoot, ['skills:clean', '--json']);
       expect(readProjectFile(projectRoot, 'CLAUDE.md')).toContain(
