@@ -36,20 +36,18 @@ export async function collectLinkedSkillsAsync(
   for (const skill of skills) {
     const target = await fs.promises.realpath(path.join(skill.path, 'SKILL.md')).catch(() => null);
     if (!target) continue;
-    let linked = false;
     for (const dir of directories) {
       const linkPath = path.join(projectRoot, dir, skill.linkName);
       const stats = await fs.promises.lstat(linkPath).catch(() => null);
       if (!stats?.isSymbolicLink()) continue;
       const linkedFile = path.join(linkPath, 'SKILL.md');
-      if ((await fs.promises.realpath(linkedFile).catch(() => null)) === target) linked = true;
-    }
-    if (linked) {
+      if ((await fs.promises.realpath(linkedFile).catch(() => null)) !== target) continue;
       entries.push({
         packageName: skill.packageName,
         name: skill.name,
-        path: await packageSkillPathAsync(projectRoot, skill.packageName, skill.name, target),
+        path: await packageSkillPathAsync(projectRoot, skill, target),
       });
+      break;
     }
   }
   return entries.sort((a, b) => compare(a.packageName, b.packageName) || compare(a.name, b.name));
@@ -58,16 +56,15 @@ export async function collectLinkedSkillsAsync(
 /** Prefer `node_modules/<package>/…` over the resolved path, which names a store version under pnpm. */
 async function packageSkillPathAsync(
   projectRoot: string,
-  packageName: string,
-  skillName: string,
+  skill: DiscoveredSkill,
   target: string
 ): Promise<string> {
   const direct = path.join(
     projectRoot,
     'node_modules',
-    packageName,
+    skill.packageName,
     'skills',
-    skillName,
+    skill.name,
     'SKILL.md'
   );
   if ((await fs.promises.realpath(direct).catch(() => null)) === target) {
@@ -88,10 +85,7 @@ export function renderSkillIndex(entries: LinkedSkill[] | null): string {
           (entry) =>
             `| ${escapeCell(entry.packageName)} | ${escapeCell(entry.name)} | [${escapeCell(
               entry.path
-            )}](${entry.path
-              .split('/')
-              .map((segment) => encodeURIComponent(segment).replace(/^%40/, '@'))
-              .join('/')}) |`
+            )}](${markdownHref(entry.path)}) |`
         ),
       ]
     : [
@@ -139,6 +133,14 @@ export async function refreshSkillIndexAsync(
   const next =
     contents.slice(0, start) + renderSkillIndex(entries) + contents.slice(end + INDEX_END.length);
   if (next !== contents) await fs.promises.writeFile(filePath, next);
+}
+
+/** A scoped package keeps its readable `@`; the link text escapes it instead. */
+function markdownHref(filePath: string): string {
+  return filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/^%40/, '@'))
+    .join('/');
 }
 
 function escapeCell(value: string): string {

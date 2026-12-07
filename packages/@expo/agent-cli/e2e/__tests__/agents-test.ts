@@ -330,6 +330,7 @@ describe('@expo/agent-cli agents:setup', () => {
         stdio: 'pipe',
       });
     git(projectRoot, 'init', '-q');
+    // The fixture's node_modules is committed too, and stands in for the worktree's dependency install.
     git(projectRoot, 'add', '-A');
     git(projectRoot, 'commit', '-q', '-m', 'setup');
     const worktree = `${projectRoot}-worktree`;
