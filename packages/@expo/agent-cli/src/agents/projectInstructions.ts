@@ -1,6 +1,5 @@
 // @ref llp/0006-agent-native-cli-surface.rfc.md §Shared instruction files
 import { readProjectPackageJsonAsync } from '../project/nodeModules';
-import { probeProjectStateAsync } from '../project/probe';
 import { getAllAgents } from '../skills/agents';
 import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
@@ -14,10 +13,7 @@ export async function writeProjectInstructionsAsync(
   projectRoot: string,
   discovered?: DiscoveredSkill[] | null
 ): Promise<AgentsMdResult> {
-  const [state, packageJson] = await Promise.all([
-    probeProjectStateAsync(projectRoot),
-    readProjectPackageJsonAsync(projectRoot),
-  ]);
+  const packageJson = await readProjectPackageJsonAsync(projectRoot);
   discovered ??= await discoverSkillsAsync(projectRoot).catch(() => null);
   const linkedSkills =
     discovered == null
@@ -30,7 +26,6 @@ export async function writeProjectInstructionsAsync(
   return writeManagedBlockAsync(
     projectRoot,
     generateAgentsMdBlock({
-      state,
       projectName: packageJson?.name ?? null,
       linkedSkills,
     })

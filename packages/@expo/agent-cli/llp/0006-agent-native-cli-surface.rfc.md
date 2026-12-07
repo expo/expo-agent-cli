@@ -34,7 +34,9 @@ Headless CI mode: structured pass/fail invocations with `--json` and exit codes,
 
 Every CLI error is a driving agent's next prompt. `CommandError.suggestedCommand` prints a trailing `Try: <command>` line and rides the `cli:error` JSONL event. Every error event carries machine-readable fields, a cause classification, and a suggested next step.
 
-`agents:setup` writes and maintains a managed section in the project's `AGENTS.md`: SDK version, targets, the right commands, project quirks. It orients every agent, including ones that never call a tool. See [Agent setup](#agent-setup) for installation and confirmation behavior.
+`agents:setup` writes and maintains a managed section in the project's `AGENTS.md`: the project name, the right commands, the docs, the device rules and the package skills. It orients every agent, including ones that never call a tool.
+
+The section states no project fact that changes when the project changes: not the SDK version, the native directories, Expo Go compatibility, `expo-dev-client`, or a default platform. It points to `status` for them in one line. `AGENTS.md` is committed, and those facts change with an install, a pull, a branch switch or an edit to the app config. No command can rewrite the section after each of those changes, and agents acted on the stale facts (ENG-29587). Only `status` reads the facts at the moment that an agent needs them. The rejected option was to rewrite the section after `install`: it fixed one cause of stale facts and added diffs to the committed file. Test: `src/agents/__tests__/content-test.ts` (status pointer case). See [Agent setup](#agent-setup) for installation and confirmation behavior.
 
 ## Agent setup
 
