@@ -95,7 +95,29 @@ export function missingDependenciesSync(projectRoot: string): string[] {
   }
   return listDependencyNames(
     readJsonFileSync<ProjectPackageJson>(path.join(projectRoot, 'package.json'))
-  ).filter((name) => resolvePackageRootSync(projectRoot, name) == null);
+  ).filter((name) => !isInstalledSync(projectRoot, name));
+}
+
+/**
+ * A package with its package.json, or a symlink to a folder: a `link:` dependency may point to a
+ * folder with no package.json, and pnpm, yarn and bun install it as that symlink.
+ */
+function isInstalledSync(projectRoot: string, name: string): boolean {
+  if (resolvePackageRootSync(projectRoot, name) != null) {
+    return true;
+  }
+  for (let dir = projectRoot; ; dir = path.dirname(dir)) {
+    const entry = path.join(dir, 'node_modules', ...name.split('/'));
+    if (
+      fs.lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink() &&
+      fs.statSync(entry, { throwIfNoEntry: false })?.isDirectory()
+    ) {
+      return true;
+    }
+    if (path.dirname(dir) === dir) {
+      return false;
+    }
+  }
 }
 
 /**

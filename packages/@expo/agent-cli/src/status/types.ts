@@ -38,7 +38,7 @@ export type ProjectAppFields =
     }
   | {
       isExpoApp: true;
-      /** `expo` resolves from this project. When false, `next` is the bare install. */
+      /** Every package in `dependencies` and `devDependencies` resolves from this project or a directory above it. When false, `next` is the bare install. */
       dependenciesInstalled: boolean;
     };
 

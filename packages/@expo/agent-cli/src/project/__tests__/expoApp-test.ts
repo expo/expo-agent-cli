@@ -2,7 +2,12 @@ import { vol } from 'memfs';
 import path from 'path';
 
 import { CommandError } from '../../utils/errors';
-import { assertExpoAppSync, declaresExpoSync, findUpExpoAppRootOrAssert } from '../expoApp';
+import {
+  assertExpoAppSync,
+  declaresExpoSync,
+  findUpExpoAppRootOrAssert,
+  missingDependenciesSync,
+} from '../expoApp';
 
 const projectRoot = path.resolve('/project');
 
@@ -128,5 +133,46 @@ describe(findUpExpoAppRootOrAssert, () => {
     expect(() => findUpExpoAppRootOrAssert(projectRoot)).toThrow(
       expect.objectContaining({ code: 'NOT_EXPO_APP' })
     );
+  });
+});
+
+describe(missingDependenciesSync, () => {
+  // A `link:` dependency may point to a folder with no package.json; pnpm, yarn and bun install it
+  // as a symlink, and no install adds a package.json to it.
+  it.each<[string, (entry: string) => void, string[]]>([
+    [
+      'a package with its package.json',
+      (entry) => vol.fromJSON({ [path.join(entry, 'package.json')]: '{}' }),
+      [],
+    ],
+    [
+      'a symlink to a folder with no package.json',
+      (entry) => {
+        vol.fromJSON({ [path.resolve('/shared/index.ts')]: '' });
+        vol.mkdirSync(path.dirname(entry), { recursive: true });
+        vol.symlinkSync(path.resolve('/shared'), entry);
+      },
+      [],
+    ],
+    [
+      'a symlink to a folder that does not exist',
+      (entry) => {
+        vol.mkdirSync(path.dirname(entry), { recursive: true });
+        vol.symlinkSync(path.resolve('/gone'), entry);
+      },
+      ['shared'],
+    ],
+    [
+      'a folder with no package.json',
+      (entry) => vol.mkdirSync(entry, { recursive: true }),
+      ['shared'],
+    ],
+    ['no entry', () => {}, ['shared']],
+  ])(`should read %s in node_modules`, (_shape, writeEntry, missing) => {
+    writePackageJson({ name: 'app', dependencies: { expo: '~54.0.0', shared: 'link:../shared' } });
+    vol.fromJSON({ [path.join(projectRoot, 'node_modules', 'expo', 'package.json')]: '{}' });
+    writeEntry(path.join(projectRoot, 'node_modules', 'shared'));
+
+    expect(missingDependenciesSync(projectRoot)).toEqual(missing);
   });
 });
