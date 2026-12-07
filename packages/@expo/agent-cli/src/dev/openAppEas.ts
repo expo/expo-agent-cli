@@ -139,7 +139,9 @@ export async function openAppOnEasAsync(
   if (!session.ok) {
     return { ...base, opened: false, reason: session.reason ?? 'no session was reached' };
   }
-  if (session.started) {
+  // The session's own open leaves an Android development build on the launcher home screen
+  // (ENG-29348), so that case sends the launcher URL as for a session that was already up.
+  if (session.started && (options.expoGo || platform === 'ios')) {
     event('open_app_eas_opened', { platform, sessionId: session.sessionId, started: true });
     return { ...base, opened: true, reason: null };
   }
@@ -156,7 +158,7 @@ export async function openAppOnEasAsync(
     };
   }
   Log.progress(
-    `Opening the app on EAS Simulator session ${session.sessionId}, which is already up.`
+    `Opening the app on EAS Simulator session ${session.sessionId}${session.started ? '' : ', which is already up'}.`
   );
   try {
     // A development build's bare scheme only navigates the loaded app, so send the launcher URL
@@ -202,7 +204,11 @@ export async function openAppOnEasAsync(
       reason: error instanceof Error ? firstLine(error.message) : String(error),
     };
   }
-  event('open_app_eas_opened', { platform, sessionId: session.sessionId, started: false });
+  event('open_app_eas_opened', {
+    platform,
+    sessionId: session.sessionId,
+    started: session.started,
+  });
   return { ...base, opened: true, reason: null };
 }
 
