@@ -332,6 +332,27 @@ describe(openAppOnEasAsync, () => {
     expect(lookUpEasSimulatorBuildAsync).not.toHaveBeenCalled();
   });
 
+  // ENG-29348: the session's own open left an Android development build on the launcher home screen.
+  it.each([
+    [
+      'an Android development build',
+      { platform: 'android', expoGo: false, buildId: 'build-1' },
+      true,
+    ],
+    ['an iOS development build', { platform: 'ios', expoGo: false, buildId: 'build-1' }, false],
+    ['Expo Go on Android', { platform: 'android', expoGo: true }, false],
+  ] as const)(
+    `after it starts a session for %s, sends the launcher URL only for an Android development build`,
+    async (_case, app, sends) => {
+      const report = await open(app);
+
+      expect(report).toMatchObject({ opened: true, started: true, sessionId: STARTED });
+      expect(vi.mocked(openRouteAsync).mock.calls.map(([, options]) => options.route)).toEqual(
+        sends ? ['myapp://?__expo_url=https%3A%2F%2Fabc.tunnel.example'] : []
+      );
+    }
+  );
+
   it.each([
     ['has no connection URL', [], 'no URL to point the development build at this dev server'],
     ...['http://127.0.0.1:8081', 'http://192.168.1.2:8081', 'https://old.tunnel.example'].map(

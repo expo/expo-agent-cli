@@ -70,6 +70,7 @@ The EAS open is armed on the `expo start` step like the local open ([[0026-dev-o
 2. **The tunnel.** The deep link waits until the dev server's manifest advertises a tunnel host. A link sent earlier names the loopback.
 3. **The launch URL** comes from the resolver that `navigate` uses, so the two never disagree. A reused development client gets the URL of the current tunnel ([[0035-one-device-per-worktree]] §Preserved sessions).
 4. **A new session** starts with the app named (Expo Go, or the build id) and the launch URL, so no "Open in Expo Go?" dialog waits on a device nobody is at. The start leaves the EAS CLI's connection file in place, so later `--eas` commands reach the session. A start that fails after the session was created still names that session, because it bills.
+5. **An Android development build** stays on the launcher home screen after the session's own open. After `dev` starts such a session, `dev` sends the launch URL once more, as for a reused session. Expo Go and iOS load from the session's own open.
 
 A development build with no build id is refused with the `eas build` that makes one. "The latest build" could be a device build or another person's build. After its own build step, `dev` asks EAS for the newest finished simulator build; when EAS names none, `dev` warns, and the next plan's lookup finds the build.
 
