@@ -12,9 +12,15 @@ import {
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
-import { executeAgentCliAsync, expoHomeOf, holdLockForAsync, setupFixtureAsync } from '../utils';
+import {
+  executeAgentCliAsync,
+  expoHomeOf,
+  freePortAsync,
+  holdLockForAsync,
+  setupFixtureAsync,
+} from '../utils';
 import { BOOTED_SIMULATOR, installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
-import { attachArgs, phaseOf } from './smokeFixtures';
+import { attachArgs, phaseOf, startedDevServerEnv } from './smokeFixtures';
 
 const apps = {
   /** A stale app on the local simulator, on the same dev server. */
@@ -185,27 +191,46 @@ it.each(cases)(
   60_000
 );
 
-// `smoke` boots a local device when it finds none; the session of the last `dev` is not replaced.
-it.each(['ios', 'android'] as const)(
-  'smoke --%s on an ended session names the session and boots nothing',
-  async (platform) => {
+// `smoke` binds a local device when it finds none, in its own boot or in the dev server it starts.
+// The session of the last `dev` is not replaced.
+it.each([
+  { platform: 'ios', devServer: 'running', phase: 'boot-device' },
+  { platform: 'android', devServer: 'running', phase: 'boot-device' },
+  { platform: 'ios', devServer: 'none', phase: 'start-dev-server' },
+  { platform: 'android', devServer: 'none', phase: 'start-dev-server' },
+] as const)(
+  'smoke --$platform on an ended session with dev server $devServer fails at $phase',
+  async ({ platform, devServer, phase }) => {
     const { root, env } = await setupAsync(platform, 'STOPPED');
-    const server = await startStubDevServerAsync({ projectRoot: root, targets: [] });
-    const release = await holdLockForAsync(root, server);
+    const server =
+      devServer === 'running'
+        ? await startStubDevServerAsync({ projectRoot: root, targets: [] })
+        : null;
+    const release = server ? await holdLockForAsync(root, server) : () => {};
+    const port = await freePortAsync();
     try {
       const result = await executeAgentCliAsync(
         root,
-        ['smoke', `--${platform}`, ...attachArgs(server.url)],
-        { reject: false, env: { ...env, AGENT_CLI_COLD_ATTACH_MS: '200' } }
+        [
+          'smoke',
+          `--${platform}`,
+          ...(server
+            ? attachArgs(server.url)
+            : ['--port', String(port), '--json', '--no-screenshot']),
+        ],
+        {
+          reject: false,
+          env: { ...env, ...startedDevServerEnv(port), AGENT_CLI_COLD_ATTACH_MS: '200' },
+        }
       );
       expect(result.exitCode, result.all).toBe(20);
-      const boot = phaseOf(JSON.parse(result.stdout), 'boot-device');
-      expect(boot.status).toBe('failed');
-      expect(boot.reason).toContain(`The bound ${platform} EAS session is ended.`);
-      expect(boot.reason).toContain(`dev --${platform} --eas`);
+      const failed = phaseOf(JSON.parse(result.stdout), phase);
+      expect(failed.status).toBe('failed');
+      expect(failed.reason).toContain(`The bound ${platform} EAS session is ended.`);
+      expect(failed.reason).toContain(`dev --${platform} --eas`);
     } finally {
       release();
-      await server.close();
+      await server?.close();
     }
   },
   60_000

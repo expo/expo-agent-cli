@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 
 import { devDetachAsync } from '../../dev/detachAsync';
+import { lastDevSession } from '../../dev/lastRequest';
 import type { DetachedRun } from '../../dev/detachReport';
 import { readDevServerLockAsync } from '../../devLock';
 import { resolveDevOptions } from '../../dev/resolveOptions';
@@ -9,6 +10,7 @@ import { isProcessAlive } from '../../dev/processLiveness';
 import { POLL_INTERVAL_MS, signalProcessAsync } from '../../dev/processStop';
 import { devStopAsync, type DevStopResultJson } from '../../dev/stopAsync';
 import { inspectBindingAsync } from '../../deviceBinding';
+import { cloudSessionRefusalAsync } from '../../deviceBinding/cloudRung';
 import { event } from '../../events';
 import * as Log from '../../log';
 import { checkEntryBundleAsync } from '../../runtime/bundleCheck';
@@ -67,6 +69,19 @@ async function startDevServer(
   server: DevServerState
 ): ReturnType<SmokeDeps['startDevServer']> {
   const { projectRoot, options } = ctx;
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke — the start binds a local device.
+  if (ctx.cloudRoute.current !== 'required' && lastDevSession(projectRoot, options.platform)) {
+    const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
+    if (refusal) {
+      return {
+        ok: false,
+        devServerUrl: null,
+        built: false,
+        started: false,
+        reason: whatAndHow(refusal.message),
+      };
+    }
+  }
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
   // It says so before it starts: a silent twenty-minute build looks hung.
   server.keepBoundDevice = true;
