@@ -334,8 +334,8 @@ export async function autoSyncSkillsAsync(
 }
 
 /**
- * Print the SKILL.md of the packages that were just installed, so the coding agent
- * that runs the install loads the skills into context right away. Does nothing
+ * List the skills of the packages that were just installed, so the coding agent that runs the
+ * install knows where to read each one. Does nothing
  * when no agent is detected. Never throws.
  */
 export async function printSkillsForAgentAsync(
@@ -355,11 +355,17 @@ export async function printSkillsForAgentAsync(
       return;
     }
 
-    Log.log(chalk.bold('The installed packages ship agent skills. Read them before use:'));
+    // One line per skill, not the SKILL.md text: a whole skill flooded the agent's context with
+    // text it reads again when it uses the package.
+    Log.log(
+      chalk.bold(
+        'The installed packages ship agent skills. Read a skill before you write code against its package:'
+      )
+    );
     for (const skill of skills) {
-      // Show the skill directory so relative `references/*` links in SKILL.md resolve.
-      Log.log(chalk.dim(`--- ${skill.packageName} skill: ${skill.path} ---`));
-      Log.log(await fs.promises.readFile(path.join(skill.path, 'SKILL.md'), 'utf8'));
+      const several = skills.filter((s) => s.packageName === skill.packageName).length > 1;
+      const show = `${PROGRAM_PREFIX} skills:show ${skill.packageName}${several ? ` ${skill.name}` : ''}`;
+      Log.log(`  ${skill.name}: ${path.join(skill.path, 'SKILL.md')} (${chalk.bold(show)})`);
     }
   } catch (error: any) {
     Log.warn(`Skipping agent skills output: ${error.message}`);

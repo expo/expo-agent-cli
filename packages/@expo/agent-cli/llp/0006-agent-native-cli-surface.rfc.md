@@ -83,7 +83,7 @@ The default output stays terse human text, which is the agent-friendly shape. [c
 
 **The keys a help block names are every key the object has.** `--help`'s `keys` line is where a caller reads them, so the branch can be written without running the command once to find out. `--no-followups` is the invariant the guard hangs on: the commands that emit `followups` offer the flag that suppresses it, and the flag is in the help block already, so a command that grows one and forgets the key fails `src/help/__tests__/template-test.ts`. Documented keys are compared against emitted keys through the process boundary (`documentedJsonKeys`). See [[0024-cli-ui]].
 
-Anti-rule: no detection-based shape switching. `agent-cli-detector` may gate extras such as skill context dumps and follow-up verbosity ([[0009-smart-followups]]). It never changes the core shape. An agent transcript must show what a human terminal shows.
+Anti-rule: no detection-based shape switching. `agent-cli-detector` may gate extras such as the installed-skill list and follow-up verbosity ([[0009-smart-followups]]). It never changes the core shape. An agent transcript must show what a human terminal shows.
 
 ## The `@expo/agent-cli` launcher
 
