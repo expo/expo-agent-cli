@@ -47,10 +47,12 @@ export async function readAppLoadedAsync(
 }
 
 /**
- * How long a target listed before an open that reloads the app does not count. A reloaded app can
- * keep the target id of the old one: on an EAS Android session the launcher URL reloaded the app
- * about 3 s after the open returned, and the id stayed the same [observed live, 2026-12-04]. After
- * the window, a target that is still listed is the app.
+ * An open that reloads the app can leave the old app listed for a moment. So the wait ignores the
+ * targets that were listed before the open, but only for this long.
+ *
+ * The id cannot tell the old app from the reloaded one: on an EAS Android session the reloaded app
+ * keeps the same id. The reload came about 3 s after the open [observed live, 2026-12-04]. So after
+ * 10 s, a target that is still listed is the reloaded app.
  */
 export const STALE_TARGET_SETTLE_MS = 10_000;
 
