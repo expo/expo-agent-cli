@@ -1,9 +1,18 @@
 // @ref llp/0006-agent-native-cli-surface.rfc.md §Shared instruction files
+import fs from 'fs';
+import path from 'path';
+
 import { readProjectPackageJsonAsync } from '../project/nodeModules';
 import { getAllAgents } from '../skills/agents';
 import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
-import { writeManagedBlockAsync } from './agentsMd';
+import {
+  AGENTS_MD_FILE,
+  applyManagedBlock,
+  BLOCK_START,
+  resolveAgentsMdPathAsync,
+  writeManagedBlockAsync,
+} from './agentsMd';
 import { generateAgentsMdBlock } from './content';
 import { collectLinkedSkillsAsync } from './skillIndex';
 import type { AgentsMdResult } from './types';
@@ -30,4 +39,35 @@ export async function writeProjectInstructionsAsync(
       linkedSkills,
     })
   );
+}
+
+/**
+ * Rewrite an existing managed block after a skill sync, an auto-sync or a cleanup. Creates no file
+ * and changes nothing outside the markers. The block states no project fact, so a rerun on the
+ * same links writes the same bytes; a block that an older version wrote is replaced as a whole.
+ *
+ * @ref llp/0003-knowledge-tools-and-skills.rfc.md §Instruction skill index
+ */
+export async function refreshProjectInstructionsAsync(
+  projectRoot: string,
+  skills: DiscoveredSkill[],
+  skillsDirs: string[]
+): Promise<void> {
+  const contents = await fs.promises
+    .readFile(path.join(projectRoot, AGENTS_MD_FILE), 'utf8')
+    .catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+  if (contents == null || !contents.split('\n').includes(BLOCK_START)) return;
+  const filePath = await resolveAgentsMdPathAsync(projectRoot);
+  const packageJson = await readProjectPackageJsonAsync(projectRoot);
+  const next = applyManagedBlock(
+    contents,
+    generateAgentsMdBlock({
+      projectName: packageJson?.name ?? null,
+      linkedSkills: await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs),
+    })
+  );
+  if (next !== contents) await fs.promises.writeFile(filePath, next);
 }

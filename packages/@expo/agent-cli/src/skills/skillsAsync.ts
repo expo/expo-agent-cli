@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
 
-import { refreshSkillIndexAsync } from '../agents/skillIndex';
+import { refreshProjectInstructionsAsync } from '../agents/projectInstructions';
 import {
   buildSkillsSyncFollowUps,
   followUpsEnabled,
@@ -54,7 +54,7 @@ export async function syncSkillsAsync(projectRoot: string, options: SkillsOption
     !(await detectInstalledAgentsAsync(projectRoot)).length
   ) {
     if (!options.dryRun && options.updateAgentsMd !== false) {
-      await refreshSkillIndexAsync(projectRoot, skills, uniqueSkillsDirs(getAllAgents()));
+      await refreshProjectInstructionsAsync(projectRoot, skills, uniqueSkillsDirs(getAllAgents()));
     }
     // Nothing to link and nobody to link it for: still a report, because a run asked for JSON gets
     // one whether or not it had work to do (llp/0006 §Output contract).
@@ -92,7 +92,7 @@ export async function syncSkillsAsync(projectRoot: string, options: SkillsOption
   });
 
   if (!options.dryRun && options.updateAgentsMd !== false) {
-    await refreshSkillIndexAsync(projectRoot, skills, uniqueSkillsDirs(getAllAgents()));
+    await refreshProjectInstructionsAsync(projectRoot, skills, uniqueSkillsDirs(getAllAgents()));
   }
 
   const skillPackages = [...new Set(skills.map((skill) => skill.packageName))];
@@ -261,7 +261,7 @@ export async function cleanSkillsAsync(
     dryRun: options.dryRun,
   });
   await updateGitIgnoreAsync(projectRoot, skillsDirs, { dryRun: options.dryRun });
-  if (!options.dryRun) await refreshSkillIndexAsync(projectRoot, [], skillsDirs);
+  if (!options.dryRun) await refreshProjectInstructionsAsync(projectRoot, [], skillsDirs);
 
   if (options.json) {
     const report: SkillsCleanJson = {
@@ -314,7 +314,7 @@ export async function autoSyncSkillsAsync(
     if (created.length || pruned.length) {
       await updateGitIgnoreAsync(projectRoot, uniqueSkillsDirs(getAllAgents()), {});
     }
-    await refreshSkillIndexAsync(projectRoot, allSkills, uniqueSkillsDirs(getAllAgents()));
+    await refreshProjectInstructionsAsync(projectRoot, allSkills, uniqueSkillsDirs(getAllAgents()));
     // The caller may own stdout, e.g. it prints one JSON object (`--json`), and a line about
     // linked skills in the middle of that object is what makes it unparseable.
     if ((created.length || pruned.length) && !options.silent) {

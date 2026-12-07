@@ -1,7 +1,8 @@
 import { vol } from 'memfs';
 
 import { applyManagedBlock } from '../agentsMd';
-import { collectLinkedSkillsAsync, renderSkillIndex, refreshSkillIndexAsync } from '../skillIndex';
+import { refreshProjectInstructionsAsync } from '../projectInstructions';
+import { collectLinkedSkillsAsync, renderSkillIndex } from '../skillIndex';
 import type { DiscoveredSkill } from '../../skills/types';
 
 const skill: DiscoveredSkill = {
@@ -84,37 +85,35 @@ describe('Indexing linked package skills', () => {
     expect(table).toContain('x&#96;y');
   });
 
-  it('should refresh only the skill section and prune unlinked entries', async () => {
+  it('should rewrite an old block as a whole, keep the user text, and prune unlinked entries', async () => {
     vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
-    const initial =
-      'User rules\n\n' +
-      applyManagedBlock(null, 'Commands unchanged\n\n' + renderSkillIndex([])) +
-      '\nUser footer\n';
-    vol.writeFileSync('/app/AGENTS.md', initial);
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toContain('| expo-sqlite | usage |');
+    const oldBlock = applyManagedBlock(
+      null,
+      '- Expo Go: compatible\n- Dev client: `expo-dev-client` is not installed\n\n' +
+        renderSkillIndex([])
+    );
+    vol.writeFileSync('/app/AGENTS.md', `User rules\n\n${oldBlock}\nUser footer\n`);
+
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    const refreshed = vol.readFileSync('/app/AGENTS.md', 'utf8') as string;
+    expect(refreshed).toContain('| expo-sqlite | usage |');
+    expect(refreshed).not.toContain('Expo Go: compatible');
+    expect(refreshed).toMatch(/^User rules\n\n<!-- BEGIN/);
+    expect(refreshed).toMatch(/-->\n\nUser footer\n$/);
+
     vol.unlinkSync('/app/.agents/skills/usage');
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(initial);
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    const pruned = vol.readFileSync('/app/AGENTS.md', 'utf8');
+    expect(pruned).toContain('No linked package skills are available.');
+    expect(pruned).not.toContain('| expo-sqlite | usage |');
   });
 
   it('should not create instruction files or edit an unmanaged file', async () => {
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
     expect(vol.existsSync('/app/AGENTS.md')).toBe(false);
     vol.writeFileSync('/app/AGENTS.md', '# My instructions\n');
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
     expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe('# My instructions\n');
-  });
-  it('should reject an unmatched index marker without modifying the file', async () => {
-    const contents = applyManagedBlock(
-      null,
-      renderSkillIndex([]).replace('<!-- END EXPO PACKAGE SKILLS -->', '')
-    );
-    vol.writeFileSync('/app/AGENTS.md', contents);
-    await expect(refreshSkillIndexAsync('/app', [skill], ['.agents/skills'])).rejects.toThrow(
-      /unmatched markers/
-    );
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(contents);
   });
 
   it('should distinguish unavailable discovery from an empty index', () => {
