@@ -40,7 +40,7 @@ import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
-import { EXIT_NEEDS_HUMAN, EXIT_OUTCOME_FAILED } from '../exitCodes';
+import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
@@ -628,14 +628,11 @@ async function followForeignLockAsync(
   child: DetachedChild,
   lock: DevServerLockInfo
 ): Promise<DetachedRun> {
-  const { projectRoot, options, startedAt } = context;
+  const { options, startedAt } = context;
   const verdict = await waitForChildVerdictAsync(child.logFile, startedAt);
-  const device = relayedDeviceError(verdict);
-  if (device) throw device;
-  // The verdict wait can end before the child wrote its stop, so its exit code also names it.
-  const refusedOnLock =
-    verdict?.code === 'DEV_SERVER_RUNNING' || child.exit?.code === EXIT_OUTCOME_FAILED;
-  if (!refusedOnLock) {
+  const refusal = relayedSpawnRefusal(verdict);
+  // Exit 20 also covers failures such as PORT_IN_USE. Only the child's code identifies a lock refusal.
+  if (refusal == null) {
     throw notStartedError(
       child.logFile,
       child.exit,
@@ -644,11 +641,10 @@ async function followForeignLockAsync(
       options.platform
     );
   }
+  if (refusal.code !== 'DEV_SERVER_RUNNING') throw refusal;
   child.discardLog();
   if (!followsRunning(context.onRunning, options, lock)) {
-    throw (
-      relayedSpawnRefusal(verdict) ?? (await devServerRunningStopAsync(projectRoot, lock, options))
-    );
+    throw refusal;
   }
   return await followRunningAsync(context, lock);
 }

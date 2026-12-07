@@ -9,8 +9,10 @@ import { readDevServerLockAsync, type DevServerLockInfo } from '../../devLock';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { deviceUnavailableError } from '../../deviceBinding/errors';
 import { event as cliEvent } from '../../events';
+import { EXIT_OUTCOME_FAILED } from '../../exitCodes';
 import { probeBundlerAsync } from '../../runtime/bundlerStatus';
 import { waitForBundlerReadyAsync } from '../../runtime/waitReady';
+import { CommandError } from '../../utils/errors';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
@@ -72,8 +74,15 @@ function spawnChild(log: string[], code: number | null) {
   ) => {
     const child = Object.assign(new EventEmitter(), { pid: CHILD_PID, unref: vi.fn() });
     claimDetachedLog(projectRoot, options.env);
-    fs.writeFileSync(logFile, log.length ? `${log.join('\n')}\n` : '');
-    if (code != null) setTimeout(() => child.emit('exit', code, null), 50);
+    const writeLog = () => fs.writeFileSync(logFile, log.length ? `${log.join('\n')}\n` : '');
+    if (code == null) {
+      writeLog();
+    } else {
+      setTimeout(() => {
+        writeLog();
+        child.emit('exit', code, null);
+      }, 50);
+    }
     return child as unknown as ChildProcess;
   }) as never);
 }
@@ -151,12 +160,6 @@ describe('a lock another run takes after the spawn', () => {
       { code: 'DEV_SERVER_RUNNING', exitCode: 20, data: { pid: OTHER_PID, phase: 'serving' } },
     ],
     [
-      'a refusal built from the lock when the child exits 20 with an empty log',
-      () => [],
-      20,
-      { code: 'DEV_SERVER_RUNNING', exitCode: 20, data: { pid: OTHER_PID, phase: 'serving' } },
-    ],
-    [
       "the child's device refusal unchanged",
       () => childLogOf(deviceUnavailableError('no-ios-runtime', { platform: 'ios' })),
       7,
@@ -171,6 +174,23 @@ describe('a lock another run takes after the spawn', () => {
     expect(await result).toMatchObject(expected);
     expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
   });
+
+  it.each(['PORT_IN_USE', null])(
+    'reports its own failed start when a foreign lock appears and the child verdict is %s',
+    async (code) => {
+      const portError = new CommandError('PORT_IN_USE', 'Port 8081 is taken.');
+      portError.exitCode = EXIT_OUTCOME_FAILED;
+      spawnChild(code ? childLogOf(portError) : [], EXIT_OUTCOME_FAILED);
+
+      const result = run(['--local', '--wait-ready'], { reuseRunning: true });
+      await vi.runAllTimersAsync();
+
+      expect(await result).toMatchObject({
+        code: 'DEV_DETACH_FAILED',
+        message: expect.stringContaining(code ? portError.message : 'exited with code 20'),
+      });
+    }
+  );
 
   it('names no server of another run while the child still runs', async () => {
     spawnChild([], null);
