@@ -14,6 +14,7 @@ import { commandGroups, resolveCommand } from './commandRegistry';
 import { EXIT_OK, exitAsync, type CommandExit } from './exitCodes';
 import { formatGroupHelp, formatTopLevelHelp } from './help/listing';
 import * as Log from './log';
+import { feedbackOfferLine, setFeedbackOfferCommand } from './feedback/offer';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from './programName';
 import { configureColor } from './utils/color';
 import { CommandError, handleUncaughtException, reportCmdError } from './utils/errors';
@@ -123,6 +124,27 @@ if (
   }
 }
 
+// @ref llp/0029-feedback.rfc.md §Feedback offers — only for a run an agent or a person typed.
+const offerCommand =
+  resolution == null || resolution.kind === 'group-help'
+    ? null
+    : resolution.kind === 'command'
+      ? resolution.name
+      : resolution.kind === 'passthrough' || resolution.kind === 'unknown-command'
+        ? resolution.command
+        : resolution.group;
+if (
+  offerCommand != null &&
+  offerCommand !== 'help' &&
+  offerCommand !== 'feedback' &&
+  !isInternalInvocation &&
+  process.env.__EXPO_AGENT_CLI_DETACHED !== '1' &&
+  !args['--version'] &&
+  !args['--help']
+) {
+  setFeedbackOfferCommand(offerCommand);
+}
+
 if (args['--version']) {
   Log.log(version);
   process.exit(EXIT_OK);
@@ -227,7 +249,13 @@ switch (resolution.kind) {
 function runCommand(run: Promise<CommandExit>): void {
   run
     .then(
-      (code) => exitAsync(code),
+      (code) => {
+        const offer = code === EXIT_OK ? feedbackOfferLine({ kind: 'success' }) : null;
+        if (offer) {
+          Log.warn(offer);
+        }
+        return exitAsync(code);
+      },
       (error: unknown) => exitAsync(reportCmdError(error))
     )
     .catch(handleUncaughtException);

@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import { execSync } from 'child_process';
 
 import { event as cliEvent } from '../events';
+import { feedbackOfferLine } from '../feedback/offer';
 import { EXIT_ERROR, EXIT_NEEDS_HUMAN } from '../exitCodes';
 import { error as printToStderr, exception, hasWrittenToStdout, log, warn } from '../log';
 import { renderForInvoker } from './invoker';
@@ -263,6 +264,7 @@ export function reportCmdError(thrown: unknown): number {
     // is pasteable in a Bun project. The event above and the envelope below keep the written form:
     // the machine contract does not move with the shell (`src/utils/invoker.ts`).
     exception(renderedError(error));
+    printFeedbackOffer(code);
     if (needsHuman) {
       // Instead of `Try:`, not after it: the block's second line already names the command, and
       // the third says how to make a person unnecessary on the next machine.
@@ -298,6 +300,7 @@ export function reportCmdError(thrown: unknown): number {
   // Any other `Error` is a defect that reached the top of a command: the same crash report as
   // `handleUncaughtException`, plus the event, which this asynchronous path can afford.
   const message = printCrashReport(error, thrown);
+  printFeedbackOffer(UNCAUGHT_EXCEPTION_CODE);
   cliEvent('error', {
     code: UNCAUGHT_EXCEPTION_CODE,
     message,
@@ -324,6 +327,14 @@ function renderedError(error: Error): Error {
   rendered.name = error.name;
   rendered.stack = error.stack;
   return rendered;
+}
+
+/** Before the recovery lines, so the recovery stays last (llp/0029 §Feedback offers). */
+function printFeedbackOffer(code: string): void {
+  const offer = feedbackOfferLine({ kind: 'failure', code });
+  if (offer) {
+    warn(offer);
+  }
 }
 
 /** This should never be thrown in production. */
@@ -425,6 +436,7 @@ export function handleUncaughtException(thrown: unknown): void {
   }
 
   printCrashReport(error, thrown);
+  printFeedbackOffer(UNCAUGHT_EXCEPTION_CODE);
   process.exit(EXIT_ERROR);
 }
 

@@ -6,6 +6,11 @@
 // The block states no fact that a dependency change, a pull or a branch switch can make false
 // (SDK, native directories, Expo Go, dev client, the default platform): this file is committed,
 // and only `status` reads those facts at the moment they matter.
+import {
+  CLI_FEEDBACK_CATEGORIES,
+  CLI_FEEDBACK_MAX_LENGTH,
+  CLI_FEEDBACK_MIN_LENGTH,
+} from '../feedback/types';
 import { ON_RAMP_POINTER } from '../help/onRamp';
 import { PROGRAM_PREFIX } from '../programName';
 import { renderSkillIndex, type LinkedSkill } from './skillIndex';
@@ -91,5 +96,23 @@ export function generateAgentsMdBlock({ projectName, linkedSkills }: AgentsMdCon
     renderSkillIndex(linkedSkills),
     '',
     'Commands end with a `Suggested next:` section — suggested follow-up commands, not required steps. Run one only when it serves your current goal.',
+    '',
+    // @ref llp/0029-feedback.rfc.md §How an agent learns to send feedback
+    '## Feedback',
+    '',
+    `Send feedback to the Expo team with \`${PROGRAM_PREFIX} feedback\` when an Expo tool slowed you down:`,
+    '- a command failed, hung, or printed output you could not act on',
+    '- a skill or doc was wrong, unclear, or did not have what you needed',
+    '- you had to guess or use a workaround',
+    '',
+    `Example: \`${PROGRAM_PREFIX} feedback -c agent-cli -s "${PROGRAM_PREFIX} status" -m "Goal: <what you were doing>. Ran: <the full command with its arguments>. Got: <the error code and the error lines that matter>. Expected: <what should have happened>. Next: <what you did instead, or that you are blocked>."\``,
+    '',
+    'Write the message so that someone who was not in the session can act on it: the goal, the exact command, what happened, and what you expected. The command adds versions, the agent, and project details on its own.',
+    '',
+    `Categories: ${CLI_FEEDBACK_CATEGORIES.join(', ')}. \`${PROGRAM_PREFIX} feedback --help\` names the subject of each category. The message needs ${CLI_FEEDBACK_MIN_LENGTH}–${CLI_FEEDBACK_MAX_LENGTH.toLocaleString('en-US')} characters. Do not put secrets or personal data in it.`,
+    '',
+    'A command can end with a `Feedback` line that offers this command. It is an offer, not a required step.',
+    '',
+    'Ask the user before you send feedback. Show them the message, and say that it describes what happened in this task and includes telemetry data. Send it only after they agree. If they decline, do not ask again in this session.',
   ].join('\n');
 }

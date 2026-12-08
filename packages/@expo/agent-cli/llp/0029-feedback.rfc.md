@@ -68,6 +68,47 @@ boundary also rechecks opt-out and reports whether feedback was sent, so an opt-
 `sent: false` and does not print a success message. Network failures and
 timeouts use `FEEDBACK_ERROR`, including the shared JSON error envelope, without retrying.
 
+## How an agent learns to send feedback
+
+[confirmed, user, 2026-12-03] Agents rarely ran `feedback`, because only the help listing named it.
+The `AGENTS.md` block that `agents:setup` writes ends with a `Feedback` section. It tells the agent
+when to send feedback (a failed or unclear command, a wrong or missing skill or doc, a workaround),
+gives one example command, and lists the categories and message limits from the feedback types.
+[confirmed, user, 2026-12-03] The agent asks the user for consent before each submission: it shows
+the message, says that it describes what happened in the task and includes telemetry data, and sends
+only after the user agrees. After a refusal it does not ask again in that
+session.
+`src/agents/__tests__/content-test.ts` pins the section.
+
+## Feedback offers
+
+[confirmed, user, 2026-12-03] The block reaches only projects that ran `agents:setup`, so commands
+also offer feedback at run time: one `Feedback` line on stderr that names the prefilled
+`feedback -c agent-cli -s "<command>"` command and tells the agent to ask the user first. The
+model is Claude Code's session survey: sampled, capped, and with its own opt-out.
+
+| Outcome                                             | When the line shows                                                                                    |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Failure: any error code, crash, or needs-human stop | Once per scope for each error code, before the `Try:` or needs-human lines, so the recovery stays last |
+| Success (exit 0)                                    | With a 20% chance per success, until it has shown once in the scope                                    |
+| Outcome exits 20–22, forwarded non-zero exits       | Never: the command answered                                                                            |
+
+- The scope is the agent session, from the session ID `agent-cli-detector` reads. With no session
+  ID, the scope is the working directory for one calendar day. CI with no agent gets no line.
+- No line for `help`, `feedback`, `--help`, `--version`, internal re-invocations, or the detached
+  `dev` child.
+- `DO_NOT_TRACK`, `EXPO_NO_TELEMETRY`, and `EXPO_NO_FEEDBACK_PROMPT` turn the line off. The last
+  one keeps telemetry and the `feedback` command on.
+- The line is never on stdout, so `--json` output stays one object.
+- State lives in `<Expo home>/agent-cli/feedback-offers.json`: hashed scope keys and the offers
+  shown, pruned after 7 days. A broken or missing file only means an extra offer.
+
+`e2e/__tests__/feedback-offer-test.ts` pins the caps, the placement, and the opt-outs.
+
+Rejected: an entry in `Suggested next:`. Follow-ups are state-aware next steps (`llp/0009`), and
+under `--json` they are part of the result object. An offer on every run: agents learn to skip a
+line that is always there. A remote sampling rate: this CLI has no remote config.
+
 ## Validation
 
 Unit tests pin metadata, validation, prompting, session IDs, authentication priority, request
