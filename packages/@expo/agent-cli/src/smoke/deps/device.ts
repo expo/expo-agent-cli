@@ -97,26 +97,17 @@ async function bootDevice(
   // one that gave no device is refused, not replaced by a local one.
   if (lastDevSession(projectRoot, platform)) {
     const { reason } = await ctx.deviceAsync();
-    return {
-      ok: false,
-      deviceId: null,
-      backend: null,
-      choice: null,
-      reason:
-        reason == null
-          ? `the ${platform} EAS session of the last "dev" came up while this run looked for it, so run this command again`
-          : whatAndHow(reason),
-    };
+    return bootFailed(
+      reason == null
+        ? `the ${platform} EAS session of the last "dev" came up while this run looked for it, so run this command again`
+        : whatAndHow(reason)
+    );
   }
   ctx.setDevice(null);
   if (devicesDisabled()) {
-    return {
-      ok: false,
-      deviceId: null,
-      backend: null,
-      choice: null,
-      reason: `devices are off for this run (AGENT_CLI_NO_DEVICE), so no ${platform} device was bound`,
-    };
+    return bootFailed(
+      `devices are off for this run (AGENT_CLI_NO_DEVICE), so no ${platform} device was bound`
+    );
   }
   try {
     const acquired = await acquireDeviceAsync(projectRoot, platform);
@@ -132,14 +123,12 @@ async function bootDevice(
       bound: { name: deviceNameOf(acquired.device), action: acquired.action },
     };
   } catch (error: unknown) {
-    return {
-      ok: false,
-      deviceId: null,
-      backend: null,
-      choice: null,
-      reason: error instanceof Error ? whatAndHow(error.message) : String(error),
-    };
+    return bootFailed(error instanceof Error ? whatAndHow(error.message) : String(error));
   }
+}
+
+function bootFailed(reason: string) {
+  return { ok: false, deviceId: null, backend: null, choice: null, reason };
 }
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The gate installs the app, whichever app it is

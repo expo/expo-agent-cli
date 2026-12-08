@@ -1,6 +1,8 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Readers
 // A session that ended out of band still scopes the readers, because the binding is a file. The
 // readers ask the EAS service only when no app of the session is on the dev server.
+// @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
+// On that session, smoke binds no local device.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -202,40 +204,44 @@ it.each([
   'smoke --$platform on an ended session with dev server $devServer fails at $phase',
   async ({ platform, devServer, phase }) => {
     const { root, env } = await setupAsync(platform, 'STOPPED');
-    const server =
-      devServer === 'running'
-        ? await startStubDevServerAsync({ projectRoot: root, targets: [] })
-        : null;
-    const release = server ? await holdLockForAsync(root, server) : () => {};
-    const port = server ? null : await freePortAsync();
+    const mode = await (devServer === 'running' ? attachModeAsync(root) : startModeAsync());
     try {
-      const result = await executeAgentCliAsync(
-        root,
-        [
-          'smoke',
-          `--${platform}`,
-          ...(server
-            ? attachArgs(server.url)
-            : ['--port', String(port), '--json', '--no-screenshot']),
-        ],
-        {
-          reject: false,
-          env: {
-            ...env,
-            ...(port == null ? {} : startedDevServerEnv(port)),
-            AGENT_CLI_COLD_ATTACH_MS: '200',
-          },
-        }
-      );
+      const result = await executeAgentCliAsync(root, ['smoke', `--${platform}`, ...mode.args], {
+        reject: false,
+        env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
+      });
       expect(result.exitCode, result.all).toBe(20);
       const failed = phaseOf(JSON.parse(result.stdout), phase);
       expect(failed.status).toBe('failed');
       expect(failed.reason).toContain(`The bound ${platform} EAS session is ended.`);
       expect(failed.reason).toContain(`dev --${platform} --eas`);
     } finally {
-      release();
-      await server?.close();
+      await mode.close();
     }
   },
   60_000
 );
+
+/** Smoke attaches to a running stub dev server that holds the lock. */
+async function attachModeAsync(root: string) {
+  const server = await startStubDevServerAsync({ projectRoot: root, targets: [] });
+  const release = await holdLockForAsync(root, server);
+  return {
+    args: attachArgs(server.url),
+    env: {},
+    close: async () => {
+      release();
+      await server.close();
+    },
+  };
+}
+
+/** Smoke starts its own dev server on a free port. */
+async function startModeAsync() {
+  const port = await freePortAsync();
+  return {
+    args: ['--port', String(port), '--json', '--no-screenshot'],
+    env: startedDevServerEnv(port),
+    close: async () => {},
+  };
+}

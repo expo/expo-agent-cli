@@ -74,13 +74,7 @@ async function startDevServer(
   if (ctx.cloudRoute.current !== 'required' && lastDevSession(projectRoot, options.platform)) {
     const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
     if (refusal) {
-      return {
-        ok: false,
-        devServerUrl: null,
-        built: false,
-        started: false,
-        reason: whatAndHow(refusal.message),
-      };
+      return startFailed(whatAndHow(refusal.message));
     }
   }
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
@@ -90,13 +84,9 @@ async function startDevServer(
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken.
   // An implicit EAS build spends credits nobody asked for.
   if (target.buildLocation?.runsOn === 'eas' && target.buildLocation.selection?.implicit) {
-    return {
-      ok: false,
-      devServerUrl: null,
-      built: false,
-      started: false,
-      reason: `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`,
-    };
+    return startFailed(
+      `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`
+    );
   }
   if (target.buildLocation != null) {
     const where = target.buildLocation.runsOn;
@@ -169,6 +159,10 @@ async function startDevServer(
       ? null
       : `a dev server was started and nothing answered at ${found.devServerUrl} afterwards (${found.reason ?? 'no answer'})`,
   };
+}
+
+function startFailed(reason: string) {
+  return { ok: false, devServerUrl: null, built: false, started: false, reason };
 }
 
 // `dev:stop` owns the safety: it never stops a dev server a person started.
