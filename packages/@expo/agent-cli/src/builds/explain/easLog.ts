@@ -2,27 +2,34 @@
 // @ref llp/0010-agent-conventions.rfc.md §Upstream asks
 // The log of an EAS build, fetched here because eas-cli has no `build:logs`.
 
-import zlib from 'node:zlib';
+import { Readable } from 'node:stream';
+import { createBrotliDecompress } from 'node:zlib';
 
-import { buildViewArgs, describeLookupFailure, readBuildViewRecord } from '../../impact/buildCache';
 import type { NativePlatform } from '../../plan/types';
 import { PROGRAM_PREFIX } from '../../programName';
-import { easCliArgs, easCliLabel, resolveEasCliOrThrow, type EasCli } from '../../utils/easCli';
+import { easCliLabel, resolveEasCliOrThrow, type EasCli } from '../../utils/easCli';
+import {
+  describeLookupFailure,
+  parseBuildView,
+  runBuildViewAsync,
+  type EasBuildView,
+} from '../../utils/easBuildView';
 import { readEasFailure, type EasFailureCause } from '../../utils/easFailure';
 import { CommandError } from '../../utils/errors';
-import { spawnSubprocessAsync } from '../../utils/subprocess';
 import { looksLikeWrapperCrash, runnerCrashReason } from '../../utils/wrapperCrash';
 import { looksLikeText } from './readLog';
 
 const EAS_VIEW_TIMEOUT_MS = 45_000;
 
 const EAS_LOG_FETCH_TIMEOUT_MS = 60_000;
+const LOG_SAMPLE_BYTES = 8 * 1024;
+const MAX_DECODED_BYTES = 128 * 1024 * 1024;
 
 export interface EasBuildLog {
   buildId: string;
   platform: NativePlatform | null;
   logFiles: number;
-  text: string;
+  chunks: AsyncIterable<string>;
 }
 
 export interface FetchEasBuildLogOptions {
@@ -73,16 +80,11 @@ export async function fetchEasBuildLogAsync(
     throw error;
   }
 
-  const parts: string[] = [];
-  for (const url of view.logFiles) {
-    parts.push(decodeLogBytes(await downloadAsync(url, buildId), buildId));
-  }
   return {
     buildId,
     platform: view.platform ?? platform,
     logFiles: view.logFiles.length,
-    // Each file ends in a newline, so line numbers run through the files in the order EAS wrote them.
-    text: parts.map((part) => (part && !part.endsWith('\n') ? `${part}\n` : part)).join(''),
+    chunks: downloadLogsAsync(view.logFiles, buildId),
   };
 }
 
@@ -90,13 +92,8 @@ async function viewBuildAsync(
   easCli: EasCli,
   projectRoot: string,
   buildId: string
-): Promise<{ platform: NativePlatform | null; logFiles: string[] }> {
-  const args = buildViewArgs(buildId);
-  const result = await spawnSubprocessAsync(easCli.command, easCliArgs(easCli, args), {
-    cwd: projectRoot,
-    output: 'capture',
-    timeoutMs: EAS_VIEW_TIMEOUT_MS,
-  });
+): Promise<EasBuildView> {
+  const result = await runBuildViewAsync(easCli, projectRoot, buildId, EAS_VIEW_TIMEOUT_MS);
   const label = easCliLabel(easCli);
   if (result.spawnError) {
     throw notFound(
@@ -137,53 +134,82 @@ async function viewBuildAsync(
   return build;
 }
 
-/**
- * eas-cli 28.0.0 prints the URLs as `logFileUrls`; older versions print `logFiles`
- * [observed — `BuildFragment` in eas-cli 27.11.0 and 28.0.0].
- */
-export function parseBuildView(
-  stdout: string
-): { platform: NativePlatform | null; logFiles: string[] } | null {
-  const build = readBuildViewRecord(stdout);
-  if (!build) {
-    return null;
-  }
-  const platform = typeof build.platform === 'string' ? build.platform.toLowerCase() : null;
-  const urls = build.logFileUrls ?? build.logFiles;
-  return {
-    platform: platform === 'ios' || platform === 'android' ? platform : null,
-    logFiles: Array.isArray(urls)
-      ? urls.filter((url): url is string => typeof url === 'string' && url.length > 0)
-      : [],
-  };
-}
+async function* downloadLogsAsync(urls: string[], buildId: string): AsyncGenerator<string> {
+  let totalBytes = 0;
+  for (const url of urls) {
+    const signal = AbortSignal.timeout(EAS_LOG_FETCH_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { signal });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status}`);
+      }
 
-async function downloadAsync(url: string, buildId: string): Promise<Buffer> {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(EAS_LOG_FETCH_TIMEOUT_MS) });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      const body = response.body.getReader();
+      let lastByte: number | undefined;
+      try {
+        const input = readResponseBytes(body);
+        const chunks = await decodeBodyAsync(input, response.headers.get('content-encoding'));
+        const counted = async function* () {
+          for await (const chunk of chunks) {
+            totalBytes += chunk.length;
+            if (totalBytes > MAX_DECODED_BYTES) {
+              throw new Error('decoded logs exceed the 128 MiB limit');
+            }
+            lastByte = chunk.at(-1) ?? lastByte;
+            yield chunk;
+          }
+        };
+        // Decode across network and Brotli chunk boundaries, including split UTF-8 characters.
+        yield* Readable.from(counted()).setEncoding('utf8');
+      } finally {
+        await body.cancel().catch(() => undefined);
+        body.releaseLock();
+      }
+
+      // Each file contributes its own final line, even when it lacks a trailing newline.
+      if (lastByte != null && lastByte !== 10) yield '\n';
+    } catch (cause) {
+      throw logUnavailable(buildId, cause instanceof Error ? cause.message : String(cause));
     }
-    return Buffer.from(await response.arrayBuffer());
-  } catch (cause) {
-    throw logUnavailable(buildId, cause instanceof Error ? cause.message : String(cause));
   }
 }
 
-/**
- * Text out of one log file. `fetch` decodes a body served with `content-encoding: br`; a file
- * stored compressed without that header arrives as brotli bytes, and is decoded here.
- */
-export function decodeLogBytes(bytes: Buffer, buildId: string): string {
-  const text = bytes.toString('utf8');
-  if (looksLikeText(text)) {
-    return text;
+async function* readResponseBytes(
+  reader: ReadableStreamDefaultReader<Uint8Array>
+): AsyncGenerator<Buffer> {
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield Buffer.from(value.buffer, value.byteOffset, value.byteLength);
   }
-  try {
-    return zlib.brotliDecompressSync(bytes).toString('utf8');
-  } catch {
-    throw logUnavailable(buildId, 'the file is neither text nor brotli-compressed text');
+}
+
+/** Fetch decodes HTTP content encodings. Unlabelled files may still contain raw Brotli. */
+async function decodeBodyAsync(
+  input: AsyncGenerator<Buffer>,
+  encoding: string | null
+): Promise<AsyncIterable<Buffer>> {
+  if (encoding && encoding !== 'identity') return input;
+
+  const prefix: Buffer[] = [];
+  let length = 0;
+  while (length < LOG_SAMPLE_BYTES) {
+    const next = await input.next();
+    if (next.done) break;
+    prefix.push(next.value);
+    length += next.value.length;
   }
+
+  async function* replay() {
+    yield* prefix;
+    yield* input;
+  }
+
+  const sample = Buffer.concat(prefix).subarray(0, LOG_SAMPLE_BYTES);
+  return looksLikeText(sample.toString('utf8'))
+    ? replay()
+    : Readable.from(replay()).compose(createBrotliDecompress());
 }
 
 function notFound(easCli: EasCli, buildId: string, why: string): CommandError {

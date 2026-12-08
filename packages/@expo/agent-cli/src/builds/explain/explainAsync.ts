@@ -42,7 +42,7 @@ export async function explainAsync(options: ExplainOptions): Promise<void> {
         })
       : null;
   const read = eas
-    ? await readLogStreamAsync(Readable.from([eas.text]))
+    ? await readLogStreamAsync(Readable.from(eas.chunks))
     : options.source.kind === 'file'
       ? await readLogFileAsync(options.source.path)
       : await readLogStreamAsync(process.stdin);

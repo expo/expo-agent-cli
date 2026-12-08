@@ -90,7 +90,7 @@ async function setupEasProjectAsync(): Promise<string> {
 }
 
 async function withLogServerAsync<T>(
-  files: { br?: string; rawBr?: string },
+  files: { br?: string; rawBr?: string; oversized?: boolean },
   run: (origin: string) => Promise<T>
 ): Promise<T> {
   const server = createServer((request, response) => {
@@ -99,6 +99,14 @@ async function withLogServerAsync<T>(
       response.end(zlib.brotliCompressSync(files.br));
     } else if (request.url === '/raw-br' && files.rawBr != null) {
       response.writeHead(200).end(zlib.brotliCompressSync(files.rawBr));
+    } else if (request.url === '/oversized' && files.oversized) {
+      const line = `> Task :app:compileDebug UP-TO-DATE ${' '.repeat(1024)}\n`;
+      const body = line.repeat(Math.ceil((129 * 1024 * 1024) / line.length));
+      response
+        .writeHead(200)
+        .end(
+          zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 0 } })
+        );
     } else {
       response.writeHead(404).end();
     }
@@ -387,6 +395,22 @@ describe('@expo/agent-cli inspect:build-log <build-id>', () => {
       line: PREFIX.split('\n').length - 1 + 12,
     });
     expect(stubEasArgs(projectRoot)).toEqual([['build:view', BUILD_ID, '--json']]);
+  });
+
+  it('rejects a log that exceeds the decoded size limit', async () => {
+    const projectRoot = await setupEasProjectAsync();
+    const result = await withLogServerAsync({ oversized: true }, (origin) =>
+      executeAgentCliAsync(projectRoot, ['inspect:build-log', BUILD_ID, '--json'], {
+        env: buildViewEnv('android', [`${origin}/oversized`]),
+        reject: false,
+      })
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'EAS_BUILD_LOG_UNAVAILABLE',
+      message: expect.stringContaining('128 MiB'),
+    });
   });
 
   it('names the build in the human report', async () => {

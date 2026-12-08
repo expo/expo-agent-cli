@@ -1,18 +1,17 @@
 import recordedUnconfigured from '../../__fixtures__/eas/build-list-unconfigured.json';
 import recordedList from '../../__fixtures__/eas/build-list.json';
 import recordedCompare from '../../__fixtures__/eas/fingerprint-compare.json';
+import { buildViewArgs, parseBuildView } from '../../utils/easBuildView';
 import { readLastBuildRecord } from '../../plan/lastBuild';
 import { diffFingerprintsAsync, generateFingerprintAsync } from '../../project/fingerprint';
 import type { FingerprintDiffItem } from '../../project/fingerprint';
 import { spawnSubprocessAsync } from '../../utils/subprocess';
 import {
   buildCacheArgs,
-  buildViewArgs,
   findCachedBuildAsync,
   lookUpBuildPlatformAsync,
   lookUpCachedBuildAsync,
   runnerDownloadNote,
-  parseBuildPlatform,
   parseCachedBuild,
 } from '../buildCache';
 import {
@@ -611,19 +610,21 @@ describe(lookUpCachedBuildAsync, () => {
 });
 
 // @ref llp/0021-honest-reports.rfc.md §The rules — live run S1.
-describe(parseBuildPlatform, () => {
+describe(parseBuildView, () => {
   it(`should read the platform of one build:view payload`, () => {
-    expect(parseBuildPlatform(JSON.stringify({ id: 'build-1', platform: 'IOS' }))).toBe('ios');
+    expect(parseBuildView(JSON.stringify({ id: 'build-1', platform: 'IOS' }))?.platform).toBe(
+      'ios'
+    );
   });
 
   it(`should read it off the first entry of a list, which is the other shape`, () => {
-    expect(parseBuildPlatform(JSON.stringify(recordedList))).toBe('ios');
+    expect(parseBuildView(JSON.stringify(recordedList))?.platform).toBe('ios');
   });
 
   it.each([['not json'], ['{'], ['{}'], ['{"platform": 7}'], ['{"platform": "WEB"}']])(
     `should answer null rather than guess for %p`,
     (stdout) => {
-      expect(parseBuildPlatform(stdout)).toBeNull();
+      expect(parseBuildView(stdout)?.platform ?? null).toBeNull();
     }
   );
 });

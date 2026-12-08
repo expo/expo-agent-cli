@@ -1,4 +1,4 @@
-import { describeLookupFailure } from '../buildCache';
+import { describeLookupFailure } from '../../utils/easBuildView';
 
 /** How the invocation is written when it has to be named, per `easCliLabel`. */
 const INVOCATION = 'bunx eas-cli';

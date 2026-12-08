@@ -1,7 +1,5 @@
 // @ref llp/0012-build-explain.rfc.md §What ships
-import zlib from 'node:zlib';
-
-import { decodeLogBytes, parseBuildView } from '../easLog';
+import { parseBuildView } from '../../../utils/easBuildView';
 
 describe(parseBuildView, () => {
   it.each([
@@ -22,22 +20,5 @@ describe(parseBuildView, () => {
     ['broken JSON', '{"platform":'],
   ])('reads nothing from %s', (_name, stdout) => {
     expect(parseBuildView(stdout)).toBeNull();
-  });
-});
-
-describe(decodeLogBytes, () => {
-  const LOG = '[INSTALL_PODS] pod install\nerror: no such module\n';
-
-  it.each([
-    ['text', Buffer.from(LOG)],
-    ['brotli bytes', zlib.brotliCompressSync(Buffer.from(LOG))],
-  ])('reads %s as the log', (_name, bytes) => {
-    expect(decodeLogBytes(bytes, 'build-1')).toBe(LOG);
-  });
-
-  it('refuses bytes that are neither', () => {
-    expect(() => decodeLogBytes(Buffer.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), 'build-1')).toThrow(
-      expect.objectContaining({ code: 'EAS_BUILD_LOG_UNAVAILABLE' })
-    );
   });
 });
