@@ -565,11 +565,13 @@ describe('@expo/agent-cli inspect:build-log --last', () => {
     ]);
 
     const { source, failure } = JSON.parse(json.stdout) as ExplainReport;
-    expect(source).toMatchObject({ kind: 'last', path: logPath, platform: 'android' });
+    expect(source).toMatchObject({ kind: 'last', platform: 'android' });
+    // Windows hands a temp directory to the test in its 8.3 short form, and the CLI the long form.
+    expect(fs.realpathSync.native(source.path!)).toBe(fs.realpathSync.native(logPath));
     expect(source.writtenAt).toBe(fs.statSync(logPath).mtime.toISOString());
     expect(failure!.signature).toBe('android.gradle.duplicate-class');
     expect(human.stdout).toContain(
-      `${logPath} (the last android build dev ran here, written ${source.writtenAt})`
+      `${source.path} (the last android build dev ran here, written ${source.writtenAt})`
     );
   });
 
