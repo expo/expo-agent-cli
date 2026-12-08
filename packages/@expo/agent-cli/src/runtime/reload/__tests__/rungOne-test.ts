@@ -158,7 +158,7 @@ describe('what rung 1 does, and which bundle proves it', () => {
 
       expect({
         mechanism: policy.mechanism,
-        broadcastIfNoneSent: policy.broadcastIfNoneSent,
+        broadcastIfNoneSent: policy.mechanism === 'page-reload' && policy.broadcastIfNoneSent,
         bundlePlatforms: policy.bundlePlatforms,
       }).toEqual({ mechanism, broadcastIfNoneSent, bundlePlatforms });
     }

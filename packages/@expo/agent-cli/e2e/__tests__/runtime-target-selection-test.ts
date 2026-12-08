@@ -733,11 +733,23 @@ describe("runtime:reload beside the other platform's app", () => {
   ];
 
   it.each([
-    { inspectorSocket: 'live' as const, pageReloads: ['go-ios'], broadcasts: 0, reloaded: true },
-    { inspectorSocket: 'no-debugger' as const, pageReloads: [], broadcasts: 1, reloaded: false },
+    {
+      inspectorSocket: 'live' as const,
+      pageReloads: ['go-ios'],
+      broadcasts: 0,
+      reloaded: true,
+      reason: '1 app on the other platform also loads from it.',
+    },
+    {
+      inspectorSocket: 'no-debugger' as const,
+      pageReloads: [],
+      broadcasts: 1,
+      reloaded: false,
+      reason: "outside this run's scope",
+    },
   ])(
     'sends Page.reload to its own app, and broadcasts only when none can be sent ($inspectorSocket)',
-    async ({ inspectorSocket, pageReloads, broadcasts, reloaded }) => {
+    async ({ inspectorSocket, pageReloads, broadcasts, reloaded, reason }) => {
       const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
       const server = await startStubDevServerAsync({
         projectRoot: root,
@@ -764,15 +776,9 @@ describe("runtime:reload beside the other platform's app", () => {
         expect(server.broadcasts()).toBe(broadcasts);
         const report = JSON.parse(result.stdout);
         expect(report.reloaded).toBe(reloaded);
-        if (reloaded) {
-          expect(report.attempts[0].reason).toContain(
-            '1 app on the other platform also loads from it.'
-          );
-        } else {
-          expect(report.attempts[0].reason).toContain("outside this run's scope");
-          expect(result.stderr).not.toContain('--eas');
-          expect(result.stderr).not.toContain('tunnel');
-        }
+        expect(report.attempts[0].reason).toContain(reason);
+        expect(result.stderr).not.toContain('--eas');
+        expect(result.stderr).not.toContain('tunnel');
       } finally {
         await server.close();
       }

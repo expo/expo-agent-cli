@@ -4,9 +4,9 @@
 //
 // The dev server relays a broadcast to every app that loads from its port. While the run's scope
 // skips an app (another worktree's, or one beside the bound device), or another platform's app
-// loads from the port off EAS, a broadcast would reload that app too. Then rung 1 sends CDP `Page.reload` to
-// this worktree's own targets instead, and proves it on those targets. Everything that follows from
-// that choice is decided here, once.
+// loads from the port off EAS, a broadcast would reload that app too. Then rung 1 sends CDP
+// `Page.reload` to this worktree's own targets instead, and proves it on those targets. Everything
+// that follows from that choice is decided here, once.
 
 import type { NativePlatform } from '../../plan/types';
 import { probeDevServerAsync } from '../devServer';
@@ -270,17 +270,18 @@ export type RungOnePolicy = {
   bundleBlockers: { skipped: SkippedApp[]; undetermined: number };
   /** Listed apps outside `read` that the broadcast also reaches: other-platform and unplaced ones. */
   reachedOutside: number;
-  /**
-   * A `Page.reload` that sent nothing is followed by the broadcast: no app is skipped, and the
-   * fresh read placed every app, so the broadcast reaches only own and other-platform apps.
-   */
-  broadcastIfNoneSent: boolean;
   /** The platforms whose served bundle proves the reload: never one an app outside `read` can fetch. */
   bundlePlatforms: NativePlatform[] | 'any';
 } &
   /** `page-reload` exactly when the scope skips an app, or off EAS, another platform's app is listed. */
   (
-    | { mechanism: 'broadcast' | 'page-reload' }
+    | { mechanism: 'broadcast' }
+    /**
+     * `broadcastIfNoneSent`: a `Page.reload` that sent nothing is followed by the broadcast. No app
+     * is skipped, and the fresh read placed every app, so the broadcast reaches only own and
+     * other-platform apps.
+     */
+    | { mechanism: 'page-reload'; broadcastIfNoneSent: boolean }
     /**
      * The fresh read failed, so an older observation placed the targets. It may miss an app a
      * broadcast would reach, so none is sent.
@@ -321,7 +322,7 @@ export function rungOnePolicy(
   ];
   return {
     ...(!broadcast
-      ? { mechanism: 'page-reload' }
+      ? { mechanism: 'page-reload', broadcastIfNoneSent: !skips && unread == null }
       : unread == null
         ? { mechanism: 'broadcast' }
         : { mechanism: 'none', unread }),
@@ -330,7 +331,6 @@ export function rungOnePolicy(
       undetermined: classifiedTargets.undetermined.length,
     },
     reachedOutside: skips ? 0 : reached.length,
-    broadcastIfNoneSent: !broadcast && !skips && unread == null,
     bundlePlatforms:
       outside.length === 0 && scoped === 'any'
         ? 'any'
@@ -448,7 +448,9 @@ export function settleRungOne(outcome: RungOneOutcome): {
 }
 
 /**
- * Run rung 1: the broadcast, or `Page.reload` to the own targets while the scope skips an app.
+ * Run rung 1: the broadcast, or `Page.reload` to the own targets while the scope skips an app or,
+ * off EAS, another platform's app is listed. A `Page.reload` that sent nothing beside the other
+ * platform's app only is followed by the broadcast.
  *
  * @param budgetMs the caller's budget. The rung's own proof is watched for no longer (F95), and
  * each mechanism has its own window inside it: a targeted reload shares one absolute deadline of
@@ -614,14 +616,15 @@ async function reloadOwnTargetsAsync(
         ? 'no app of this worktree takes Page.reload'
         : 'no app of this worktree answered Page.reload',
   }[kind];
+  const others = notOwn(policy.bundleBlockers.skipped.length, otherPlatform);
   const attempt = targetProofAttempt(
     'page-reload',
     outcomes,
-    `${clause}${notes.length ? ` (${notes.join('; ')})` : ''}. No broadcast was sent, because the dev server relays it to every app, and ${notOwn(policy.bundleBlockers.skipped.length, otherPlatform)}.`
+    `${clause}${notes.length ? ` (${notes.join('; ')})` : ''}. No broadcast was sent, because the dev server relays it to every app, and ${others}.`
   );
   const churn = {
     ...CHURN_NOT_ASKED,
-    reason: `the dev server's command socket was not asked: a broadcast reaches every app, and ${notOwn(policy.bundleBlockers.skipped.length, otherPlatform)}`,
+    reason: `the dev server's command socket was not asked: a broadcast reaches every app, and ${others}`,
   };
   return kind === 'proved'
     ? { kind, proof: 'debugger-context-replaced', attempt, churn }
