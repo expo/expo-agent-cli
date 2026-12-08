@@ -12,7 +12,7 @@ import { buildExplainFollowUps, followUpsEnabled, reportFollowUps } from '../../
 import * as Log from '../../log';
 import { PROGRAM_PREFIX } from '../../programName';
 import { CommandError } from '../../utils/errors';
-import { extractFailure, logTail } from './extract';
+import { collectErrorLines, extractFailure, logTail } from './extract';
 import { formatExplainReport } from './format';
 import { detectPhases } from './phases';
 import { readLogFileAsync, readLogStreamAsync, type ReadLogResult } from './readLog';
@@ -103,6 +103,7 @@ export function buildExplainReport(read: ReadLogResult, options: ExplainOptions)
     phases: extracted.phases,
     failure: extracted.failure,
     otherFailures: extracted.otherFailures,
+    errorLines: collectErrorLines(read.lines, extracted.phases, extracted.failure?.line),
     // Always present, whether or not a failure was located: a report whose rule table came up
     // empty must still leave the caller with something to read.
     logTail: logTail(read.lines),

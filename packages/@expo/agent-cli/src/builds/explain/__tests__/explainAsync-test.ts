@@ -40,7 +40,15 @@ async function reportForAsync(fixture: string, overrides: Partial<ExplainOptions
 }
 
 /** Every top-level key, in the order the type declares them. */
-const TOP_LEVEL_KEYS = ['source', 'phases', 'failure', 'otherFailures', 'logTail', 'followups'];
+const TOP_LEVEL_KEYS = [
+  'source',
+  'phases',
+  'failure',
+  'otherFailures',
+  'errorLines',
+  'logTail',
+  'followups',
+];
 
 describe('the --json shape', () => {
   it('has the same keys for a located failure', async () => {

@@ -12,9 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { ANCHORS } from '../anchors';
-import { extractFailure, logTail } from '../extract';
+import { collectErrorLines, extractFailure, logTail, MAX_ERROR_LINES } from '../extract';
 import { detectPhases } from '../phases';
 import { readLogFileAsync, readLogStreamAsync } from '../readLog';
+import type { Phase } from '../types';
 
 // The suite-wide `fs` mock is memfs, and these read logs committed to this repository.
 // `vi.unmock` is hoisted above the imports, so it belongs below them (`import/first`).
@@ -318,5 +319,80 @@ describe('a log too big to hold', () => {
     expect(readFile).not.toHaveBeenCalled();
     readFileSync.mockRestore();
     readFile.mockRestore();
+  });
+});
+
+// @ref llp/0012-build-explain.rfc.md §Summary
+describe(collectErrorLines, () => {
+  const PHASES: Phase[] = [
+    { name: 'pod-install', status: 'succeeded', startLine: 1, endLine: 2 },
+    { name: 'xcodebuild', status: 'failed', startLine: 3, endLine: 6 },
+  ];
+  const LINES = [
+    'error: in a phase that succeeded',
+    'Pod installation complete!',
+    'Command line invocation:',
+    'Foo.swift:12:3: error: cannot find Bar in scope',
+    'Foo.swift:12:3: error: cannot find Bar in scope',
+    '** BUILD FAILED **',
+  ];
+  const FAILING_PHASE = [
+    { line: 4, text: 'Foo.swift:12:3: error: cannot find Bar in scope' },
+    { line: 6, text: '** BUILD FAILED **' },
+  ];
+
+  it.each([
+    ['the failing phase, a repeat once', PHASES, FAILING_PHASE],
+    [
+      'the whole log when no phase failed',
+      PHASES.map((phase) => ({ ...phase, status: 'unknown' as const })),
+      [{ line: 1, text: 'error: in a phase that succeeded' }, ...FAILING_PHASE],
+    ],
+  ])('reads %s', (_name, phases, expected) => {
+    expect(collectErrorLines(LINES, phases)).toEqual(expected);
+  });
+
+  it.each([
+    ['Foo.swift:12:3: error: cannot find Bar in scope', true],
+    ['fatal error: file not found', true],
+    ['TypeError: Cannot read properties of undefined', true],
+    ['RuntimeError - [Expo] Could not resolve `expo-modules-macros`', true],
+    ['e: file:///app/Foo.kt:24:31 Unresolved reference: Bar', true],
+    ['> Task :app:compileDebugKotlin FAILED', true],
+    ['FAILURE: Build failed with an exception.', true],
+    ['npm error code ERESOLVE', true],
+    ['error Command failed with exit code 1.', true],
+    ['✖ Bundling failed', true],
+    ["❌  EASExample/EASExample: cannot find 'Bar' in scope", true],
+    ["⚠️  EASExample/EASExample: var 'x' was never mutated", false],
+    ['[!] Unable to find a specification for `Foo`', true],
+    ["warning: var 'x' was never mutated; this is an error in the Swift 6 language mode", false],
+    ["w: file:///app/Foo.kt:19:86 'getLegacyID' is deprecated", false],
+    ['Tests: 0 failed, 12 passed', false],
+    ['  - Error and warning improvements', false],
+    ['{"errorCode":"E404"} while compiling Errors.swift', false],
+  ])('reads %j in a failing phase as marked: %p', (text, marked) => {
+    const failing: Phase[] = [{ name: 'unknown', status: 'failed', startLine: 1, endLine: 1 }];
+    expect(collectErrorLines([text], failing)).toHaveLength(marked ? 1 : 0);
+  });
+
+  it('reads the cause of a real EAS build that stopped in pod install, where no rule matches', async () => {
+    const read = await readLogFileAsync(
+      path.join(FIXTURES, 'pod-install-eas-unresolved-module.log')
+    );
+    const { phases } = extractFailure(read.lines, detectPhases(read.lines, null));
+    expect(collectErrorLines(read.lines, phases)).toEqual([
+      { line: 182, text: expect.stringMatching(/^RuntimeError - \[Expo\] Could not resolve/) },
+    ]);
+  });
+
+  it.each([
+    ['first', [{ name: 'gradle', status: 'failed', startLine: 1, endLine: 50 }] as Phase[], 1],
+    ['last', [], 31],
+  ])('keeps the %s of too many', (_name, phases, firstLine) => {
+    const many = Array.from({ length: 50 }, (_, index) => `error: number ${index}`);
+    const found = collectErrorLines(many, phases);
+    expect(found).toHaveLength(MAX_ERROR_LINES);
+    expect(found[0]!.line).toBe(firstLine);
   });
 });

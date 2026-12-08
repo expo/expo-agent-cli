@@ -6,8 +6,13 @@
 // answer, and a fixture pins it.
 
 import { type Anchor, anchorFor } from './anchors';
-import { markPhaseStatuses, phaseAllowedOnPlatform, phaseIndexForLine } from './phases';
-import type { Confidence, Failure, Phase } from './types';
+import {
+  easPhaseMarker,
+  markPhaseStatuses,
+  phaseAllowedOnPlatform,
+  phaseIndexForLine,
+} from './phases';
+import type { Confidence, ErrorLine, Failure, Phase } from './types';
 
 /** How many lines of context a report carries when the caller names none. */
 export const DEFAULT_CONTEXT_BEFORE = 8;
@@ -26,6 +31,28 @@ export const LOG_TAIL_LINES = 40;
 
 /** How many entries `--all` may report, so a log full of one error does not become the payload. */
 export const MAX_OTHER_FAILURES = 10;
+
+export const MAX_ERROR_LINES = 20;
+
+/**
+ * The marks a tool puts on an error line, matched by shape so that a line which only mentions
+ * the word is left out: `error:` and `TypeError:` from compilers and Node, `RuntimeError - ` from
+ * CocoaPods, `e: ` from Kotlin, `FAILED` and `FAILURE:` from Gradle and xcodebuild, the npm, yarn
+ * and pnpm prefixes, `✖` or `✗` from a bundler, and `❌` from @expo/xcpretty, which drops `error:`.
+ */
+const ERROR_MARK =
+  /\b(?:\w*Error|error|ERROR|fatal(?: error)?|\w*Exception):|\b[A-Z]\w*Error - |^e: |\bFAILED\b|^FAILURE: |^npm (?:ERR!|error) |^error |\bERR_PNPM_|(?:^|\s)[✖✗❌]\s/;
+
+/** CocoaPods marks warnings with `[!]` too, so it counts only in a phase that failed. */
+const POD_MARK = /^\[!\] /;
+
+const WARNING = /\bwarning:|^w: /i;
+
+/**
+ * EAS runs `expo doctor` as a step whose failure does not fail the build [observed — EAS builds
+ * that finished after "Command \"expo doctor\" failed.", 2026-12-08], so its lines are not a cause.
+ */
+const EAS_DOCTOR = 'RUN_EXPO_DOCTOR';
 
 export interface ExtractOptions {
   /** The caller's `--ios` / `--android` hint, which rules out the other platform's rules. */
@@ -51,6 +78,7 @@ interface Match {
   /** 1-based. */
   line: number;
   phaseIndex: number;
+  stepStart: number;
 }
 
 /**
@@ -91,11 +119,20 @@ export function extractFailure(
   const isPhaseAllowed = (phase: Phase['name']) => phaseAllowedOnPlatform(phase, platform);
   const matches: Match[] = [];
 
+  let stepStart = 0;
+  let beforeErrorHook: number | undefined;
   for (let index = 0; index < lines.length; index++) {
+    const marker = easPhaseMarker(lines[index]!);
+    if (marker) {
+      stepStart = index + 1;
+      if (marker.start && marker.name === 'ON_BUILD_ERROR_HOOK') {
+        beforeErrorHook ??= matches.length;
+      }
+    }
     const found = anchorFor(lines[index]!, isPhaseAllowed);
     if (found) {
       const line = index + 1;
-      matches.push({ ...found, line, phaseIndex: phaseIndexForLine(phases, line) });
+      matches.push({ ...found, line, phaseIndex: phaseIndexForLine(phases, line), stepStart });
     }
   }
 
@@ -103,7 +140,7 @@ export function extractFailure(
     return { phases: markPhaseStatuses(phases, -1), failure: null, otherFailures: [] };
   }
 
-  const chosen = chooseMatch(matches);
+  const chosen = chooseMatch(beforeErrorHook ? matches.slice(0, beforeErrorHook) : matches);
   const failure = toFailure(chosen, lines, phases, { contextBefore, contextAfter });
   const otherFailures = all
     ? matches
@@ -136,7 +173,10 @@ function chooseMatch(matches: Match[]): Match {
   // `* What went wrong:` long after the compiler error — one rule reads both, because the rule is
   // about the phase and not about the order the tool chose.
   const firstCauseInPhase = matches.find(
-    (candidate) => candidate.anchor.kind === 'cause' && candidate.phaseIndex === marker.phaseIndex
+    (candidate) =>
+      candidate.anchor.kind === 'cause' &&
+      candidate.phaseIndex === marker.phaseIndex &&
+      candidate.stepStart === marker.stepStart
   );
 
   return firstCauseInPhase ?? marker;
@@ -181,6 +221,49 @@ function confidenceFor(anchor: Anchor, phase: Phase['name']): Confidence {
     return 'low';
   }
   return phase === 'unknown' ? 'medium' : 'high';
+}
+
+/**
+ * With no failing phase, the last lines of the whole log: EAS runs its error hooks and uploads
+ * after the step that failed, so the last phase is not where a build stopped [observed — an EAS iOS
+ * build whose `pod install` failed, 2026-12-08]. Consecutive repeats are kept once, because Gradle
+ * prints the same `e:` line for every module that compiled the file.
+ */
+export function collectErrorLines(
+  lines: string[],
+  phases: Phase[],
+  failureLine?: number
+): ErrorLine[] {
+  const failed = phases.find((phase) => phase.status === 'failed');
+  let start = failed?.startLine ?? 1;
+  let end = Math.min(failed?.endLine ?? lines.length, lines.length);
+  if (failureLine != null) {
+    for (let line = start; line <= end; line++) {
+      const text = lines[line - 1];
+      if (!text || !easPhaseMarker(text)) continue;
+      if (line > failureLine) {
+        end = line - 1;
+        break;
+      }
+      start = line;
+    }
+  }
+
+  const found: ErrorLine[] = [];
+  let previous: string | null = null;
+  let inDoctor = false;
+  for (let line = start; line <= end; line++) {
+    const text = lines[line - 1]!.trimEnd();
+    const marker = easPhaseMarker(text);
+    if (marker) inDoctor = marker.start && marker.name === EAS_DOCTOR;
+    const marked = ERROR_MARK.test(text) || (!!failed && POD_MARK.test(text));
+    if (!marked || inDoctor || WARNING.test(text) || text === previous) {
+      continue;
+    }
+    previous = text;
+    found.push({ line, text });
+  }
+  return failed ? found.slice(0, MAX_ERROR_LINES) : found.slice(-MAX_ERROR_LINES);
 }
 
 /** The last lines of the log, for the payload of a report that located nothing. */
