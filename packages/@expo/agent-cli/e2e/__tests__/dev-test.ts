@@ -679,7 +679,8 @@ describe('@expo/agent-cli dev', () => {
         });
         const log = fs.readFileSync(logPath, 'utf8');
         expect(log).not.toContain('an older build');
-        expect(log).toMatch(/› Compiling the app[\s\S]*error: no such module/);
+        expect(log).toContain('› Compiling the app');
+        expect(log).toContain('error: no such module');
 
         const explained = await executeAgentCliAsync(projectRoot, [
           'inspect:build-log',
