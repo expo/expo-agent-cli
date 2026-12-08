@@ -101,7 +101,7 @@ The route table comes from the project's files, by expo-router's conventions:
 - `/_sitemap` is added; the router generates it.
 - `[id]` matches one segment. `[...rest]` matches the rest. A literal route wins over a dynamic one.
 
-The check fails open. `--no-route-check`, a full URL, no router directory, and a config that cannot be evaluated give `routeCheck` `checked: false, ok: null` with a `reason`, and the link opens. The check says whether the project has the route, not whether the navigator can show it.
+The check fails open. `--no-route-check`, a full URL, no router directory, and a config that cannot be evaluated give `routeCheck` `checked: false, ok: null` with a `reason`, and the link opens. A project that declares React Navigation without an Expo Router dependency, entry point or config also skips the check, even when it has an `app` or `src/app` directory. The navigate end-to-end test for the React Navigation development build covers this case. The check says whether the project has the route, not whether the navigator can show it.
 
 Rejected: asking the dev server. No endpoint serves native routes, and the routes manifest needs internals that [[0001-agentic-cli-on-expo-cli]] §Constraints forbids.
 

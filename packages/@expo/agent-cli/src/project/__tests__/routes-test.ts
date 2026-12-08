@@ -32,8 +32,13 @@ describe(readProjectRoutesAsync, () => {
 
   // `getRouterDirectory` prefers `src/app`, so a project laid out that way must not read as one
   // with no routes at all.
-  it(`should prefer src/app over app, the way the router does`, async () => {
+  it.each([
+    { dependencies: { 'expo-router': '*', '@react-navigation/native': '*' } },
+    { main: 'expo-router/entry', dependencies: { '@react-navigation/native': '*' } },
+  ])(`should prefer src/app over app when Expo Router is present (%j)`, async (manifest) => {
     writeProject({
+      [`${projectRoot}/package.json`]: JSON.stringify(manifest),
+      [`${projectRoot}/app/ignored.tsx`]: '',
       [`${projectRoot}/src/app/index.tsx`]: '',
       [`${projectRoot}/src/app/notes.tsx`]: '',
     });

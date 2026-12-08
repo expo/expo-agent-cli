@@ -10,6 +10,7 @@ import { fileExistsAsync } from '../utils/dir';
 /** The fields of a project `package.json` the probe reads. */
 export interface ProjectPackageJson {
   name?: string;
+  main?: string;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 }

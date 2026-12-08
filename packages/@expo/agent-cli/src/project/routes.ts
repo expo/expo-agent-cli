@@ -20,7 +20,8 @@ import fs from 'fs';
 import path from 'path';
 
 import { directoryExistsAsync } from '../utils/dir';
-import { configOf, evaluationFailureOf, readExpoConfig } from './appConfig';
+import { configOf, evaluationFailureOf, readExpoConfig, readPluginIds } from './appConfig';
+import { listDependencyNames, readProjectPackageJsonAsync } from './nodeModules';
 
 /** Extensions Metro resolves for a route module. */
 const ROUTE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx'];
@@ -169,9 +170,23 @@ async function resolveRouterRootAsync(
       unknownBecause: `${evaluationFailureOf(read)}, so the router root is unknown`,
     };
   }
-  const configured = readConfiguredRouterRoot(configOf(read)?.config ?? null);
+  const config = configOf(read)?.config ?? null;
+  const configured = readConfiguredRouterRoot(config);
   if (configured != null) {
     return { root: configured, unknownBecause: null };
+  }
+  const manifest = await readProjectPackageJsonAsync(projectRoot);
+  const dependencies = listDependencyNames(manifest);
+  if (
+    dependencies.includes('@react-navigation/native') &&
+    !dependencies.includes('expo-router') &&
+    manifest?.main !== 'expo-router/entry' &&
+    !readPluginIds(config?.plugins).includes('expo-router')
+  ) {
+    return {
+      root: null,
+      unknownBecause: 'React Navigation routes are defined in app code',
+    };
   }
   if (await directoryExistsAsync(path.join(projectRoot, 'src', 'app'))) {
     return { root: 'src/app', unknownBecause: null };

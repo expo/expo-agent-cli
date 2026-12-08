@@ -248,6 +248,40 @@ describe('@expo/agent-cli navigate', () => {
   // --require-app` both exited 0 after it. Nothing that reads the *app* can see an unmatched
   // route, because the router renders a screen for it on purpose.
   describe('route check', () => {
+    it('opens the root of a React Navigation development build with a src/app directory', async () => {
+      const projectRoot = await setupFixtureAsync('dev-client-app');
+      const manifestPath = path.join(projectRoot, 'package.json');
+      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+      manifest.dependencies['@react-navigation/native'] = '^7.0.0';
+      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
+      const appDirectory = path.join(projectRoot, 'src', 'app');
+      await fs.promises.mkdir(appDirectory, { recursive: true });
+      await fs.promises.writeFile(path.join(appDirectory, 'App.tsx'), 'export default () => null;');
+      const launchedMarker = appStartedMarkerPath(projectRoot);
+      await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
+      const stub = await startStubDevServerAsync({
+        projectRoot,
+        targets: [{ id: '1', appId: 'com.example.demo', deviceName: BOOTED_SIMULATOR.name }],
+        targetsAppearWithFile: launchedMarker,
+      });
+
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['navigate', '/', '--ios', '--json', '--dev-server-url', stub.url],
+          { env: stubExpoEnv(projectRoot), reject: false }
+        );
+
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          attached: true,
+          routeCheck: { checked: false, ok: null, routeCount: 0 },
+        });
+        expect(result.exitCode).toBe(0);
+      } finally {
+        await stub.close();
+      }
+    });
+
     /** Give the fixture an Expo Router `app/` directory with the named route files. */
     async function writeRoutesAsync(projectRoot: string, files: string[]) {
       for (const file of files) {
