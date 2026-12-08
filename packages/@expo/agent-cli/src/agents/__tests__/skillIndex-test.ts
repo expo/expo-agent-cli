@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 describe('Indexing linked package skills', () => {
-  it('should index verified links once per package skill with relative paths', async () => {
+  it('should index a verified link once per package skill with the package file path', async () => {
     vol.symlinkSync(skill.path, '/app/.claude/skills/usage');
     vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
     const entries = await collectLinkedSkillsAsync(
@@ -31,13 +31,29 @@ describe('Indexing linked package skills', () => {
       {
         packageName: 'expo-sqlite',
         name: 'usage',
-        paths: ['.agents/skills/usage/SKILL.md', '.claude/skills/usage/SKILL.md'],
+        path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
       },
     ]);
     const table = renderSkillIndex(entries);
     expect(table).toContain('| Package | Skill | Read |');
-    expect(table).toContain('(.claude/skills/usage/SKILL.md)');
+    expect(table).toContain('(node_modules/expo-sqlite/skills/usage/SKILL.md)');
     expect(table).not.toContain('/app/');
+  });
+
+  it('should link the resolved package file when node_modules/<package> is not that package', async () => {
+    const stored = {
+      ...skill,
+      path: '/app/node_modules/.pnpm/expo-sqlite@1.0.0/node_modules/expo-sqlite/skills/usage',
+    };
+    vol.fromJSON({ [stored.path + '/SKILL.md']: '# SQLite' });
+    vol.symlinkSync(stored.path, '/app/.agents/skills/usage');
+    expect(await collectLinkedSkillsAsync('/app', [stored], ['.agents/skills'])).toEqual([
+      {
+        packageName: 'expo-sqlite',
+        name: 'usage',
+        path: 'node_modules/.pnpm/expo-sqlite@1.0.0/node_modules/expo-sqlite/skills/usage/SKILL.md',
+      },
+    ]);
   });
 
   it('should omit occupied directories, wrong targets, and broken links', async () => {
@@ -53,8 +69,16 @@ describe('Indexing linked package skills', () => {
 
   it('should escape package metadata without letting it add table rows or instructions', () => {
     const table = renderSkillIndex([
-      { packageName: 'pkg|<tag>\n@secret', name: 'x`y', paths: ['.agents/skills/usage/SKILL.md'] },
+      {
+        packageName: 'pkg|<tag>\n@secret',
+        name: 'x`y',
+        path: 'node_modules/.pnpm/@scope+pkg@1.0.0/node_modules/@scope/pkg/skills/usage/SKILL.md',
+      },
     ]);
+    // `@` keeps a link from becoming a Claude import, and still opens the file it names.
+    expect(table).toContain(
+      '[node_modules/.pnpm/&#64;scope+pkg&#64;1.0.0/node_modules/&#64;scope/pkg/skills/usage/SKILL.md](node_modules/.pnpm/@scope+pkg@1.0.0/node_modules/@scope/pkg/skills/usage/SKILL.md)'
+    );
     expect(table).toContain('pkg&#124;&lt;tag&gt; &#64;secret');
     expect(table).not.toContain('\n@secret');
     expect(table).toContain('x&#96;y');
@@ -103,7 +127,11 @@ describe('Indexing linked package skills', () => {
     vol.fromJSON({ [other.path + '/SKILL.md']: '# Other usage' });
     vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
     expect(await collectLinkedSkillsAsync('/app', [skill, other], ['.agents/skills'])).toEqual([
-      { packageName: 'expo-sqlite', name: 'usage', paths: ['.agents/skills/usage/SKILL.md'] },
+      {
+        packageName: 'expo-sqlite',
+        name: 'usage',
+        path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
+      },
     ]);
   });
 });

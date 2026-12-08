@@ -7,7 +7,11 @@ describe(generateAgentsMdBlock, () => {
       state: createProjectState(),
       projectName: 'my-app',
       linkedSkills: [
-        { packageName: 'expo-sqlite', name: 'usage', paths: ['.claude/skills/usage/SKILL.md'] },
+        {
+          packageName: 'expo-sqlite',
+          name: 'usage',
+          path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
+        },
       ],
     });
 
@@ -16,7 +20,7 @@ describe(generateAgentsMdBlock, () => {
     expect(block).toContain('CNG');
     expect(block).toContain('Expo Go: compatible');
     expect(block).toContain('expo-dev-client` is not installed');
-    expect(block).toContain('.claude/skills');
+    expect(block).toContain('(node_modules/expo-sqlite/skills/usage/SKILL.md)');
   });
 
   it('should report a bare project with its checked-in native directories', () => {
@@ -48,7 +52,11 @@ describe(generateAgentsMdBlock, () => {
       }),
       projectName: 'dev-client-app',
       linkedSkills: [
-        { packageName: 'expo-sqlite', name: 'usage', paths: ['.claude/skills/usage/SKILL.md'] },
+        {
+          packageName: 'expo-sqlite',
+          name: 'usage',
+          path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
+        },
       ],
     });
 
@@ -72,7 +80,11 @@ describe(generateAgentsMdBlock, () => {
       state: createProjectState(),
       projectName: 'my-app',
       linkedSkills: [
-        { packageName: 'expo-sqlite', name: 'usage', paths: ['.claude/skills/usage/SKILL.md'] },
+        {
+          packageName: 'expo-sqlite',
+          name: 'usage',
+          path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
+        },
       ],
     });
 
@@ -126,7 +138,7 @@ describe(generateAgentsMdBlock, () => {
 
     expect(block).toContain('@expo/agent-cli skills:sync');
     expect(block).toContain('No linked package skills');
-    expect(block).not.toContain('.claude/skills');
+    expect(block).not.toContain('SKILL.md');
   });
 
   it('should point to expo-overview before the package index even when no package skills are linked', () => {
@@ -147,7 +159,11 @@ describe(generateAgentsMdBlock, () => {
       state: createProjectState(),
       projectName: 'my-app',
       linkedSkills: [
-        { packageName: 'expo-sqlite', name: 'usage', paths: ['.claude/skills/usage/SKILL.md'] },
+        {
+          packageName: 'expo-sqlite',
+          name: 'usage',
+          path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
+        },
       ],
     };
 

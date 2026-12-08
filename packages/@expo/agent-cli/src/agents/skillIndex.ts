@@ -14,10 +14,18 @@ const INDEX_END = '<!-- END EXPO PACKAGE SKILLS -->';
 export interface LinkedSkill {
   packageName: string;
   name: string;
-  paths: string[];
+  /** The package's own `SKILL.md`, relative to the project root. */
+  path: string;
 }
 
-/** Verify targets, rather than mistaking a user's same-named skill for a package link. */
+/**
+ * Verify targets, rather than mistaking a user's same-named skill for a package link.
+ *
+ * @ref llp/0003-knowledge-tools-and-skills.rfc.md §Instruction skill index
+ * The index links the file inside the package, not the agent link: AGENTS.md is committed and the
+ * links are gitignored, so a new worktree has the package file after its dependency install, but
+ * no link until a skill sync.
+ */
 export async function collectLinkedSkillsAsync(
   projectRoot: string,
   skills: DiscoveredSkill[],
@@ -28,36 +36,56 @@ export async function collectLinkedSkillsAsync(
   for (const skill of skills) {
     const target = await fs.promises.realpath(path.join(skill.path, 'SKILL.md')).catch(() => null);
     if (!target) continue;
-    const paths: string[] = [];
     for (const dir of directories) {
       const linkPath = path.join(projectRoot, dir, skill.linkName);
       const stats = await fs.promises.lstat(linkPath).catch(() => null);
       if (!stats?.isSymbolicLink()) continue;
       const linkedFile = path.join(linkPath, 'SKILL.md');
-      if ((await fs.promises.realpath(linkedFile).catch(() => null)) === target) {
-        paths.push(toPosixPath(path.relative(projectRoot, linkedFile)));
-      }
+      if ((await fs.promises.realpath(linkedFile).catch(() => null)) !== target) continue;
+      entries.push({
+        packageName: skill.packageName,
+        name: skill.name,
+        path: await packageSkillPathAsync(projectRoot, skill, target),
+      });
+      break;
     }
-    if (paths.length) entries.push({ packageName: skill.packageName, name: skill.name, paths });
   }
   return entries.sort((a, b) => compare(a.packageName, b.packageName) || compare(a.name, b.name));
+}
+
+/** Prefer `node_modules/<package>/…` over the resolved path, which names a store version under pnpm. */
+async function packageSkillPathAsync(
+  projectRoot: string,
+  skill: DiscoveredSkill,
+  target: string
+): Promise<string> {
+  const direct = path.join(
+    projectRoot,
+    'node_modules',
+    skill.packageName,
+    'skills',
+    skill.name,
+    'SKILL.md'
+  );
+  if ((await fs.promises.realpath(direct).catch(() => null)) === target) {
+    return toPosixPath(path.relative(projectRoot, direct));
+  }
+  const root = await fs.promises.realpath(projectRoot).catch(() => projectRoot);
+  return toPosixPath(path.relative(root, target));
 }
 
 export function renderSkillIndex(entries: LinkedSkill[] | null): string {
   const body = entries?.length
     ? [
-        'Before using or modifying a package listed below, read its relevant skill for package-specific guidance. Each link for a row opens the same skill.',
+        'Before using or modifying a package listed below, read its relevant skill for package-specific guidance.',
         '',
         '| Package | Skill | Read |',
         '| --- | --- | --- |',
         ...entries.map(
           (entry) =>
-            `| ${escapeCell(entry.packageName)} | ${escapeCell(entry.name)} | ${entry.paths
-              .map(
-                (file) =>
-                  `[${escapeCell(file)}](${file.split('/').map(encodeURIComponent).join('/')})`
-              )
-              .join(', ')} |`
+            `| ${escapeCell(entry.packageName)} | ${escapeCell(entry.name)} | [${escapeCell(
+              entry.path
+            )}](${markdownHref(entry.path)}) |`
         ),
       ]
     : [
@@ -105,6 +133,14 @@ export async function refreshSkillIndexAsync(
   const next =
     contents.slice(0, start) + renderSkillIndex(entries) + contents.slice(end + INDEX_END.length);
   if (next !== contents) await fs.promises.writeFile(filePath, next);
+}
+
+/** Keep the `@` and `+` of scoped and pnpm store paths, so the raw link is the real path. */
+function markdownHref(filePath: string): string {
+  return filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/%40/g, '@').replace(/%2B/g, '+'))
+    .join('/');
 }
 
 function escapeCell(value: string): string {
