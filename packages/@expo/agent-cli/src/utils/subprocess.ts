@@ -2,7 +2,10 @@
 // is reached across a process boundary. `expoCli.ts` covers the project's `expo` bin; this module
 // covers the ones `@expo/agent-cli` has to find for itself (`create-expo`, `eas`) and the two output modes
 // a command needs: hand the terminal over, or capture what the tool printed.
-import { spawn } from 'child_process';
+import { type ChildProcess, spawn } from 'child_process';
+import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 import { isPromptShaped, lastNonEmptyLine } from '../needsHuman/promptShape';
 import { env } from './env';
@@ -76,6 +79,14 @@ export interface SubprocessOptions {
    * terminal-signal forwarder below reaches the child.
    */
   signal?: AbortSignal;
+  /**
+   * Captures stdout and stderr in arrival order. The previous log is removed at spawn and the
+   * replacement is published when capture finishes. Capture errors do not stop the subprocess.
+   * Inherit mode passes output directly to the terminal.
+   */
+  logFile?: string;
+  /** Finish log capture early when the caller reaches the end of the build. */
+  logCaptureUntil?: AbortSignal;
 }
 
 export interface SubprocessResult {
@@ -84,6 +95,8 @@ export interface SubprocessResult {
   /** Empty in `inherit` mode, where this process never sees the output. */
   stdout: string;
   stderr: string;
+  /** Set when this process saved nonempty output to the requested file without write errors. */
+  logFileWritten?: true;
   /** Set when the binary could not be spawned at all, e.g. it is not on `PATH`. */
   spawnError?: NodeJS.ErrnoException;
   /**
@@ -181,6 +194,8 @@ function spawnNowAsync(
     timeoutMs,
     printFilter,
     signal,
+    logFile,
+    logCaptureUntil,
   }: SubprocessOptions = {}
 ): Promise<SubprocessResult> {
   if (signal?.aborted) return Promise.reject(signal.reason);
@@ -251,45 +266,121 @@ function spawnNowAsync(
       }
     });
 
-    const listeners = TERMINAL_SIGNALS.map((signal) => {
-      const forward = () => {
-        killProcessTree(child, signal);
-      };
-      process.on(signal, forward);
-      return { signal, forward } as const;
-    });
+    const finishLog =
+      logFile && output !== 'inherit' ? captureOutput(child, logFile, logCaptureUntil) : null;
+
+    const stopForwardingSignals = forwardTerminalSignals(child);
     const stopWatching = () => {
       guard?.stop();
       clearTimeout(deadline);
-      // A tool that ends without a trailing newline still said what it said.
       toOut.flush();
       toErr.flush();
-      for (const { signal, forward } of listeners) {
-        process.off(signal, forward);
-      }
+      stopForwardingSignals();
     };
 
     child.on('error', (spawnError: NodeJS.ErrnoException) => {
       stopWatching();
+      finishLog?.(false);
       resolve({ exitCode: null, stdout, stderr, spawnError });
     });
-
     child.on('close', (code, signal) => {
       stopWatching();
-      // A child this process killed on a prompt reports no code of its own, and the stop was not
-      // asked for, so it must not read as the clean interrupt below.
+      const log: Pick<SubprocessResult, 'logFileWritten'> = finishLog?.(true)
+        ? { logFileWritten: true }
+        : {};
+      // A prompt guard kill is distinct from a caller interrupt.
       if (promptHang != null) {
-        resolve({ exitCode: code, stdout, stderr, promptHang });
+        resolve({ exitCode: code, stdout, stderr, promptHang, ...log });
         return;
       }
       if (timedOut) {
-        resolve({ exitCode: code, stdout, stderr, timedOut: true });
+        resolve({ exitCode: code, stdout, stderr, timedOut: true, ...log });
         return;
       }
       const exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
-      resolve({ exitCode, stdout, stderr, ...(signal ? { signal } : {}) });
+      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}) });
     });
   });
+}
+
+function forwardTerminalSignals(child: ChildProcess): () => void {
+  const listeners = TERMINAL_SIGNALS.map((signal) => {
+    const forward = () => killProcessTree(child, signal);
+    process.on(signal, forward);
+    return { signal, forward };
+  });
+  return () => {
+    for (const { signal, forward } of listeners) {
+      process.off(signal, forward);
+    }
+  };
+}
+
+function captureOutput(
+  child: ChildProcess,
+  logFile: string,
+  logCaptureUntil: AbortSignal | undefined
+): ((completed: boolean) => boolean) | null {
+  const temporaryLog = `${logFile}.${randomUUID()}.tmp`;
+  let fd: number | null;
+  try {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    try {
+      fs.unlinkSync(logFile);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+    fd = fs.openSync(temporaryLog, 'wx', 0o600);
+  } catch {
+    return null;
+  }
+
+  let wroteOutput = false;
+  let writeFailed = false;
+  const write = (chunk: string) => {
+    if (fd == null || writeFailed) return;
+    try {
+      const bytesWritten = fs.writeSync(fd, chunk);
+      wroteOutput ||= bytesWritten > 0;
+      writeFailed = bytesWritten !== Buffer.byteLength(chunk);
+    } catch {
+      writeFailed = true;
+    }
+  };
+  child.stdout?.on('data', write);
+  child.stderr?.on('data', write);
+
+  let published = false;
+  const publish = () => finish(true);
+  const finish = (completed: boolean) => {
+    if (fd == null) return published;
+    logCaptureUntil?.removeEventListener('abort', publish);
+    child.stdout?.off('data', write);
+    child.stderr?.off('data', write);
+    try {
+      fs.closeSync(fd);
+    } catch {
+      writeFailed = true;
+    }
+    fd = null;
+    if (completed && wroteOutput && !writeFailed) {
+      try {
+        fs.renameSync(temporaryLog, logFile);
+        published = true;
+        return true;
+      } catch {
+        // A failed publish leaves no usable log for the caller.
+      }
+    }
+    try {
+      fs.rmSync(temporaryLog, { force: true });
+    } catch {
+      // The result still tells the caller there is no usable report for this attempt.
+    }
+    return false;
+  };
+  logCaptureUntil?.addEventListener('abort', publish, { once: true });
+  return finish;
 }
 
 /**

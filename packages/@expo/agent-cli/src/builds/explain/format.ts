@@ -93,6 +93,8 @@ function logLine(source: ExplainReport['source']): string {
       return source.path!;
     case 'stdin':
       return 'stdin';
+    case 'last':
+      return `${source.path!} ${chalk.dim(`(the last ${source.platform} build dev ran here, written ${source.writtenAt})`)}`;
     case 'eas':
       return `EAS build ${source.buildId} ${chalk.dim(`(${source.logFiles} log ${source.logFiles === 1 ? 'file' : 'files'}, fetched from EAS)`)}`;
   }

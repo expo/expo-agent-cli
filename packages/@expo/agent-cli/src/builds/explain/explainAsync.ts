@@ -1,21 +1,23 @@
 // @ref llp/0012-build-explain.rfc.md
-// `@expo/agent-cli inspect:build-log --file <path>` / `--stdin` / `<build-id>`: read a build log and say what failed in it.
+// `@expo/agent-cli inspect:build-log --file <path>` / `--stdin` / `<build-id>` / `--last`: read a build log and say what failed in it.
 //
 // Orchestration only. Every decision the command makes lives in a pure module next to this one —
 // `readLog` streams the bytes, `phases` cuts them into steps, `anchors` is the rule table,
 // `extract` picks the one match the report is about — so the answer a fixture pins is the answer
 // the command gives.
 
+import fs from 'node:fs';
 import { Readable } from 'node:stream';
 
 import { event } from '../../events';
 import { EXIT_OUTCOME_TIMEOUT } from '../../exitCodes';
 import { buildExplainFollowUps, followUpsEnabled, reportFollowUps } from '../../followups';
 import * as Log from '../../log';
-import { PROGRAM_PREFIX } from '../../programName';
+import type { NativePlatform } from '../../plan/types';
+import { PROGRAM_NAME, PROGRAM_PREFIX } from '../../programName';
 import { CommandError } from '../../utils/errors';
 import { findUpProjectRootOrNull } from '../../utils/findUp';
-import { fetchEasBuildLogAsync, type EasBuildLog } from './easLog';
+import { fetchEasBuildLogAsync } from './easLog';
 import { collectErrorLines, extractFailure, logTail } from './extract';
 import { formatExplainReport } from './format';
 import { detectPhases } from './phases';
@@ -33,19 +35,7 @@ import { easCommandPrefix } from '../../utils/easCli';
  *   through a `CommandError` rather than through this function.
  */
 export async function explainAsync(options: ExplainOptions): Promise<void> {
-  // @ref llp/0012-build-explain.rfc.md §What ships
-  const eas =
-    options.source.kind === 'eas'
-      ? await fetchEasBuildLogAsync(findUpProjectRootOrNull(process.cwd()), {
-          buildId: options.source.buildId,
-          platform: options.platform,
-        })
-      : null;
-  const read = eas
-    ? await readLogStreamAsync(Readable.from(eas.chunks))
-    : options.source.kind === 'file'
-      ? await readLogFileAsync(options.source.path)
-      : await readLogStreamAsync(process.stdin);
+  const { read, facts } = await readSourceAsync(options);
 
   if (read.lines.length === 0) {
     throw emptyLogError(options);
@@ -55,7 +45,7 @@ export async function explainAsync(options: ExplainOptions): Promise<void> {
     throw notALogError(options, read.controlRatio);
   }
 
-  const report = buildExplainReport(read, options, eas);
+  const report = buildExplainReport(read, options, facts);
 
   event('build_explain', {
     source: report.source.kind,
@@ -78,6 +68,42 @@ export async function explainAsync(options: ExplainOptions): Promise<void> {
   reportFollowUps('inspect:build-log', report.followups, { json: options.json });
 }
 
+export interface SourceFacts {
+  platform: NativePlatform | null;
+  logFiles: number | null;
+  writtenAt: string | null;
+}
+
+async function readSourceAsync(
+  options: ExplainOptions
+): Promise<{ read: ReadLogResult; facts: SourceFacts }> {
+  const { source } = options;
+  const facts: SourceFacts = { platform: options.platform, logFiles: null, writtenAt: null };
+  switch (source.kind) {
+    case 'file':
+      return { read: await readLogFileAsync(source.path), facts };
+    case 'stdin':
+      return { read: await readLogStreamAsync(process.stdin), facts };
+    case 'last': {
+      if (!fs.existsSync(source.path)) {
+        throw noLocalBuildLogError(source);
+      }
+      const writtenAt = fs.statSync(source.path).mtime.toISOString();
+      return { read: await readLogFileAsync(source.path), facts: { ...facts, writtenAt } };
+    }
+    case 'eas': {
+      const eas = await fetchEasBuildLogAsync(findUpProjectRootOrNull(process.cwd()), {
+        buildId: source.buildId,
+        platform: options.platform,
+      });
+      return {
+        read: await readLogStreamAsync(Readable.from(eas.chunks)),
+        facts: { ...facts, platform: eas.platform, logFiles: eas.logFiles },
+      };
+    }
+  }
+}
+
 /**
  * The one JSON object the command prints.
  *
@@ -88,9 +114,9 @@ export async function explainAsync(options: ExplainOptions): Promise<void> {
 export function buildExplainReport(
   read: ReadLogResult,
   options: ExplainOptions,
-  eas: Pick<EasBuildLog, 'platform' | 'logFiles'> | null = null
+  facts: SourceFacts = { platform: options.platform, logFiles: null, writtenAt: null }
 ): ExplainReport {
-  const platform = eas?.platform ?? options.platform;
+  const { platform } = facts;
   const phases = detectPhases(read.lines, platform);
   const extracted = extractFailure(read.lines, phases, {
     platform,
@@ -111,9 +137,13 @@ export function buildExplainReport(
   return {
     source: {
       kind: options.source.kind,
-      path: options.source.kind === 'file' ? options.source.path : null,
+      path:
+        options.source.kind === 'file' || options.source.kind === 'last'
+          ? options.source.path
+          : null,
+      writtenAt: facts.writtenAt,
       buildId: options.source.kind === 'eas' ? options.source.buildId : null,
-      logFiles: eas?.logFiles ?? null,
+      logFiles: facts.logFiles,
       platform,
       bytes: read.bytes,
       lines: read.lines.length,
@@ -155,7 +185,7 @@ function notALogError(options: ExplainOptions, controlRatio: number): CommandErr
           `How: run "${easCommandPrefix()} build:view ${options.source.buildId}" to see what EAS has for the build, or open its log on expo.dev.`,
         ]
       : [
-          `${options.source.kind === 'file' ? options.source.path : 'The data on stdin'} is not a build log, so nothing was read from it.`,
+          `${options.source.kind === 'stdin' ? 'The data on stdin' : options.source.path} is not a build log, so nothing was read from it.`,
           `Why: ${binary} This is binary, and the usual reason is a log that is still compressed. EAS serves build logs brotli-encoded, so a response saved without decoding it looks exactly like this. Reporting "no error located" for it would say the build passed.`,
           `How: decode it first — "brotli --decompress --output build.log build.log.br", or "curl --compressed" when fetching it — then pass the decoded file with "--file build.log". Or pass the EAS build id, and this command fetches and decodes the log itself.`,
         ];
@@ -190,6 +220,7 @@ function emptyLogMessage(source: ExplainOptions['source']): string[] {
         `How: check that the command on the left of the pipe wrote something, and that its errors are included: "${PROGRAM_PREFIX} run:ios 2>&1 | ${PROGRAM_PREFIX} inspect:build-log". Or read a saved log with "--file <path>".`,
       ];
     case 'file':
+    case 'last':
       return [
         `The log at ${source.path} is empty, so there is nothing to explain.`,
         `Why: the file exists and was read, and it held no bytes. An empty log is not a log with no errors in it.`,
@@ -202,4 +233,19 @@ function emptyLogMessage(source: ExplainOptions['source']): string[] {
         `How: run "${easCommandPrefix()} build:view ${source.buildId}" to see what EAS has for the build.`,
       ];
   }
+}
+
+function noLocalBuildLogError(source: { platform: NativePlatform; path: string }): CommandError {
+  const { platform } = source;
+  const dev = `${PROGRAM_PREFIX} dev --${platform}`;
+  const error = new CommandError(
+    'NO_LOCAL_BUILD_LOG',
+    [
+      `There is no log of a local ${platform} build here to explain (${source.path}).`,
+      `Why: --last reads only the log of the last local native build ${PROGRAM_NAME} dev ran. dev writes it when no terminal is watching the build, and deletes it when the build runs on a terminal or on EAS. Either no local ${platform} build ran here that way, it ran on a terminal, or the last build was on EAS.`,
+      `How: run "${dev}" with no terminal (an agent's shell, or "${dev} --detach") and then this command again, or pipe a build in: "npx expo run:${platform} 2>&1 | ${PROGRAM_PREFIX} inspect:build-log --stdin --${platform}". For an EAS build, find its id with "${easCommandPrefix()} build:list --platform ${platform} --status errored" and run "${PROGRAM_PREFIX} inspect:build-log <build-id>".`,
+    ].join('\n')
+  );
+  error.suggestedCommand = `${dev} --detach`;
+  return error;
 }

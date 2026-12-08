@@ -7,7 +7,9 @@ import path from 'path';
 import { stripVTControlCharacters } from 'util';
 
 import * as Log from '../log';
+import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
+import type { SubprocessOutput } from '../utils/subprocess';
 
 const DEV_LOGS_DIR = path.join('.expo', 'dev', 'logs');
 
@@ -15,6 +17,36 @@ const DETACHED_LOG_NAME = 'dev-detached.log';
 
 export function detachedLogPath(projectRoot: string): string {
   return path.join(projectRoot, DEV_LOGS_DIR, DETACHED_LOG_NAME);
+}
+
+// @ref llp/0012-build-explain.rfc.md §What ships
+export function buildLogPath(projectRoot: string, platform: NativePlatform): string {
+  return path.join(projectRoot, DEV_LOGS_DIR, `build-${platform}.log`);
+}
+
+/** For a build whose log `inspect:build-log --last` cannot read, so an older log does not stand in. */
+export function removeBuildLog(projectRoot: string, platform: NativePlatform): void {
+  const logFile = buildLogPath(projectRoot, platform);
+  try {
+    fs.rmSync(logFile, { force: true });
+  } catch {
+    const name = platform === 'ios' ? 'iOS' : 'Android';
+    Log.warn(`Could not remove the previous ${name} build log at ${logFile}. It may be stale.`);
+  }
+}
+
+/** The log file for a local build step, or none when its output goes to a terminal. */
+export function prepareBuildLog(
+  projectRoot: string,
+  platform: NativePlatform | null,
+  output: SubprocessOutput
+): string | undefined {
+  if (!platform) return undefined;
+  if (output === 'inherit') {
+    removeBuildLog(projectRoot, platform);
+    return undefined;
+  }
+  return buildLogPath(projectRoot, platform);
 }
 
 /** Before a wait, which can last a whole native build. @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization */

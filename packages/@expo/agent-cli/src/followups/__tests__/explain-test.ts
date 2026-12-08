@@ -166,6 +166,16 @@ describe(buildExplainFollowUps, () => {
     expect(fromEas[0]!.command).toBe(
       'npx @expo/agent-cli inspect:build-log build-1 --all --context 40'
     );
+
+    const fromLast = buildExplainFollowUps({
+      failure: null,
+      phase: null,
+      moreMayExist: true,
+      source: { kind: 'last', platform: 'android', path: '/app/.expo/dev/logs/build-android.log' },
+    });
+    expect(fromLast[0]!.command).toBe(
+      'npx @expo/agent-cli inspect:build-log --android --last --all --context 40'
+    );
   });
 
   it('never offers more than the budget', () => {

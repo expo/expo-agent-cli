@@ -211,6 +211,15 @@ describe('@expo/agent-cli dev', () => {
             port,
             phase: 'serving',
           });
+          const inspected = await executeAgentCliAsync(projectRoot, [
+            'inspect:build-log',
+            `--${platform}`,
+            '--last',
+            '--json',
+          ]);
+          expect(JSON.parse(inspected.stdout).logTail).toContain(
+            platform === 'ios' ? 'Build Succeeded' : 'BUILD SUCCESSFUL'
+          );
         } finally {
           foreign.close();
           await killAsync(child);
@@ -417,6 +426,8 @@ describe('@expo/agent-cli dev', () => {
       expect(result.stderr).toContain(
         'the app it built is installed on the device, so that build is recorded'
       );
+      // The build did not fail, so its log is not where the answer is.
+      expect(result.stderr).not.toContain('inspect:build-log');
     });
 
     // `Build Succeeded` alone records nothing. A checked-in `ios/` makes `run:ios` the first step.
@@ -633,6 +644,98 @@ describe('@expo/agent-cli dev', () => {
 
   // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope, §Needs-human protocol
   describe('a run with no terminal', () => {
+    // @ref llp/0012-build-explain.rfc.md §What ships — `dev-client-fresh-app` builds in a step of
+    // its own; `bare-app` has no expo-dev-client, so its `run:<platform>` is the dev-server step.
+    it.each([
+      { platform: 'ios', fixture: 'dev-client-fresh-app' },
+      { platform: 'android', fixture: 'dev-client-fresh-app' },
+      { platform: 'ios', fixture: 'bare-app' },
+      { platform: 'android', fixture: 'bare-app' },
+    ] as const)(
+      'keeps the log of a failed $platform build in $fixture for inspect:build-log --last',
+      async ({ platform, fixture }) => {
+        const projectRoot = await setupAsync(fixture);
+        const nativeDir = path.join(projectRoot, platform);
+        await fs.promises.mkdir(nativeDir, { recursive: true });
+        await fs.promises.writeFile(
+          path.join(nativeDir, platform === 'ios' ? 'Podfile' : 'build.gradle'),
+          ''
+        );
+        const logPath = path.join(projectRoot, '.expo', 'dev', 'logs', `build-${platform}.log`);
+        await fs.promises.mkdir(path.dirname(logPath), { recursive: true });
+        await fs.promises.writeFile(logPath, 'an older build\n');
+
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--local', '--json'],
+          {
+            env: {
+              STUB_FINGERPRINT_HASH: CHANGED_HASH,
+              STUB_EXPO_EXIT_CODE: '1',
+              STUB_EXPO_STDOUT: '› Compiling the app',
+              STUB_EXPO_STDERR: 'error: no such module',
+            },
+            reject: false,
+          }
+        );
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(invocationArgs(projectRoot).map((args) => args[0])).toEqual([`run:${platform}`]);
+        const { error } = JSON.parse(result.stdout);
+        expect(error).toMatchObject({
+          code: 'PLAN_STEP_FAILED',
+          suggestedCommand: `npx @expo/agent-cli inspect:build-log --${platform} --last`,
+        });
+        const log = fs.readFileSync(logPath, 'utf8');
+        expect(log).not.toContain('an older build');
+        expect(log).toContain('› Compiling the app');
+        expect(log).toContain('error: no such module');
+
+        const explained = await executeAgentCliAsync(projectRoot, [
+          'inspect:build-log',
+          `--${platform}`,
+          '--last',
+          '--json',
+        ]);
+        expect(JSON.parse(explained.stdout).errorLines).toContainEqual(
+          expect.objectContaining({ text: 'error: no such module' })
+        );
+      }
+    );
+
+    it.each(['bare-app', 'dev-client-fresh-app'] as const)(
+      'omits the --last hint when the failed build log cannot be saved in %s',
+      async (fixture) => {
+        const projectRoot = await setupAsync(fixture);
+        const nativeDir = path.join(projectRoot, 'ios');
+        await fs.promises.mkdir(nativeDir, { recursive: true });
+        await fs.promises.writeFile(path.join(nativeDir, 'Podfile'), '');
+        await fs.promises.mkdir(path.join(projectRoot, '.expo', 'dev', 'logs', 'build-ios.log'), {
+          recursive: true,
+        });
+
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', '--ios', '--local', '--json'],
+          {
+            env: {
+              STUB_FINGERPRINT_HASH: CHANGED_HASH,
+              STUB_EXPO_EXIT_CODE: '1',
+              STUB_EXPO_STDERR: 'error: no such module',
+            },
+            reject: false,
+          }
+        );
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(invocationArgs(projectRoot).map((args) => args[0])).toEqual(['run:ios']);
+        const { error } = JSON.parse(result.stdout);
+        expect(error.code).toBe('PLAN_STEP_FAILED');
+        expect(error.suggestedCommand).toContain('run:ios');
+        expect(error.message).not.toContain('--last');
+      }
+    );
+
     /** The Expo CLI's non-interactive stop on a question only a person can answer. */
     const NEEDS_INPUT =
       "Input is required, but 'npx expo' is in non-interactive mode.\nRequired input:\n> Which development build would you like to use?";

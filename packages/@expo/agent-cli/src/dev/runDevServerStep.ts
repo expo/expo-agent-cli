@@ -16,8 +16,9 @@ import { isInteractive } from '../utils/interactive';
 import type { SubprocessOutput } from '../utils/subprocess';
 import { portDemandedError, warnPortMove } from './devServerPort';
 import { event as devEvent } from './events';
-import { buildsBeforeServing, withPortArg } from './forwardedArgs';
+import { buildsBeforeServing, resolveBuildPlatform, withPortArg } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
+import { prepareBuildLog } from './logFile';
 import { easRunLifecycle } from './openAppEas';
 import {
   defaultMetroPort,
@@ -139,6 +140,8 @@ export class DevServerStepRunner {
       return await runDevServerAsync(projectRoot, args, {
         agentSkills: options.agentSkills,
         output,
+        // @ref llp/0012-build-explain.rfc.md §What ships
+        logFile: prepareBuildLog(projectRoot, resolveBuildPlatform(step), output),
         signal,
         lock,
         phase,

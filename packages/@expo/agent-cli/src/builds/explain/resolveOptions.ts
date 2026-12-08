@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 
+import { buildLogPath } from '../../dev/logFile';
 import type { NativePlatform } from '../../plan/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import { parseArgsOrThrow } from '../../utils/args';
@@ -13,7 +14,8 @@ import { DEFAULT_CONTEXT_AFTER, DEFAULT_CONTEXT_BEFORE } from './extract';
 export type ExplainSourceOption =
   | { kind: 'file'; path: string }
   | { kind: 'stdin' }
-  | { kind: 'eas'; buildId: string };
+  | { kind: 'eas'; buildId: string }
+  | { kind: 'last'; platform: NativePlatform; path: string };
 
 export interface ExplainOptions {
   source: ExplainSourceOption;
@@ -30,6 +32,7 @@ export interface ExplainOptions {
 const EXPLAIN_ARGS = {
   '--file': String,
   '--stdin': Boolean,
+  '--last': Boolean,
   '--ios': Boolean,
   '--android': Boolean,
   '--context': String,
@@ -46,47 +49,55 @@ export interface ResolveExplainContext {
   stdinIsTTY: boolean;
   /** Where a relative `--file` is resolved from. */
   cwd: string;
+  /** The project whose build log `--last` reads. Asked only then: other sources need no project. */
+  projectRoot: () => string;
 }
 
 /**
  * Resolve the arguments of `@expo/agent-cli inspect:build-log`.
  *
- * @throws {CommandError} `BAD_ARGS` for two input sources, two build ids, both platform flags,
- *   the retired `--platform`, an unusable `--context`, or no input source at all on a terminal.
+ * @throws {CommandError} `BAD_ARGS` for two input sources, two build ids, `--last` with no
+ *   platform, both platform flags, the retired `--platform`, an unusable `--context`, or no input
+ *   source at all on a terminal.
  */
 export function resolveExplainOptions(
   argv: string[],
-  { stdinIsTTY, cwd }: ResolveExplainContext
+  { stdinIsTTY, cwd, projectRoot }: ResolveExplainContext
 ): ExplainOptions {
   const args = parseArgsOrThrow(EXPLAIN_ARGS, argv, 'inspect:build-log');
   const buildId = resolveBuildId(args._.map(String));
   const file = args['--file'];
   const stdin = !!args['--stdin'];
+  const last = !!args['--last'];
   const named = [
     file ? `--file ${file}` : null,
     stdin ? '--stdin' : null,
     buildId ? `the build id ${buildId}` : null,
+    last ? '--last' : null,
   ].filter((name): name is string => name != null);
   if (named.length > 1) {
+    const sources = named.join(' and ');
     throw new CommandError(
       'BAD_ARGS',
       [
-        `${named.join(' and ')} were passed, and a report is about one log.`,
+        `${sources[0]!.toUpperCase()}${sources.slice(1)} were passed, and a report is about one log.`,
         `Why: reading two sources would mean either concatenating logs from different builds or silently ignoring one of them, and both produce a report that is about no single run.`,
-        `How: pass one of "--file <path>" for a saved log, "--stdin" for what is piped in, or an EAS build id.`,
+        `How: pass one of "--file <path>" for a saved log, "--stdin" for what is piped in, an EAS build id, or "--ios --last" / "--android --last" for the last local build dev ran.`,
       ].join('\n')
     );
   }
 
-  // A build id wins over the stdin that is implied when stdin is not a terminal.
-  const source: ExplainSourceOption = buildId
-    ? { kind: 'eas', buildId }
-    : resolveSource({ file, stdin, stdinIsTTY, cwd });
   const platform = resolvePlatform({
     ios: !!args['--ios'],
     android: !!args['--android'],
     retired: args['--platform'],
   });
+  // A build id or --last wins over the stdin that is implied when stdin is not a terminal.
+  const source: ExplainSourceOption = buildId
+    ? { kind: 'eas', buildId }
+    : last
+      ? resolveLastSource(platform, projectRoot)
+      : resolveSource({ file, stdin, stdinIsTTY, cwd });
   const context = resolveContext(args['--context']);
 
   return {
@@ -108,6 +119,21 @@ function resolveBuildId(positional: string[]): string | null {
     );
   }
   return positional[0]?.trim() || null;
+}
+
+function resolveLastSource(
+  platform: NativePlatform | null,
+  projectRoot: () => string
+): ExplainSourceOption {
+  if (!platform) {
+    const error = new CommandError(
+      'BAD_ARGS',
+      `--last needs the platform whose last build to read: --ios or --android. dev keeps one build log per platform.`
+    );
+    error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --ios --last`;
+    throw error;
+  }
+  return { kind: 'last', platform, path: buildLogPath(projectRoot(), platform) };
 }
 
 /**
@@ -138,9 +164,9 @@ function resolveSource({
   const error = new CommandError(
     'BAD_ARGS',
     [
-      `No log to explain: no --file, --stdin or build id was passed, and stdin is a terminal.`,
+      `No log to explain: no --file, --stdin, --last or build id was passed, and stdin is a terminal.`,
       `Why: this command reads a build log and reports what failed in it. On a terminal there is nothing being piped in, so waiting on stdin would hang instead of answering.`,
-      `How: run "${PROGRAM_PREFIX} inspect:build-log --file <path>", pass an EAS build id ("${PROGRAM_PREFIX} inspect:build-log <build-id>"), or pipe a log in: "cat build.log | ${PROGRAM_PREFIX} inspect:build-log".`,
+      `How: run "${PROGRAM_PREFIX} inspect:build-log --ios --last" for the last iOS build dev ran here, "${PROGRAM_PREFIX} inspect:build-log --file <path>", pass an EAS build id ("${PROGRAM_PREFIX} inspect:build-log <build-id>"), or pipe a log in: "cat build.log | ${PROGRAM_PREFIX} inspect:build-log".`,
     ].join('\n')
   );
   error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --help`;

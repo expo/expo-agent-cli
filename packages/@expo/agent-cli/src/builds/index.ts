@@ -11,7 +11,7 @@
 
 import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
-import { PROGRAM_PREFIX } from '../programName';
+import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
 import { assertWithOptionsArgs } from '../utils/args';
 import { easCommandPrefix } from '../utils/easCli';
@@ -19,10 +19,12 @@ import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 
 export const inspectBuildLogHelp: CommandHelp = {
   command: 'inspect:build-log',
-  usage: `${PROGRAM_PREFIX} inspect:build-log --file <path> | --stdin | <build-id>`,
+  usage: `${PROGRAM_PREFIX} inspect:build-log --file <path> | --stdin | <build-id> | --ios|--android --last`,
   options: [
     `--file <path>          Read the log from this file`,
     `--stdin                Read the log from stdin. Implied when stdin is not a terminal`,
+    `--last                 Read the log of the last local native build ${PROGRAM_NAME} dev ran here.\n` +
+      `                       Needs --ios or --android`,
     `--ios | --android      Narrow the rules to one platform's phases. With a build id, the\n` +
       `                       build's own platform is used when neither is passed`,
     `--context <n[:m]>      Lines of context around the match. Default: 8 before, 20 after`,
@@ -45,8 +47,8 @@ export const inspectBuildLogHelp: CommandHelp = {
       gets: 'the same from a piped log, as one object',
     },
     {
-      run: `${PROGRAM_PREFIX} inspect:build-log --file build.log --all`,
-      gets: 'every rule that matched, not only the failing phase’s first',
+      run: `${PROGRAM_PREFIX} inspect:build-log --ios --last`,
+      gets: `the same for the last iOS build ${PROGRAM_NAME} dev ran in this project`,
     },
   ],
   next: ['doctor', 'status'],
@@ -63,6 +65,9 @@ export const inspectBuildLogHelp: CommandHelp = {
     `produced · 22 what arrived is not text, most often a log still brotli-compressed.`,
     `<build-id> reads the log of that EAS build: "${easCommandPrefix()} build:view <build-id> --json"`,
     `names its log files, and they are downloaded and decoded here.`,
+    `--last reads .expo/dev/logs/build-<platform>.log, which ${PROGRAM_NAME} dev writes during each local native`,
+    `build when no terminal is watching it. A build on a terminal deletes it, and so does a build on`,
+    `EAS: read that one by its id.`,
   ],
 };
 
@@ -89,6 +94,8 @@ export const agentCliInspectBuildLog: Command = async (argv) => {
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli inspect:build-log -h` shows as fast as possible.
+  const { findUpProjectRootOrAssert } =
+    require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveExplainOptions } =
     require('./explain/resolveOptions') as typeof import('./explain/resolveOptions');
   const { explainAsync } =
@@ -98,6 +105,7 @@ export const agentCliInspectBuildLog: Command = async (argv) => {
     const options = resolveExplainOptions(argv ?? [], {
       stdinIsTTY: !!process.stdin.isTTY,
       cwd: process.cwd(),
+      projectRoot: () => findUpProjectRootOrAssert(process.cwd()),
     });
     await explainAsync(options);
     return EXIT_OK;

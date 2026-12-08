@@ -22,6 +22,7 @@ export interface DevServerRun {
   /** What it printed, empty in `inherit` mode where this process never saw it. */
   stdout: string;
   stderr: string;
+  logFileWritten?: true;
   /**
    * The port the dev server ended up on, as the lock resolved it, or null when the lock could not
    * run at all. `source: 'default'` means nothing reported one — there is no port to point at.
@@ -89,9 +90,12 @@ export async function runDevServerAsync(
     lock: runLock,
     phase,
     signal,
+    logFile,
   }: {
     agentSkills: boolean;
     output?: SubprocessOutput;
+    /** See `SubprocessOptions.logFile`. */
+    logFile?: string;
     /** The platform of the EAS session this run opens the app on, named on the lock. */
     easPlatform?: DevServerLockInfo['easPlatform'];
     /**
@@ -148,6 +152,7 @@ export async function runDevServerAsync(
   // then. The wait reads the latest port each time, so a port Metro reports later counts. Plain
   // `start` neither builds nor opens, and sends no probe.
   const answers = phase === 'building' || onDevServer != null;
+  const logCapture = logFile && phase === 'building' ? new AbortController() : undefined;
   let waiting = false;
   const waitForAnswer = (first: ResolvedDevServerPort) => {
     waiting = true;
@@ -157,13 +162,14 @@ export async function runDevServerAsync(
       (answered) => {
         // Metro that exited meanwhile has nothing to answer for or to open the app on.
         if (!answered || !running) return;
+        logCapture?.abort();
         runLock.apply({ type: 'status-answered' });
         open(serverAt(port ?? first));
       }
     );
   };
   const run = withLeaseExtendedAsync(projectRoot, () =>
-    spawnDevServerAsync(projectRoot, args, output, signal)
+    spawnDevServerAsync(projectRoot, args, output, signal, logFile, logCapture?.signal)
   ).finally(() => {
     running = false;
   });
@@ -268,18 +274,31 @@ async function spawnDevServerAsync(
   projectRoot: string,
   args: string[],
   output: SubprocessOutput,
-  signal: AbortSignal | undefined
-): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  signal: AbortSignal | undefined,
+  logFile: string | undefined,
+  logCaptureUntil: AbortSignal | undefined
+): Promise<Omit<DevServerRun, 'port'>> {
   if (output === 'inherit') {
     return { exitCode: await runExpoAsync(projectRoot, args, { signal }), stdout: '', stderr: '' };
   }
 
-  const { result } = await spawnExpoAsync(projectRoot, args, { output, ci: false, signal });
+  const { result } = await spawnExpoAsync(projectRoot, args, {
+    output,
+    ci: false,
+    signal,
+    logFile,
+    logCaptureUntil,
+  });
   if (result.spawnError) {
     throw new CommandError(
       'EXPO_CLI_NOT_FOUND',
       `Could not run the Expo CLI (${result.spawnError.code ?? result.spawnError.message}), so no dev server was started. Install Expo in the project with "npm install expo", then run this command again.`
     );
   }
-  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr };
+  return {
+    exitCode: result.exitCode ?? 1,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    logFileWritten: result.logFileWritten,
+  };
 }

@@ -40,8 +40,9 @@ function fixture(name: string): string {
 /** The shape `inspect:build-log --json` prints, per `src/builds/explain/types.ts`. */
 type ExplainReport = {
   source: {
-    kind: 'file' | 'stdin' | 'eas';
+    kind: 'file' | 'stdin' | 'eas' | 'last';
     path: string | null;
+    writtenAt: string | null;
     buildId: string | null;
     logFiles: number | null;
     platform: 'ios' | 'android' | null;
@@ -124,6 +125,17 @@ function buildViewEnv(platform: 'ios' | 'android', urls: string[]): Record<strin
     STUB_EAS_BUILD_VIEW_PLATFORM: platform.toUpperCase(),
     STUB_EAS_BUILD_VIEW_LOG_FILES: JSON.stringify(urls),
   };
+}
+
+async function plantBuildLogAsync(
+  projectRoot: string,
+  platform: 'ios' | 'android',
+  fixtureName: string
+): Promise<string> {
+  const logPath = path.join(projectRoot, '.expo', 'dev', 'logs', `build-${platform}.log`);
+  await fs.promises.mkdir(path.dirname(logPath), { recursive: true });
+  await fs.promises.copyFile(fixture(fixtureName), logPath);
+  return logPath;
 }
 
 async function pipeIntoAgentCliAsync(
@@ -534,6 +546,55 @@ describe('@expo/agent-cli inspect:build-log <build-id>', () => {
   });
 });
 
+// @ref llp/0012-build-explain.rfc.md §What ships
+describe('@expo/agent-cli inspect:build-log --last', () => {
+  it('names the log, its platform and when dev wrote it', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const logPath = await plantBuildLogAsync(projectRoot, 'android', 'gradle-duplicate-class.log');
+
+    const json = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      '--android',
+      '--last',
+      '--json',
+    ]);
+    const human = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      '--android',
+      '--last',
+    ]);
+
+    const { source, failure } = JSON.parse(json.stdout) as ExplainReport;
+    expect(source).toMatchObject({ kind: 'last', platform: 'android' });
+    // Windows hands a temp directory to the test in its 8.3 short form, and the CLI the long form.
+    expect(fs.realpathSync.native(source.path!)).toBe(fs.realpathSync.native(logPath));
+    expect(source.writtenAt).toBe(fs.statSync(logPath).mtime.toISOString());
+    expect(failure!.signature).toBe('android.gradle.duplicate-class');
+    expect(human.stdout).toContain(
+      `${source.path} (the last android build dev ran here, written ${source.writtenAt})`
+    );
+  });
+
+  it('says why there is no log, and how to read an EAS build instead', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['inspect:build-log', '--ios', '--last', '--json'],
+      { reject: false }
+    );
+
+    expect(result.exitCode).toBe(1);
+    const { error } = JSON.parse(result.stdout);
+    expect(error).toMatchObject({
+      code: 'NO_LOCAL_BUILD_LOG',
+      suggestedCommand: 'npx @expo/agent-cli dev --ios --detach',
+    });
+    expect(error.message).toContain('--last reads only the log of the last local native build');
+    expect(error.message).toContain('build:list --platform ios --status errored');
+  });
+});
+
 // @ref llp/0012-build-explain.rfc.md §Summary
 describe('the error lines of the failing phase', () => {
   it('carries them in --json, the matched line among them', async () => {
@@ -626,6 +687,18 @@ describe('every calling path, on both platforms', () => {
       fs.readFileSync(fixture('npm-peer-conflict.log'), 'utf8')
     );
     expectReport(result, 'stdin', platform);
+  });
+
+  it.each(PLATFORMS)('--%s --last', async (platform) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    await plantBuildLogAsync(projectRoot, platform, 'npm-peer-conflict.log');
+    const result = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      `--${platform}`,
+      '--last',
+      '--json',
+    ]);
+    expectReport(result, 'last', platform);
   });
 
   it.each(PLATFORMS)('<build-id> --%s', async (platform) => {

@@ -4,6 +4,7 @@
 // printed plan, the `cli:start_plan` event and the subprocess read one argv.
 
 import { isPlatformFlag } from '../plan/platformFlags';
+import type { NativePlatform } from '../plan/types';
 import type { PlanStep, StartPlan } from '../project/types';
 
 /**
@@ -60,6 +61,18 @@ export function isDevServerStep(step: PlanStep): boolean {
   }
   const command = step.argv[1];
   return command === 'start' || buildsBeforeServing(command);
+}
+
+/** The platform an `expo run:<platform>` step builds, or null for a step that builds nothing locally. */
+export function resolveBuildPlatform(step: PlanStep): NativePlatform | null {
+  if (step.argv[0] !== 'expo') {
+    // @ref llp/0015-backend-selection-and-config.rfc.md §What the EAS route is made of
+    return null;
+  }
+  if (step.argv[1] === 'run:ios') {
+    return 'ios';
+  }
+  return step.argv[1] === 'run:android' ? 'android' : null;
 }
 
 /** Whether an `expo` command compiles the app before it serves: `run:ios` and `run:android`. */
