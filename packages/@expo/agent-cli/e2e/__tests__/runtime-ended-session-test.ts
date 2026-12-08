@@ -222,6 +222,26 @@ it.each([
   60_000
 );
 
+// A live session refuses nothing: smoke starts its dev server.
+it.each(['ios', 'android'] as const)(
+  'smoke --%s on a live session starts its dev server',
+  async (platform) => {
+    const { root, env } = await setupAsync(platform, 'IN_PROGRESS');
+    const mode = await startModeAsync();
+    try {
+      const result = await executeAgentCliAsync(root, ['smoke', `--${platform}`, ...mode.args], {
+        reject: false,
+        env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
+      });
+      const start = phaseOf(JSON.parse(result.stdout), 'start-dev-server');
+      expect(start.reason ?? '', result.all).not.toContain('EAS session');
+    } finally {
+      await mode.close();
+    }
+  },
+  60_000
+);
+
 /** Smoke attaches to a running stub dev server that holds the lock. */
 async function attachModeAsync(root: string) {
   const server = await startStubDevServerAsync({ projectRoot: root, targets: [] });
