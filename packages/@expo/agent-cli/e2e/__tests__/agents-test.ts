@@ -345,6 +345,34 @@ describe('@expo/agent-cli agents:setup', () => {
     }
   });
 
+  // An older CLI wrote the project facts into the block; the next skill sync replaces them.
+  it('should replace an old block that states project facts on the next skill sync', async () => {
+    const oldBlock = [
+      BLOCK_START,
+      '## Expo project',
+      '',
+      '- Expo Go: compatible (Expo Go can run this project)',
+      '- Dev client: `expo-dev-client` is not installed',
+      '',
+      '<!-- BEGIN EXPO PACKAGE SKILLS -->',
+      'No linked package skills are available.',
+      '<!-- END EXPO PACKAGE SKILLS -->',
+      BLOCK_END,
+    ].join('\n');
+    await fs.promises.writeFile(
+      path.join(projectRoot, 'AGENTS.md'),
+      `# User rules\n\n${oldBlock}\n`
+    );
+
+    await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code', '--json']);
+
+    const agentsMd = readProjectFile(projectRoot, 'AGENTS.md')!;
+    expect(agentsMd).not.toContain('Expo Go: compatible');
+    expect(agentsMd).toContain('- State: run `npx @expo/agent-cli status`');
+    expect(agentsMd).toContain('| fake-module-with-skills | usage |');
+    expect(agentsMd.startsWith(`# User rules\n\n${BLOCK_START}\n`)).toBe(true);
+  });
+
   it('should not refresh either instruction file when setup opts out', async () => {
     await executeAgentCliAsync(projectRoot, [
       'agents:setup',

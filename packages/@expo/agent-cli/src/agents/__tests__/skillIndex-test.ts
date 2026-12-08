@@ -1,7 +1,6 @@
 import { vol } from 'memfs';
 
-import { applyManagedBlock } from '../agentsMd';
-import { collectLinkedSkillsAsync, renderSkillIndex, refreshSkillIndexAsync } from '../skillIndex';
+import { collectLinkedSkillsAsync, renderSkillIndex } from '../skillIndex';
 import type { DiscoveredSkill } from '../../skills/types';
 
 const skill: DiscoveredSkill = {
@@ -82,39 +81,6 @@ describe('Indexing linked package skills', () => {
     expect(table).toContain('pkg&#124;&lt;tag&gt; &#64;secret');
     expect(table).not.toContain('\n@secret');
     expect(table).toContain('x&#96;y');
-  });
-
-  it('should refresh only the skill section and prune unlinked entries', async () => {
-    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
-    const initial =
-      'User rules\n\n' +
-      applyManagedBlock(null, 'Commands unchanged\n\n' + renderSkillIndex([])) +
-      '\nUser footer\n';
-    vol.writeFileSync('/app/AGENTS.md', initial);
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toContain('| expo-sqlite | usage |');
-    vol.unlinkSync('/app/.agents/skills/usage');
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(initial);
-  });
-
-  it('should not create instruction files or edit an unmanaged file', async () => {
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
-    expect(vol.existsSync('/app/AGENTS.md')).toBe(false);
-    vol.writeFileSync('/app/AGENTS.md', '# My instructions\n');
-    await refreshSkillIndexAsync('/app', [skill], ['.agents/skills']);
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe('# My instructions\n');
-  });
-  it('should reject an unmatched index marker without modifying the file', async () => {
-    const contents = applyManagedBlock(
-      null,
-      renderSkillIndex([]).replace('<!-- END EXPO PACKAGE SKILLS -->', '')
-    );
-    vol.writeFileSync('/app/AGENTS.md', contents);
-    await expect(refreshSkillIndexAsync('/app', [skill], ['.agents/skills'])).rejects.toThrow(
-      /unmatched markers/
-    );
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(contents);
   });
 
   it('should distinguish unavailable discovery from an empty index', () => {

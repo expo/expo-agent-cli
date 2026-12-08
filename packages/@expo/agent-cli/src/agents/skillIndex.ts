@@ -4,9 +4,7 @@ import path from 'path';
 
 import { PROGRAM_PREFIX } from '../programName';
 import type { DiscoveredSkill } from '../skills/types';
-import { CommandError } from '../utils/errors';
 import { toPosixPath } from '../utils/filePath';
-import { BLOCK_START, BLOCK_END, resolveAgentsMdPathAsync } from './agentsMd';
 
 const INDEX_START = '<!-- BEGIN EXPO PACKAGE SKILLS -->';
 const INDEX_END = '<!-- END EXPO PACKAGE SKILLS -->';
@@ -102,37 +100,6 @@ export function renderSkillIndex(entries: LinkedSkill[] | null): string {
     `Run \`${PROGRAM_PREFIX} skills:sync\` after changing dependencies to refresh this index. Run \`${PROGRAM_PREFIX} skills:list\` to see available package skills.`,
     INDEX_END,
   ].join('\n');
-}
-
-/** Refresh an opted-in index without creating instruction files or regenerating project facts. */
-export async function refreshSkillIndexAsync(
-  projectRoot: string,
-  skills: DiscoveredSkill[],
-  skillsDirs: string[]
-): Promise<void> {
-  const contents = await fs.promises
-    .readFile(path.join(projectRoot, 'AGENTS.md'), 'utf8')
-    .catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-  if (contents == null) return;
-  const outerStart = contents.indexOf(BLOCK_START);
-  const outerEnd = contents.indexOf(BLOCK_END, outerStart);
-  const start = contents.indexOf(INDEX_START, outerStart);
-  if (outerStart < 0 || start < 0) return;
-  const end = contents.indexOf(INDEX_END, start);
-  if (outerEnd < 0 || start > outerEnd || end < 0 || end > outerEnd) {
-    throw new CommandError(
-      'AGENTS_MD_INVALID_INDEX',
-      'The managed package skill index in AGENTS.md has unmatched markers. Rerun agents:setup to regenerate the managed block.'
-    );
-  }
-  const filePath = await resolveAgentsMdPathAsync(projectRoot);
-  const entries = await collectLinkedSkillsAsync(projectRoot, skills, skillsDirs);
-  const next =
-    contents.slice(0, start) + renderSkillIndex(entries) + contents.slice(end + INDEX_END.length);
-  if (next !== contents) await fs.promises.writeFile(filePath, next);
 }
 
 /** Keep the `@` and `+` of scoped and pnpm store paths, so the raw link is the real path. */
