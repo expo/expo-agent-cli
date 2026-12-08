@@ -211,6 +211,15 @@ describe('@expo/agent-cli dev', () => {
             port,
             phase: 'serving',
           });
+          const inspected = await executeAgentCliAsync(projectRoot, [
+            'inspect:build-log',
+            `--${platform}`,
+            '--last',
+            '--json',
+          ]);
+          expect(JSON.parse(inspected.stdout).logTail).toContain(
+            platform === 'ios' ? 'Build Succeeded' : 'BUILD SUCCESSFUL'
+          );
         } finally {
           foreign.close();
           await killAsync(child);

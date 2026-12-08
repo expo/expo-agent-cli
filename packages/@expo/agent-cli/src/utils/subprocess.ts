@@ -80,11 +80,13 @@ export interface SubprocessOptions {
    */
   signal?: AbortSignal;
   /**
-   * A file that also gets every byte of stdout and stderr, in the order they arrived. Truncated at
-   * the spawn, created with its directory. A file that cannot be written costs the log, never the
-   * run. Not in `inherit` mode, where no byte passes through this process.
+   * Captures stdout and stderr in arrival order. The previous log is removed at spawn and the
+   * replacement is published when capture finishes. Capture errors do not stop the subprocess.
+   * Inherit mode passes output directly to the terminal.
    */
   logFile?: string;
+  /** Finish log capture early when the caller reaches the end of the build. */
+  logCaptureUntil?: AbortSignal;
 }
 
 export interface SubprocessResult {
@@ -193,6 +195,7 @@ function spawnNowAsync(
     printFilter,
     signal,
     logFile,
+    logCaptureUntil,
   }: SubprocessOptions = {}
 ): Promise<SubprocessResult> {
   if (signal?.aborted) return Promise.reject(signal.reason);
@@ -264,6 +267,11 @@ function spawnNowAsync(
     });
 
     const finishLog = logFile && output !== 'inherit' ? captureOutput(child, logFile) : null;
+    let logPublished = false;
+    const publishLog = () => {
+      logPublished ||= finishLog?.(true) ?? false;
+    };
+    if (finishLog) logCaptureUntil?.addEventListener('abort', publishLog, { once: true });
 
     const stopForwardingSignals = forwardTerminalSignals(child);
     const stopWatching = () => {
@@ -272,6 +280,7 @@ function spawnNowAsync(
       toOut.flush();
       toErr.flush();
       stopForwardingSignals();
+      logCaptureUntil?.removeEventListener('abort', publishLog);
     };
 
     child.on('error', (spawnError: NodeJS.ErrnoException) => {
@@ -281,7 +290,8 @@ function spawnNowAsync(
     });
     child.on('close', (code, signal) => {
       stopWatching();
-      const log: Pick<SubprocessResult, 'logFileWritten'> = finishLog?.(true)
+      publishLog();
+      const log: Pick<SubprocessResult, 'logFileWritten'> = logPublished
         ? { logFileWritten: true }
         : {};
       // A prompt guard kill is distinct from a caller interrupt.

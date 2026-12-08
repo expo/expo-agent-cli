@@ -152,6 +152,7 @@ export async function runDevServerAsync(
   // then. The wait reads the latest port each time, so a port Metro reports later counts. Plain
   // `start` neither builds nor opens, and sends no probe.
   const answers = phase === 'building' || onDevServer != null;
+  const logCapture = logFile && phase === 'building' ? new AbortController() : undefined;
   let waiting = false;
   const waitForAnswer = (first: ResolvedDevServerPort) => {
     waiting = true;
@@ -161,13 +162,14 @@ export async function runDevServerAsync(
       (answered) => {
         // Metro that exited meanwhile has nothing to answer for or to open the app on.
         if (!answered || !running) return;
+        logCapture?.abort();
         runLock.apply({ type: 'status-answered' });
         open(serverAt(port ?? first));
       }
     );
   };
   const run = withLeaseExtendedAsync(projectRoot, () =>
-    spawnDevServerAsync(projectRoot, args, output, signal, logFile)
+    spawnDevServerAsync(projectRoot, args, output, signal, logFile, logCapture?.signal)
   ).finally(() => {
     running = false;
   });
@@ -273,7 +275,8 @@ async function spawnDevServerAsync(
   args: string[],
   output: SubprocessOutput,
   signal: AbortSignal | undefined,
-  logFile: string | undefined
+  logFile: string | undefined,
+  logCaptureUntil: AbortSignal | undefined
 ): Promise<Omit<DevServerRun, 'port'>> {
   if (output === 'inherit') {
     return { exitCode: await runExpoAsync(projectRoot, args, { signal }), stdout: '', stderr: '' };
@@ -284,6 +287,7 @@ async function spawnDevServerAsync(
     ci: false,
     signal,
     logFile,
+    logCaptureUntil,
   });
   if (result.spawnError) {
     throw new CommandError(
