@@ -73,26 +73,33 @@ afterEach(() => {
 });
 
 describe(restoreSkillLinksAsync, () => {
-  it.each([false, true])(
-    'should leave ambiguous recorded links alone (existing: %s)',
-    async (existing) => {
-      const agentDir = '.claude/skills';
-      vol.fromJSON(
-        {
-          '.gitignore':
-            '# @generated expo skills start\n.claude/skills/expo-ui\n# @generated expo skills end\n',
-        },
-        projectRoot
-      );
-      if (existing) await syncSkillLinksAsync(projectRoot, [uiSkill], [agentDir]);
-      const link = inProject(agentDir, uiSkill.linkName);
-      const duplicate = { ...routerSkill, linkName: uiSkill.linkName };
+  const duplicate = { ...routerSkill, linkName: uiSkill.linkName };
 
-      expect(await restoreSkillLinksAsync(projectRoot, [duplicate, uiSkill], [agentDir])).toBe(0);
-      expect(vol.existsSync(link)).toBe(existing);
-      expect(Log.warn).not.toHaveBeenCalled();
+  it.each([
+    { reason: 'ambiguous', candidates: [duplicate, uiSkill], existing: null },
+    { reason: 'ambiguous and occupied', candidates: [duplicate, uiSkill], existing: duplicate },
+    { reason: 'occupied', candidates: [uiSkill], existing: duplicate },
+    { reason: 'outside the generated block', candidates: [routerSkill], existing: null },
+  ])('should skip a candidate that is $reason', async ({ candidates, existing }) => {
+    const agentDir = '.claude/skills';
+    vol.fromJSON(
+      {
+        '.gitignore':
+          '.claude/skills/routing\n# @generated expo skills start\n.claude/skills/expo-ui\n# @generated expo skills end\n',
+      },
+      projectRoot
+    );
+    if (existing) await syncSkillLinksAsync(projectRoot, [existing], [agentDir]);
+    const link = inProject(agentDir, candidates[0]!.linkName);
+
+    expect(await restoreSkillLinksAsync(projectRoot, candidates, [agentDir])).toBe(0);
+    if (existing) {
+      expect(vol.readlinkSync(link)).toBe(path.resolve(existing.path));
+    } else {
+      expect(vol.existsSync(link)).toBe(false);
     }
-  );
+    expect(Log.warn).not.toHaveBeenCalled();
+  });
 });
 
 describe(syncSkillLinksAsync, () => {
