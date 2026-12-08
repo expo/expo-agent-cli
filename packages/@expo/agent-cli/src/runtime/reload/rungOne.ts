@@ -281,8 +281,10 @@ export type RungOnePolicy = {
     | { mechanism: 'broadcast' }
     /**
      * `broadcastIfOneLeftOut`: a `Page.reload` that left out an own app is followed by the broadcast,
-     * so that app reloads too. No app is skipped and the fresh read answered, so the broadcast
-     * reaches no skipped app, and `reachedOutside` counts each app outside `read` that it reaches.
+     * so that app reloads too. So is one with no own app placed while an app on no known platform is
+     * connected, because that app may be this worktree's. No app is skipped and the fresh read
+     * answered, so the broadcast reaches no skipped app, and `reachedOutside` counts each app outside
+     * `read` that it reaches.
      */
     | { mechanism: 'page-reload'; broadcastIfOneLeftOut: boolean }
     /**
