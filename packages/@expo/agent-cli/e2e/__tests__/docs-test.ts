@@ -40,7 +40,11 @@ function versionPages(version: string): Page[] {
 const BUNDLES: Record<string, Page[]> = {
   shared: [
     page('index', 'Home', 'Welcome to the Expo docs.'),
-    page('guides/overview', 'Overview', 'Read about the [camera](/versions/latest/sdk/camera).'),
+    page(
+      'guides/overview',
+      'Overview',
+      'Read about the [camera](https://docs.expo.dev/versions/latest/sdk/camera.md).'
+    ),
   ],
   'v54.0.0': versionPages('v54.0.0'),
   'v57.0.0': versionPages('v57.0.0'),
@@ -181,13 +185,19 @@ describe('docs:sync', () => {
     expect(bundleDownloads()).toHaveLength(2);
   });
 
-  it(`picks the project's SDK`, async () => {
+  it("keeps the project's SDK and resolves latest links", async () => {
     const projectRoot = await setupFixtureAsync('go-app');
 
     const result = await executeAgentCliAsync(projectRoot, ['docs:sync', '--json'], docsEnv());
 
-    expect(JSON.parse(result.stdout).sdk).toBe('v54.0.0');
-    expect(fs.existsSync(path.join(docsDir, 'versions', 'v54.0.0', 'sdk', 'camera.md'))).toBe(true);
+    const report = JSON.parse(result.stdout);
+    expect(report.sdk).toBe('v54.0.0');
+    expect(fs.readFileSync(path.join(report.sdkDir, 'sdk', 'camera.md'), 'utf8')).toContain(
+      'The v54.0.0 camera'
+    );
+    const guide = fs.readFileSync(path.join(report.dir, 'guides', 'overview.md'), 'utf8');
+    const link = /https:\/\/docs\.expo\.dev\/([^)]*\.md)/.exec(guide)![1]!;
+    expect(fs.readFileSync(path.join(report.dir, link), 'utf8')).toContain('The v57.0.0 camera');
   });
 
   it('prints the two directories to grep as its last report lines', async () => {
@@ -512,8 +522,7 @@ describe('automatic sync', () => {
       expect(fs.existsSync(path.join(docsDir, 'versions', 'v54.0.0', 'sdk', 'camera.md'))).toBe(
         true
       );
-      expect(bundleDownloads()).toHaveLength(2);
-      expect(bundleDownloads().some((url) => url.includes('docs-v57.0.0'))).toBe(false);
+      expect(bundleDownloads()).toHaveLength(3);
 
       requests.length = 0;
       const search = await executeAgentCliAsync(

@@ -64,7 +64,7 @@ manifest.json
 .lock
 ```
 
-The cache root mirrors site paths. A link URL without `https://docs.expo.dev/` is the file path. The `versions/latest` link resolves the `versions/latest/...` links inside shared pages. The link exists only when the latest version is in the cache, because a dangling link is a directory an agent cannot read.
+The cache root mirrors site paths. A link URL without `https://docs.expo.dev/` is the file path. The `versions/latest` link resolves the `versions/latest/...` links inside shared pages. A successful sync caches the published latest SDK even when the project selects an older SDK. The “keeps the project’s SDK and resolves latest links” end-to-end test reads a shared page’s link through the cache and checks that the selected SDK reference also remains available.
 
 `manifest.json` is `{ baseUrl, latest, syncedAt, bundles: { [name]: { sha256, pages } } }`. It is written after each bundle, so a partial sync is recorded correctly.
 
@@ -111,7 +111,7 @@ For agents, grep over the synced files is the main path. `docs:search` adds rank
 
 The `docs` group has no default action. Bare `docs` prints the group listing. It is in the `Learn` help section.
 
-**`docs:sync [--sdk N] [--force] [--json] [--no-followups]`** fetches `index.json`, then downloads `shared` and the chosen version when the digest differs from the manifest. The human output ends with two directories: the cache root, and `versions/<v>` of the chosen SDK. JSON keys: `dir, sdkDir, sdk, latest, baseUrl, bundles, followups`. The follow-up is a first `docs:search`.
+**`docs:sync [--sdk N] [--force] [--json] [--no-followups]`** fetches `index.json`, then downloads `shared`, the chosen version, and the published latest version when their digests differ from the manifest. The human output ends with two directories: the cache root, and `versions/<v>` of the chosen SDK. JSON keys: `dir, sdkDir, sdk, latest, baseUrl, bundles, followups`. The follow-up is a first `docs:search`.
 
 **`docs:search <query> [--regex] [--sdk N] [--limit 20] [--json] [--no-followups]`**:
 

@@ -324,13 +324,6 @@ describe(syncDocsAsync, () => {
       message: expect.stringContaining('ENOTFOUND'),
     });
   });
-
-  it('keeps the shared pages that link to versions/latest readable', async () => {
-    const dir = makeTempDir();
-    await syncWith(fakeHost(), dir);
-    const link = /versions\/latest\/sdk\/camera/.exec(sharedPages[1]!.content)![0];
-    expect(fs.existsSync(path.join(dir, `${link}.md`))).toBe(true);
-  });
 });
 
 describe(docsBaseUrl, () => {
