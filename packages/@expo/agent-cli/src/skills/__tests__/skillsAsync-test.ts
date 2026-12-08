@@ -11,7 +11,12 @@ import {
   resolveAgentsAsync,
 } from '../agents';
 import { discoverSkillsAsync } from '../discovery';
-import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from '../linking';
+import {
+  cleanSkillLinksAsync,
+  restoreSkillLinksAsync,
+  syncSkillLinksAsync,
+  updateGitIgnoreAsync,
+} from '../linking';
 import {
   autoSyncSkillsAsync,
   cleanSkillsAsync,
@@ -37,6 +42,7 @@ vi.mock('../agents', () => ({
 }));
 vi.mock('../linking', () => ({
   syncSkillLinksAsync: vi.fn(),
+  restoreSkillLinksAsync: vi.fn().mockResolvedValue(0),
   cleanSkillLinksAsync: vi.fn(),
   updateGitIgnoreAsync: vi.fn(),
 }));
@@ -658,8 +664,12 @@ describe('autoSyncSkillsAsync', () => {
 
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {
       prune: false,
-      restore: [otherSkill],
     });
+    expect(restoreSkillLinksAsync).toHaveBeenCalledWith(
+      '/root',
+      [testSkill, otherSkill],
+      ['.claude/skills']
+    );
   });
 
   it('should parse versioned package specs when scoping the sync', async () => {

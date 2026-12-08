@@ -4,7 +4,12 @@ import path from 'path';
 
 import { Log } from '../../log';
 import { toPosixPath } from '../../utils/filePath';
-import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from '../linking';
+import {
+  cleanSkillLinksAsync,
+  restoreSkillLinksAsync,
+  syncSkillLinksAsync,
+  updateGitIgnoreAsync,
+} from '../linking';
 import type { DiscoveredSkill } from '../types';
 import type { MockInstance } from 'vitest';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -65,6 +70,29 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe(restoreSkillLinksAsync, () => {
+  it.each([false, true])(
+    'should leave ambiguous recorded links alone (existing: %s)',
+    async (existing) => {
+      const agentDir = '.claude/skills';
+      vol.fromJSON(
+        {
+          '.gitignore':
+            '# @generated expo skills start\n.claude/skills/expo-ui\n# @generated expo skills end\n',
+        },
+        projectRoot
+      );
+      if (existing) await syncSkillLinksAsync(projectRoot, [uiSkill], [agentDir]);
+      const link = inProject(agentDir, uiSkill.linkName);
+      const duplicate = { ...routerSkill, linkName: uiSkill.linkName };
+
+      expect(await restoreSkillLinksAsync(projectRoot, [duplicate, uiSkill], [agentDir])).toBe(0);
+      expect(vol.existsSync(link)).toBe(existing);
+      expect(Log.warn).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe(syncSkillLinksAsync, () => {

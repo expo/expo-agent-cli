@@ -22,7 +22,12 @@ import {
 } from './agents';
 import { discoverSkillsAsync } from './discovery';
 import { debugEvent } from './events';
-import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from './linking';
+import {
+  cleanSkillLinksAsync,
+  restoreSkillLinksAsync,
+  syncSkillLinksAsync,
+  updateGitIgnoreAsync,
+} from './linking';
 import type {
   DiscoveredSkill,
   SkillJson,
@@ -303,26 +308,29 @@ export async function autoSyncSkillsAsync(
     const skills = packageNames
       ? allSkills.filter((skill) => packageNames.includes(skill.packageName))
       : allSkills;
-    const restore = packageNames
-      ? allSkills.filter((skill) => !packageNames.includes(skill.packageName))
-      : [];
-
+    const agentDirs = uniqueSkillsDirs(agents);
     const { created, pruned } = await syncSkillLinksAsync(
       projectRoot,
       skills,
-      uniqueSkillsDirs(agents),
-      packageNames ? { prune: false, ...(restore.length ? { restore } : {}) } : {}
+      agentDirs,
+      packageNames ? { prune: false } : {}
     );
+    // Restored links are already ignored. Rewriting the ignore block for these links
+    // alone would discard entries for agents that were not detected in this checkout.
+    const restored = packageNames
+      ? await restoreSkillLinksAsync(projectRoot, allSkills, agentDirs)
+      : 0;
     if (created.length || pruned.length) {
       await updateGitIgnoreAsync(projectRoot, uniqueSkillsDirs(getAllAgents()), {});
     }
     await refreshProjectInstructionsAsync(projectRoot, allSkills, uniqueSkillsDirs(getAllAgents()));
     // The caller may own stdout, e.g. it prints one JSON object (`--json`), and a line about
     // linked skills in the middle of that object is what makes it unparseable.
-    if ((created.length || pruned.length) && !options.silent) {
+    const linked = created.length + restored;
+    if ((linked || pruned.length) && !options.silent) {
       Log.log(
         chalk.gray(
-          `Synced agent skills: ${created.length} linked, ${
+          `Synced agent skills: ${linked} linked, ${
             pruned.length
           } removed. Run ${chalk.bold(`${PROGRAM_PREFIX} skills:list`)} for details.`
         )

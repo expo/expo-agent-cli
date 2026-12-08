@@ -18,8 +18,6 @@ interface WriteOptions {
 interface SyncOptions extends WriteOptions {
   /** Remove managed links that are not in the desired set. Defaults to true. */
   prune?: boolean;
-  /** Other installed skills that can fill missing links recorded in the generated ignore block. */
-  restore?: DiscoveredSkill[];
 }
 
 /**
@@ -42,31 +40,19 @@ export async function syncSkillLinksAsync(
   const pruned: string[] = [];
   const skipped: SkippedSkillLink[] = [];
   const wanted = dedupeByLinkName(skills, skipped);
-  const wantedNames = new Set(wanted.map((skill) => skill.linkName));
-  const restorable = options.restore?.filter((skill) => !wantedNames.has(skill.linkName)) ?? [];
-  const ignoredLinks = restorable.length
-    ? await readIgnoredSkillLinksAsync(projectRoot)
-    : new Set();
 
   for (const agentDir of agentDirs) {
     const agentDirPath = path.join(projectRoot, agentDir);
-    const missingCandidates = restorable.filter((skill) =>
-      ignoredLinks.has(toPosixPath(path.join(agentDir, skill.linkName)))
-    );
-    const restored = dedupeByLinkName(missingCandidates, skipped);
 
-    if ((wanted.length || restored.length) && !options.dryRun) {
+    if (wanted.length && !options.dryRun) {
       await ensureDirectoryAsync(agentDirPath);
     }
 
     const linked = new Set<string>();
 
-    for (const skill of [...wanted, ...restored]) {
+    for (const skill of wanted) {
       const linkPath = path.join(agentDirPath, skill.linkName);
       const stats = await lstatAsync(linkPath);
-      if (stats && !wantedNames.has(skill.linkName)) {
-        continue;
-      }
 
       if (stats && !(await isManagedLinkAsync(linkPath))) {
         const link = path.relative(projectRoot, linkPath);
@@ -115,6 +101,38 @@ export async function syncSkillLinksAsync(
   }
 
   return { created, pruned, skipped };
+}
+
+/**
+ * Restore missing links already recorded in .gitignore. A recorded name cannot identify
+ * the original package if multiple installed skills share that name.
+ */
+export async function restoreSkillLinksAsync(
+  projectRoot: string,
+  skills: DiscoveredSkill[],
+  agentDirs: string[]
+): Promise<number> {
+  const ignoredLinks = await readIgnoredSkillLinksAsync(projectRoot);
+  if (!ignoredLinks.size) return 0;
+
+  const owners = new Map<string, DiscoveredSkill | null>();
+  for (const skill of skills) {
+    owners.set(skill.linkName, owners.has(skill.linkName) ? null : skill);
+  }
+
+  let restored = 0;
+  for (const agentDir of agentDirs) {
+    const agentDirPath = path.join(projectRoot, agentDir);
+    for (const skill of owners.values()) {
+      if (!skill || !ignoredLinks.has(toPosixPath(path.join(agentDir, skill.linkName)))) continue;
+      const linkPath = path.join(agentDirPath, skill.linkName);
+      if (await lstatAsync(linkPath)) continue;
+      await ensureDirectoryAsync(agentDirPath);
+      await createSymlinkAsync(skill.path, linkPath);
+      restored++;
+    }
+  }
+  return restored;
 }
 
 /** Only the generated block records links that a fresh checkout is expected to lack. */

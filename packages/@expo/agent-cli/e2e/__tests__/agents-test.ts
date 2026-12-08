@@ -327,6 +327,8 @@ describe('@expo/agent-cli agents:setup', () => {
       '--no-plugins',
       '--agent',
       'claude-code',
+      '--agent',
+      'grok',
     ]);
     const git = (cwd: string, ...args: string[]) =>
       execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], {
@@ -334,6 +336,7 @@ describe('@expo/agent-cli agents:setup', () => {
         stdio: 'pipe',
       });
     git(projectRoot, 'init', '-q');
+    git(projectRoot, 'config', 'core.autocrlf', 'true');
     // The fixture's node_modules is committed too, and stands in for the worktree's dependency install.
     git(projectRoot, 'add', '-A');
     git(projectRoot, 'add', '-f', 'node_modules');
@@ -345,7 +348,12 @@ describe('@expo/agent-cli agents:setup', () => {
       expect(fs.existsSync(link)).toBe(false);
       await fs.promises.mkdir(path.dirname(path.dirname(link)), { recursive: true });
       await installStubExpoAsync(worktree);
-      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json']);
+      const gitIgnore = readProjectFile(worktree, '.gitignore');
+      expect(gitIgnore).toContain('.grok/skills/usage\r\n');
+      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json'], {
+        env: { GROK_HOME: path.join(worktree, 'no-grok-config') },
+      });
+      expect(readProjectFile(worktree, '.gitignore')).toBe(gitIgnore);
       const index = readProjectFile(worktree, 'AGENTS.md')!.split('## Package skills')[1]!;
       const links = [...index.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
       expect(links).toEqual(['node_modules/fake-module-with-skills/skills/usage/SKILL.md']);
