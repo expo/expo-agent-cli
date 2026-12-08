@@ -1,0 +1,42 @@
+{
+  "phases": [
+    {
+      "name": "unknown",
+      "status": "succeeded",
+      "startLine": 1,
+      "endLine": 11
+    },
+    {
+      "name": "install-dependencies",
+      "status": "succeeded",
+      "startLine": 12,
+      "endLine": 71
+    },
+    {
+      "name": "prebuild",
+      "status": "succeeded",
+      "startLine": 72,
+      "endLine": 82
+    },
+    {
+      "name": "install-dependencies",
+      "status": "succeeded",
+      "startLine": 83,
+      "endLine": 107
+    },
+    {
+      "name": "gradle",
+      "status": "succeeded",
+      "startLine": 108,
+      "endLine": 276
+    },
+    {
+      "name": "upload",
+      "status": "unknown",
+      "startLine": 277,
+      "endLine": 298
+    }
+  ],
+  "failure": null,
+  "otherSignatures": []
+}

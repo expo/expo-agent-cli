@@ -1,0 +1,229 @@
+{"phase": "SPIN_UP_BUILDER", "level": 30, "msg": "End phase: SPIN_UP_BUILDER"}
+{"phase": "INSTALL_CUSTOM_TOOLS", "level": 30, "msg": "Start phase: INSTALL_CUSTOM_TOOLS"}
+{"phase": "INSTALL_CUSTOM_TOOLS", "level": 30, "msg": "End phase: INSTALL_CUSTOM_TOOLS"}
+{"phase": "PREPARE_PROJECT", "level": 30, "msg": "Start phase: PREPARE_PROJECT"}
+{"phase": "PREPARE_PROJECT", "level": 30, "msg": "End phase: PREPARE_PROJECT"}
+{"phase": "PRE_INSTALL_HOOK", "level": 30, "msg": "Start phase: PRE_INSTALL_HOOK"}
+{"phase": "PRE_INSTALL_HOOK", "level": 30, "msg": "End phase: PRE_INSTALL_HOOK"}
+{"phase": "READ_EAS_JSON", "level": 30, "msg": "Start phase: READ_EAS_JSON"}
+{"phase": "READ_EAS_JSON", "level": 30, "msg": "End phase: READ_EAS_JSON"}
+{"phase": "READ_PACKAGE_JSON", "level": 30, "msg": "Start phase: READ_PACKAGE_JSON"}
+{"phase": "READ_PACKAGE_JSON", "level": 30, "msg": "End phase: READ_PACKAGE_JSON"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "Start phase: INSTALL_DEPENDENCIES"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "We detected that 'apps/eas-example' is a bun workspace"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "Running \"bun install --frozen-lockfile\" in /Users/expo/workingdir/build directory"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "bun install v1.4.2 (744846f84)"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "+ oxfmt@0.66.0"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "+ oxlint@1.81.0"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": ""}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "1107 packages installed [7.22s]"}
+{"phase": "INSTALL_DEPENDENCIES", "level": 30, "msg": "End phase: INSTALL_DEPENDENCIES"}
+{"phase": "READ_APP_CONFIG", "level": 30, "msg": "Start phase: READ_APP_CONFIG"}
+{"phase": "READ_APP_CONFIG", "level": 30, "msg": "End phase: READ_APP_CONFIG"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Start phase: RUN_EXPO_DOCTOR"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Running \"expo doctor\""}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Running 20 checks on your project..."}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "19/20 checks passed. 1 checks failed. Possible issues detected:"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Use the --verbose flag to see more details about passed checks."}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": ""}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "✖ Check that packages match versions required by installed Expo SDK"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": ""}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "🔧 Patch version mismatches"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "package              expected  found    "}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "@expo/metro-runtime  ~58.0.14  58.0.12  "}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "expo                 ~58.0.7   58.0.5   "}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "expo-dev-client      ~58.0.12  58.0.11  "}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "react-native-web     ^0.21.4   0.21.2   "}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": ""}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Changelogs:"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "- expo-dev-client → https://github.com/expo/expo/blob/sdk-58/packages/expo-dev-client/CHANGELOG.md"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": ""}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "4 packages out of date."}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Advice:"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "Use 'npx expo install --check' to review and upgrade your dependencies."}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "To ignore specific packages, add them to \"expo.install.exclude\" in package.json. Learn more: https://expo.fyi/dependency-validation"}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "1 check failed, indicating possible issues with the project."}
+{"phase": "RUN_EXPO_DOCTOR", "level": 50, "msg": "Command \"expo doctor\" failed."}
+{"phase": "RUN_EXPO_DOCTOR", "level": 30, "msg": "End phase: RUN_EXPO_DOCTOR"}
+{"phase": "PREPARE_CREDENTIALS", "level": 30, "msg": "Start phase: PREPARE_CREDENTIALS"}
+{"phase": "PREPARE_CREDENTIALS", "level": 30, "msg": "End phase: PREPARE_CREDENTIALS"}
+{"phase": "PREBUILD", "level": 30, "msg": "Start phase: PREBUILD"}
+{"phase": "PREBUILD", "level": 30, "msg": "- Creating native directory (./ios)"}
+{"phase": "PREBUILD", "level": 30, "msg": "✔ Created native directory"}
+{"phase": "PREBUILD", "level": 30, "msg": "- Updating package.json"}
+{"phase": "PREBUILD", "level": 30, "msg": "✔ Updated package.json"}
+{"phase": "PREBUILD", "level": 30, "msg": "- Running prebuild"}
+{"phase": "PREBUILD", "level": 30, "msg": "✔ Finished prebuild"}
+{"phase": "PREBUILD", "level": 30, "msg": "We detected that 'apps/eas-example' is a bun workspace"}
+{"phase": "PREBUILD", "level": 30, "msg": "Running \"bun install\" in /Users/expo/workingdir/build directory"}
+{"phase": "PREBUILD", "level": 30, "msg": "bun install v1.4.2 (744846f84)"}
+{"phase": "PREBUILD", "level": 30, "msg": "Checked 1121 installs across 1215 packages (no changes) [56.00ms]"}
+{"phase": "PREBUILD", "level": 30, "msg": "End phase: PREBUILD"}
+{"phase": "RESTORE_CACHE", "level": 30, "msg": "Start phase: RESTORE_CACHE"}
+{"phase": "RESTORE_CACHE", "level": 30, "msg": "Restoring cache key: ios-simulator-ccache-689d435a8000dee66d5e7f5ea87f6fc2e2157c63b9770eaffdfe583567264a31"}
+{"phase": "RESTORE_CACHE", "level": 30, "msg": "Matched cache key: ios-simulator-ccache-689d435a8000dee66d5e7f5ea87f6fc2e2157c63b9770eaffdfe583567264a31. Downloading..."}
+{"phase": "RESTORE_CACHE", "level": 30, "msg": "Cache restored successfully (direct hit)"}
+{"phase": "RESTORE_CACHE", "level": 30, "msg": "End phase: RESTORE_CACHE"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Start phase: INSTALL_PODS"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Using Expo modules"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod ExpoModulesCore"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod ExpoModulesJSI"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod React-RCTAppDelegate"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod React-RCTFabric"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod ReactAppDependencyProvider"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod React-Core"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod ReactCodegen"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod RCTRequired"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Enabling modular headers for pod RCTTypeSafety"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "==================== DEPRECATION NOTICE ====================="}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Calling `pod install` directly is deprecated in React Native"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "because we are moving away from Cocoapods toward alternative"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "solutions to build the project."}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "* If you are using Expo, please run:"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "`npx expo run:ios`"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "* If you are using the Community CLI, please run:"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "`yarn ios`"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "============================================================="}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Pod install took 118 [s] to run"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Integrating client project"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[!] Please close any current Xcode sessions and use `EASExample.xcworkspace` for this project from now on."}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.nvm/versions/node/v22.23.2/bin/node: /Users/expo/.nvm/versions/node/v22.23.2/bin/node: cannot execute binary file"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[Expo] Installing the build script for target EASExample"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "――― MARKDOWN TEMPLATE ―――――――――――――――――――――――――――――――――――――――――――――――――――――――――――"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "### Command"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/bin/pod install"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "### Report"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "* What did you do?"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "* What did you expect to happen?"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "* What happened instead?"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "### Stack"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "   CocoaPods : 1.17.0"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "        Ruby : ruby 3.4.10 (2026-06-30 revision 2b0b7728dc) +PRISM [arm64-darwin25]"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    RubyGems : 4.0.15"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "        Host : macOS 26.6.2 (25G83)"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "       Xcode : 27.0 (27A266a)"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "         Git : git version 2.55.0"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Ruby lib dir : /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Repositories : trunk - CDN - https://cdn.cocoapods.org/"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "### Plugins"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "cocoapods-deintegrate : 1.0.5"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "cocoapods-plugins     : 1.0.0"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "cocoapods-search      : 1.0.1"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "cocoapods-trunk       : 1.6.0"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "cocoapods-try         : 1.2.0"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "expo-cocoapods-proxy  : 0.1.0"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "### Podfile"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```ruby"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "require File.join(File.dirname(`node --print \"require.resolve('expo/package.json')\"`), \"scripts/autolinking\")"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "require File.join(File.dirname(`node --print \"require.resolve('react-native/package.json')\"`), \"scripts/react_native_pods\")"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "require 'json'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "podfile_properties = JSON.parse(File.read(File.join(__dir__, 'Podfile.properties.json'))) rescue {}"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "def ccache_enabled?(podfile_properties)"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  # Environment variable takes precedence"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  return ENV['USE_CCACHE'] == '1' if ENV['USE_CCACHE']"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  # Fall back to Podfile properties"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  podfile_properties['apple.ccacheEnabled'] == 'true'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "end"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "ENV['EX_DEV_CLIENT_NETWORK_INSPECTOR'] ||= podfile_properties['EX_DEV_CLIENT_NETWORK_INSPECTOR']"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "ENV['RCT_USE_RN_DEP'] ||= podfile_properties['ios.buildReactNativeFromSource'] == 'true' ? '0' : '1'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "ENV['RCT_USE_PREBUILT_RNCORE'] ||= podfile_properties['ios.buildReactNativeFromSource'] == 'true' ? '0' : '1'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "ENV['RCT_HERMES_V1_ENABLED'] ||= '0' if podfile_properties['expo.useHermesV1'] == 'false'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "# An explicit `ios.usePrecompiledModules: false` must win even when the env var is already set"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "# (e.g. EXPO_USE_PRECOMPILED_MODULES exported by EAS Build), so force-disable here before the default."}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "ENV['EXPO_USE_PRECOMPILED_MODULES'] = '0' if podfile_properties['EXPO_USE_PRECOMPILED_MODULES'] == 'false'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "ENV['EXPO_USE_PRECOMPILED_MODULES'] ||= '1'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "platform :ios, podfile_properties['ios.deploymentTarget'] || '16.4'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "prepare_react_native_project!"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "target 'EASExample' do"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  use_expo_modules!"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  if ENV['EXPO_USE_COMMUNITY_AUTOLINKING'] == '1'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    config_command = ['node', '-e', \"process.argv=['', '', 'config'];require('@react-native-community/cli').run()\"];"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  else"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    config_command = ["}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      'node',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      '--no-warnings',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      '--eval',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      'require(\\'expo/bin/autolinking\\')',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      'expo-modules-autolinking',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      'react-native-config',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      '--json',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      '--platform',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      'ios'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    ]"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  end"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  config = use_native_modules!(config_command)"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  use_frameworks! :linkage => podfile_properties['ios.useFrameworks'].to_sym if podfile_properties['ios.useFrameworks']"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  use_frameworks! :linkage => ENV['USE_FRAMEWORKS'].to_sym if ENV['USE_FRAMEWORKS']"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  use_react_native!("}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    :path => config[:reactNativePath],"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    :hermes_enabled => podfile_properties['expo.jsEngine'] == nil || podfile_properties['expo.jsEngine'] == 'hermes',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    # An absolute path to your application root."}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    :app_path => \"#{Pod::Config.instance.installation_root}/..\","}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    :privacy_file_aggregation_enabled => podfile_properties['apple.privacyManifestAggregationEnabled'] != 'false',"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  )"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  post_install do |installer|"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    react_native_post_install("}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      installer,"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      config[:reactNativePath],"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      :mac_catalyst_enabled => false,"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "      :ccache_enabled => ccache_enabled?(podfile_properties),"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "    )"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "  end"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "end"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "### Error"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "RuntimeError - [Expo] Could not resolve `expo-modules-macros` from /Users/expo/workingdir/build/node_modules/.bun/expo-modules-core@58.0.13+c43bffe43c876795/node_modules/expo-modules-core. `expo-modules-core` must be a version that depends on `expo-modules-macros`, the new name of `@expo/expo-modules-macros-plugin`. Run `npx expo install --fix` to align the Expo package versions, then rerun `pod install`."}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/project_integrator.rb:197:in 'Expo::ProjectIntegrator.resolve_macros_plugin_dir'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/project_integrator.rb:145:in 'block in Expo::ProjectIntegrator.integrate_core_macro_plugins'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/project_integrator.rb:140:in 'Array#each'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/project_integrator.rb:140:in 'Expo::ProjectIntegrator.integrate_core_macro_plugins'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/cocoapods/user_project_integrator.rb:48:in 'block (3 levels) in <class:UserProjectIntegrator>'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/cocoapods/user_project_integrator.rb:42:in 'Array#each'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/cocoapods/user_project_integrator.rb:42:in 'block (2 levels) in <class:UserProjectIntegrator>'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/user_interface.rb:149:in 'Pod::UserInterface.message'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/workingdir/build/node_modules/.bun/expo-modules-autolinking@58.0.9+b8eb9240a518b680/node_modules/expo-modules-autolinking/scripts/ios/cocoapods/user_project_integrator.rb:31:in 'block in <class:UserProjectIntegrator>'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/installer/user_project_integrator.rb:73:in 'Pod::Installer::UserProjectIntegrator#integrate!'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:929:in 'block in Pod::Installer#integrate_user_project'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/user_interface.rb:64:in 'Pod::UserInterface.section'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:925:in 'Pod::Installer#integrate_user_project'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:185:in 'Pod::Installer#integrate'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:170:in 'Pod::Installer#install!'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/command/install.rb:52:in 'Pod::Command::Install#run'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/claide-1.1.0/lib/claide/command.rb:334:in 'CLAide::Command.run'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/lib/cocoapods/command.rb:52:in 'Pod::Command.run'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/gems/cocoapods-1.17.0/bin/pod:55:in '<top (required)>'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/rubygems.rb:305:in 'Kernel#load'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/rubygems.rb:305:in 'Gem.activate_and_load_bin_path'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "/Users/expo/.gems/arm64/bin/pod:25:in '<main>'"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "```"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "――― TEMPLATE END ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "[!] Oh no, an error occurred."}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Search for existing GitHub issues similar to yours:"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "https://github.com/CocoaPods/CocoaPods/search?q=%5BExpo%5D+Could+not+resolve+%60expo-modules-macros%60+from+%2FUsers%2Fexpo%2Fworkingdir%2Fbuild%2Fnode_modules%2F.bun%2Fexpo-modules-core%4058.0.13%2Bc43bffe43c876795%2Fnode_modules%2Fexpo-modules-core.+%60expo-modules-core%60+must+be+a+version+that+depends+on+%60expo-modules-macros%60%2C+the+new+name+of+%60%40expo%2Fexpo-modules-macros-plugin%60.+Run+%60npx+expo+install+--fix%60+to+align+the+Expo+package+versions%2C+then+rerun+%60pod+install%60.&type=Issues"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "If none exists, create a ticket, with the template displayed above, on:"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "https://github.com/CocoaPods/CocoaPods/issues/new"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Be sure to first read the contributing guide for details on how to properly submit a ticket:"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "https://github.com/CocoaPods/CocoaPods/blob/master/CONTRIBUTING.md"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Don't forget to anonymize any private data!"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Searching for inspections failed: undefined method 'map' for nil"}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "Looking for related issues on cocoapods/cocoapods..."}
+{"phase": "INSTALL_PODS", "level": 50, "msg": ""}
+{"phase": "INSTALL_PODS", "level": 30, "msg": "End phase: INSTALL_PODS"}
+{"phase": "CLEAN_UP_CREDENTIALS", "level": 30, "msg": "Start phase: CLEAN_UP_CREDENTIALS"}
+{"phase": "CLEAN_UP_CREDENTIALS", "level": 30, "msg": "End phase: CLEAN_UP_CREDENTIALS"}
+{"phase": "ON_BUILD_ERROR_HOOK", "level": 30, "msg": "Start phase: ON_BUILD_ERROR_HOOK"}
+{"phase": "ON_BUILD_ERROR_HOOK", "level": 30, "msg": "End phase: ON_BUILD_ERROR_HOOK"}
+{"phase": "ON_BUILD_COMPLETE_HOOK", "level": 30, "msg": "Start phase: ON_BUILD_COMPLETE_HOOK"}
+{"phase": "ON_BUILD_COMPLETE_HOOK", "level": 30, "msg": "End phase: ON_BUILD_COMPLETE_HOOK"}
+{"phase": "UPLOAD_BUILD_ARTIFACTS", "level": 30, "msg": "Start phase: UPLOAD_BUILD_ARTIFACTS"}
+{"phase": "UPLOAD_BUILD_ARTIFACTS", "level": 30, "msg": "End phase: UPLOAD_BUILD_ARTIFACTS"}
+{"phase": "FAIL_BUILD", "level": 30, "msg": "Start phase: FAIL_BUILD"}
+{"phase": "FAIL_BUILD", "level": 50, "msg": "Build failed\n"}
+{"phase": "FAIL_BUILD", "level": 30, "msg": "End phase: FAIL_BUILD"}

@@ -1,0 +1,42 @@
+{
+  "phases": [
+    {
+      "name": "unknown",
+      "status": "succeeded",
+      "startLine": 1,
+      "endLine": 11
+    },
+    {
+      "name": "install-dependencies",
+      "status": "succeeded",
+      "startLine": 12,
+      "endLine": 49
+    },
+    {
+      "name": "prebuild",
+      "status": "succeeded",
+      "startLine": 50,
+      "endLine": 58
+    },
+    {
+      "name": "install-dependencies",
+      "status": "succeeded",
+      "startLine": 59,
+      "endLine": 66
+    },
+    {
+      "name": "pod-install",
+      "status": "succeeded",
+      "startLine": 67,
+      "endLine": 224
+    },
+    {
+      "name": "upload",
+      "status": "unknown",
+      "startLine": 225,
+      "endLine": 229
+    }
+  ],
+  "failure": null,
+  "otherSignatures": []
+}

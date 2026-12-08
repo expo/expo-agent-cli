@@ -103,6 +103,13 @@ export interface ExplainSource {
   droppedLines: number;
 }
 
+/** A line a tool marked as an error, with the number a reader can jump to. Not a rule match. */
+export interface ErrorLine {
+  /** 1-based line number in the log as read, after truncation. */
+  line: number;
+  text: string;
+}
+
 /** The one JSON object `inspect:build-log --json` prints. */
 export interface ExplainReport {
   source: ExplainSource;
@@ -117,6 +124,11 @@ export interface ExplainReport {
   failure: Failure | null;
   /** Every other match, when `--all` was passed. Always `[]` without it. */
   otherFailures: Failure[];
+  /**
+   * The lines a tool marked as an error: the first ones in the failing phase, or the last ones in
+   * the log when no phase failed. Capped at `MAX_ERROR_LINES`; empty when none were marked.
+   */
+  errorLines: ErrorLine[];
   /** The last lines of the log, always present, whether or not a failure was located. */
   logTail: string;
   followups: FollowUp[];

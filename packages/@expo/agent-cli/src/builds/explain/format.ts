@@ -4,16 +4,18 @@
 
 import chalk from 'chalk';
 
-import type { ExplainReport, Failure, Phase } from './types';
+import type { ErrorLine, ExplainReport, Failure, Phase } from './types';
 
 /** Width of the label column, matching `status` and `deploy`. */
 const LABEL_WIDTH = 12;
 
 /** How many lines of context the human report prints. `--json` carries all of them. */
-const PRINTED_CONTEXT_BEFORE = 3;
-const PRINTED_CONTEXT_AFTER = 8;
+const PRINTED_CONTEXT_BEFORE = 5;
+const PRINTED_CONTEXT_AFTER = 12;
 
-/** How many lines of `logTail` are printed when nothing was located. */
+const PRINTED_ERROR_LINES = 12;
+
+/** How many lines of `logTail` are printed when nothing was located and no line was marked as an error. */
 const PRINTED_TAIL = 20;
 
 /** One line per fact the report holds, then the quoted evidence for the one that matters. */
@@ -31,9 +33,17 @@ export function formatExplainReport(report: ExplainReport): string {
   if (!report.failure) {
     row('failure', chalk.yellow('none located — no rule matched this log'));
     lines.push('');
-    lines.push(chalk.dim('  The last lines of the log:'));
-    lines.push('');
-    lines.push(indent(lastLines(report.logTail, PRINTED_TAIL)));
+    if (report.errorLines.length) {
+      lines.push(
+        chalk.dim(`  The last lines marked as errors in the log (${report.errorLines.length}):`)
+      );
+      lines.push('');
+      lines.push(indent(errorLinesBlock(report.errorLines)));
+    } else {
+      lines.push(chalk.dim('  The last lines of the log:'));
+      lines.push('');
+      lines.push(indent(lastLines(report.logTail, PRINTED_TAIL)));
+    }
     return lines.join('\n');
   }
 
@@ -52,6 +62,19 @@ export function formatExplainReport(report: ExplainReport): string {
 
   lines.push('');
   lines.push(indent(contextBlock(failure)));
+
+  const printed = printedContext(failure);
+  const others = report.errorLines.filter(
+    (entry) => entry.line < printed.first || entry.line > printed.last
+  );
+  if (others.length) {
+    const shown = others.length > PRINTED_ERROR_LINES ? `, first ${PRINTED_ERROR_LINES}` : '';
+    lines.push('');
+    lines.push(
+      chalk.dim(`  Other lines marked as errors in this phase (${others.length}${shown}):`)
+    );
+    lines.push(indent(errorLinesBlock(others.slice(0, PRINTED_ERROR_LINES))));
+  }
 
   if (report.otherFailures.length) {
     lines.push('');
@@ -104,17 +127,30 @@ function confidenceValue(confidence: Failure['confidence']): string {
   }
 }
 
-/** The quoted log around the match, with the matched line marked. */
-function contextBlock(failure: Failure): string {
+function printedContext(failure: Failure) {
   const before = failure.context.before.slice(-PRINTED_CONTEXT_BEFORE);
   const after = failure.context.after.slice(0, PRINTED_CONTEXT_AFTER);
-  const firstLine = failure.line - before.length;
+  return {
+    before,
+    after,
+    first: failure.line - before.length,
+    last: failure.line + after.length,
+  };
+}
+
+/** The quoted log around the match, with the matched line marked. */
+function contextBlock(failure: Failure): string {
+  const { before, after, first } = printedContext(failure);
 
   const rendered: string[] = [];
-  before.forEach((line, index) => rendered.push(gutter(firstLine + index, line, false)));
+  before.forEach((line, index) => rendered.push(gutter(first + index, line, false)));
   rendered.push(gutter(failure.line, failure.context.match, true));
   after.forEach((line, index) => rendered.push(gutter(failure.line + 1 + index, line, false)));
   return rendered.join('\n');
+}
+
+function errorLinesBlock(entries: ErrorLine[]): string {
+  return entries.map((entry) => gutter(entry.line, entry.text, false)).join('\n');
 }
 
 /** One quoted line, with its number and a marker on the match. */

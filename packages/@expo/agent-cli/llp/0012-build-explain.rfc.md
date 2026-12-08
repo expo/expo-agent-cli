@@ -16,6 +16,7 @@ Two properties are the whole design:
 
 - Deterministic extraction, not summarization. The answer comes from a table of regular expressions that ships in this repository. No model, no API key, no network ([[0001-agentic-cli-on-expo-cli]] Shape 1). The same log always produces the same answer, and a fixture pins it.
 - Nothing is claimed that the log does not say. Every report carries the line it came from, verbatim, with its number. A rule that only matched a tool's own "I failed" line reports `confidence: "low"` and says so.
+- The lines that matter travel whether or not a rule matched. `errorLines` is the lines a tool marked as an error, matched by the mark and not by the word: `error:` and a named error such as `TypeError:`, CocoaPods' `RuntimeError - `, Kotlin's `e: `, `FAILED`, Gradle's `FAILURE:`, `fatal`, the npm, yarn and pnpm error prefixes, a bundler's `✖` or `✗`, and CocoaPods' `[!]` inside a phase that failed only, because CocoaPods marks warnings with it too. A `warning:` or `w:` line is left out, and so is EAS's `expo doctor` step, whose failure does not fail the build. Each line comes with its number: the first twenty in the failing phase, or the last twenty in the whole log when no phase failed. The last phase is not enough, because EAS runs its error hooks and uploads after the step that failed. Consecutive repeats are kept once. No rule is consulted and no line is rewritten. The human report prints them under the located failure, less the ones its quoted context already shows, and in place of the raw tail when nothing was located (unit test `extract-test` §collectErrorLines, e2e `inspect-build-log-test` §the error lines of the failing phase).
 
 ## What ships, and what is reserved
 
@@ -77,7 +78,7 @@ Last marker decides the phase, because a build stops where it fails, and every m
 `1`: no report could be produced.
 `22`: what arrived is not a log at all.
 
-"The log was read and no rule matched" is a report rather than a failure. It exits 0 carrying `failure: null` and `logTail`. The code answers did the tool work. A command that read four thousand lines and found nothing it has a rule for has done its job. This command does not join the `20`–`29` band. Its subject is a log, and a log has no outcome. The failure it reports already happened.
+"The log was read and no rule matched" is a report rather than a failure. It exits 0 carrying `failure: null`, `errorLines` and `logTail`. The code answers did the tool work. A command that read four thousand lines and found nothing it has a rule for has done its job. This command does not join the `20`–`29` band. Its subject is a log, and a log has no outcome. The failure it reports already happened.
 
 The exit `1` cases: a path with no file at it, a path that is a directory, a file this process may not read, and an empty source. An empty stdin exits `1` with `EMPTY_LOG` rather than reporting `failure: null`, because `failure: null` means "the log was read and nothing matched" and an empty stream means the log never arrived.
 

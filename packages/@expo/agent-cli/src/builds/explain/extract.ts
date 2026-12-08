@@ -7,7 +7,7 @@
 
 import { type Anchor, anchorFor } from './anchors';
 import { markPhaseStatuses, phaseAllowedOnPlatform, phaseIndexForLine } from './phases';
-import type { Confidence, Failure, Phase } from './types';
+import type { Confidence, ErrorLine, Failure, Phase } from './types';
 
 /** How many lines of context a report carries when the caller names none. */
 export const DEFAULT_CONTEXT_BEFORE = 8;
@@ -26,6 +26,29 @@ export const LOG_TAIL_LINES = 40;
 
 /** How many entries `--all` may report, so a log full of one error does not become the payload. */
 export const MAX_OTHER_FAILURES = 10;
+
+export const MAX_ERROR_LINES = 20;
+
+/**
+ * The marks a tool puts on an error line, matched by shape so that a line which only mentions
+ * the word is left out: `error:` and `TypeError:` from compilers and Node, `RuntimeError - ` from
+ * CocoaPods, `e: ` from Kotlin, `FAILED` and `FAILURE:` from Gradle and xcodebuild, the npm, yarn
+ * and pnpm prefixes, and `✖` or `✗` from a bundler.
+ */
+const ERROR_MARK =
+  /\b(?:\w*Error|error|ERROR|fatal(?: error)?|\w*Exception):|\b[A-Z]\w*Error - |^e: |\bFAILED\b|^FAILURE: |^npm (?:ERR!|error) |^error |\bERR_PNPM_|(?:^|\s)[✖✗]\s/;
+
+/** CocoaPods marks warnings with `[!]` too, so it counts only in a phase that failed. */
+const POD_MARK = /^\[!\] /;
+
+const WARNING = /\bwarning:|^w: /i;
+
+/**
+ * EAS runs `expo doctor` as a step whose failure does not fail the build [observed — EAS builds
+ * that finished after "Command \"expo doctor\" failed.", 2026-12-08], so its lines are not a cause.
+ */
+const EAS_DOCTOR_START = 'Start phase: RUN_EXPO_DOCTOR';
+const EAS_PHASE_BOUNDARY = /^(?:Start|End) phase: /;
 
 export interface ExtractOptions {
   /** The caller's `--ios` / `--android` hint, which rules out the other platform's rules. */
@@ -181,6 +204,35 @@ function confidenceFor(anchor: Anchor, phase: Phase['name']): Confidence {
     return 'low';
   }
   return phase === 'unknown' ? 'medium' : 'high';
+}
+
+/**
+ * With no failing phase, the last lines of the whole log: EAS runs its error hooks and uploads
+ * after the step that failed, so the last phase is not where a build stopped [observed — an EAS iOS
+ * build whose `pod install` failed, 2026-12-08]. Consecutive repeats are kept once, because Gradle
+ * prints the same `e:` line for every module that compiled the file.
+ */
+export function collectErrorLines(lines: string[], phases: Phase[]): ErrorLine[] {
+  const failed = phases.find((phase) => phase.status === 'failed');
+  const start = failed?.startLine ?? 1;
+  const end = Math.min(failed?.endLine ?? lines.length, lines.length);
+
+  const found: ErrorLine[] = [];
+  let previous: string | null = null;
+  let inDoctor = false;
+  for (let line = start; line <= end; line++) {
+    const text = lines[line - 1]!.trimEnd();
+    if (EAS_PHASE_BOUNDARY.test(text)) {
+      inDoctor = text === EAS_DOCTOR_START;
+    }
+    const marked = ERROR_MARK.test(text) || (!!failed && POD_MARK.test(text));
+    if (!marked || inDoctor || WARNING.test(text) || text === previous) {
+      continue;
+    }
+    previous = text;
+    found.push({ line, text });
+  }
+  return failed ? found.slice(0, MAX_ERROR_LINES) : found.slice(-MAX_ERROR_LINES);
 }
 
 /** The last lines of the log, for the payload of a report that located nothing. */

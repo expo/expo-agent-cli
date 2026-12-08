@@ -60,6 +60,7 @@ type ExplainReport = {
     docsUrl: string | null;
   } | null;
   otherFailures: { signature: string; line: number }[];
+  errorLines: { line: number; text: string }[];
   logTail: string;
   followups: { id: string; command: string; why: string }[];
 };
@@ -163,22 +164,25 @@ describe('@expo/agent-cli inspect:build-log --file', () => {
     expect(JSON.parse(result.stdout).otherFailures.length).toBeGreaterThan(0);
   });
 
-  it('exits 0 with failure: null for a log that holds no failure', async () => {
+  // A pod install that printed eight `[!]` warnings, and an EAS Android build whose `expo doctor`
+  // step failed without failing the build. "No error located" is a report, and a report is exit 0
+  // (llp/0012 §Exit codes).
+  it.each([
+    ['no-failure-successful-pod-install.log', '[!] hermes-engine has added 1 script phase.'],
+    ['no-failure-eas-android-build.log', 'Start phase: ON_BUILD_SUCCESS_HOOK'],
+  ])('exits 0 with failure: null and the log tail for %s', async (name, lastLine) => {
     const projectRoot = await setupFixtureAsync('go-app');
+    const args = ['inspect:build-log', '--file', fixture(name)];
 
-    // A pod install that printed eight `[!]` warnings and succeeded. "No error located" is a
-    // report, and a report is exit 0 (llp/0012 §Exit codes).
-    const result = await executeAgentCliAsync(projectRoot, [
-      'inspect:build-log',
-      '--file',
-      fixture('no-failure-successful-pod-install.log'),
-      '--json',
-    ]);
+    const json = await executeAgentCliAsync(projectRoot, [...args, '--json']);
+    const human = await executeAgentCliAsync(projectRoot, args);
 
-    expect(result.exitCode).toBe(0);
-    const report: ExplainReport = JSON.parse(result.stdout);
+    expect(json.exitCode).toBe(0);
+    const report: ExplainReport = JSON.parse(json.stdout);
     expect(report.failure).toBeNull();
-    expect(report.logTail.length).toBeGreaterThan(0);
+    expect(report.errorLines).toEqual([]);
+    expect(human.stdout).toContain('The last lines of the log:');
+    expect(human.stdout).toContain(lastLine);
   });
 
   it('lists the other matches only when --all is passed', async () => {
@@ -268,6 +272,69 @@ describe('@expo/agent-cli inspect:build-log --stdin', () => {
       code: 'EMPTY_LOG',
     });
     expect(result.stderr).toContain('An empty log is not a log with no errors in it');
+  });
+});
+
+// @ref llp/0012-build-explain.rfc.md §Summary
+describe('the error lines of the failing phase', () => {
+  it('carries them in --json, the matched line among them', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+
+    const result = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      '--file',
+      fixture('xcodebuild-no-profile.log'),
+      '--ios',
+      '--json',
+    ]);
+
+    expect(result.exitCode).toBe(0);
+    const report: ExplainReport = JSON.parse(result.stdout);
+    expect(report.errorLines.map((entry) => entry.line)).toContain(report.failure!.line);
+  });
+
+  it('prints the others under the located failure, leaving out the ones the context shows', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+
+    const result = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      '--file',
+      fixture('gradle-duplicate-class.log'),
+      '--android',
+    ]);
+
+    expect(result.exitCode).toBe(0);
+    // Lines 4 and 6 are above the printed context; line 17 is inside it.
+    expect(result.stdout).toContain('Other lines marked as errors in this phase (2):');
+  });
+
+  it('prints them in place of the raw tail when no rule matched', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const logPath = path.join(projectRoot, 'unknown-failure.log');
+    await fs.promises.writeFile(
+      logPath,
+      [
+        'Command line invocation:',
+        '    /usr/bin/xcodebuild -workspace App.xcworkspace',
+        'ld: error: undefined symbol: _OBJC_CLASS_$_Nope',
+        'ld: error: 1 duplicate symbol for architecture arm64',
+        'the build stopped',
+        '',
+      ].join('\n')
+    );
+
+    const result = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      '--file',
+      logPath,
+      '--ios',
+    ]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('none located');
+    expect(result.stdout).toContain('The last lines marked as errors in the log (2)');
+    expect(result.stdout).toContain('undefined symbol');
+    expect(result.stdout).not.toContain('The last lines of the log');
   });
 });
 

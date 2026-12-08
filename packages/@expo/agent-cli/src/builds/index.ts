@@ -48,11 +48,12 @@ export const inspectBuildLogHelp: CommandHelp = {
   json: {
     stdout: 'one object, and nothing else',
     stderr: 'progress and errors',
-    keys: ['source', 'phases', 'failure', 'otherFailures', 'logTail', 'followups'],
+    keys: ['source', 'phases', 'failure', 'otherFailures', 'errorLines', 'logTail', 'followups'],
   },
   notes: [
     `Deterministic extraction, not summarization: a capped rule table, each rule with a fixture`,
-    `and a test. Every answer carries the line it came from.`,
+    `and a test. Every answer carries the line it came from. "errorLines" carries the lines a`,
+    `tool marked as an error, in the failing phase or the end of the log, rule or no rule.`,
     `Exit codes: 0 a report was produced, "no error located" included · 1 no report could be`,
     `produced · 22 what arrived is not text, most often a log still brotli-compressed.`,
     `"${PROGRAM_PREFIX} inspect:build-log <build-id>" is reserved and does not work yet: eas-cli has no`,
