@@ -9,8 +9,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { readStubEasInvocations, STUB_EAS_SCRIPT } from '../stubEas';
-import { getTemporaryPath, installStubBinAsync } from '../utils';
+import { getTemporaryPath, installStubBinAsync, setupFixtureAsync } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
+
+it.runIf(process.platform === 'win32')(
+  'returns the canonical fixture root through a Windows directory alias',
+  async () => {
+    const root = getTemporaryPath();
+    const target = path.join(root, 'target');
+    const alias = path.join(root, 'alias');
+    try {
+      await fs.promises.mkdir(target, { recursive: true });
+      await fs.promises.symlink(target, alias, 'junction');
+
+      const projectRoot = await setupFixtureAsync('go-app', alias);
+
+      expect(projectRoot).toBe(fs.realpathSync.native(path.join(target, 'go-app')));
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  }
+);
 
 /** Run one of the installed shims the way a command under test spawns a resolved bin. */
 async function runBinAsync(
