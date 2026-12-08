@@ -145,6 +145,8 @@ if (isWorker(process.argv[1])) {
       __UNSAFE_EXPO_HOME_DIRECTORY: home,
       EXPO_NO_TELEMETRY: '0',
       DO_NOT_TRACK: '0',
+      // The feedback offer is not telemetry; it would make stderr differ from the opt-out baseline.
+      EXPO_NO_FEEDBACK_PROMPT: '1',
       EXPO_OFFLINE: '0',
       EXPO_STAGING: '0',
       EXPO_LOCAL: '0',
