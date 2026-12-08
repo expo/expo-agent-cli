@@ -266,12 +266,8 @@ function spawnNowAsync(
       }
     });
 
-    const finishLog = logFile && output !== 'inherit' ? captureOutput(child, logFile) : null;
-    let logPublished = false;
-    const publishLog = () => {
-      logPublished ||= finishLog?.(true) ?? false;
-    };
-    if (finishLog) logCaptureUntil?.addEventListener('abort', publishLog, { once: true });
+    const finishLog =
+      logFile && output !== 'inherit' ? captureOutput(child, logFile, logCaptureUntil) : null;
 
     const stopForwardingSignals = forwardTerminalSignals(child);
     const stopWatching = () => {
@@ -280,7 +276,6 @@ function spawnNowAsync(
       toOut.flush();
       toErr.flush();
       stopForwardingSignals();
-      logCaptureUntil?.removeEventListener('abort', publishLog);
     };
 
     child.on('error', (spawnError: NodeJS.ErrnoException) => {
@@ -290,8 +285,7 @@ function spawnNowAsync(
     });
     child.on('close', (code, signal) => {
       stopWatching();
-      publishLog();
-      const log: Pick<SubprocessResult, 'logFileWritten'> = logPublished
+      const log: Pick<SubprocessResult, 'logFileWritten'> = finishLog?.(true)
         ? { logFileWritten: true }
         : {};
       // A prompt guard kill is distinct from a caller interrupt.
@@ -324,7 +318,8 @@ function forwardTerminalSignals(child: ChildProcess): () => void {
 
 function captureOutput(
   child: ChildProcess,
-  logFile: string
+  logFile: string,
+  logCaptureUntil: AbortSignal | undefined
 ): ((completed: boolean) => boolean) | null {
   const temporaryLog = `${logFile}.${randomUUID()}.tmp`;
   let fd: number | null;
@@ -355,8 +350,13 @@ function captureOutput(
   child.stdout?.on('data', write);
   child.stderr?.on('data', write);
 
-  return (completed) => {
-    if (fd == null) return false;
+  let published = false;
+  const publish = () => finish(true);
+  const finish = (completed: boolean) => {
+    if (fd == null) return published;
+    logCaptureUntil?.removeEventListener('abort', publish);
+    child.stdout?.off('data', write);
+    child.stderr?.off('data', write);
     try {
       fs.closeSync(fd);
     } catch {
@@ -366,6 +366,7 @@ function captureOutput(
     if (completed && wroteOutput && !writeFailed) {
       try {
         fs.renameSync(temporaryLog, logFile);
+        published = true;
         return true;
       } catch {
         // A failed publish leaves no usable log for the caller.
@@ -378,6 +379,8 @@ function captureOutput(
     }
     return false;
   };
+  logCaptureUntil?.addEventListener('abort', publish, { once: true });
+  return finish;
 }
 
 /**
