@@ -138,7 +138,7 @@ async function assertDocsDirAsync(dir: string): Promise<void> {
 }
 
 /**
- * Download the shared bundle and the chosen version when their sha256 differs from the manifest.
+ * Sync the shared, selected SDK, and latest SDK bundles by digest.
  *
  * @ref llp/0030-local-docs.rfc.md §Concurrency — the manifest is read after the lock is taken, so a
  * run that waited for another one finds its work done.
@@ -154,7 +154,7 @@ export async function syncDocsAsync(options: DocsSyncOptions): Promise<DocsSyncR
     latest: index.latest,
     available: versionNames(index.bundles),
   });
-  const wanted: BundleName[] = ['shared', selection.version];
+  const wanted = new Set<BundleName>(['shared', selection.version, index.latest]);
 
   await assertDocsDirAsync(dir);
   const lock = await acquireDocsLockAsync(dir, {
