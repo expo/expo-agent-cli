@@ -616,9 +616,11 @@ async function reloadOwnTargetsAsync(
     unprovable:
       'no app of this worktree could carry the marker that proves a Page.reload, so none was sent',
     'not-delivered':
-      reloadable.length === 0
-        ? 'no app of this worktree takes Page.reload'
-        : 'no app of this worktree answered Page.reload',
+      own.length === 0
+        ? 'no app of this worktree is connected to the dev server'
+        : reloadable.length === 0
+          ? 'no app of this worktree takes Page.reload'
+          : 'no app of this worktree answered Page.reload',
   }[kind];
   const others = notOwn(policy.bundleBlockers.skipped.length, otherPlatform);
   const attempt = targetProofAttempt(

@@ -785,6 +785,39 @@ describe("runtime:reload beside the other platform's app", () => {
     }
   );
 
+  it('sends nothing, and says no own app is connected, when only the other platform has an app', async () => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [targets[1]],
+      messagePeers: { 'socket#1': 'role=ios' },
+      reloadTargets: 'stale',
+      inspectorSocket: 'live',
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'runtime:reload',
+          '--ios',
+          '--dev-server-url',
+          server.url,
+          '--method',
+          'dev-server',
+          ...RELOAD_FLAGS,
+        ],
+        { reject: false }
+      );
+      expect(server.broadcasts(), result.all).toBe(0);
+      expect(server.pageReloads()).toEqual([]);
+      const report = JSON.parse(result.stdout);
+      expect(report.reloaded).toBe(false);
+      expect(report.attempts[0].reason).toContain('no app of this worktree is connected');
+    } finally {
+      await server.close();
+    }
+  });
+
   it('broadcasts when one of its own apps cannot take Page.reload, so that app reloads too', async () => {
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
     const server = await startStubDevServerAsync({
