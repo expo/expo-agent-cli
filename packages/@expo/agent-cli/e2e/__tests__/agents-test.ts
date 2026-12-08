@@ -7,7 +7,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { executeAgentCliAsync, readProjectFile, setupFixtureAsync } from '../utils';
+import {
+  executeAgentCliAsync,
+  installStubExpoAsync,
+  readProjectFile,
+  setupFixtureAsync,
+} from '../utils';
 
 const BLOCK_START = '<!-- BEGIN EXPO AGENT CLI MANAGED BLOCK -->';
 const BLOCK_END = '<!-- END EXPO AGENT CLI MANAGED BLOCK -->';
@@ -315,7 +320,7 @@ describe('@expo/agent-cli agents:setup', () => {
   });
 
   // AGENTS.md is committed and the agent links are gitignored, so a new worktree has no links.
-  it('should link only skill files that exist in a new git worktree', async () => {
+  it('should keep package skill rows when installing in a new git worktree', async () => {
     await executeAgentCliAsync(projectRoot, [
       'agents:setup',
       '--yes',
@@ -331,15 +336,23 @@ describe('@expo/agent-cli agents:setup', () => {
     git(projectRoot, 'init', '-q');
     // The fixture's node_modules is committed too, and stands in for the worktree's dependency install.
     git(projectRoot, 'add', '-A');
+    git(projectRoot, 'add', '-f', 'node_modules');
     git(projectRoot, 'commit', '-q', '-m', 'setup');
     const worktree = `${projectRoot}-worktree`;
     git(projectRoot, 'worktree', 'add', '-q', '--detach', worktree);
     try {
-      expect(fs.existsSync(path.join(worktree, '.claude/skills/usage'))).toBe(false);
+      const link = path.join(worktree, '.claude/skills/usage');
+      expect(fs.existsSync(link)).toBe(false);
+      await fs.promises.mkdir(path.dirname(path.dirname(link)), { recursive: true });
+      await installStubExpoAsync(worktree);
+      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json']);
       const index = readProjectFile(worktree, 'AGENTS.md')!.split('## Package skills')[1]!;
       const links = [...index.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
       expect(links).toEqual(['node_modules/fake-module-with-skills/skills/usage/SKILL.md']);
       expect(fs.existsSync(path.join(worktree, links[0]!))).toBe(true);
+      expect(fs.realpathSync(path.join(link, 'SKILL.md'))).toBe(
+        fs.realpathSync(path.join(worktree, links[0]!))
+      );
     } finally {
       await fs.promises.rm(worktree, { recursive: true, force: true });
     }

@@ -642,7 +642,7 @@ describe('autoSyncSkillsAsync', () => {
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {});
   });
 
-  it('should only link skills from the given packages and skip pruning', async () => {
+  it('should keep unrelated skills eligible only for restoration during a scoped sync', async () => {
     const otherSkill: DiscoveredSkill = {
       name: 'other-skill',
       path: '/root/node_modules/other/skills/other-skill',
@@ -658,6 +658,7 @@ describe('autoSyncSkillsAsync', () => {
 
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {
       prune: false,
+      restore: [otherSkill],
     });
   });
 

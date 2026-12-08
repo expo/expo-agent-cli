@@ -18,6 +18,8 @@ interface WriteOptions {
 interface SyncOptions extends WriteOptions {
   /** Remove managed links that are not in the desired set. Defaults to true. */
   prune?: boolean;
+  /** Other installed skills that can fill missing links recorded in the generated ignore block. */
+  restore?: DiscoveredSkill[];
 }
 
 /**
@@ -40,19 +42,31 @@ export async function syncSkillLinksAsync(
   const pruned: string[] = [];
   const skipped: SkippedSkillLink[] = [];
   const wanted = dedupeByLinkName(skills, skipped);
+  const wantedNames = new Set(wanted.map((skill) => skill.linkName));
+  const restorable = options.restore?.filter((skill) => !wantedNames.has(skill.linkName)) ?? [];
+  const ignoredLinks = restorable.length
+    ? await readIgnoredSkillLinksAsync(projectRoot)
+    : new Set();
 
   for (const agentDir of agentDirs) {
     const agentDirPath = path.join(projectRoot, agentDir);
+    const missingCandidates = restorable.filter((skill) =>
+      ignoredLinks.has(toPosixPath(path.join(agentDir, skill.linkName)))
+    );
+    const restored = dedupeByLinkName(missingCandidates, skipped);
 
-    if (wanted.length && !options.dryRun) {
+    if ((wanted.length || restored.length) && !options.dryRun) {
       await ensureDirectoryAsync(agentDirPath);
     }
 
     const linked = new Set<string>();
 
-    for (const skill of wanted) {
+    for (const skill of [...wanted, ...restored]) {
       const linkPath = path.join(agentDirPath, skill.linkName);
       const stats = await lstatAsync(linkPath);
+      if (stats && !wantedNames.has(skill.linkName)) {
+        continue;
+      }
 
       if (stats && !(await isManagedLinkAsync(linkPath))) {
         const link = path.relative(projectRoot, linkPath);
@@ -101,6 +115,17 @@ export async function syncSkillLinksAsync(
   }
 
   return { created, pruned, skipped };
+}
+
+/** Only the generated block records links that a fresh checkout is expected to lack. */
+async function readIgnoredSkillLinksAsync(projectRoot: string): Promise<Set<string>> {
+  const contents = await fs.promises
+    .readFile(path.join(projectRoot, '.gitignore'), 'utf8')
+    .catch(() => '');
+  const lines = contents.split(/\r?\n/);
+  const start = lines.indexOf(GIT_IGNORE_START);
+  const end = lines.indexOf(GIT_IGNORE_END, start + 1);
+  return new Set(start >= 0 && end > start ? lines.slice(start + 1, end) : []);
 }
 
 /** Remove every link created by `expo skills` and leave all other entries alone. */

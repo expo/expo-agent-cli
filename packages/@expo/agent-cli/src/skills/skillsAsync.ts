@@ -284,8 +284,8 @@ export async function cleanSkillsAsync(
  * Best-effort skill sync for install, start, and dev. Uses a saved agent selection when present,
  * otherwise detects agents from project and home markers without persisting that detection.
  * Never prompts and never throws.
- * With `packages` (the specs that were just installed), only the skills of those
- * packages are linked and nothing is pruned. Without it, a full sync runs.
+ * With `packages` (the specs that were just installed), update their links and restore
+ * missing links recorded in .gitignore. Without it, a full sync runs.
  */
 export async function autoSyncSkillsAsync(
   projectRoot: string,
@@ -300,16 +300,18 @@ export async function autoSyncSkillsAsync(
 
     const packageNames = options.packages?.map(parsePackageNameFromSpec);
     const allSkills = await discoverSkillsAsync(projectRoot);
-    let skills = allSkills;
-    if (packageNames) {
-      skills = skills.filter((skill) => packageNames.includes(skill.packageName));
-    }
+    const skills = packageNames
+      ? allSkills.filter((skill) => packageNames.includes(skill.packageName))
+      : allSkills;
+    const restore = packageNames
+      ? allSkills.filter((skill) => !packageNames.includes(skill.packageName))
+      : [];
 
     const { created, pruned } = await syncSkillLinksAsync(
       projectRoot,
       skills,
       uniqueSkillsDirs(agents),
-      packageNames ? { prune: false } : {}
+      packageNames ? { prune: false, ...(restore.length ? { restore } : {}) } : {}
     );
     if (created.length || pruned.length) {
       await updateGitIgnoreAsync(projectRoot, uniqueSkillsDirs(getAllAgents()), {});
