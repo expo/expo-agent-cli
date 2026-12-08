@@ -21,7 +21,13 @@ import {
   holdLockForAsync,
   setupFixtureAsync,
 } from '../utils';
-import { BOOTED_SIMULATOR, installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
+import {
+  BOOTED_SIMULATOR,
+  installStubAdbAsync,
+  installStubEmulatorAsync,
+  installStubXcrunAsync,
+  killBoundEmulatorsAsync,
+} from './installedAppStubs';
 import { attachArgs, phaseOf, startedDevServerEnv } from './smokeFixtures';
 
 const apps = {
@@ -39,8 +45,10 @@ async function setupAsync(platform: Platform, status: string) {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
   await installStubEasAsync(root);
   await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR], bind: false });
-  // A stub `adb` under a fake SDK, so a run that falls back to a local device uses no real Android tool.
+  // A stub `adb` and `emulator` under a fake SDK, so a run that binds a local device uses no real
+  // Android tool.
   const adb = await installStubAdbAsync(root, 'host.exp.exponent', { bound: false });
+  await installStubEmulatorAsync(root);
   await writeCloudBindingAsync(expoHomeOf(root), root, { platform, id: 'A' });
   await writeCloudSessionFileAsync(root, 'A');
   const store = path.join(root, '.stub-sessions.json');
@@ -234,9 +242,10 @@ it.each(['ios', 'android'] as const)(
         env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
       });
       const start = phaseOf(JSON.parse(result.stdout), 'start-dev-server');
-      expect(start.reason ?? '', result.all).not.toContain('EAS session');
+      expect(start.status, result.all).toBe('ok');
     } finally {
       await mode.close();
+      await killBoundEmulatorsAsync(expoHomeOf(root));
     }
   },
   60_000
