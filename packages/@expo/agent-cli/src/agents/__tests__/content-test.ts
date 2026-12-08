@@ -70,6 +70,23 @@ describe(generateAgentsMdBlock, () => {
     expect(block).not.toContain('agent-cli/docs');
   });
 
+  it('should tell the agent when and how to send feedback, last in the block', () => {
+    const block = generateAgentsMdBlock({
+      projectName: 'my-app',
+      linkedSkills: [],
+    });
+
+    expect(block.indexOf('## Expo skills')).toBeLessThan(block.indexOf('## Feedback'));
+    expect(block).toContain(
+      '`npx @expo/agent-cli feedback -c agent-cli -s "npx @expo/agent-cli status" -m "'
+    );
+    expect(block).toContain(
+      'Categories: skills, expo-cli, eas-cli, agent-cli, mcp, docs, evals, simulator, unknown.'
+    );
+    expect(block).toContain('The message needs 40–5,000 characters.');
+    expect(block).toContain('Ask the user before you send feedback.');
+  });
+
   it('should point at skill sync when no verified skills are linked', () => {
     const block = generateAgentsMdBlock({
       projectName: 'my-app',

@@ -25,6 +25,17 @@ class Env {
     return isPrivacyFlagEnabled('EXPO_NO_TELEMETRY');
   }
 
+  /** Hide the feedback offer line; telemetry and the `feedback` command stay on */
+  get EXPO_NO_FEEDBACK_PROMPT() {
+    return boolish('EXPO_NO_FEEDBACK_PROMPT', false);
+  }
+
+  /** @internal Chance that a successful command offers feedback, from 0 to 1 */
+  get AGENT_CLI_FEEDBACK_OFFER_RATE() {
+    const rate = Number(process.env.AGENT_CLI_FEEDBACK_OFFER_RATE);
+    return process.env.AGENT_CLI_FEEDBACK_OFFER_RATE && rate >= 0 && rate <= 1 ? rate : 0.2;
+  }
+
   /** Disable network requests */
   get EXPO_OFFLINE() {
     return boolish('EXPO_OFFLINE', false);
