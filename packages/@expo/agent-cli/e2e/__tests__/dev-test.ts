@@ -694,6 +694,39 @@ describe('@expo/agent-cli dev', () => {
       }
     );
 
+    it.each(['bare-app', 'dev-client-fresh-app'] as const)(
+      'omits the --last hint when the failed build log cannot be saved in %s',
+      async (fixture) => {
+        const projectRoot = await setupAsync(fixture);
+        const nativeDir = path.join(projectRoot, 'ios');
+        await fs.promises.mkdir(nativeDir, { recursive: true });
+        await fs.promises.writeFile(path.join(nativeDir, 'Podfile'), '');
+        await fs.promises.mkdir(path.join(projectRoot, '.expo', 'dev', 'logs', 'build-ios.log'), {
+          recursive: true,
+        });
+
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', '--ios', '--local', '--json'],
+          {
+            env: {
+              STUB_FINGERPRINT_HASH: CHANGED_HASH,
+              STUB_EXPO_EXIT_CODE: '1',
+              STUB_EXPO_STDERR: 'error: no such module',
+            },
+            reject: false,
+          }
+        );
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(invocationArgs(projectRoot).map((args) => args[0])).toEqual(['run:ios']);
+        const { error } = JSON.parse(result.stdout);
+        expect(error.code).toBe('PLAN_STEP_FAILED');
+        expect(error.suggestedCommand).toContain('run:ios');
+        expect(error.message).not.toContain('--last');
+      }
+    );
+
     /** The Expo CLI's non-interactive stop on a question only a person can answer. */
     const NEEDS_INPUT =
       "Input is required, but 'npx expo' is in non-interactive mode.\nRequired input:\n> Which development build would you like to use?";

@@ -26,7 +26,13 @@ export function buildLogPath(projectRoot: string, platform: NativePlatform): str
 
 /** For a build whose log `inspect:build-log --last` cannot read, so an older log does not stand in. */
 export function removeBuildLog(projectRoot: string, platform: NativePlatform): void {
-  fs.rmSync(buildLogPath(projectRoot, platform), { force: true });
+  const logFile = buildLogPath(projectRoot, platform);
+  try {
+    fs.rmSync(logFile, { force: true });
+  } catch {
+    const name = platform === 'ios' ? 'iOS' : 'Android';
+    Log.warn(`Could not remove the previous ${name} build log at ${logFile}. It may be stale.`);
+  }
 }
 
 /** The log file for a local build step, or none when its output goes to a terminal. */

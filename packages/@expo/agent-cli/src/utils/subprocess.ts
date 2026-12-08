@@ -92,6 +92,8 @@ export interface SubprocessResult {
   /** Empty in `inherit` mode, where this process never sees the output. */
   stdout: string;
   stderr: string;
+  /** Set when this process saved nonempty output to the requested file without write errors. */
+  logFileWritten?: true;
   /** Set when the binary could not be spawned at all, e.g. it is not on `PATH`. */
   spawnError?: NodeJS.ErrnoException;
   /**
@@ -260,73 +262,98 @@ function spawnNowAsync(
       }
     });
 
-    if (logFile && output !== 'inherit') writeOutputToFile(child, logFile);
+    const finishLog = logFile && output !== 'inherit' ? captureOutput(child, logFile) : null;
 
-    const listeners = TERMINAL_SIGNALS.map((signal) => {
-      const forward = () => {
-        killProcessTree(child, signal);
-      };
-      process.on(signal, forward);
-      return { signal, forward } as const;
-    });
+    const stopForwardingSignals = forwardTerminalSignals(child);
     const stopWatching = () => {
       guard?.stop();
       clearTimeout(deadline);
-      // A tool that ends without a trailing newline still said what it said.
       toOut.flush();
       toErr.flush();
-      for (const { signal, forward } of listeners) {
-        process.off(signal, forward);
-      }
+      stopForwardingSignals();
     };
 
     child.on('error', (spawnError: NodeJS.ErrnoException) => {
       stopWatching();
+      finishLog?.(false);
       resolve({ exitCode: null, stdout, stderr, spawnError });
     });
-
     child.on('close', (code, signal) => {
       stopWatching();
-      // A child this process killed on a prompt reports no code of its own, and the stop was not
-      // asked for, so it must not read as the clean interrupt below.
+      const log: Pick<SubprocessResult, 'logFileWritten'> = finishLog?.(true)
+        ? { logFileWritten: true }
+        : {};
+      // A prompt guard kill is distinct from a caller interrupt.
       if (promptHang != null) {
-        resolve({ exitCode: code, stdout, stderr, promptHang });
+        resolve({ exitCode: code, stdout, stderr, promptHang, ...log });
         return;
       }
       if (timedOut) {
-        resolve({ exitCode: code, stdout, stderr, timedOut: true });
+        resolve({ exitCode: code, stdout, stderr, timedOut: true, ...log });
         return;
       }
       const exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
-      resolve({ exitCode, stdout, stderr, ...(signal ? { signal } : {}) });
+      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}) });
     });
   });
 }
 
-function writeOutputToFile(child: ChildProcess, logFile: string): void {
+function forwardTerminalSignals(child: ChildProcess): () => void {
+  const listeners = TERMINAL_SIGNALS.map((signal) => {
+    const forward = () => killProcessTree(child, signal);
+    process.on(signal, forward);
+    return { signal, forward };
+  });
+  return () => {
+    for (const { signal, forward } of listeners) {
+      process.off(signal, forward);
+    }
+  };
+}
+
+function captureOutput(
+  child: ChildProcess,
+  logFile: string
+): ((completed: boolean) => boolean) | null {
   let fd: number | null;
   try {
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     fd = fs.openSync(logFile, 'w');
   } catch {
-    return;
+    return null;
   }
+
+  let wroteOutput = false;
+  let writeFailed = false;
   const write = (chunk: string) => {
+    if (fd == null || writeFailed) return;
     try {
-      if (fd != null) fs.writeSync(fd, chunk);
-    } catch {}
-  };
-  const close = () => {
-    if (fd == null) return;
-    try {
-      fs.closeSync(fd);
-    } catch {}
-    fd = null;
+      const bytesWritten = fs.writeSync(fd, chunk);
+      wroteOutput ||= bytesWritten > 0;
+      writeFailed = bytesWritten !== Buffer.byteLength(chunk);
+    } catch {
+      writeFailed = true;
+    }
   };
   child.stdout?.on('data', write);
   child.stderr?.on('data', write);
-  child.once('close', close);
-  child.once('error', close);
+
+  return (completed) => {
+    if (fd == null) return false;
+    try {
+      fs.closeSync(fd);
+    } catch {
+      writeFailed = true;
+    }
+    fd = null;
+    if (completed && wroteOutput && !writeFailed) return true;
+    try {
+      fs.rmSync(logFile, { force: true });
+    } catch {
+      // The result still tells the caller there is no usable report for this attempt.
+    }
+    return false;
+  };
 }
 
 /**

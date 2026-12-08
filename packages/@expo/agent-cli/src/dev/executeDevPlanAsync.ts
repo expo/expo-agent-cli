@@ -60,6 +60,7 @@ interface StepFailure {
   buildRecorded: boolean;
   stdout: string;
   stderr: string;
+  logFileWritten?: true;
   binPath: string | null;
 }
 
@@ -67,6 +68,7 @@ type StepResult = {
   exitCode: number;
   stdout: string;
   stderr: string;
+  logFileWritten?: true;
   binPath?: string | null;
 };
 
@@ -274,6 +276,7 @@ async function runStepAsync(
     exitCode: result.exitCode ?? 1,
     stdout: result.stdout,
     stderr: result.stderr,
+    logFileWritten: result.logFileWritten,
     binPath: cli.command,
   };
 }
@@ -412,7 +415,7 @@ function planStepFailedError(
       stderr: failure.stderr,
     });
   const tail = output === 'capture' ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
-  const explain = explainCommandFor(failure, output);
+  const explain = explainCommandFor(failure);
   // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
   const cause =
     tool === 'eas' && output !== 'inherit'
@@ -449,9 +452,9 @@ function planStepFailedError(
   return error;
 }
 
-function explainCommandFor(failure: StepFailure, output: SubprocessOutput): string | null {
+function explainCommandFor(failure: StepFailure): string | null {
   const platform = resolveBuildPlatform(failure.step);
-  return platform && output !== 'inherit' && !failure.buildRecorded
+  return platform && failure.logFileWritten && !failure.buildRecorded
     ? `${PROGRAM_PREFIX} inspect:build-log --${platform} --last`
     : null;
 }

@@ -235,6 +235,21 @@ describe('@expo/agent-cli dev — the EAS route', () => {
     expect(fs.existsSync(path.join(logs, 'build-android.log'))).toBe(true);
   });
 
+  it('starts the EAS build when an old local log cannot be removed', async () => {
+    const projectRoot = await setupAsync();
+    await fs.promises.mkdir(path.join(projectRoot, '.expo', 'dev', 'logs', 'build-ios.log'), {
+      recursive: true,
+    });
+
+    const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--eas'], {
+      env: { STUB_EAS_BUILD_EXIT: '3' },
+      reject: false,
+    });
+
+    expect(easInvocationArgs(projectRoot).some(([verb]) => verb === 'build')).toBe(true);
+    expect(result.stderr).toContain('Could not remove the previous iOS build log');
+  });
+
   // The configure step runs only for a build routed to EAS by config with the device kept local.
   it('stops at a failing build:configure without starting the build', async () => {
     const projectRoot = await setupAsync();

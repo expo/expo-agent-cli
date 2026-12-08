@@ -20,4 +20,9 @@ describe(prepareBuildLog, () => {
     expect(prepareBuildLog(projectRoot, 'ios', output)).toBe(answer);
     expect(fs.existsSync(buildLogPath(projectRoot, 'ios'))).toBe(kept);
   });
+  it('lets a terminal build proceed when its old log cannot be removed', () => {
+    fs.mkdirSync(buildLogPath(projectRoot, 'ios'), { recursive: true });
+
+    expect(prepareBuildLog(projectRoot, 'ios', 'inherit')).toBeUndefined();
+  });
 });

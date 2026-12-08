@@ -22,6 +22,7 @@ export interface DevServerRun {
   /** What it printed, empty in `inherit` mode where this process never saw it. */
   stdout: string;
   stderr: string;
+  logFileWritten?: true;
   /**
    * The port the dev server ended up on, as the lock resolved it, or null when the lock could not
    * run at all. `source: 'default'` means nothing reported one — there is no port to point at.
@@ -273,7 +274,7 @@ async function spawnDevServerAsync(
   output: SubprocessOutput,
   signal: AbortSignal | undefined,
   logFile: string | undefined
-): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+): Promise<Omit<DevServerRun, 'port'>> {
   if (output === 'inherit') {
     return { exitCode: await runExpoAsync(projectRoot, args, { signal }), stdout: '', stderr: '' };
   }
@@ -290,5 +291,10 @@ async function spawnDevServerAsync(
       `Could not run the Expo CLI (${result.spawnError.code ?? result.spawnError.message}), so no dev server was started. Install Expo in the project with "npm install expo", then run this command again.`
     );
   }
-  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr };
+  return {
+    exitCode: result.exitCode ?? 1,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    logFileWritten: result.logFileWritten,
+  };
 }
