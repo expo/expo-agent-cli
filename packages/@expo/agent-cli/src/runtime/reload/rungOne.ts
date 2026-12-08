@@ -278,8 +278,8 @@ export type RungOnePolicy = {
     | { mechanism: 'broadcast' }
     /**
      * `broadcastIfNoneSent`: a `Page.reload` that sent nothing is followed by the broadcast. No app
-     * is skipped, and the fresh read placed every app, so the broadcast reaches only own and
-     * other-platform apps.
+     * is skipped and the fresh read answered, so the broadcast reaches no skipped app, and
+     * `reachedOutside` counts each app outside `read` that it reaches.
      */
     | { mechanism: 'page-reload'; broadcastIfNoneSent: boolean }
     /**

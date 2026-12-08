@@ -138,7 +138,8 @@ function explainNextStep(run: SmokeRun, culprit: SmokeRun['phases'][number] | un
     return `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`;
   }
   const others = run.reload.reachedOtherPlatforms;
-  if (culprit?.id === 'reload' && others.length > 0) {
+  // With no debugger the runtime phase cannot pass either, so stopping the other app gains nothing.
+  if (culprit?.id === 'reload' && others.length > 0 && run.runtimeSupported !== false) {
     // @ref llp/0005 §The app under test is the code on disk
     return `The reload also reached the app on ${others.join(' and ')}, so its churn is not this app's proof, and looking again meets the same app. Run ${others.map((platform) => `"${PROGRAM_PREFIX} runtime:stop --${platform}"`).join(' and ')}, then run this gate again.`;
   }
