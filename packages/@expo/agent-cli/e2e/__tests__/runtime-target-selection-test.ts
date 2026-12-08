@@ -722,43 +722,178 @@ describe("runtime:reload beside another worktree's iOS app", () => {
   });
 });
 
-it("runtime:reload does not take another platform's churn as its proof", async () => {
-  const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
-  const server = await startStubDevServerAsync({
-    projectRoot: root,
-    targets: [
-      runtimeTarget('go-ios', {
+// A broadcast reaches the other platform's app too, so its churn is not this app's proof.
+describe("runtime:reload beside the other platform's app", () => {
+  const android = runtimeTarget('go-android', {
+    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    appId: 'host.exp.exponent',
+  });
+  const targets = [
+    runtimeTarget('go-ios', { deviceName: 'iPhone 17', appId: 'host.exp.Exponent' }),
+    android,
+  ];
+
+  it.each([
+    {
+      inspectorSocket: 'live' as const,
+      pageReloads: ['go-ios'],
+      broadcasts: 0,
+      reloaded: true,
+      reason: '1 app on the other platform also loads from it.',
+    },
+    {
+      inspectorSocket: 'no-debugger' as const,
+      pageReloads: [],
+      broadcasts: 1,
+      reloaded: false,
+      reason: "outside this run's scope",
+    },
+  ])(
+    'sends Page.reload to its own app, and broadcasts only when it can send none ($inspectorSocket)',
+    async ({ inspectorSocket, pageReloads, broadcasts, reloaded, reason }) => {
+      const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+      const server = await startStubDevServerAsync({
+        projectRoot: root,
+        targets,
+        messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
+        reloadTargets: 'stale',
+        inspectorSocket,
+      });
+      try {
+        const result = await executeAgentCliAsync(
+          root,
+          [
+            'runtime:reload',
+            '--ios',
+            '--dev-server-url',
+            server.url,
+            '--method',
+            'dev-server',
+            ...RELOAD_FLAGS,
+          ],
+          { reject: false }
+        );
+        expect(server.pageReloads(), result.all).toEqual(pageReloads);
+        expect(server.broadcasts()).toBe(broadcasts);
+        const report = JSON.parse(result.stdout);
+        expect(report.reloaded).toBe(reloaded);
+        expect(report.attempts[0].reason).toContain(reason);
+        expect(result.stderr).not.toContain('--eas');
+        expect(result.stderr).not.toContain('tunnel');
+      } finally {
+        await server.close();
+      }
+    }
+  );
+
+  // A development build on a physical iPhone names no platform, so it may be this worktree's app.
+  const unplaced = runtimeTarget('device-ios', {
+    deviceName: 'Ada iPhone',
+    appId: 'com.example.devclient',
+  });
+
+  async function withoutLocalDevicesAsync() {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    await installStubXcrunAsync(root);
+    const { env } = await installStubAdbAsync(root, android.appId, { attached: false });
+    return { root, env };
+  }
+
+  it.each([
+    {
+      name: 'sends nothing, and says no own app is connected, when only the other platform has an app',
+      extra: [],
+      broadcasts: 0,
+      reason: 'no app of this worktree is connected',
+    },
+    {
+      name: 'broadcasts when no own app is placed but an app on no known platform is connected',
+      extra: [unplaced],
+      broadcasts: 1,
+      reason: "outside this run's scope",
+    },
+  ])('$name', async ({ extra, broadcasts, reason }) => {
+    const { root, env } = await withoutLocalDevicesAsync();
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [android, ...extra],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
+      reloadTargets: 'stale',
+      inspectorSocket: 'live',
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'runtime:reload',
+          '--ios',
+          '--dev-server-url',
+          server.url,
+          '--method',
+          'dev-server',
+          ...RELOAD_FLAGS,
+        ],
+        { env, reject: false }
+      );
+      expect(server.broadcasts(), result.all).toBe(broadcasts);
+      expect(server.pageReloads()).toEqual([]);
+      const report = JSON.parse(result.stdout);
+      expect(report.reloaded).toBe(false);
+      expect(report.attempts.at(-1).reason).toContain(reason);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.each([
+    {
+      name: 'one own app does not support Page.reload',
+      extra: runtimeTarget('old-ios', {
+        deviceName: 'iPhone 17',
+        appId: 'host.exp.Exponent',
+        reactNative: { capabilities: {}, logicalDeviceId: 'old-ios' },
+      }),
+    },
+    {
+      name: 'one own app cannot keep the marker',
+      extra: runtimeTarget('markerless-ios', {
         deviceName: 'iPhone 17',
         appId: 'host.exp.Exponent',
       }),
-      runtimeTarget('go-android', {
-        deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
-        appId: 'host.exp.exponent',
-      }),
-    ],
-    messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
-    reloadTargets: 'stale',
+      markerlessTargets: ['markerless-ios'],
+    },
+    { name: 'an unplaced app may be its own', extra: unplaced },
+  ])('broadcasts once without Page.reload when $name', async ({ extra, markerlessTargets }) => {
+    const { root, env } = await withoutLocalDevicesAsync();
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [...targets, extra],
+      markerlessTargets,
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
+      reloadTargets: 'stale',
+      inspectorSocket: 'live',
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'runtime:reload',
+          '--ios',
+          '--dev-server-url',
+          server.url,
+          '--method',
+          'dev-server',
+          ...RELOAD_FLAGS,
+        ],
+        { env, reject: false }
+      );
+      expect(server.broadcasts(), result.all).toBe(1);
+      expect(server.pageReloads()).toEqual([]);
+      const report = JSON.parse(result.stdout);
+      expect(report.reloaded).toBe(false);
+      expect(report.attempts.at(-1).reason).toContain("outside this run's scope");
+    } finally {
+      await server.close();
+    }
   });
-  try {
-    const result = await executeAgentCliAsync(
-      root,
-      [
-        'runtime:reload',
-        '--ios',
-        '--dev-server-url',
-        server.url,
-        '--method',
-        'dev-server',
-        ...RELOAD_FLAGS,
-      ],
-      { reject: false }
-    );
-    const report = JSON.parse(result.stdout);
-    expect(report.reloaded, result.all).toBe(false);
-    expect(report.attempts[0].reason).toContain("outside this run's scope");
-    expect(result.stderr).not.toContain('--eas');
-    expect(result.stderr).not.toContain('tunnel');
-  } finally {
-    await server.close();
-  }
 });

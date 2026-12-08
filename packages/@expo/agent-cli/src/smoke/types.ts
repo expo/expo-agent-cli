@@ -106,6 +106,8 @@ export interface SmokeReloadJson {
   commandSocketReconnected: boolean | null;
   targetOutcomes: TargetReloadOutcome[];
   bundleServed: boolean | null;
+  /** Other platforms with listed apps when a reload broadcast was delivered. */
+  reachedOtherPlatforms: ('ios' | 'android')[];
 }
 
 /** @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract */

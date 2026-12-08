@@ -2,7 +2,14 @@
 import type { CdpTarget } from '../../cdpClient';
 import { classifyTargets, READ_EVERY_TARGET, type TargetSelection } from '../../targetSelection';
 import { makeDeviceInventory } from '../../__tests__/targetSelectionFixtures';
-import { CHURN_NOT_ASKED, rungOnePolicy, settleRungOne, type RungOneOutcome } from '../rungOne';
+import {
+  CHURN_NOT_ASKED,
+  prepareRungOne,
+  rungOnePolicy,
+  runRungOneAsync,
+  settleRungOne,
+  type RungOneOutcome,
+} from '../rungOne';
 
 const CLONE = 'agent-cli c4ed0a60';
 const deviceInventory = makeDeviceInventory({
@@ -38,6 +45,11 @@ const FLAG_IOS: TargetSelection = {
   device: null,
   bound: false,
 };
+const CLOUD_ANDROID: TargetSelection = {
+  platform: { value: 'android', by: 'bound-device' },
+  device: { backend: 'cloud', deviceId: '01a15bf1' },
+  bound: true,
+};
 const FLAG_ANDROID: TargetSelection = {
   platform: { value: 'android', by: 'flag' },
   device: null,
@@ -61,10 +73,33 @@ describe('what rung 1 does, and which bundle proves it', () => {
       bundlePlatforms: ['ios'],
     },
     {
-      name: "broadcasts beside Expo Go on the other platform, and the scope's bundle proves",
+      name: "sends Page.reload beside the other platform's app, and broadcasts when it leaves an own app out",
       targets: [expoGoAndroid, expoGoIos],
       targetSelection: FLAG_ANDROID,
+      mechanism: 'page-reload',
+      broadcastIfOneLeftOut: true,
+      bundlePlatforms: ['android'],
+    },
+    {
+      name: "broadcasts beside the other platform's app on an EAS Simulator scope",
+      targets: [ownAndroid, ownIos],
+      targetSelection: CLOUD_ANDROID,
       mechanism: 'broadcast',
+      bundlePlatforms: ['android'],
+    },
+    {
+      name: "never broadcasts beside the other platform's app when the fresh read failed",
+      targets: [ownIos, ownAndroid],
+      targetSelection: FLAG_IOS,
+      unread: 'the target list could not be read again',
+      mechanism: 'page-reload',
+      bundlePlatforms: ['ios'],
+    },
+    {
+      name: "never broadcasts beside the other platform's app and a skipped one",
+      targets: [ownAndroid, expoGoIos, onClone],
+      targetSelection: FLAG_ANDROID,
+      mechanism: 'page-reload',
       bundlePlatforms: ['android'],
     },
     {
@@ -111,20 +146,57 @@ describe('what rung 1 does, and which bundle proves it', () => {
       mechanism: 'page-reload',
       bundlePlatforms: ['android'],
     },
-  ])('$name', ({ targets, targetSelection, unread = null, mechanism, bundlePlatforms }) => {
-    const policy = rungOnePolicy(
-      classifyTargets(targets, targetSelection, deviceInventory),
+  ])(
+    '$name',
+    ({
+      targets,
       targetSelection,
-      deviceInventory,
-      unread
-    );
-
-    expect({ mechanism: policy.mechanism, bundlePlatforms: policy.bundlePlatforms }).toEqual({
+      unread = null,
       mechanism,
+      broadcastIfOneLeftOut = false,
       bundlePlatforms,
-    });
-  });
+    }) => {
+      const policy = rungOnePolicy(
+        classifyTargets(targets, targetSelection, deviceInventory),
+        targetSelection,
+        deviceInventory,
+        unread
+      );
+
+      expect({
+        mechanism: policy.mechanism,
+        broadcastIfOneLeftOut: policy.mechanism === 'page-reload' && policy.broadcastIfOneLeftOut,
+        bundlePlatforms: policy.bundlePlatforms,
+      }).toEqual({ mechanism, broadcastIfOneLeftOut, bundlePlatforms });
+    }
+  );
 });
+
+it.each([
+  {
+    name: 'the fresh read failed',
+    targets: [expoGoAndroid, elsewhere],
+    unread: 'the target list could not be read again',
+    reason: 'the target list could not be read again',
+  },
+  {
+    name: 'the scope skips an app',
+    targets: [expoGoAndroid, elsewhere, onClone],
+    unread: null,
+    reason: 'could not place 1 connected app',
+  },
+])(
+  'reports uncertain ownership without broadcasting when $name',
+  async ({ targets, unread, reason }) => {
+    const prepared = prepareRungOne(targets, FLAG_IOS, deviceInventory, unread);
+    const outcome = await runRungOneAsync('http://127.0.0.1:1', { prepared, budgetMs: 0 });
+    expect(outcome).toMatchObject({
+      kind: 'not-delivered',
+      attempt: { method: 'page-reload', reason: expect.stringContaining(reason) },
+    });
+    expect(outcome.attempt.reason).not.toContain('no app of this worktree is connected');
+  }
+);
 
 describe('what rung 1 leaves for the rest of the run', () => {
   const attempt = { method: 'dev-server' as const, ok: false, reason: 'x', leftAppStopped: null };

@@ -8,6 +8,7 @@ import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../follo
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
+import { PROGRAM_PREFIX } from '../programName';
 import { describeSkippedApps } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
@@ -78,7 +79,7 @@ export async function smokeAsync(
   reportFollowUps('smoke', followups, { json: options.json });
 
   if (run.outcome !== 'passed') {
-    Log.error(explainOutcome(run));
+    Log.error(explainOutcome(run, options));
   }
   return smokeExitCode(run.outcome);
 }
@@ -117,7 +118,7 @@ function buildFollowUps(
 }
 
 // Built from the first phase that was not `ok`: the rest followed from it.
-function explainOutcome(run: SmokeRun): string {
+function explainOutcome(run: SmokeRun, options: SmokeOptions): string {
   const culprit = run.phases.find(
     (phase) => phase.status === 'failed' || phase.status === 'inconclusive'
   );
@@ -128,24 +129,42 @@ function explainOutcome(run: SmokeRun): string {
   const why =
     (culprit && displayPhaseReason(culprit)) ??
     'no phase reported a reason, which is a bug in this command.';
-  const how =
-    run.outcome === 'failed'
-      ? `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`
-      : run.appMismatchKind === 'stale-build'
-        ? // @ref llp/0005 §The app under test is the build of the project on disk
-          'The app answered, and it is the build from before a native change, so every reading above is about the old build. Looking again reads the same build. Run the first "Suggested next:" command, which builds the app again, then run this gate again.'
-        : `Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on. ${
-            run.appMismatchKind === 'expo-go-version'
-              ? // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
-                'The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.'
-              : run.appMismatch != null
-                ? // @ref llp/0009 §the no-useless-re-run rule.
-                  'The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.'
-                : run.runtimeSupported === false
-                  ? 'This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.'
-                  : 'Looking again is the honest next step, with a longer --timeout when a first build was still running.'
-          }`;
+  const how = explainNextStep(run, culprit, options);
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
+}
+
+function explainNextStep(
+  run: SmokeRun,
+  culprit: SmokeRun['phases'][number] | undefined,
+  options: SmokeOptions
+): string {
+  if (run.outcome === 'failed') {
+    return `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`;
+  }
+  const others = run.reload.reachedOtherPlatforms;
+  // With no debugger the runtime phase cannot pass either, so stopping the other app gains nothing.
+  if (culprit?.id === 'reload' && others.length > 0 && run.runtimeSupported !== false) {
+    // @ref llp/0005 §The app under test is the code on disk
+    return `The broadcast also went to the app on ${others.join(' and ')}, so the command socket cannot prove which app reloaded. Run ${others.map((platform) => `"${[PROGRAM_PREFIX, 'runtime:stop', `--${platform}`, ...startPortArgs(options.devServerUrl)].join(' ')}"`).join(' and ')}, then run this gate again.`;
+  }
+  if (run.appMismatchKind === 'stale-build') {
+    // @ref llp/0005 §The app under test is the build of the project on disk
+    return 'The app answered, and it is the build from before a native change, so every reading above is about the old build. Looking again reads the same build. Run the first "Suggested next:" command, which builds the app again, then run this gate again.';
+  }
+  const notAFailure =
+    'Nothing was shown to be wrong and nothing was proved right, so this is not a failure to act on.';
+  if (run.appMismatchKind === 'expo-go-version') {
+    // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
+    return `${notAFailure} The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.`;
+  }
+  if (run.appMismatch != null) {
+    // @ref llp/0009 §the no-useless-re-run rule.
+    return `${notAFailure} The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.`;
+  }
+  if (run.runtimeSupported === false) {
+    return `${notAFailure} This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.`;
+  }
+  return `${notAFailure} Looking again is the honest next step, with a longer --timeout when a first build was still running.`;
 }
 
 // Each phase cites the function the command that owns that question calls, never a second reading.

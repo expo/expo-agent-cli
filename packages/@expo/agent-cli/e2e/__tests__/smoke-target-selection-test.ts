@@ -108,3 +108,100 @@ it('smoke takes an Android bundle as proof when Page.reload kept the context bes
     await server.close();
   }
 });
+
+// One dev server with no detached log, and an app of each platform on it: a broadcast reloads both.
+// Expo Go's app id places each app on its platform.
+describe("smoke beside the other platform's app", () => {
+  const ios = app('ios', 'iPhone 17');
+  const android = runtimeTarget('android', {
+    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    appId: 'host.exp.exponent',
+  });
+
+  async function smokeAsync(
+    platform: 'ios' | 'android',
+    server: Partial<Parameters<typeof startStubDevServerAsync>[0]> = {}
+  ) {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const stub = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [ios, android],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=android' },
+      reloadTargets: 'stale',
+      ...server,
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', `--${platform}`, ...attachArgs(stub.url), '--no-start', '--timeout', '10s'],
+        { reject: false }
+      );
+      return {
+        result,
+        reload: JSON.parse(result.stdout).reload,
+        pageReloads: stub.pageReloads(),
+        broadcasts: stub.broadcasts(),
+        port: new URL(stub.url).port,
+      };
+    } finally {
+      await stub.close();
+    }
+  }
+
+  it.each(['ios', 'android'] as const)('reloads only its own app (--%s)', async (platform) => {
+    const { result, reload, pageReloads, broadcasts } = await smokeAsync(platform, {
+      inspectorEvaluate: () => 1,
+    });
+    expect(pageReloads, result.all).toEqual([platform]);
+    expect(broadcasts).toBe(0);
+    expect(reload).toMatchObject({
+      disposition: 'reloaded',
+      verifiedBy: 'debugger-context-replaced',
+      reachedOtherPlatforms: [],
+    });
+  });
+
+  // The other app is not the cause when this app took Page.reload and did not prove it.
+  it('names no runtime:stop when its own app answered Page.reload and kept its context', async () => {
+    const { result, reload, pageReloads } = await smokeAsync('android', {
+      pageReload: 'keeps-context',
+      inspectorEvaluate: () => 1,
+    });
+    expect(result.exitCode, result.all).toBe(22);
+    expect(pageReloads).toEqual(['android']);
+    expect(result.stderr).not.toContain('runtime:stop');
+    expect(reload.reachedOtherPlatforms).toEqual([]);
+  });
+
+  it.each(['v2', 'no-churn'] as const)(
+    'names runtime:stop for the other platform after broadcasting (%s)',
+    async (messageSocket) => {
+      const { result, reload, broadcasts, port } = await smokeAsync('android', {
+        messageSocket,
+        targets: [
+          ios,
+          { ...android, reactNative: { capabilities: {}, logicalDeviceId: android.id } },
+        ],
+        inspectorEvaluate: () => 1,
+      });
+      expect(result.exitCode, result.all).toBe(22);
+      expect(broadcasts).toBe(1);
+      expect(reload.reachedOtherPlatforms).toEqual(['ios']);
+      expect(reload.commandSocketReconnected).toBe(messageSocket === 'v2');
+      expect(result.stderr).toContain(
+        `Run "npx @expo/agent-cli runtime:stop --ios --port ${port}", then run this gate again.`
+      );
+    }
+  );
+
+  it('names no runtime:stop when its own app has no debugger', async () => {
+    const { result, reload, broadcasts } = await smokeAsync('android', {
+      inspectorSocket: 'no-debugger',
+    });
+    expect(result.exitCode, result.all).toBe(22);
+    expect(broadcasts).toBe(1);
+    expect(reload.reachedOtherPlatforms).toEqual(['ios']);
+    expect(result.stderr).toContain('This runtime carries no debugger');
+    expect(result.stderr).not.toContain('runtime:stop');
+  });
+});
