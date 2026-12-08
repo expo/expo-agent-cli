@@ -453,7 +453,8 @@ export function settleRungOne(outcome: RungOneOutcome): {
 /**
  * Run rung 1: the broadcast, or `Page.reload` to the own targets while the scope skips an app or,
  * outside an EAS Simulator scope, another platform's app is listed. Beside another platform's app
- * only, a `Page.reload` that left out an own app is followed by the broadcast.
+ * only, the broadcast follows a `Page.reload` that left out an own app, or one with no own app
+ * placed while an app on no known platform is connected.
  *
  * @param budgetMs the caller's budget. The rung's own proof is watched for no longer (F95), and
  * each mechanism has its own window inside it: a targeted reload shares one absolute deadline of
