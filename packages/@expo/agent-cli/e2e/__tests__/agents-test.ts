@@ -90,10 +90,9 @@ describe('@expo/agent-cli agents:setup', () => {
     const agentsMd = readProjectFile(projectRoot, 'AGENTS.md')!;
     expect(agentsMd).toContain(BLOCK_START);
     expect(agentsMd).toContain(BLOCK_END);
-    // The project facts come from the probe.
-    expect(agentsMd).toContain('skills-app');
-    expect(agentsMd).toContain('54.0.0');
-    expect(agentsMd).toContain('Expo Go');
+    // The project name, and no fact that an install changes: the fixture's SDK is 54.0.0.
+    expect(agentsMd).toContain('- Project: skills-app');
+    expect(agentsMd).not.toContain('54.0.0');
     // The command cheat sheet.
     expect(agentsMd).toContain('@expo/agent-cli status');
     expect(agentsMd).toContain('@expo/agent-cli status --json');

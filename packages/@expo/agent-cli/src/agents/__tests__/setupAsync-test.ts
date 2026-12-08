@@ -1,8 +1,6 @@
 import { vol } from 'memfs';
 
 import * as Log from '../../log';
-import { probeProjectStateAsync } from '../../project/probe';
-import type { ProjectState } from '../../project/types';
 import { resolveAgentsAsync, getPersistedAgentIdsAsync } from '../../skills/agents';
 import { discoverSkillsAsync } from '../../skills/discovery';
 import { syncSkillsAsync } from '../../skills/skillsAsync';
@@ -10,11 +8,9 @@ import type { DiscoveredSkill } from '../../skills/types';
 import { event } from '../events';
 import { printSetupAsync, runSetupAsync } from '../setupAsync';
 import type { SetupOptions } from '../types';
-import { createProjectState } from '../../project/__tests__/projectStateFixture';
 
 vi.mock('../../log');
 vi.mock('../events', () => ({ event: vi.fn(), debugEvent: vi.fn() }));
-vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn() }));
 vi.mock('../../skills/skillsAsync', () => ({ syncSkillsAsync: vi.fn() }));
 vi.mock('../../skills/discovery', () => ({ discoverSkillsAsync: vi.fn(async () => []) }));
 vi.mock('../../skills/agents', async () => ({
@@ -46,16 +42,9 @@ function options(overrides: Partial<SetupOptions> = {}): SetupOptions {
   };
 }
 
-function mockState(overrides: Partial<ProjectState> = {}): ProjectState {
-  const state = createProjectState(overrides);
-  vi.mocked(probeProjectStateAsync).mockResolvedValue(state);
-  return state;
-}
-
 beforeEach(() => {
   vol.reset();
   vol.fromJSON({ '/project/package.json': JSON.stringify({ name: 'my-app' }) });
-  mockState();
   vi.mocked(discoverSkillsAsync).mockResolvedValue([usageSkill]);
   vol.fromJSON({ [usageSkill.path + '/SKILL.md']: '# Usage' });
   vol.mkdirSync('/project/.claude/skills', { recursive: true });
