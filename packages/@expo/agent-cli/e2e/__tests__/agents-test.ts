@@ -350,8 +350,8 @@ describe('@expo/agent-cli agents:setup', () => {
       const links = [...index.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
       expect(links).toEqual(['node_modules/fake-module-with-skills/skills/usage/SKILL.md']);
       expect(fs.existsSync(path.join(worktree, links[0]!))).toBe(true);
-      expect(fs.realpathSync(path.join(link, 'SKILL.md'))).toBe(
-        fs.realpathSync(path.join(worktree, links[0]!))
+      expect(fs.realpathSync.native(path.join(link, 'SKILL.md'))).toBe(
+        fs.realpathSync.native(path.join(worktree, links[0]!))
       );
     } finally {
       await fs.promises.rm(worktree, { recursive: true, force: true });
