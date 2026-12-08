@@ -49,11 +49,18 @@ export const STUB_FINGERPRINT_LOG_NAME = 'stub-fingerprint-invocations.jsonl';
  * bin into it. Every test gets its own copy, so tests never share mutable project state.
  *
  * @param fixtureName Directory name inside `e2e/fixtures`
+ * @param temporaryPath Parent directory for this fixture copy
  * @returns The absolute path of the copied project
  */
-export async function setupFixtureAsync(fixtureName: string): Promise<string> {
-  const projectRoot = path.join(getTemporaryPath(), fixtureName);
-  await fs.promises.mkdir(projectRoot, { recursive: true });
+export async function setupFixtureAsync(
+  fixtureName: string,
+  temporaryPath = getTemporaryPath()
+): Promise<string> {
+  const fixturePath = path.join(temporaryPath, fixtureName);
+  await fs.promises.mkdir(fixturePath, { recursive: true });
+  // Windows can supply an 8.3 alias in TEMP. Use the same long path in fixtures and CLI reports.
+  const projectRoot =
+    process.platform === 'win32' ? fs.realpathSync.native(fixturePath) : fixturePath;
   // `verbatimSymlinks` keeps the copy from dereferencing fixture symlinks into real directories.
   await fs.promises.cp(path.join(fixturesDir, fixtureName), projectRoot, {
     recursive: true,
