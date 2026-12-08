@@ -13,6 +13,7 @@ import { devClientConnectUrl } from '../../src/navigate/connectUrl';
 import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
+  getTemporaryPath,
   holdDevLockAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -248,15 +249,53 @@ describe('@expo/agent-cli navigate', () => {
   // --require-app` both exited 0 after it. Nothing that reads the *app* can see an unmatched
   // route, because the router renders a screen for it on purpose.
   describe('route check', () => {
-    it('opens the root of a React Navigation development build with a src/app directory', async () => {
-      const projectRoot = await setupFixtureAsync('dev-client-app');
+    async function setupNavigationWorkspace() {
+      const workspace = getTemporaryPath();
+      const projectRoot = await setupFixtureAsync('dev-client-app', path.join(workspace, 'apps'));
+      const router = path.join(workspace, 'node_modules', 'expo-router');
+      await fs.promises.mkdir(router, { recursive: true });
+      await fs.promises.writeFile(path.join(router, 'package.json'), '{"name":"expo-router"}');
       const manifestPath = path.join(projectRoot, 'package.json');
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
       manifest.dependencies['@react-navigation/native'] = '^7.0.0';
       await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
+      return projectRoot;
+    }
+
+    it.each([
+      ['ios', "import 'expo-router/entry';"],
+      ['android', "import '@react-navigation/native'; export { default } from './bootstrap';"],
+    ])('checks routes for a custom workspace Expo Router entry on %s', async (platform, entry) => {
+      const projectRoot = await setupNavigationWorkspace();
+      await fs.promises.writeFile(path.join(projectRoot, 'index.js'), entry);
+      await fs.promises.writeFile(
+        path.join(projectRoot, 'bootstrap.js'),
+        "import 'expo-router/entry';"
+      );
+      await writeRoutesAsync(projectRoot, ['index.tsx', 'notes.tsx']);
+
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['navigate', '/missing', '--print-url', `--${platform}`, '--json'],
+        { env: stubExpoEnv(projectRoot), reject: false }
+      );
+
+      expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: 'ROUTE_NOT_FOUND' } });
+      expect(result.exitCode).toBe(1);
+    });
+
+    it('opens the root of a React Navigation development build in a workspace with Expo Router', async () => {
+      const projectRoot = await setupNavigationWorkspace();
       const appDirectory = path.join(projectRoot, 'src', 'app');
       await fs.promises.mkdir(appDirectory, { recursive: true });
-      await fs.promises.writeFile(path.join(appDirectory, 'App.tsx'), 'export default () => null;');
+      await fs.promises.writeFile(
+        path.join(appDirectory, 'App.tsx'),
+        "import { NavigationContainer } from '@react-navigation/native'; export default NavigationContainer;"
+      );
+      await fs.promises.writeFile(
+        path.join(projectRoot, 'index.js'),
+        "import { registerRootComponent } from 'expo'; import App from './src/app/App'; registerRootComponent(App);"
+      );
       const launchedMarker = appStartedMarkerPath(projectRoot);
       await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
       const stub = await startStubDevServerAsync({

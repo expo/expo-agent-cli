@@ -21,7 +21,13 @@ import path from 'path';
 
 import { directoryExistsAsync } from '../utils/dir';
 import { configOf, evaluationFailureOf, readExpoConfig, readPluginIds } from './appConfig';
-import { listDependencyNames, readProjectPackageJsonAsync } from './nodeModules';
+import { startsReactNavigationAsync } from './navigationEntry';
+import {
+  listDependencyNames,
+  parsePackageNameFromModulePath,
+  readProjectPackageJsonAsync,
+  resolvePackageRootAsync,
+} from './nodeModules';
 
 /** Extensions Metro resolves for a route module. */
 const ROUTE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx'];
@@ -178,10 +184,15 @@ async function resolveRouterRootAsync(
   const manifest = await readProjectPackageJsonAsync(projectRoot);
   const dependencies = listDependencyNames(manifest);
   if (
+    manifest &&
     dependencies.includes('@react-navigation/native') &&
     !dependencies.includes('expo-router') &&
-    manifest?.main !== 'expo-router/entry' &&
-    !readPluginIds(config?.plugins).includes('expo-router')
+    parsePackageNameFromModulePath(manifest.main ?? '') !== 'expo-router' &&
+    !readPluginIds(config?.plugins).some(
+      (plugin) => parsePackageNameFromModulePath(plugin) === 'expo-router'
+    ) &&
+    (!(await resolvePackageRootAsync(projectRoot, 'expo-router')) ||
+      (await startsReactNavigationAsync(projectRoot, manifest)))
   ) {
     return {
       root: null,
