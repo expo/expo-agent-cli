@@ -3,6 +3,7 @@
 // covers the ones `@expo/agent-cli` has to find for itself (`create-expo`, `eas`) and the two output modes
 // a command needs: hand the terminal over, or capture what the tool printed.
 import { type ChildProcess, spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -315,10 +316,16 @@ function captureOutput(
   child: ChildProcess,
   logFile: string
 ): ((completed: boolean) => boolean) | null {
+  const temporaryLog = `${logFile}.${randomUUID()}.tmp`;
   let fd: number | null;
   try {
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    fd = fs.openSync(logFile, 'w');
+    try {
+      fs.unlinkSync(logFile);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+    fd = fs.openSync(temporaryLog, 'wx', 0o600);
   } catch {
     return null;
   }
@@ -346,9 +353,16 @@ function captureOutput(
       writeFailed = true;
     }
     fd = null;
-    if (completed && wroteOutput && !writeFailed) return true;
+    if (completed && wroteOutput && !writeFailed) {
+      try {
+        fs.renameSync(temporaryLog, logFile);
+        return true;
+      } catch {
+        // A failed publish leaves no usable log for the caller.
+      }
+    }
     try {
-      fs.rmSync(logFile, { force: true });
+      fs.rmSync(temporaryLog, { force: true });
     } catch {
       // The result still tells the caller there is no usable report for this attempt.
     }

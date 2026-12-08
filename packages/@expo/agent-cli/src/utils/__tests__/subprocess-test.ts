@@ -277,6 +277,23 @@ describe('logFile', () => {
     );
   });
 
+  it('publishes the finished log without writing through a destination symlink', async () => {
+    const target = '/project/keep.txt';
+    vol.fromJSON({ [target]: 'keep this', [logFile]: '' });
+    vol.unlinkSync(logFile);
+    vol.symlinkSync(target, logFile);
+    const child = mockSpawnChild();
+
+    const promise = spawnSubprocessAsync('expo', ['run:ios'], { output: 'capture', logFile });
+    child.stderr!.emit('data', 'build failed\n');
+    expect(vol.existsSync(logFile)).toBe(false);
+    child.emit('close', 65, null);
+
+    await expect(promise).resolves.toMatchObject({ exitCode: 65, logFileWritten: true });
+    expect(vol.readFileSync(target, 'utf8')).toBe('keep this');
+    expect(vol.readFileSync(logFile, 'utf8')).toBe('build failed\n');
+  });
+
   it('writes nothing in inherit mode, where no byte passes through', async () => {
     const child = mockSpawnChild({ piped: false });
 
