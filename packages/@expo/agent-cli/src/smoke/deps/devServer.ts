@@ -71,6 +71,10 @@ async function startDevServer(
   const { projectRoot, options } = ctx;
   const useEas = ctx.cloudRoute.current === 'required';
   // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
+  if (!useEas) {
+    const expired = ctx.expiredCloudReason();
+    if (expired) return startFailed(expired);
+  }
   if (!useEas && lastDevSession(projectRoot, options.platform)) {
     const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
     if (refusal) {

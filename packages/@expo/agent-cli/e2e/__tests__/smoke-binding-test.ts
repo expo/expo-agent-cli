@@ -19,9 +19,69 @@ import {
   BOOTED_SIMULATOR,
   EMBEDDED_HASH,
   installStubAdbAsync,
+  installStubEmulatorAsync,
   installStubXcrunAsync,
+  killBoundEmulatorsAsync,
 } from './installedAppStubs';
 import { attachArgs, devClientFixtureAsync, writeAgentCliConfigAsync } from './smokeFixtures';
+
+it.each([
+  { platform: 'ios', serverRunning: false },
+  { platform: 'android', serverRunning: false },
+  { platform: 'ios', serverRunning: true },
+  { platform: 'android', serverRunning: true },
+] as const)(
+  'smoke refuses an expired $platform EAS lease with serverRunning=$serverRunning',
+  async ({ platform, serverRunning }) => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    await installStubEasAsync(root);
+    const xcrun = await installStubXcrunAsync(root, { simulators: [] });
+    const adb = await installStubAdbAsync(root, 'host.exp.Exponent', { attached: false });
+    const emulator = await installStubEmulatorAsync(root);
+    await writeCloudBindingAsync(expoHomeOf(root), root, {
+      id: 'sess-expired',
+      platform,
+      expiresAt: '2000-01-01T00:00:00.000Z',
+    });
+
+    const server = serverRunning ? await startStubDevServerAsync({ projectRoot: root }) : null;
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'smoke',
+          `--${platform}`,
+          ...(server ? attachArgs(server.url) : []),
+          '--json',
+          '--timeout',
+          '5s',
+        ],
+        { reject: false, env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' } }
+      );
+
+      expect(result.exitCode, result.all).toBe(20);
+      expect(JSON.parse(result.stdout).phases).toContainEqual(
+        expect.objectContaining({
+          id: server ? 'boot-device' : 'start-dev-server',
+          status: 'failed',
+          reason: expect.stringContaining(`The bound ${platform} EAS session is expired.`),
+        })
+      );
+      expect(
+        xcrun
+          .calls()
+          .some(
+            ([tool, command]) => tool === 'simctl' && (command === 'create' || command === 'boot')
+          )
+      ).toBe(false);
+      expect(emulator.calls().some((args) => args.includes('-avd'))).toBe(false);
+      expect(readStubExpoInvocations(root).map(({ args }) => args[0])).not.toContain('start');
+    } finally {
+      await server?.close();
+      await killBoundEmulatorsAsync(expoHomeOf(root));
+    }
+  }
+);
 
 it('smoke evaluates the cloud app selected by deviceBackend config without --eas', async () => {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
