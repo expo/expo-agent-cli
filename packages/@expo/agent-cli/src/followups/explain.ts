@@ -2,6 +2,7 @@
 // What to do after a build log has been read. The first rung is whatever the matched rule named,
 // because a rule that knows the failure knows the fix better than any general ladder does.
 
+import type { ExplainSourceOption } from '../builds/explain/resolveOptions';
 import type { Failure, PhaseName } from '../builds/explain/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { capFollowUps, type FollowUp } from './types';
@@ -17,15 +18,22 @@ export interface ExplainFollowUpInput {
    *
    * A follow-up is the next thing to *run* ([[0009-smart-followups]]), and
    * `npx @expo/agent-cli inspect:build-log --all` with no source would be read from a terminal's stdin and
-   * fail with `BAD_ARGS`. The `--file` form is re-runnable; a piped one is not, because the
-   * bytes are gone — so a stdin run gets the rung with the pipe spelled back out.
+   * fail with `BAD_ARGS`. The `--file` and build-id forms are re-runnable; a piped one is not,
+   * because the bytes are gone — so a stdin run gets the rung with the pipe spelled back out.
    */
-  source: { kind: 'file'; path: string } | { kind: 'stdin' };
+  source: ExplainSourceOption;
 }
 
 /** How to spell this run's log on a command line, for a rung the caller can paste. */
-function sourceArgs(source: ExplainFollowUpInput['source']): string {
-  return source.kind === 'file' ? `--file ${source.path}` : '--stdin';
+function sourceArgs(source: ExplainSourceOption): string {
+  switch (source.kind) {
+    case 'file':
+      return `--file ${source.path}`;
+    case 'eas':
+      return source.buildId;
+    case 'stdin':
+      return '--stdin';
+  }
 }
 
 /**

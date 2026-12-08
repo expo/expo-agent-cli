@@ -219,6 +219,16 @@ export async function lookUpBuildPlatformAsync(
  * reason every field of another CLI's payload is: a shape that moved must answer null, not throw.
  */
 export function parseBuildPlatform(stdout: string): 'ios' | 'android' | null {
+  const platform = readBuildViewRecord(stdout)?.platform;
+  if (typeof platform !== 'string') {
+    return null;
+  }
+  const normalized = platform.toLowerCase();
+  return normalized === 'ios' || normalized === 'android' ? normalized : null;
+}
+
+/** The build object of an `eas build:view --json` payload, or of the first entry of a list. */
+export function readBuildViewRecord(stdout: string): Record<string, unknown> | null {
   const start = stdout.search(/[[{]/);
   if (start < 0) {
     return null;
@@ -230,15 +240,7 @@ export function parseBuildPlatform(stdout: string): 'ios' | 'android' | null {
     return null;
   }
   const build = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (build == null || typeof build !== 'object') {
-    return null;
-  }
-  const platform = (build as Record<string, unknown>).platform;
-  if (typeof platform !== 'string') {
-    return null;
-  }
-  const normalized = platform.toLowerCase();
-  return normalized === 'ios' || normalized === 'android' ? normalized : null;
+  return build != null && typeof build === 'object' ? (build as Record<string, unknown>) : null;
 }
 
 /**

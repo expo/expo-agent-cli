@@ -88,10 +88,18 @@ export interface Failure {
 
 /** Where the log came from, and what was actually read of it. */
 export interface ExplainSource {
-  kind: 'file' | 'stdin';
-  /** Absolute path for `--file`; null for `--stdin`. */
+  /** `eas` is an EAS build's log, fetched by its id. */
+  kind: 'file' | 'stdin' | 'eas';
+  /** Absolute path for `--file`; null otherwise. */
   path: string | null;
-  /** The platform hint the caller passed, which narrows the rule table. Null when none. */
+  /** The EAS build the log belongs to. Null for every other source. */
+  buildId: string | null;
+  /** How many log files that build had, all read into this report. Null for every other source. */
+  logFiles: number | null;
+  /**
+   * The platform whose rules read the log: the caller's flag, or for an EAS build the build's own
+   * platform. Null when neither named one.
+   */
   platform: 'ios' | 'android' | null;
   /** Bytes read off the stream. */
   bytes: number;

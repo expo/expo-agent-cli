@@ -115,6 +115,14 @@ function isControlCharacter(character: string): boolean {
   );
 }
 
+export function looksLikeText(text: string): boolean {
+  const sample = [...stripVTControlCharacters(text.slice(0, TEXT_SAMPLE_CHARS))];
+  return (
+    sample.length === 0 ||
+    sample.filter(isControlCharacter).length / sample.length <= MAX_CONTROL_RATIO
+  );
+}
+
 export interface ReadLogResult {
   /** The lines kept, ANSI stripped, newest last. */
   lines: string[];

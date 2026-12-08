@@ -7,12 +7,18 @@
 // not be read is exit 1 with the `--json` error envelope.
 import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
+import { installStubEasAsync, stubEasArgs } from '../stubEas';
 import {
   bin,
   collectOutput,
   executeAgentCliAsync,
+  installStubPackageAsync,
   setupFixtureAsync,
   waitForExitAsync,
   type ExecuteResult,
@@ -34,8 +40,10 @@ function fixture(name: string): string {
 /** The shape `inspect:build-log --json` prints, per `src/builds/explain/types.ts`. */
 type ExplainReport = {
   source: {
-    kind: 'file' | 'stdin';
+    kind: 'file' | 'stdin' | 'eas';
     path: string | null;
+    buildId: string | null;
+    logFiles: number | null;
     platform: 'ios' | 'android' | null;
     bytes: number;
     lines: number;
@@ -72,6 +80,44 @@ type ExplainReport = {
  * command and is exactly what this one must not be tested with: `--stdin` reading `/dev/null`
  * would pass whatever the pipe handling did.
  */
+const BUILD_ID = '2f1c9f0e-6b1e-4a3d-9c1a-0b6f1e2d3c4a';
+
+async function setupEasProjectAsync(): Promise<string> {
+  const projectRoot = await setupFixtureAsync('go-app');
+  await installStubEasAsync(projectRoot);
+  await installStubPackageAsync(projectRoot, 'eas-cli', '^22.0.0', 'devDependencies');
+  return projectRoot;
+}
+
+async function withLogServerAsync<T>(
+  files: { br?: string; rawBr?: string },
+  run: (origin: string) => Promise<T>
+): Promise<T> {
+  const server = createServer((request, response) => {
+    if (request.url === '/br' && files.br != null) {
+      response.writeHead(200, { 'content-encoding': 'br' });
+      response.end(zlib.brotliCompressSync(files.br));
+    } else if (request.url === '/raw-br' && files.rawBr != null) {
+      response.writeHead(200).end(zlib.brotliCompressSync(files.rawBr));
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    return await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+function buildViewEnv(platform: 'ios' | 'android', urls: string[]): Record<string, string> {
+  return {
+    STUB_EAS_BUILD_VIEW_PLATFORM: platform.toUpperCase(),
+    STUB_EAS_BUILD_VIEW_LOG_FILES: JSON.stringify(urls),
+  };
+}
+
 async function pipeIntoAgentCliAsync(
   cwd: string,
   args: string[],
@@ -313,6 +359,157 @@ describe('@expo/agent-cli inspect:build-log --stdin', () => {
   });
 });
 
+// @ref llp/0012-build-explain.rfc.md §What ships
+describe('@expo/agent-cli inspect:build-log <build-id>', () => {
+  const PREFIX = 'Fetching the build\nRunning gradle\n';
+  const GRADLE = fs.readFileSync(fixture('gradle-duplicate-class.log'), 'utf8');
+
+  it("reads every log file of the build, decoded, under the build's own platform", async () => {
+    const projectRoot = await setupEasProjectAsync();
+
+    const result = await withLogServerAsync({ br: PREFIX, rawBr: GRADLE }, (origin) =>
+      executeAgentCliAsync(projectRoot, ['inspect:build-log', BUILD_ID, '--json'], {
+        env: buildViewEnv('android', [`${origin}/br`, `${origin}/raw-br`]),
+      })
+    );
+
+    expect(result.exitCode).toBe(0);
+    const report: ExplainReport = JSON.parse(result.stdout);
+    expect(report.source).toMatchObject({
+      kind: 'eas',
+      path: null,
+      buildId: BUILD_ID,
+      logFiles: 2,
+      platform: 'android',
+    });
+    expect(report.failure).toMatchObject({
+      signature: 'android.gradle.duplicate-class',
+      line: PREFIX.split('\n').length - 1 + 12,
+    });
+    expect(stubEasArgs(projectRoot)).toEqual([['build:view', BUILD_ID, '--json']]);
+  });
+
+  it('names the build in the human report', async () => {
+    const projectRoot = await setupEasProjectAsync();
+
+    const result = await withLogServerAsync({ rawBr: GRADLE }, (origin) =>
+      executeAgentCliAsync(projectRoot, ['inspect:build-log', BUILD_ID], {
+        env: buildViewEnv('android', [`${origin}/raw-br`]),
+      })
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`EAS build ${BUILD_ID} (1 log file, fetched from EAS)`);
+  });
+
+  const UNLINKED = [
+    'EAS project not configured. This command cannot configure it in non-interactive mode. Run one of the following, then re-run this command:',
+    '  eas init --account <account-name> --non-interactive',
+    'Accounts you can create projects in: e2e-user',
+    '    Error: build:view command failed.',
+  ].join('\n');
+
+  it.each([
+    {
+      name: 'a build of the other platform',
+      args: ['--ios'],
+      files: { rawBr: GRADLE },
+      env: (origin: string) => buildViewEnv('android', [`${origin}/raw-br`]),
+      exitCode: 1,
+      code: 'EAS_BUILD_PLATFORM_MISMATCH',
+      says: `npx @expo/agent-cli inspect:build-log --android ${BUILD_ID}`,
+    },
+    {
+      name: 'an id eas refuses',
+      args: [],
+      files: {},
+      env: () => ({ STUB_EAS_BUILD_VIEW_EXIT: '1' }),
+      exitCode: 1,
+      code: 'EAS_BUILD_NOT_FOUND',
+      says: `Build with ID ${BUILD_ID} does not exist.\nWhy:`,
+    },
+    {
+      name: 'a project not linked to EAS',
+      args: [],
+      files: {},
+      env: () => ({ STUB_EAS_BUILD_VIEW_EXIT: '1', STUB_EAS_BUILD_VIEW_STDERR: UNLINKED }),
+      exitCode: 1,
+      code: 'EAS_BUILD_NOT_FOUND',
+      says: 'eas-cli init --account e2e-user --non-interactive',
+    },
+    {
+      name: 'a build with no log files',
+      args: [],
+      files: {},
+      env: () => buildViewEnv('ios', []),
+      exitCode: 1,
+      code: 'EAS_BUILD_LOG_UNAVAILABLE',
+      says: 'has no log files',
+    },
+    {
+      name: 'a log file that does not download',
+      args: [],
+      files: {},
+      env: (origin: string) => buildViewEnv('ios', [`${origin}/expired`]),
+      exitCode: 1,
+      code: 'EAS_BUILD_LOG_UNAVAILABLE',
+      says: 'HTTP 404',
+    },
+    {
+      name: 'a log file that is empty',
+      args: [],
+      files: { br: '' },
+      env: (origin: string) => buildViewEnv('ios', [`${origin}/br`]),
+      exitCode: 1,
+      code: 'EMPTY_LOG',
+      says: `The log files of EAS build ${BUILD_ID} hold no bytes`,
+    },
+    {
+      name: 'a log file that is not text',
+      args: [],
+      files: { rawBr: '\u0000\u0001\u0002\u0003'.repeat(500) },
+      env: (origin: string) => buildViewEnv('ios', [`${origin}/raw-br`]),
+      exitCode: 22,
+      code: 'LOG_NOT_TEXT',
+      says: `eas-cli build:view ${BUILD_ID}`,
+    },
+  ])('exits $exitCode for $name', async ({ args, files, env, exitCode, code, says }) => {
+    const projectRoot = await setupEasProjectAsync();
+
+    const result = await withLogServerAsync(files, (origin) =>
+      executeAgentCliAsync(projectRoot, ['inspect:build-log', ...args, BUILD_ID, '--json'], {
+        env: env(origin),
+        reject: false,
+      })
+    );
+
+    expect(result.exitCode).toBe(exitCode);
+    const { error } = JSON.parse(result.stdout);
+    expect(error.code).toBe(code);
+    expect(`${error.message}\n${error.suggestedCommand}`).toContain(says);
+  });
+
+  it('exits 1 outside a project, before it asks EAS', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-no-project-'));
+    try {
+      const result = await executeAgentCliAsync(
+        outside,
+        ['inspect:build-log', BUILD_ID, '--json'],
+        {
+          reject: false,
+        }
+      );
+
+      expect(result.exitCode).toBe(1);
+      const { error } = JSON.parse(result.stdout);
+      expect(error.code).toBe('NO_PROJECT');
+      expect(error.message).toContain('change to the directory of the app the build was made from');
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 // @ref llp/0012-build-explain.rfc.md §Summary
 describe('the error lines of the failing phase', () => {
   it('carries them in --json, the matched line among them', async () => {
@@ -406,6 +603,21 @@ describe('every calling path, on both platforms', () => {
     );
     expectReport(result, 'stdin', platform);
   });
+
+  it.each(PLATFORMS)('<build-id> --%s', async (platform) => {
+    const projectRoot = await setupEasProjectAsync();
+    const log = fs.readFileSync(fixture('npm-peer-conflict.log'), 'utf8');
+    const result = await withLogServerAsync({ rawBr: log }, (origin) =>
+      executeAgentCliAsync(
+        projectRoot,
+        ['inspect:build-log', BUILD_ID, `--${platform}`, '--json'],
+        {
+          env: buildViewEnv(platform, [`${origin}/raw-br`]),
+        }
+      )
+    );
+    expectReport(result, 'eas', platform);
+  });
 });
 
 describe('when no report can be produced', () => {
@@ -451,21 +663,6 @@ describe('when no report can be produced', () => {
       code: 'LOG_UNREADABLE',
       suggestedCommand: 'npx @expo/agent-cli inspect:build-log --help',
     });
-  });
-
-  it('says what the reserved build-id argument needs, rather than dropping it', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const buildId = '2f1c9f0e-6b1e-4a3d-9c1a-0b6f1e2d3c4a';
-
-    const result = await executeAgentCliAsync(projectRoot, ['inspect:build-log', buildId], {
-      reject: false,
-    });
-
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain("cannot fetch a build's logs yet");
-    // The two forms that do work, and the command that finds the log, in the lines a reader acts on.
-    expect(result.stderr).toContain('--file');
-    expect(result.stderr).toContain(`Try: npx --yes eas-cli build:view ${buildId}`);
   });
 
   it('reports an unknown flag rather than ignoring it', async () => {
@@ -519,8 +716,7 @@ describe('the registry', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('--file <path>');
     expect(result.stdout).toContain('--stdin');
-    // The reserved form is documented where a caller looks before typing it.
-    expect(result.stdout).toContain('is reserved and does not work yet');
+    expect(result.stdout).toContain('<build-id>');
   });
 });
 

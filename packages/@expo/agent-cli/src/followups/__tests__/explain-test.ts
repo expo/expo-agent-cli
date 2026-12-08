@@ -156,6 +156,16 @@ describe(buildExplainFollowUps, () => {
     expect(fromStdin[0]!.command).toBe(
       'npx @expo/agent-cli inspect:build-log --stdin --all --context 40'
     );
+
+    const fromEas = buildExplainFollowUps({
+      failure: null,
+      phase: null,
+      moreMayExist: true,
+      source: { kind: 'eas', buildId: 'build-1' },
+    });
+    expect(fromEas[0]!.command).toBe(
+      'npx @expo/agent-cli inspect:build-log build-1 --all --context 40'
+    );
   });
 
   it('never offers more than the budget', () => {

@@ -273,7 +273,7 @@ Gaps found while building the tool layer, recorded and not yet filed ([[0001-age
 
 | Tool                | Ask                                                                                                                          | Workaround here                                                            |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `eas-cli`           | `build:logs` (`build:view --json` gives only signed `logFiles` URLs)                                                         |                                                                            |
+| `eas-cli`           | `build:logs` (`build:view --json` gives only signed log file URLs, `logFileUrls` since 28, `logFiles` before)                | `inspect:build-log <build-id>` downloads and decodes them                  |
 | `eas-cli`           | `credentials:list --json --non-interactive`                                                                                  |                                                                            |
 | `eas-cli`           | `--non-interactive` on `build:view` and `submit:view`                                                                        |                                                                            |
 | `eas-cli`           | `env:list --json`                                                                                                            |                                                                            |
