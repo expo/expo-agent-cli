@@ -1,4 +1,5 @@
 import { vol } from 'memfs';
+import path from 'path';
 
 import * as Log from '../../log';
 import { getAgentTelemetryContext } from '../../utils/agent';
@@ -695,27 +696,33 @@ describe('printSkillsForAgentAsync', () => {
     expect(Log.log).not.toHaveBeenCalled();
   });
 
-  it('should print skill contents of the installed packages', async () => {
+  // ENG-29586: the whole SKILL.md made a 227-line install output.
+  it('should print one line per skill of the installed packages, not the skill text', async () => {
     vi.mocked(getAgentTelemetryContext).mockReturnValueOnce({
       id: 'claude-code',
       sessionId: undefined,
     });
-    vol.fromJSON({ '/root/node_modules/@acme/tool/skills/my-skill/SKILL.md': '# Skill body' });
-    const otherSkill: DiscoveredSkill = {
-      name: 'other-skill',
-      path: '/root/node_modules/other/skills/other-skill',
-      packageName: 'other',
-      linkName: 'other-skill',
-    };
-    vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill, otherSkill]);
+    const skill = (packageName: string, name: string): DiscoveredSkill => ({
+      name,
+      path: `/root/node_modules/${packageName}/skills/${name}`,
+      packageName,
+      linkName: name,
+    });
+    vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([
+      testSkill,
+      skill('multi', 'first'),
+      skill('multi', 'second'),
+      skill('other', 'other-skill'),
+    ]);
 
-    await printSkillsForAgentAsync('/root', { packages: ['@acme/tool@~1.2.0'] });
+    await printSkillsForAgentAsync('/root', { packages: ['@acme/tool@~1.2.0', 'multi'] });
 
-    const output = printed(Log.log);
-    // The skill directory is shown so relative `references/*` links in SKILL.md resolve.
-    expect(output).toContain(testSkill.path);
-    expect(output).toContain('# Skill body');
-    expect(output).not.toContain('other-skill');
+    expect(printed(Log.log).split('\n')).toEqual([
+      'The installed packages ship agent skills. Read a skill before you write code against its package:',
+      `  my-skill: ${path.join('/root/node_modules/@acme/tool/skills/my-skill', 'SKILL.md')} (npx @expo/agent-cli skills:show @acme/tool)`,
+      `  first: ${path.join('/root/node_modules/multi/skills/first', 'SKILL.md')} (npx @expo/agent-cli skills:show multi first)`,
+      `  second: ${path.join('/root/node_modules/multi/skills/second', 'SKILL.md')} (npx @expo/agent-cli skills:show multi second)`,
+    ]);
   });
 
   it('should print nothing when the installed packages ship no skills', async () => {
