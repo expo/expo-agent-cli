@@ -232,7 +232,8 @@ it.each([
   60_000
 );
 
-// A live session refuses nothing: smoke starts its dev server. Only macOS runs an iOS smoke.
+// A live session refuses nothing: smoke starts its dev server. Off macOS, `smoke --ios` on a live
+// session gives a report with no phases, so the iOS row runs only on macOS.
 it.each((['ios', 'android'] as const).filter((p) => p !== 'ios' || process.platform === 'darwin'))(
   'smoke --%s on a live session starts its dev server',
   async (platform) => {
