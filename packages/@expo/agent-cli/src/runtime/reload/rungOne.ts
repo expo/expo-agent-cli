@@ -4,9 +4,9 @@
 //
 // The dev server relays a broadcast to every app that loads from its port. While the run's scope
 // skips an app (another worktree's, or one beside the bound device), or another platform's app
-// loads from the port outside an EAS Simulator scope, a broadcast would reload that app too. Then rung 1 sends CDP
-// `Page.reload` to this worktree's own targets instead, and proves it on those targets. Everything
-// that follows from that choice is decided here, once.
+// loads from the port outside an EAS Simulator scope, a broadcast would reload that app too. Then
+// rung 1 sends CDP `Page.reload` to this worktree's own targets instead, and proves it on those
+// targets. Everything that follows from that choice is decided here, once.
 
 import type { NativePlatform } from '../../plan/types';
 import { probeDevServerAsync } from '../devServer';
@@ -281,9 +281,8 @@ export type RungOnePolicy = {
     | { mechanism: 'broadcast' }
     /**
      * `broadcastIfOneLeftOut`: a `Page.reload` that left out an own app is followed by the broadcast,
-     * so that app reloads too. No app
-     * is skipped and the fresh read answered, so the broadcast reaches no skipped app, and
-     * `reachedOutside` counts each app outside `read` that it reaches.
+     * so that app reloads too. No app is skipped and the fresh read answered, so the broadcast
+     * reaches no skipped app, and `reachedOutside` counts each app outside `read` that it reaches.
      */
     | { mechanism: 'page-reload'; broadcastIfOneLeftOut: boolean }
     /**
@@ -489,7 +488,11 @@ export async function runRungOneAsync(
       });
       // Expo Go for Android keeps no marker. Beside another platform's app only, the broadcast
       // still reloads each own app that Page.reload left out, and the shared observations decide.
-      return policy.broadcastIfOneLeftOut && leftOneOut(reloaded)
+      // With no own app placed, an app on no known platform (a physical iPhone) may be this
+      // worktree's, so the broadcast reloads it too.
+      const unplacedOnly =
+        classifiedTargets.read.length === 0 && classifiedTargets.undetermined.length > 0;
+      return policy.broadcastIfOneLeftOut && (unplacedOnly || leftOneOut(reloaded))
         ? await broadcastAsync(devServerUrl, {
             policy,
             connectedApps: targets.length,

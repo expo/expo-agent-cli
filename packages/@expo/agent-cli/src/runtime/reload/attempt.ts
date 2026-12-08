@@ -20,8 +20,8 @@ export type ReloadAttempt =
   | (AttemptOutcome & { method: 'dev-server' | 'device' })
   /**
    * The mechanisms proved on the target they act on: rung 1's CDP `Page.reload` while the scope
-   * skips an app or another platform's app is listed (llp/0005 §Target owner), and a pinned
-   * `--method runtime`.
+   * skips an app or, outside an EAS Simulator scope, another platform's app is listed (llp/0005
+   * §Target owner), and a pinned `--method runtime`.
    */
   | (AttemptOutcome & {
       method: 'page-reload' | 'runtime';

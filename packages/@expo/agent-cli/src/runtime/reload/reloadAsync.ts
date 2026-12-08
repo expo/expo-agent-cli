@@ -541,10 +541,10 @@ async function climbLadderAsync(
   // @ref llp/0005-runtime-loop-tools.rfc.md §How it reloads — wave 21.
   //
   // **Rung one: the broadcast, when there is a client to broadcast to** — or `Page.reload` to
-  // this worktree's targets while the scope skips an app or another platform's app is listed
-  // (rungOne.ts). `getpeers` answers the first question,
-  // and the answer — not `--eas`, not the location of the device — is what picks the rung. A
-  // pinned `--method` skips this, as a pinned method always has.
+  // this worktree's targets while the scope skips an app or, outside an EAS Simulator scope,
+  // another platform's app is listed (rungOne.ts). `getpeers` answers the first question, and the
+  // answer — not `--eas`, not the location of the device — is what picks the rung. A pinned
+  // `--method` skips this, as a pinned method always has.
   if (options.method === 'auto' || options.method === 'dev-server') {
     rungOne = await runRungOneAsync(devServerUrl, { prepared, budgetMs: remainingMs() });
     attempts.push(rungOne.attempt);

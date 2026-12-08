@@ -785,12 +785,31 @@ describe("runtime:reload beside the other platform's app", () => {
     }
   );
 
-  it('sends nothing, and says no own app is connected, when only the other platform has an app', async () => {
+  // A development build on a physical iPhone names no platform, so it may be this worktree's app.
+  const unplaced = runtimeTarget('device-ios', {
+    deviceName: 'Ada iPhone',
+    appId: 'com.example.devclient',
+  });
+
+  it.each([
+    {
+      name: 'sends nothing, and says no own app is connected, when only the other platform has an app',
+      extra: [],
+      broadcasts: 0,
+      reason: 'no app of this worktree is connected',
+    },
+    {
+      name: 'broadcasts when no own app is placed but an app on no known platform is connected',
+      extra: [unplaced],
+      broadcasts: 1,
+      reason: "outside this run's scope",
+    },
+  ])('$name', async ({ extra, broadcasts, reason }) => {
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
     const server = await startStubDevServerAsync({
       projectRoot: root,
-      targets: [targets[1]],
-      messagePeers: { 'socket#1': 'role=ios' },
+      targets: [targets[1], ...extra],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
       reloadTargets: 'stale',
       inspectorSocket: 'live',
     });
@@ -808,11 +827,11 @@ describe("runtime:reload beside the other platform's app", () => {
         ],
         { reject: false }
       );
-      expect(server.broadcasts(), result.all).toBe(0);
+      expect(server.broadcasts(), result.all).toBe(broadcasts);
       expect(server.pageReloads()).toEqual([]);
       const report = JSON.parse(result.stdout);
       expect(report.reloaded).toBe(false);
-      expect(report.attempts[0].reason).toContain('no app of this worktree is connected');
+      expect(report.attempts.at(-1).reason).toContain(reason);
     } finally {
       await server.close();
     }
