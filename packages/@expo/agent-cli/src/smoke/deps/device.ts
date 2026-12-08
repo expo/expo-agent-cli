@@ -92,6 +92,7 @@ async function bootDevice(
   bound: DeviceState
 ): ReturnType<SmokeDeps['bootDevice']> {
   const { projectRoot, options } = ctx;
+  ctx.setDevice(null);
   const platform = options.platform;
   // @ref src/navigate/device §resolveDeviceAsync — the session of the last `dev` is the device, and
   // one that gave no device is refused, not replaced by a local one.
@@ -103,7 +104,6 @@ async function bootDevice(
         : whatAndHow(reason)
     );
   }
-  ctx.setDevice(null);
   if (devicesDisabled()) {
     return bootFailed(
       `devices are off for this run (AGENT_CLI_NO_DEVICE), so no ${platform} device was bound`
