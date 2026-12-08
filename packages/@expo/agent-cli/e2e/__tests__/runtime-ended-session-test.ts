@@ -219,7 +219,9 @@ it.each([
         env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
       });
       expect(result.exitCode, result.all).toBe(20);
-      const failed = phaseOf(JSON.parse(result.stdout), phase);
+      const report = JSON.parse(result.stdout);
+      expect(report.phases, result.all).toBeDefined();
+      const failed = phaseOf(report, phase);
       expect(failed.status).toBe('failed');
       expect(failed.reason).toContain(`The bound ${platform} EAS session is ended.`);
       expect(failed.reason).toContain(`dev --${platform} --eas`);
@@ -230,8 +232,8 @@ it.each([
   60_000
 );
 
-// A live session refuses nothing: smoke starts its dev server.
-it.each(['ios', 'android'] as const)(
+// A live session refuses nothing: smoke starts its dev server. Only macOS runs an iOS smoke.
+it.each((['ios', 'android'] as const).filter((p) => p !== 'ios' || process.platform === 'darwin'))(
   'smoke --%s on a live session starts its dev server',
   async (platform) => {
     const { root, env } = await setupAsync(platform, 'IN_PROGRESS');
@@ -241,7 +243,9 @@ it.each(['ios', 'android'] as const)(
         reject: false,
         env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
       });
-      const start = phaseOf(JSON.parse(result.stdout), 'start-dev-server');
+      const report = JSON.parse(result.stdout);
+      expect(report.phases, result.all).toBeDefined();
+      const start = phaseOf(report, 'start-dev-server');
       expect(start.status, result.all).toBe('ok');
     } finally {
       await mode.close();
