@@ -173,31 +173,35 @@ describe("smoke beside the other platform's app", () => {
     expect(reload.reachedOtherPlatforms).toEqual([]);
   });
 
-  // The runtime phase needs the debugger, so with no debugger a run without the other app fails too.
-  it.each([
-    {
-      name: 'names runtime:stop for the other platform when its own app cannot take Page.reload',
-      server: {
+  it.each(['v2', 'no-churn'] as const)(
+    'names runtime:stop for the other platform after broadcasting (%s)',
+    async (messageSocket) => {
+      const { result, reload, broadcasts, port } = await smokeAsync('android', {
+        messageSocket,
         targets: [
           ios,
           { ...android, reactNative: { capabilities: {}, logicalDeviceId: android.id } },
         ],
         inspectorEvaluate: () => 1,
-      },
-      how: (port: string) =>
-        `Run "npx @expo/agent-cli runtime:stop --ios --port ${port}", then run this gate again.`,
-    },
-    {
-      name: 'names no runtime:stop when its own app has no debugger',
-      server: { inspectorSocket: 'no-debugger' as const },
-      how: () => 'This runtime carries no debugger',
-    },
-  ])('$name', async ({ server, how }) => {
-    const { result, reload, broadcasts, port } = await smokeAsync('android', server);
+      });
+      expect(result.exitCode, result.all).toBe(22);
+      expect(broadcasts).toBe(1);
+      expect(reload.reachedOtherPlatforms).toEqual(['ios']);
+      expect(reload.commandSocketReconnected).toBe(messageSocket === 'v2');
+      expect(result.stderr).toContain(
+        `Run "npx @expo/agent-cli runtime:stop --ios --port ${port}", then run this gate again.`
+      );
+    }
+  );
+
+  it('names no runtime:stop when its own app has no debugger', async () => {
+    const { result, reload, broadcasts } = await smokeAsync('android', {
+      inspectorSocket: 'no-debugger',
+    });
     expect(result.exitCode, result.all).toBe(22);
     expect(broadcasts).toBe(1);
     expect(reload.reachedOtherPlatforms).toEqual(['ios']);
-    expect(result.stderr).toContain(how(port));
-    expect(result.stderr.includes('runtime:stop')).toBe(how(port).includes('runtime:stop'));
+    expect(result.stderr).toContain('This runtime carries no debugger');
+    expect(result.stderr).not.toContain('runtime:stop');
   });
 });

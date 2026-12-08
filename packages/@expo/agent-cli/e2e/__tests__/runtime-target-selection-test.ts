@@ -724,12 +724,13 @@ describe("runtime:reload beside another worktree's iOS app", () => {
 
 // A broadcast reaches the other platform's app too, so its churn is not this app's proof.
 describe("runtime:reload beside the other platform's app", () => {
+  const android = runtimeTarget('go-android', {
+    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    appId: 'host.exp.exponent',
+  });
   const targets = [
     runtimeTarget('go-ios', { deviceName: 'iPhone 17', appId: 'host.exp.Exponent' }),
-    runtimeTarget('go-android', {
-      deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
-      appId: 'host.exp.exponent',
-    }),
+    android,
   ];
 
   it.each([
@@ -791,6 +792,13 @@ describe("runtime:reload beside the other platform's app", () => {
     appId: 'com.example.devclient',
   });
 
+  async function withoutLocalDevicesAsync() {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    await installStubXcrunAsync(root);
+    const { env } = await installStubAdbAsync(root, android.appId, { attached: false });
+    return { root, env };
+  }
+
   it.each([
     {
       name: 'sends nothing, and says no own app is connected, when only the other platform has an app',
@@ -805,10 +813,10 @@ describe("runtime:reload beside the other platform's app", () => {
       reason: "outside this run's scope",
     },
   ])('$name', async ({ extra, broadcasts, reason }) => {
-    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const { root, env } = await withoutLocalDevicesAsync();
     const server = await startStubDevServerAsync({
       projectRoot: root,
-      targets: [targets[1], ...extra],
+      targets: [android, ...extra],
       messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
       reloadTargets: 'stale',
       inspectorSocket: 'live',
@@ -825,7 +833,7 @@ describe("runtime:reload beside the other platform's app", () => {
           'dev-server',
           ...RELOAD_FLAGS,
         ],
-        { reject: false }
+        { env, reject: false }
       );
       expect(server.broadcasts(), result.all).toBe(broadcasts);
       expect(server.pageReloads()).toEqual([]);
@@ -837,18 +845,30 @@ describe("runtime:reload beside the other platform's app", () => {
     }
   });
 
-  it('broadcasts when one of its own apps cannot take Page.reload, so that app reloads too', async () => {
-    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+  it.each([
+    {
+      name: 'one own app does not support Page.reload',
+      extra: runtimeTarget('old-ios', {
+        deviceName: 'iPhone 17',
+        appId: 'host.exp.Exponent',
+        reactNative: { capabilities: {}, logicalDeviceId: 'old-ios' },
+      }),
+    },
+    {
+      name: 'one own app cannot keep the marker',
+      extra: runtimeTarget('markerless-ios', {
+        deviceName: 'iPhone 17',
+        appId: 'host.exp.Exponent',
+      }),
+      markerlessTargets: ['markerless-ios'],
+    },
+    { name: 'an unplaced app may be its own', extra: unplaced },
+  ])('broadcasts once without Page.reload when $name', async ({ extra, markerlessTargets }) => {
+    const { root, env } = await withoutLocalDevicesAsync();
     const server = await startStubDevServerAsync({
       projectRoot: root,
-      targets: [
-        ...targets,
-        runtimeTarget('old-ios', {
-          deviceName: 'iPhone 17',
-          appId: 'host.exp.Exponent',
-          reactNative: { capabilities: {}, logicalDeviceId: 'old-ios' },
-        }),
-      ],
+      targets: [...targets, extra],
+      markerlessTargets,
       messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
       reloadTargets: 'stale',
       inspectorSocket: 'live',
@@ -865,9 +885,10 @@ describe("runtime:reload beside the other platform's app", () => {
           'dev-server',
           ...RELOAD_FLAGS,
         ],
-        { reject: false }
+        { env, reject: false }
       );
       expect(server.broadcasts(), result.all).toBe(1);
+      expect(server.pageReloads()).toEqual([]);
       const report = JSON.parse(result.stdout);
       expect(report.reloaded).toBe(false);
       expect(report.attempts.at(-1).reason).toContain("outside this run's scope");

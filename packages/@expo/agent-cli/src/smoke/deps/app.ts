@@ -135,7 +135,7 @@ async function reloadApp(
     commandSocketReconnected: rungOne.churn.reconnected > 0,
     targetOutcomes: rungOne.attempt.method === 'page-reload' ? rungOne.attempt.outcomes : [],
     reachedOtherPlatforms:
-      rungOne.kind === 'acted'
+      rungOne.attempt.method === 'dev-server' && rungOne.attempt.delivered === true
         ? [...new Set(prepared.classifiedTargets.otherPlatform.map((entry) => entry.platform))]
         : [],
   };

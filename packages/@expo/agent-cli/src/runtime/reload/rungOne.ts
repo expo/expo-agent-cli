@@ -11,6 +11,7 @@
 import type { NativePlatform } from '../../plan/types';
 import { probeDevServerAsync } from '../devServer';
 import type { CdpTarget } from '../cdpClient';
+import { ActionRefusedError } from '../contextReplaced';
 import {
   connectMessageSocketAsync,
   peersChanged,
@@ -280,13 +281,10 @@ export type RungOnePolicy = {
   (
     | { mechanism: 'broadcast' }
     /**
-     * `broadcastIfOneLeftOut`: a `Page.reload` that left out an own app is followed by the broadcast,
-     * so that app reloads too. So is one with no own app placed while an app on no known platform is
-     * connected, because that app may be this worktree's. No app is skipped and the fresh read
-     * answered, so the broadcast reaches no skipped app, and `reachedOutside` counts each app outside
-     * `read` that it reaches.
+     * `broadcastIfOneLeftOut`: use a broadcast if an own app cannot take a provable `Page.reload`,
+     * or an unplaced app may be this worktree's. The fresh read answered and skips no app.
      */
-    | { mechanism: 'page-reload'; broadcastIfOneLeftOut: boolean }
+    | { mechanism: 'page-reload'; broadcastIfOneLeftOut: boolean; unread: string | null }
     /**
      * The fresh read failed, so an older observation placed the targets. It may miss an app a
      * broadcast would reach, so none is sent.
@@ -327,7 +325,7 @@ export function rungOnePolicy(
   ];
   return {
     ...(!broadcast
-      ? { mechanism: 'page-reload', broadcastIfOneLeftOut: !skips && unread == null }
+      ? { mechanism: 'page-reload', broadcastIfOneLeftOut: !skips && unread == null, unread }
       : unread == null
         ? { mechanism: 'broadcast' }
         : { mechanism: 'none', unread }),
@@ -455,8 +453,7 @@ export function settleRungOne(outcome: RungOneOutcome): {
 /**
  * Run rung 1: the broadcast, or `Page.reload` to the own targets while the scope skips an app or,
  * outside an EAS Simulator scope, another platform's app is listed. Beside another platform's app
- * only, the broadcast follows a `Page.reload` that left out an own app, or one with no own app
- * placed while an app on no known platform is connected.
+ * only, use the broadcast if a targeted reload would leave out an own or unplaced app.
  *
  * @param budgetMs the caller's budget. The rung's own proof is watched for no longer (F95), and
  * each mechanism has its own window inside it: a targeted reload shares one absolute deadline of
@@ -483,25 +480,26 @@ export async function runRungOneAsync(
       };
     case 'page-reload': {
       const started = Date.now();
+      const { read, undetermined, otherPlatform } = classifiedTargets;
+      const broadcast = () =>
+        broadcastAsync(devServerUrl, {
+          policy,
+          connectedApps: targets.length,
+          budgetMs: budgetMs - (Date.now() - started),
+        });
+      if (
+        policy.broadcastIfOneLeftOut &&
+        (undetermined.length > 0 || read.some((target) => !supportsPageReload(target)))
+      ) {
+        return await broadcast();
+      }
       const reloaded = await reloadOwnTargetsAsync(devServerUrl, {
         policy,
-        own: classifiedTargets.read,
-        otherPlatform: classifiedTargets.otherPlatform.length,
+        own: read,
+        otherPlatform: otherPlatform.length,
         deadline: started + Math.min(Math.max(0, budgetMs), PAGE_RELOAD_PROOF_MS),
       });
-      // Expo Go for Android keeps no marker. Beside another platform's app only, the broadcast
-      // still reloads each own app that Page.reload left out, and the shared observations decide.
-      // With no own app placed, an app on no known platform (a physical iPhone) may be this
-      // worktree's, so the broadcast reloads it too.
-      const unplacedOnly =
-        classifiedTargets.read.length === 0 && classifiedTargets.undetermined.length > 0;
-      return policy.broadcastIfOneLeftOut && (unplacedOnly || leftOneOut(reloaded))
-        ? await broadcastAsync(devServerUrl, {
-            policy,
-            connectedApps: targets.length,
-            budgetMs: budgetMs - (Date.now() - started),
-          })
-        : reloaded;
+      return policy.broadcastIfOneLeftOut && leftOneOut(reloaded) ? await broadcast() : reloaded;
     }
     case 'broadcast':
       return await broadcastAsync(devServerUrl, {
@@ -550,8 +548,11 @@ async function broadcastAsync(
     return { kind: 'proved', proof: 'message-socket-peers', attempt: sent, churn };
   }
   const attempt =
-    outside > 0
-      ? { ...sent, reason: `${sent.reason}; also reloaded ${apps} not in this run's scope` }
+    sent.delivered && outside > 0
+      ? {
+          ...sent,
+          reason: `${sent.reason}; the broadcast also went to ${apps} outside this run's scope`,
+        }
       : sent;
   return attempt.delivered
     ? {
@@ -573,9 +574,7 @@ async function broadcastAsync(
 function leftOneOut(outcome: RungOneOutcome): boolean {
   return (
     outcome.attempt.method === 'page-reload' &&
-    outcome.attempt.outcomes.some(
-      (each) => each.outcome === 'unsupported' || each.outcome === 'unmarkable'
-    )
+    outcome.attempt.outcomes.some((each) => each.outcome === 'unmarkable')
   );
 }
 
@@ -597,12 +596,20 @@ async function reloadOwnTargetsAsync(
     own,
     otherPlatform,
     deadline,
-  }: { policy: RungOnePolicy; own: CdpTarget[]; otherPlatform: number; deadline: number }
+  }: {
+    policy: Extract<RungOnePolicy, { mechanism: 'page-reload' }>;
+    own: CdpTarget[];
+    otherPlatform: number;
+    deadline: number;
+  }
 ): Promise<RungOneOutcome> {
   const provedOne = new AbortController();
-  const outcomes = await Promise.all(
-    own.map((target) => reloadOwnTargetAsync(devServerUrl, target, deadline, provedOne))
-  );
+  const outcomes =
+    policy.broadcastIfOneLeftOut && own.length > 1
+      ? await reloadIfAllCanKeepMarkersAsync(devServerUrl, own, deadline, provedOne)
+      : await Promise.all(
+          own.map((target) => reloadOwnTargetAsync(devServerUrl, target, deadline, provedOne))
+        );
   const kind = summarizeTargetOutcomes(outcomes);
   const proved = outcomes.filter((each) => each.outcome === 'context-replaced');
   const answered = outcomes.filter(
@@ -623,7 +630,7 @@ async function reloadOwnTargetsAsync(
       'no app of this worktree could carry the marker that proves a Page.reload, so none was sent',
     'not-delivered':
       own.length === 0
-        ? 'no app of this worktree is connected to the dev server'
+        ? noOwnTargetReason(policy)
         : reloadable.length === 0
           ? 'no app of this worktree takes Page.reload'
           : 'no app of this worktree answered Page.reload',
@@ -661,14 +668,71 @@ function notOwn(skipped: number, otherPlatform: number): string {
     .join(', and ');
 }
 
+function noOwnTargetReason(policy: Extract<RungOnePolicy, { mechanism: 'page-reload' }>): string {
+  const unplaced = policy.bundleBlockers.undetermined;
+  if (policy.unread != null) return policy.unread;
+  if (unplaced > 0) {
+    return `could not place ${unplaced} connected app${unplaced === 1 ? '' : 's'} on this worktree's device`;
+  }
+  return 'no app of this worktree is connected to the dev server';
+}
+
+/**
+ * Wait for every marker before sending Page.reload when a rejected marker would cause a broadcast.
+ * Each target arrives either when its marker is ready to use or when the mark has failed.
+ */
+async function reloadIfAllCanKeepMarkersAsync(
+  devServerUrl: string,
+  targets: CdpTarget[],
+  deadline: number,
+  provedOne: AbortController
+): Promise<TargetReloadOutcome[]> {
+  let pending = targets.length;
+  let needsBroadcast = false;
+  let ready: () => void = () => {};
+  const markersRead = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const arrive = () => {
+    if (--pending === 0) ready();
+  };
+  return await Promise.all(
+    targets.map(async (target) => {
+      let marked = false;
+      const result = await reloadOwnTargetAsync(devServerUrl, target, deadline, provedOne, {
+        ...PAGE_RELOAD,
+        act: async (session, actionDeadline) => {
+          marked = true;
+          arrive();
+          await markersRead;
+          if (needsBroadcast) throw new ActionRefusedError('another app could not keep its marker');
+          if (Date.now() >= actionDeadline)
+            throw new ActionRefusedError('the reload deadline passed');
+          await PAGE_RELOAD.act(session, actionDeadline);
+        },
+      });
+      if (!marked) {
+        needsBroadcast ||= result.outcome === 'unmarkable';
+        arrive();
+      }
+      return result;
+    })
+  );
+}
+
+function supportsPageReload(target: CdpTarget): boolean {
+  return target.reactNative?.capabilities?.nativePageReloads === true;
+}
+
 /** `Page.reload` to one own target, proved on it. The first target proved stops the other checks. */
 async function reloadOwnTargetAsync(
   devServerUrl: string,
   target: CdpTarget,
   deadline: number,
-  provedOne: AbortController
+  provedOne: AbortController,
+  action: TargetAction = PAGE_RELOAD
 ): Promise<TargetReloadOutcome> {
-  if (target.reactNative?.capabilities?.nativePageReloads !== true) {
+  if (!supportsPageReload(target)) {
     return {
       targetId: target.id,
       deviceName: target.deviceName,
@@ -676,7 +740,7 @@ async function reloadOwnTargetAsync(
       reason: 'the target does not support Page.reload',
     };
   }
-  const outcome = await reloadTargetAsync(devServerUrl, target, PAGE_RELOAD, {
+  const outcome = await reloadTargetAsync(devServerUrl, target, action, {
     deadline,
     stop: { signal: provedOne.signal, reason: STOPPED },
   });

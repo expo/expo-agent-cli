@@ -106,7 +106,7 @@ export interface SmokeReloadJson {
   commandSocketReconnected: boolean | null;
   targetOutcomes: TargetReloadOutcome[];
   bundleServed: boolean | null;
-  /** The other platforms whose apps this run's broadcast reloaded too, so its churn proved nothing. */
+  /** Other platforms with listed apps when a reload broadcast was delivered. */
   reachedOtherPlatforms: ('ios' | 'android')[];
 }
 

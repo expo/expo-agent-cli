@@ -107,6 +107,8 @@ export type StubDevServerOptions = {
    *   must refuse to count.
    */
   pageReload?: 'replaces-context' | 'keeps-context';
+  /** Targets that reject a write of the reload marker. */
+  markerlessTargets?: readonly string[];
   /**
    * How the inspector socket answers `Runtime.evaluate`, for the commands that ask the app a
    * question rather than only connecting to it.
@@ -258,6 +260,7 @@ export async function startStubDevServerAsync({
   inspectorSocket = 'live',
   pageReload = 'replaces-context',
   messagePeers = { 'socket#1': 'role=ios' },
+  markerlessTargets = [],
   reloadTargets = 'reconnect',
   reloadReconnectDelayMs = 700,
   bundleLogPath = null,
@@ -512,7 +515,7 @@ export async function startStubDevServerAsync({
         const setMarker = /(__expoAgentCliReloadMarker\w*) = "([^"]+)"/.exec(expression);
         const readMarker = /(__expoAgentCliReloadMarker\w*) === "([^"]+)"/.exec(expression);
         const removeMarker = /delete globalThis\.(__expoAgentCliReloadMarker\w*)/.exec(expression);
-        if (setMarker) {
+        if (setMarker && !markerlessTargets.includes(device)) {
           globals.set(setMarker[1]!, setMarker[2]!);
         }
         if (!setMarker && !readMarker && !removeMarker && !inspectorEvaluate) {
