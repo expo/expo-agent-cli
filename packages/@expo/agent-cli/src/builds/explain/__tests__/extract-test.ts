@@ -363,6 +363,8 @@ describe(collectErrorLines, () => {
     ['npm error code ERESOLVE', true],
     ['error Command failed with exit code 1.', true],
     ['✖ Bundling failed', true],
+    ["❌  EASExample/EASExample: cannot find 'Bar' in scope", true],
+    ["⚠️  EASExample/EASExample: var 'x' was never mutated", false],
     ['[!] Unable to find a specification for `Foo`', true],
     ["warning: var 'x' was never mutated; this is an error in the Swift 6 language mode", false],
     ["w: file:///app/Foo.kt:19:86 'getLegacyID' is deprecated", false],

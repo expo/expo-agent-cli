@@ -33,10 +33,10 @@ export const MAX_ERROR_LINES = 20;
  * The marks a tool puts on an error line, matched by shape so that a line which only mentions
  * the word is left out: `error:` and `TypeError:` from compilers and Node, `RuntimeError - ` from
  * CocoaPods, `e: ` from Kotlin, `FAILED` and `FAILURE:` from Gradle and xcodebuild, the npm, yarn
- * and pnpm prefixes, and `✖` or `✗` from a bundler.
+ * and pnpm prefixes, `✖` or `✗` from a bundler, and `❌` from @expo/xcpretty, which drops `error:`.
  */
 const ERROR_MARK =
-  /\b(?:\w*Error|error|ERROR|fatal(?: error)?|\w*Exception):|\b[A-Z]\w*Error - |^e: |\bFAILED\b|^FAILURE: |^npm (?:ERR!|error) |^error |\bERR_PNPM_|(?:^|\s)[✖✗]\s/;
+  /\b(?:\w*Error|error|ERROR|fatal(?: error)?|\w*Exception):|\b[A-Z]\w*Error - |^e: |\bFAILED\b|^FAILURE: |^npm (?:ERR!|error) |^error |\bERR_PNPM_|(?:^|\s)[✖✗❌]\s/;
 
 /** CocoaPods marks warnings with `[!]` too, so it counts only in a phase that failed. */
 const POD_MARK = /^\[!\] /;
