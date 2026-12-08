@@ -247,6 +247,7 @@ A reap reports device cleanup only (`devServerCleanup: 'not-checked'`). A delete
 ## Lifecycle smoke
 
 - Smoke binds through the same acquire as `dev`, and skips it under `AGENT_CLI_NO_DEVICE`. It installs onto a device the run just created or spawned without reading it first.
+- When the last `dev` opened its app on an EAS session (§Scope) and the service refuses that session, such as an ended one, smoke binds no local device: its boot phase, or the start of its dev server, fails with the refusal. Test: `e2e/__tests__/runtime-ended-session-test.ts`.
 - One release per device. A device the `dev --detach` child bound is released when smoke stops that child, for smoke's platform only. A device smoke's own boot phase bound, after a reused dev server, is released by smoke's cleanup. `smoke --no-start` binds and releases nothing.
 - Smoke leaves a device as it found it. When the binding was live and the device up before the start, or the check did not answer, the device is `existing` and smoke stops the server without a release.
 - The report names the device in `environment.boundDevice` (`id`, `name`, `action`, `released`, `shutDown`): `action` is `created`, `spawned`, `explicit`, `reused` or `existing`; `released: null` is kept, `false` a failed release.

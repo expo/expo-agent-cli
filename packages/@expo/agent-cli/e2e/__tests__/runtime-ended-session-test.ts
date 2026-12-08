@@ -1,6 +1,8 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Readers
 // A session that ended out of band still scopes the readers, because the binding is a file. The
 // readers ask the EAS service only when no app of the session is on the dev server.
+// @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
+// On that session, smoke binds no local device.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -12,8 +14,21 @@ import {
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
-import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
-import { BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+import {
+  executeAgentCliAsync,
+  expoHomeOf,
+  freePortAsync,
+  holdLockForAsync,
+  setupFixtureAsync,
+} from '../utils';
+import {
+  BOOTED_SIMULATOR,
+  installStubAdbAsync,
+  installStubEmulatorAsync,
+  installStubXcrunAsync,
+  killBoundEmulatorsAsync,
+} from './installedAppStubs';
+import { attachArgs, phaseOf, startedDevServerEnv } from './smokeFixtures';
 
 const apps = {
   /** A stale app on the local simulator, on the same dev server. */
@@ -30,6 +45,10 @@ async function setupAsync(platform: Platform, status: string) {
   const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
   await installStubEasAsync(root);
   await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR], bind: false });
+  // A stub `adb` and `emulator` under a fake SDK, so a run that binds a local device uses no real
+  // Android tool.
+  const adb = await installStubAdbAsync(root, 'host.exp.exponent', { bound: false });
+  await installStubEmulatorAsync(root);
   await writeCloudBindingAsync(expoHomeOf(root), root, { platform, id: 'A' });
   await writeCloudSessionFileAsync(root, 'A');
   const store = path.join(root, '.stub-sessions.json');
@@ -58,7 +77,10 @@ async function setupAsync(platform: Platform, status: string) {
       deviceBackend: 'eas',
     })
   );
-  return { root, env: { AGENT_CLI_NO_DEVICE: '0', STUB_SIM_STORE: store, STUB_SIM_SESSIONS: '0' } };
+  return {
+    root,
+    env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_SIM_STORE: store, STUB_SIM_SESSIONS: '0' },
+  };
 }
 
 const cases: {
@@ -178,3 +200,82 @@ it.each(cases)(
   },
   60_000
 );
+
+// After the session of the last `dev` ends, `smoke` binds no local device in its boot or in the dev
+// server it starts. The phase fails with the refusal.
+it.each([
+  { platform: 'ios', devServer: 'running', phase: 'boot-device' },
+  { platform: 'android', devServer: 'running', phase: 'boot-device' },
+  { platform: 'ios', devServer: 'none', phase: 'start-dev-server' },
+  { platform: 'android', devServer: 'none', phase: 'start-dev-server' },
+] as const)(
+  'smoke --$platform on an ended session with dev server $devServer fails at $phase',
+  async ({ platform, devServer, phase }) => {
+    const { root, env } = await setupAsync(platform, 'STOPPED');
+    const mode = await (devServer === 'running' ? attachModeAsync(root) : startModeAsync());
+    try {
+      const result = await executeAgentCliAsync(root, ['smoke', `--${platform}`, ...mode.args], {
+        reject: false,
+        env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
+      });
+      expect(result.exitCode, result.all).toBe(20);
+      const report = JSON.parse(result.stdout);
+      expect(report.phases, result.all).toBeDefined();
+      const failed = phaseOf(report, phase);
+      expect(failed.status).toBe('failed');
+      expect(failed.reason).toContain(`The bound ${platform} EAS session is ended.`);
+      expect(failed.reason).toContain(`dev --${platform} --eas`);
+    } finally {
+      await mode.close();
+    }
+  },
+  60_000
+);
+
+// A live session refuses nothing: smoke starts its dev server. Off macOS, `smoke --ios` on a live
+// session gives a report with no phases, so the iOS row runs only on macOS.
+it.each((['ios', 'android'] as const).filter((p) => p !== 'ios' || process.platform === 'darwin'))(
+  'smoke --%s on a live session starts its dev server',
+  async (platform) => {
+    const { root, env } = await setupAsync(platform, 'IN_PROGRESS');
+    const mode = await startModeAsync();
+    try {
+      const result = await executeAgentCliAsync(root, ['smoke', `--${platform}`, ...mode.args], {
+        reject: false,
+        env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
+      });
+      const report = JSON.parse(result.stdout);
+      expect(report.phases, result.all).toBeDefined();
+      const start = phaseOf(report, 'start-dev-server');
+      expect(start.status, result.all).toBe('ok');
+    } finally {
+      await mode.close();
+      await killBoundEmulatorsAsync(expoHomeOf(root));
+    }
+  },
+  60_000
+);
+
+/** Smoke attaches to a running stub dev server that holds the lock. */
+async function attachModeAsync(root: string) {
+  const server = await startStubDevServerAsync({ projectRoot: root, targets: [] });
+  const release = await holdLockForAsync(root, server);
+  return {
+    args: attachArgs(server.url),
+    env: {},
+    close: async () => {
+      release();
+      await server.close();
+    },
+  };
+}
+
+/** Smoke starts its own dev server on a free port. */
+async function startModeAsync() {
+  const port = await freePortAsync();
+  return {
+    args: ['--port', String(port), '--json', '--no-screenshot'],
+    env: startedDevServerEnv(port),
+    close: async () => {},
+  };
+}

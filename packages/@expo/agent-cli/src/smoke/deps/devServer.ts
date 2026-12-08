@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 
 import { devDetachAsync } from '../../dev/detachAsync';
+import { lastDevSession } from '../../dev/lastRequest';
 import type { DetachedRun } from '../../dev/detachReport';
 import { readDevServerLockAsync } from '../../devLock';
 import { resolveDevOptions } from '../../dev/resolveOptions';
@@ -9,6 +10,7 @@ import { isProcessAlive } from '../../dev/processLiveness';
 import { POLL_INTERVAL_MS, signalProcessAsync } from '../../dev/processStop';
 import { devStopAsync, type DevStopResultJson } from '../../dev/stopAsync';
 import { inspectBindingAsync } from '../../deviceBinding';
+import { cloudSessionRefusalAsync } from '../../deviceBinding/cloudRung';
 import { event } from '../../events';
 import * as Log from '../../log';
 import { checkEntryBundleAsync } from '../../runtime/bundleCheck';
@@ -67,6 +69,14 @@ async function startDevServer(
   server: DevServerState
 ): ReturnType<SmokeDeps['startDevServer']> {
   const { projectRoot, options } = ctx;
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke — the start binds a local device,
+  // so a refused session of the last `dev` stops it first.
+  if (ctx.cloudRoute.current !== 'required' && lastDevSession(projectRoot, options.platform)) {
+    const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
+    if (refusal) {
+      return startFailed(whatAndHow(refusal.message));
+    }
+  }
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
   // It says so before it starts: a silent twenty-minute build looks hung.
   server.keepBoundDevice = true;
@@ -74,13 +84,9 @@ async function startDevServer(
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection — named, not taken.
   // An implicit EAS build spends credits nobody asked for.
   if (target.buildLocation?.runsOn === 'eas' && target.buildLocation.selection?.implicit) {
-    return {
-      ok: false,
-      devServerUrl: null,
-      built: false,
-      started: false,
-      reason: `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`,
-    };
+    return startFailed(
+      `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`
+    );
   }
   if (target.buildLocation != null) {
     const where = target.buildLocation.runsOn;
@@ -153,6 +159,10 @@ async function startDevServer(
       ? null
       : `a dev server was started and nothing answered at ${found.devServerUrl} afterwards (${found.reason ?? 'no answer'})`,
   };
+}
+
+function startFailed(reason: string) {
+  return { ok: false, devServerUrl: null, built: false, started: false, reason };
 }
 
 // `dev:stop` owns the safety: it never stops a dev server a person started.
