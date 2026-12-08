@@ -79,7 +79,7 @@ export async function smokeAsync(
   reportFollowUps('smoke', followups, { json: options.json });
 
   if (run.outcome !== 'passed') {
-    Log.error(explainOutcome(run));
+    Log.error(explainOutcome(run, options));
   }
   return smokeExitCode(run.outcome);
 }
@@ -118,7 +118,7 @@ function buildFollowUps(
 }
 
 // Built from the first phase that was not `ok`: the rest followed from it.
-function explainOutcome(run: SmokeRun): string {
+function explainOutcome(run: SmokeRun, options: SmokeOptions): string {
   const culprit = run.phases.find(
     (phase) => phase.status === 'failed' || phase.status === 'inconclusive'
   );
@@ -129,11 +129,15 @@ function explainOutcome(run: SmokeRun): string {
   const why =
     (culprit && displayPhaseReason(culprit)) ??
     'no phase reported a reason, which is a bug in this command.';
-  const how = explainNextStep(run, culprit);
+  const how = explainNextStep(run, culprit, options);
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
 }
 
-function explainNextStep(run: SmokeRun, culprit: SmokeRun['phases'][number] | undefined): string {
+function explainNextStep(
+  run: SmokeRun,
+  culprit: SmokeRun['phases'][number] | undefined,
+  options: SmokeOptions
+): string {
   if (run.outcome === 'failed') {
     return `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`;
   }
@@ -141,7 +145,7 @@ function explainNextStep(run: SmokeRun, culprit: SmokeRun['phases'][number] | un
   // With no debugger the runtime phase cannot pass either, so stopping the other app gains nothing.
   if (culprit?.id === 'reload' && others.length > 0 && run.runtimeSupported !== false) {
     // @ref llp/0005 §The app under test is the code on disk
-    return `The reload also reached the app on ${others.join(' and ')}, so its churn is not this app's proof, and looking again meets the same app. Run ${others.map((platform) => `"${PROGRAM_PREFIX} runtime:stop --${platform}"`).join(' and ')}, then run this gate again.`;
+    return `The reload also reached the app on ${others.join(' and ')}, so its churn is not this app's proof, and looking again meets the same app. Run ${others.map((platform) => `"${[PROGRAM_PREFIX, 'runtime:stop', `--${platform}`, ...startPortArgs(options.devServerUrl)].join(' ')}"`).join(' and ')}, then run this gate again.`;
   }
   if (run.appMismatchKind === 'stale-build') {
     // @ref llp/0005 §The app under test is the build of the project on disk

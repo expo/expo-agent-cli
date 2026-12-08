@@ -141,6 +141,7 @@ describe("smoke beside the other platform's app", () => {
         reload: JSON.parse(result.stdout).reload,
         pageReloads: stub.pageReloads(),
         broadcasts: stub.broadcasts(),
+        port: new URL(stub.url).port,
       };
     } finally {
       await stub.close();
@@ -183,19 +184,20 @@ describe("smoke beside the other platform's app", () => {
         ],
         inspectorEvaluate: () => 1,
       },
-      how: 'Run "npx @expo/agent-cli runtime:stop --ios", then run this gate again.',
+      how: (port: string) =>
+        `Run "npx @expo/agent-cli runtime:stop --ios --port ${port}", then run this gate again.`,
     },
     {
       name: 'names no runtime:stop when its own app has no debugger',
       server: { inspectorSocket: 'no-debugger' as const },
-      how: 'This runtime carries no debugger',
+      how: () => 'This runtime carries no debugger',
     },
   ])('$name', async ({ server, how }) => {
-    const { result, reload, broadcasts } = await smokeAsync('android', server);
+    const { result, reload, broadcasts, port } = await smokeAsync('android', server);
     expect(result.exitCode, result.all).toBe(22);
     expect(broadcasts).toBe(1);
     expect(reload.reachedOtherPlatforms).toEqual(['ios']);
-    expect(result.stderr).toContain(how);
-    expect(result.stderr.includes('runtime:stop')).toBe(how.includes('runtime:stop'));
+    expect(result.stderr).toContain(how(port));
+    expect(result.stderr.includes('runtime:stop')).toBe(how(port).includes('runtime:stop'));
   });
 });
