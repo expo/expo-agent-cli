@@ -89,6 +89,42 @@ async function pipeIntoAgentCliAsync(
   return waitForExitAsync(child, output);
 }
 
+it('keeps the raw tail when only an unrelated error line is marked', async () => {
+  const cwd = await setupFixtureAsync('go-app');
+  const result = await pipeIntoAgentCliAsync(
+    cwd,
+    ['inspect:build-log', '--stdin'],
+    'error: optional metadata unavailable\nThe requested signing identity could not be found.\n'
+  );
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain('error: optional metadata unavailable');
+  expect(result.stdout).toContain('The requested signing identity could not be found.');
+});
+
+it('keeps EAS error hook output out of Gradle error lines', async () => {
+  const cwd = await setupFixtureAsync('go-app');
+  const result = await pipeIntoAgentCliAsync(
+    cwd,
+    ['inspect:build-log', '--android', '--stdin', '--json'],
+    [
+      'Start phase: RUN_GRADLEW',
+      '> Task :app:compileDebugKotlin FAILED',
+      'e: Main.kt:45: Unresolved reference',
+      '* What went wrong:',
+      'End phase: RUN_GRADLEW',
+      'Start phase: ON_BUILD_ERROR_HOOK',
+      'Error: could not send build notification',
+    ].join('\n')
+  );
+  expect(result.exitCode).toBe(0);
+  const report: ExplainReport = JSON.parse(result.stdout);
+  expect(report.failure?.phase).toBe('gradle');
+  expect(report.errorLines.map(({ text }) => text)).toEqual([
+    '> Task :app:compileDebugKotlin FAILED',
+    'e: Main.kt:45: Unresolved reference',
+  ]);
+});
+
 describe('@expo/agent-cli inspect:build-log --file', () => {
   it('reports the failure in a real xcodebuild log, and exits 0', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
@@ -308,7 +344,7 @@ describe('the error lines of the failing phase', () => {
     expect(result.stdout).toContain('Other lines marked as errors in this phase (2):');
   });
 
-  it('prints them in place of the raw tail when no rule matched', async () => {
+  it('prints them alongside the raw tail when no rule matched', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const logPath = path.join(projectRoot, 'unknown-failure.log');
     await fs.promises.writeFile(
@@ -334,7 +370,7 @@ describe('the error lines of the failing phase', () => {
     expect(result.stdout).toContain('none located');
     expect(result.stdout).toContain('The last lines marked as errors in the log (2)');
     expect(result.stdout).toContain('undefined symbol');
-    expect(result.stdout).not.toContain('The last lines of the log');
+    expect(result.stdout).toContain('The last lines of the log');
   });
 });
 

@@ -103,7 +103,7 @@ export function buildExplainReport(read: ReadLogResult, options: ExplainOptions)
     phases: extracted.phases,
     failure: extracted.failure,
     otherFailures: extracted.otherFailures,
-    errorLines: collectErrorLines(read.lines, extracted.phases),
+    errorLines: collectErrorLines(read.lines, extracted.phases, extracted.failure?.line),
     // Always present, whether or not a failure was located: a report whose rule table came up
     // empty must still leave the caller with something to read.
     logTail: logTail(read.lines),

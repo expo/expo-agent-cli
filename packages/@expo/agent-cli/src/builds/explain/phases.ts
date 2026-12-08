@@ -76,7 +76,12 @@ const EAS_PHASE_STEPS: Record<string, PhaseName> = {
 };
 
 /** The `Start phase: <NAME>` marker that opens every step of an EAS Build log. */
-const EAS_PHASE_MARKER = /^Start phase:\s*([A-Z0-9_]+)$/;
+const EAS_PHASE_MARKER = /^(Start|End) phase:\s*([A-Z0-9_]+)$/;
+
+export function easPhaseMarker(line: string): { start: boolean; name: string } | null {
+  const match = EAS_PHASE_MARKER.exec(stripHeaderDecoration(line));
+  return match?.[2] ? { start: match[1] === 'Start', name: match[2] } : null;
+}
 
 /** The words EAS names its steps with, from the two build-process pages of the docs. */
 const EAS_PHASE_LABELS: { label: RegExp; phase: PhaseName }[] = [
@@ -223,9 +228,9 @@ export function phaseAnchorFor(
   const header = stripHeaderDecoration(line);
   if (header) {
     // The marker EAS actually writes, before the titles this file used to guess at.
-    const marker = EAS_PHASE_MARKER.exec(header);
+    const marker = easPhaseMarker(line);
     if (marker) {
-      const phase = EAS_PHASE_STEPS[marker[1]!];
+      const phase = marker.start ? EAS_PHASE_STEPS[marker.name] : undefined;
       // A step with no `PhaseName` claims nothing, and neither does the content of the line: a
       // `Start phase:` marker is a boundary or it is nothing.
       return phase && phaseAllowedOnPlatform(phase, platform) ? { phase, layer: 1 } : null;

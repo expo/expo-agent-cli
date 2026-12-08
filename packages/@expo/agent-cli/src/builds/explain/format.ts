@@ -39,11 +39,11 @@ export function formatExplainReport(report: ExplainReport): string {
       );
       lines.push('');
       lines.push(indent(errorLinesBlock(report.errorLines)));
-    } else {
-      lines.push(chalk.dim('  The last lines of the log:'));
       lines.push('');
-      lines.push(indent(lastLines(report.logTail, PRINTED_TAIL)));
     }
+    lines.push(chalk.dim('  The last lines of the log:'));
+    lines.push('');
+    lines.push(indent(lastLines(report.logTail, PRINTED_TAIL)));
     return lines.join('\n');
   }
 

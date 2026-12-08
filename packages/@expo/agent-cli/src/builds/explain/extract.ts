@@ -6,7 +6,12 @@
 // answer, and a fixture pins it.
 
 import { type Anchor, anchorFor } from './anchors';
-import { markPhaseStatuses, phaseAllowedOnPlatform, phaseIndexForLine } from './phases';
+import {
+  easPhaseMarker,
+  markPhaseStatuses,
+  phaseAllowedOnPlatform,
+  phaseIndexForLine,
+} from './phases';
 import type { Confidence, ErrorLine, Failure, Phase } from './types';
 
 /** How many lines of context a report carries when the caller names none. */
@@ -47,8 +52,7 @@ const WARNING = /\bwarning:|^w: /i;
  * EAS runs `expo doctor` as a step whose failure does not fail the build [observed — EAS builds
  * that finished after "Command \"expo doctor\" failed.", 2026-12-08], so its lines are not a cause.
  */
-const EAS_DOCTOR_START = 'Start phase: RUN_EXPO_DOCTOR';
-const EAS_PHASE_BOUNDARY = /^(?:Start|End) phase: /;
+const EAS_DOCTOR = 'RUN_EXPO_DOCTOR';
 
 export interface ExtractOptions {
   /** The caller's `--ios` / `--android` hint, which rules out the other platform's rules. */
@@ -212,19 +216,33 @@ function confidenceFor(anchor: Anchor, phase: Phase['name']): Confidence {
  * build whose `pod install` failed, 2026-12-08]. Consecutive repeats are kept once, because Gradle
  * prints the same `e:` line for every module that compiled the file.
  */
-export function collectErrorLines(lines: string[], phases: Phase[]): ErrorLine[] {
+export function collectErrorLines(
+  lines: string[],
+  phases: Phase[],
+  failureLine?: number
+): ErrorLine[] {
   const failed = phases.find((phase) => phase.status === 'failed');
-  const start = failed?.startLine ?? 1;
-  const end = Math.min(failed?.endLine ?? lines.length, lines.length);
+  let start = failed?.startLine ?? 1;
+  let end = Math.min(failed?.endLine ?? lines.length, lines.length);
+  if (failureLine != null) {
+    for (let line = start; line <= end; line++) {
+      const text = lines[line - 1];
+      if (!text || !easPhaseMarker(text)) continue;
+      if (line > failureLine) {
+        end = line - 1;
+        break;
+      }
+      start = line;
+    }
+  }
 
   const found: ErrorLine[] = [];
   let previous: string | null = null;
   let inDoctor = false;
   for (let line = start; line <= end; line++) {
     const text = lines[line - 1]!.trimEnd();
-    if (EAS_PHASE_BOUNDARY.test(text)) {
-      inDoctor = text === EAS_DOCTOR_START;
-    }
+    const marker = easPhaseMarker(text);
+    if (marker) inDoctor = marker.start && marker.name === EAS_DOCTOR;
     const marked = ERROR_MARK.test(text) || (!!failed && POD_MARK.test(text));
     if (!marked || inDoctor || WARNING.test(text) || text === previous) {
       continue;
