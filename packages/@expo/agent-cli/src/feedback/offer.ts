@@ -5,11 +5,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { writeFileAtomicSync } from '../utils/atomicWrite';
 import { readJsonFileSync } from '../project/nodeModules';
 import { PROGRAM_PREFIX } from '../programName';
 import { getAgentTelemetryContext } from '../utils/agent';
 import { env, isTelemetryDisabled } from '../utils/env';
-import { getExpoHomeDirectory } from '../utils/expoHome';
+import { getAgentCliHomeDirectory } from '../utils/expoHome';
 import { renderForInvoker } from '../utils/invoker';
 
 const LABEL_WIDTH = 16;
@@ -65,7 +66,7 @@ function offerScope(): string | null {
 
 /** Record `mark` for `scope`. Returns false when it was already recorded. */
 function claimOffer(scope: string, mark: string): boolean {
-  const file = path.join(getExpoHomeDirectory(), 'agent-cli', 'feedback-offers.json');
+  const file = path.join(getAgentCliHomeDirectory(), 'feedback-offers.json');
   const key = createHash('sha256').update(scope).digest('hex').slice(0, 32);
   const now = Date.now();
 
@@ -78,13 +79,7 @@ function claimOffer(scope: string, mark: string): boolean {
 
   state[key] = { at: now, marks: [...(entry?.marks ?? []), mark] };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(temp, JSON.stringify(state));
-    fs.renameSync(temp, file);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
+  writeFileAtomicSync(file, JSON.stringify(state));
   return true;
 }
 

@@ -6,9 +6,10 @@ import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import { writeFileAtomicSync } from '../utils/atomicWrite';
 import { digestOf } from '../devLock/address';
 import { canonicalizeExistingPath } from '../utils/dir';
-import { getExpoHomeDirectory } from '../utils/expoHome';
+import { getAgentCliHomeDirectory } from '../utils/expoHome';
 import { registryLockedError } from './errors';
 import { event } from './events';
 import { commandOf } from './tools';
@@ -25,7 +26,7 @@ const LOCK_NAME = '.lock';
 const MARKER = /^pid-(\d+)-[0-9a-f]+$/;
 
 export function registryDirectory(): string {
-  return path.join(getExpoHomeDirectory(), 'agent-cli', 'bindings');
+  return path.join(getAgentCliHomeDirectory(), 'bindings');
 }
 
 export function digestForRoot(projectRoot: string): string {
@@ -82,13 +83,7 @@ export function readBindingFile(file: string): BindingRead {
 /** Only for a caller under the lock. */
 export function writeBindingFile(file: string, binding: Binding): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    fs.writeFileSync(temp, `${JSON.stringify(binding, null, 2)}\n`);
-    fs.renameSync(temp, file);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
+  writeFileAtomicSync(file, `${JSON.stringify(binding, null, 2)}\n`);
 }
 
 /** Only for a caller under the lock. */

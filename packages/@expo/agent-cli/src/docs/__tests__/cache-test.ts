@@ -11,6 +11,7 @@ import {
   isLockAbandoned,
   linkLatestAsync,
   LOCK_FILE,
+  MANIFEST_FILE,
   readDocPagesAsync,
   readManifestAsync,
   reclaimLockAsync,
@@ -280,5 +281,18 @@ describe(removeLeftoversAsync, () => {
     expect(fs.existsSync(path.join(dir, 'versions', 'v57.0.0', 'sdk', 'camera.md'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'eas', 'stale.md'))).toBe(false);
     expect(fs.readdirSync(dir).filter((name) => name.startsWith('.'))).toEqual([]);
+  });
+});
+
+describe(writeManifestAsync, () => {
+  it('removes its temporary file when the manifest cannot be replaced', async () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(path.join(dir, MANIFEST_FILE), { recursive: true });
+
+    await expect(
+      writeManifestAsync(dir, { baseUrl: 'x', latest: 'v57.0.0', syncedAt: '', bundles: {} })
+    ).rejects.toThrow();
+
+    expect(fs.readdirSync(dir)).toEqual([MANIFEST_FILE]);
   });
 });
