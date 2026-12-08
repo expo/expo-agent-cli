@@ -87,11 +87,11 @@ also offer feedback at run time: one `Feedback` line on stderr that names the pr
 `feedback -c agent-cli -s "<command>"` command and tells the agent to ask the user first. The
 model is Claude Code's session survey: sampled, capped, and with its own opt-out.
 
-| Outcome                                             | When the line shows                                                                                    |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Failure: any error code, crash, or needs-human stop | Once per scope for each error code, before the `Try:` or needs-human lines, so the recovery stays last |
-| Success (exit 0)                                    | With a 20% chance per success, until it has shown once in the scope                                    |
-| Outcome exits 20–22, forwarded non-zero exits       | Never: the command answered                                                                            |
+| Outcome                                             | When the line shows                                                    |
+| --------------------------------------------------- | ---------------------------------------------------------------------- |
+| Failure: any error code, crash, or needs-human stop | Once per scope for each error code, before the final recovery guidance |
+| Success (exit 0)                                    | With a 20% chance per success, until it has shown once in the scope    |
+| Outcome exits 20–22, forwarded non-zero exits       | Never: the command answered                                            |
 
 - The scope is the agent session, from the session ID `agent-cli-detector` reads. With no session
   ID, the scope is the working directory for one calendar day. CI with no agent gets no line.
@@ -100,8 +100,7 @@ model is Claude Code's session survey: sampled, capped, and with its own opt-out
 - `DO_NOT_TRACK`, `EXPO_NO_TELEMETRY`, and `EXPO_NO_FEEDBACK_PROMPT` turn the line off. The last
   one keeps telemetry and the `feedback` command on.
 - The line is never on stdout, so `--json` output stays one object.
-- State lives in `<Expo home>/agent-cli/feedback-offers.json`: hashed scope keys and the offers
-  shown, pruned after 7 days. A broken or missing file only means an extra offer.
+- Missing or unreadable offer history can cause an extra offer.
 
 `e2e/__tests__/feedback-offer-test.ts` pins the caps, the placement, and the opt-outs.
 

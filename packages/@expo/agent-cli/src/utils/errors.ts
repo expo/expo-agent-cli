@@ -4,7 +4,12 @@ import { execSync } from 'child_process';
 
 import { event as cliEvent } from '../events';
 import { feedbackOfferLine } from '../feedback/offer';
-import { EXIT_ERROR, EXIT_NEEDS_HUMAN } from '../exitCodes';
+import {
+  EXIT_ERROR,
+  EXIT_NEEDS_HUMAN,
+  EXIT_OUTCOME_FAILED,
+  EXIT_OUTCOME_TIMEOUT,
+} from '../exitCodes';
 import { error as printToStderr, exception, hasWrittenToStdout, log, warn } from '../log';
 import { renderForInvoker } from './invoker';
 import { isJsonRequested } from './jsonMode';
@@ -245,6 +250,9 @@ export function reportCmdError(thrown: unknown): number {
     const suggestedCommand = error instanceof CommandError ? error.suggestedCommand : undefined;
     const needsHuman = isNeedsHumanError(error) ? error.needsHuman : null;
     const data = error instanceof CommandError ? error.data : undefined;
+    const exitCode = error instanceof CommandError ? (error.exitCode ?? EXIT_ERROR) : EXIT_ERROR;
+    const isOutcome = exitCode >= EXIT_OUTCOME_FAILED && exitCode <= EXIT_OUTCOME_TIMEOUT;
+    const hasRecovery = needsHuman != null || Boolean(suggestedCommand);
     cliEvent('error', {
       code,
       message: error.message,
@@ -263,8 +271,13 @@ export function reportCmdError(thrown: unknown): number {
     // Every printed line goes through `renderForInvoker`, so a `How:` that names `npx @expo/agent-cli …`
     // is pasteable in a Bun project. The event above and the envelope below keep the written form:
     // the machine contract does not move with the shell (`src/utils/invoker.ts`).
+    if (!isOutcome && !hasRecovery) {
+      printFeedbackOffer(code);
+    }
     exception(renderedError(error));
-    printFeedbackOffer(code);
+    if (!isOutcome && hasRecovery) {
+      printFeedbackOffer(code);
+    }
     if (needsHuman) {
       // Instead of `Try:`, not after it: the block's second line already names the command, and
       // the third says how to make a person unnecessary on the next machine.
@@ -274,7 +287,6 @@ export function reportCmdError(thrown: unknown): number {
     } else if (suggestedCommand) {
       warn(`Try: ${renderForInvoker(suggestedCommand)}`);
     }
-    const exitCode = error instanceof CommandError ? (error.exitCode ?? EXIT_ERROR) : EXIT_ERROR;
     // The detached child's log is the one channel to its parent, which relays a device refusal
     // unchanged (`src/dev/childVerdict.ts`); the code and the exit are on no other line.
     if (process.env.__EXPO_AGENT_CLI_DETACHED === '1') {
@@ -299,8 +311,8 @@ export function reportCmdError(thrown: unknown): number {
 
   // Any other `Error` is a defect that reached the top of a command: the same crash report as
   // `handleUncaughtException`, plus the event, which this asynchronous path can afford.
-  const message = printCrashReport(error, thrown);
   printFeedbackOffer(UNCAUGHT_EXCEPTION_CODE);
+  const message = printCrashReport(error, thrown);
   cliEvent('error', {
     code: UNCAUGHT_EXCEPTION_CODE,
     message,
@@ -435,8 +447,8 @@ export function handleUncaughtException(thrown: unknown): void {
     return;
   }
 
-  printCrashReport(error, thrown);
   printFeedbackOffer(UNCAUGHT_EXCEPTION_CODE);
+  printCrashReport(error, thrown);
   process.exit(EXIT_ERROR);
 }
 

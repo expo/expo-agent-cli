@@ -14,7 +14,7 @@ import { commandGroups, resolveCommand } from './commandRegistry';
 import { EXIT_OK, exitAsync, type CommandExit } from './exitCodes';
 import { formatGroupHelp, formatTopLevelHelp } from './help/listing';
 import * as Log from './log';
-import { feedbackOfferLine, setFeedbackOfferCommand } from './feedback/offer';
+import { feedbackOfferLine, setFeedbackOfferSubject } from './feedback/offer';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from './programName';
 import { configureColor } from './utils/color';
 import { CommandError, handleUncaughtException, reportCmdError } from './utils/errors';
@@ -109,40 +109,31 @@ installEventLogger({
 // Consume the marker here so it does not affect commands started by the upstream Expo process.
 const isInternalInvocation = process.env.__EXPO_AGENT_CLI_INTERNAL_INVOCATION === '1';
 delete process.env.__EXPO_AGENT_CLI_INTERNAL_INVOCATION;
-if (
-  !isInternalInvocation &&
-  !args['--version'] &&
-  !args['--help'] &&
-  resolution != null &&
-  (resolution.kind === 'command' || resolution.kind === 'passthrough')
-) {
-  const name = resolution.kind === 'command' ? resolution.name : resolution.command;
+if (!isInternalInvocation && !args['--version'] && !args['--help'] && resolution != null) {
+  const name =
+    resolution.kind === 'command'
+      ? resolution.name
+      : resolution.kind === 'passthrough'
+        ? resolution.command
+        : null;
   // Feedback records its event after loading project config, which can enable an opt-out.
   if (name !== 'help' && name !== 'feedback') {
-    const { recordCommand } = require('./telemetry') as typeof import('./telemetry');
-    recordCommand(name, version);
+    if (name != null) {
+      const { recordCommand } = require('./telemetry') as typeof import('./telemetry');
+      recordCommand(name, version);
+    }
+    // @ref llp/0029-feedback.rfc.md §Feedback offers
+    if (resolution.kind !== 'group-help') {
+      const subjectName =
+        name ??
+        (resolution.kind === 'unknown-action' || resolution.kind === 'flags-without-action'
+          ? resolution.group
+          : null);
+      setFeedbackOfferSubject(
+        subjectName == null ? PROGRAM_PREFIX : `${PROGRAM_PREFIX} ${subjectName}`
+      );
+    }
   }
-}
-
-// @ref llp/0029-feedback.rfc.md §Feedback offers — only for a run an agent or a person typed.
-const offerCommand =
-  resolution == null || resolution.kind === 'group-help'
-    ? null
-    : resolution.kind === 'command'
-      ? resolution.name
-      : resolution.kind === 'passthrough' || resolution.kind === 'unknown-command'
-        ? resolution.command
-        : resolution.group;
-if (
-  offerCommand != null &&
-  offerCommand !== 'help' &&
-  offerCommand !== 'feedback' &&
-  !isInternalInvocation &&
-  process.env.__EXPO_AGENT_CLI_DETACHED !== '1' &&
-  !args['--version'] &&
-  !args['--help']
-) {
-  setFeedbackOfferCommand(offerCommand);
 }
 
 if (args['--version']) {

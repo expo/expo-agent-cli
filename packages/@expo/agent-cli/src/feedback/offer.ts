@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { readJsonFileSync } from '../project/nodeModules';
 import { PROGRAM_PREFIX } from '../programName';
 import { getAgentTelemetryContext } from '../utils/agent';
 import { env, isTelemetryDisabled } from '../utils/env';
@@ -15,19 +16,19 @@ const LABEL_WIDTH = 16;
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 type Outcome = { kind: 'success' } | { kind: 'failure'; code: string };
-type OfferState = Record<string, { at: number; marks: string[] }>;
+type OfferEntry = { at: number; marks: string[] };
 
-let offerCommand: string | null = null;
+let offerSubject: string | null = null;
 
 /** Turn offers on for this run. The launcher calls it for the command an agent or person typed. */
-export function setFeedbackOfferCommand(command: string): void {
-  offerCommand = command;
+export function setFeedbackOfferSubject(subject: string): void {
+  offerSubject = subject;
 }
 
 /** The offer line for this outcome, or null. Records the offer, so the next call may return null. */
 export function feedbackOfferLine(outcome: Outcome): string | null {
   try {
-    if (offerCommand == null || isTelemetryDisabled() || env.EXPO_NO_FEEDBACK_PROMPT) {
+    if (offerSubject == null || isTelemetryDisabled() || env.EXPO_NO_FEEDBACK_PROMPT) {
       return null;
     }
     const scope = offerScope();
@@ -41,7 +42,7 @@ export function feedbackOfferLine(outcome: Outcome): string | null {
     if (!claimOffer(scope, mark)) {
       return null;
     }
-    return formatOffer(offerCommand, outcome);
+    return formatOffer(offerSubject, outcome);
   } catch {
     return null;
   }
@@ -68,32 +69,57 @@ function claimOffer(scope: string, mark: string): boolean {
   const key = createHash('sha256').update(scope).digest('hex').slice(0, 32);
   const now = Date.now();
 
-  let state: OfferState = {};
-  try {
-    state = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {}
+  // The cache keeps hashed scope keys and prunes entries older than seven days.
+  const state = readOfferState(file, now);
   const entry = state[key];
   if (entry?.marks.includes(mark)) {
     return false;
   }
 
-  const next: OfferState = Object.fromEntries(
-    Object.entries(state).filter(([, value]) => now - value.at < KEEP_MS)
-  );
-  next[key] = { at: now, marks: [...(entry?.marks ?? []), mark] };
+  state[key] = { at: now, marks: [...(entry?.marks ?? []), mark] };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(next));
-  fs.renameSync(temp, file);
+  try {
+    fs.writeFileSync(temp, JSON.stringify(state));
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
   return true;
+}
+
+function readOfferState(file: string, now: number): Record<string, OfferEntry> {
+  const raw = readJsonFileSync<unknown>(file);
+  const state: Record<string, OfferEntry> = {};
+  if (raw != null && typeof raw === 'object') {
+    const entries: [string, unknown][] = Object.entries(raw);
+    for (const [key, value] of entries) {
+      if (/^[0-9a-f]{32}$/.test(key) && isOfferEntry(value) && now - value.at < KEEP_MS) {
+        state[key] = value;
+      }
+    }
+  }
+  return state;
+}
+
+function isOfferEntry(value: unknown): value is OfferEntry {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    'at' in value &&
+    typeof value.at === 'number' &&
+    Number.isFinite(value.at) &&
+    'marks' in value &&
+    Array.isArray(value.marks) &&
+    value.marks.every((mark) => typeof mark === 'string')
+  );
 }
 
 /**
  * Two rows: the consent question for the user, then the command. The message template names the
  * parts an Expo triage agent needs; the metadata already carries versions, agent, and project.
  */
-function formatOffer(command: string, outcome: Outcome): string {
-  const subject = `${PROGRAM_PREFIX} ${command}`;
+function formatOffer(subject: string, outcome: Outcome): string {
   const [lead, message] =
     outcome.kind === 'success'
       ? [
