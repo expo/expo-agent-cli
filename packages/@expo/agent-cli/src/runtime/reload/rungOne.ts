@@ -4,7 +4,7 @@
 //
 // The dev server relays a broadcast to every app that loads from its port. While the run's scope
 // skips an app (another worktree's, or one beside the bound device), or another platform's app
-// loads from the port off EAS, a broadcast would reload that app too. Then rung 1 sends CDP
+// loads from the port outside an EAS Simulator scope, a broadcast would reload that app too. Then rung 1 sends CDP
 // `Page.reload` to this worktree's own targets instead, and proves it on those targets. Everything
 // that follows from that choice is decided here, once.
 
@@ -273,15 +273,19 @@ export type RungOnePolicy = {
   /** The platforms whose served bundle proves the reload: never one an app outside `read` can fetch. */
   bundlePlatforms: NativePlatform[] | 'any';
 } &
-  /** `page-reload` exactly when the scope skips an app, or off EAS, another platform's app is listed. */
+  /**
+   * `page-reload` exactly when the scope skips an app, or another platform's app is listed outside an
+   * EAS Simulator scope.
+   */
   (
     | { mechanism: 'broadcast' }
     /**
-     * `broadcastIfNoneSent`: a `Page.reload` that sent nothing is followed by the broadcast. No app
+     * `broadcastIfOneLeftOut`: a `Page.reload` that left out an own app is followed by the broadcast,
+     * so that app reloads too. No app
      * is skipped and the fresh read answered, so the broadcast reaches no skipped app, and
      * `reachedOutside` counts each app outside `read` that it reaches.
      */
-    | { mechanism: 'page-reload'; broadcastIfNoneSent: boolean }
+    | { mechanism: 'page-reload'; broadcastIfOneLeftOut: boolean }
     /**
      * The fresh read failed, so an older observation placed the targets. It may miss an app a
      * broadcast would reach, so none is sent.
@@ -322,7 +326,7 @@ export function rungOnePolicy(
   ];
   return {
     ...(!broadcast
-      ? { mechanism: 'page-reload', broadcastIfNoneSent: !skips && unread == null }
+      ? { mechanism: 'page-reload', broadcastIfOneLeftOut: !skips && unread == null }
       : unread == null
         ? { mechanism: 'broadcast' }
         : { mechanism: 'none', unread }),
@@ -449,8 +453,8 @@ export function settleRungOne(outcome: RungOneOutcome): {
 
 /**
  * Run rung 1: the broadcast, or `Page.reload` to the own targets while the scope skips an app or,
- * off EAS, another platform's app is listed. A `Page.reload` that sent nothing beside the other
- * platform's app only is followed by the broadcast.
+ * outside an EAS Simulator scope, another platform's app is listed. Beside another platform's app
+ * only, a `Page.reload` that left out an own app is followed by the broadcast.
  *
  * @param budgetMs the caller's budget. The rung's own proof is watched for no longer (F95), and
  * each mechanism has its own window inside it: a targeted reload shares one absolute deadline of
@@ -484,8 +488,8 @@ export async function runRungOneAsync(
         deadline: started + Math.min(Math.max(0, budgetMs), PAGE_RELOAD_PROOF_MS),
       });
       // Expo Go for Android keeps no marker. Beside another platform's app only, the broadcast
-      // still reloads it, and the shared observations decide.
-      return policy.broadcastIfNoneSent && sentNothing(reloaded)
+      // still reloads each own app that Page.reload left out, and the shared observations decide.
+      return policy.broadcastIfOneLeftOut && leftOneOut(reloaded)
         ? await broadcastAsync(devServerUrl, {
             policy,
             connectedApps: targets.length,
@@ -560,10 +564,10 @@ async function broadcastAsync(
       };
 }
 
-function sentNothing(outcome: RungOneOutcome): boolean {
+function leftOneOut(outcome: RungOneOutcome): boolean {
   return (
     outcome.attempt.method === 'page-reload' &&
-    outcome.attempt.outcomes.every(
+    outcome.attempt.outcomes.some(
       (each) => each.outcome === 'unsupported' || each.outcome === 'unmarkable'
     )
   );

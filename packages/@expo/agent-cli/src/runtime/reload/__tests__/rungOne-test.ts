@@ -66,11 +66,11 @@ describe('what rung 1 does, and which bundle proves it', () => {
       bundlePlatforms: ['ios'],
     },
     {
-      name: "sends Page.reload beside the other platform's app, and broadcasts when it sends none",
+      name: "sends Page.reload beside the other platform's app, and broadcasts when it leaves an own app out",
       targets: [expoGoAndroid, expoGoIos],
       targetSelection: FLAG_ANDROID,
       mechanism: 'page-reload',
-      broadcastIfNoneSent: true,
+      broadcastIfOneLeftOut: true,
       bundlePlatforms: ['android'],
     },
     {
@@ -146,7 +146,7 @@ describe('what rung 1 does, and which bundle proves it', () => {
       targetSelection,
       unread = null,
       mechanism,
-      broadcastIfNoneSent = false,
+      broadcastIfOneLeftOut = false,
       bundlePlatforms,
     }) => {
       const policy = rungOnePolicy(
@@ -158,9 +158,9 @@ describe('what rung 1 does, and which bundle proves it', () => {
 
       expect({
         mechanism: policy.mechanism,
-        broadcastIfNoneSent: policy.mechanism === 'page-reload' && policy.broadcastIfNoneSent,
+        broadcastIfOneLeftOut: policy.mechanism === 'page-reload' && policy.broadcastIfOneLeftOut,
         bundlePlatforms: policy.bundlePlatforms,
-      }).toEqual({ mechanism, broadcastIfNoneSent, bundlePlatforms });
+      }).toEqual({ mechanism, broadcastIfOneLeftOut, bundlePlatforms });
     }
   );
 });

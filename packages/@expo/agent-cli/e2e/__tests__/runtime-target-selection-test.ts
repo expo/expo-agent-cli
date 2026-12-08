@@ -748,7 +748,7 @@ describe("runtime:reload beside the other platform's app", () => {
       reason: "outside this run's scope",
     },
   ])(
-    'sends Page.reload to its own app, and broadcasts only when none can be sent ($inspectorSocket)',
+    'sends Page.reload to its own app, and broadcasts only when it can send none ($inspectorSocket)',
     async ({ inspectorSocket, pageReloads, broadcasts, reloaded, reason }) => {
       const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
       const server = await startStubDevServerAsync({
@@ -784,4 +784,43 @@ describe("runtime:reload beside the other platform's app", () => {
       }
     }
   );
+
+  it('broadcasts when one of its own apps cannot take Page.reload, so that app reloads too', async () => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [
+        ...targets,
+        runtimeTarget('old-ios', {
+          deviceName: 'iPhone 17',
+          appId: 'host.exp.Exponent',
+          reactNative: { capabilities: {}, logicalDeviceId: 'old-ios' },
+        }),
+      ],
+      messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=ios' },
+      reloadTargets: 'stale',
+      inspectorSocket: 'live',
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'runtime:reload',
+          '--ios',
+          '--dev-server-url',
+          server.url,
+          '--method',
+          'dev-server',
+          ...RELOAD_FLAGS,
+        ],
+        { reject: false }
+      );
+      expect(server.broadcasts(), result.all).toBe(1);
+      const report = JSON.parse(result.stdout);
+      expect(report.reloaded).toBe(false);
+      expect(report.attempts.at(-1).reason).toContain("outside this run's scope");
+    } finally {
+      await server.close();
+    }
+  });
 });
