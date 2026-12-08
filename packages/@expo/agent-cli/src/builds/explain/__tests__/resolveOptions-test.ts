@@ -71,18 +71,36 @@ describe('the reserved build-id positional', () => {
   });
 });
 
-describe('--platform', () => {
-  it.each(['ios', 'android', 'iOS', 'ANDROID'])('accepts %p', (value) => {
-    expect(resolveExplainOptions(['--platform', value], PIPED).platform).toBe(value.toLowerCase());
+describe('the platform', () => {
+  it.each([
+    [['--ios'], 'ios'],
+    [['--android'], 'android'],
+    [[], null],
+  ])('reads %j as %p', (argv, platform) => {
+    expect(resolveExplainOptions(argv, PIPED).platform).toBe(platform);
   });
 
-  it('is null when the caller named none, so every rule runs', () => {
-    expect(resolveExplainOptions([], PIPED).platform).toBeNull();
+  it('refuses --ios and --android together', () => {
+    expect(() => resolveExplainOptions(['--ios', '--android'], PIPED)).toThrow(
+      expect.objectContaining({
+        code: 'BAD_ARGS',
+        message: expect.stringContaining('How: pass only the platform the build ran on'),
+        suggestedCommand: 'npx @expo/agent-cli inspect:build-log --help',
+      })
+    );
   });
 
-  it('refuses a platform this command has no rules for', () => {
-    expect(() => resolveExplainOptions(['--platform', 'web'], PIPED)).toThrow(
-      /not a platform this command knows/
+  it.each([
+    [['--platform', 'ios'], 'pass --ios,'],
+    [['-p', 'Android'], 'pass --android,'],
+    [['--platform', 'web'], 'pass --ios or --android,'],
+  ])('answers the retired %j with its replacement', (argv, replacement) => {
+    expect(() => resolveExplainOptions(argv, PIPED)).toThrow(
+      expect.objectContaining({
+        code: 'BAD_ARGS',
+        message: expect.stringContaining(replacement),
+        suggestedCommand: 'npx @expo/agent-cli inspect:build-log --help',
+      })
     );
   });
 });
@@ -143,8 +161,8 @@ describe('the rest of the flags', () => {
     });
   });
 
-  it('reads the short aliases', () => {
-    expect(resolveExplainOptions(['-f', 'a.log', '-p', 'ios'], TERMINAL)).toMatchObject({
+  it('reads the short alias of --file', () => {
+    expect(resolveExplainOptions(['-f', 'a.log', '--ios'], TERMINAL)).toMatchObject({
       source: { kind: 'file', path: path.resolve(cwd, 'a.log') },
       platform: 'ios',
     });

@@ -271,7 +271,53 @@ describe('@expo/agent-cli inspect:build-log --stdin', () => {
   });
 });
 
+describe('every calling path, on both platforms', () => {
+  const PLATFORMS = ['ios', 'android'] as const;
+
+  function expectReport(result: ExecuteResult, kind: string, platform: string) {
+    expect(result.exitCode).toBe(0);
+    const report: ExplainReport = JSON.parse(result.stdout);
+    expect(report.source).toMatchObject({ kind, platform });
+  }
+
+  it.each(PLATFORMS)('--file --%s', async (platform) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const result = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      '--file',
+      fixture('npm-peer-conflict.log'),
+      `--${platform}`,
+      '--json',
+    ]);
+    expectReport(result, 'file', platform);
+  });
+
+  it.each(PLATFORMS)('--stdin --%s', async (platform) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const result = await pipeIntoAgentCliAsync(
+      projectRoot,
+      ['inspect:build-log', '--stdin', `--${platform}`, '--json'],
+      fs.readFileSync(fixture('npm-peer-conflict.log'), 'utf8')
+    );
+    expectReport(result, 'stdin', platform);
+  });
+});
+
 describe('when no report can be produced', () => {
+  it('answers the retired --platform with the flag that replaced it', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['inspect:build-log', '--file', fixture('npm-peer-conflict.log'), '--platform', 'android'],
+      { reject: false }
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('--platform is not an option of inspect:build-log any more');
+    expect(result.stderr).toContain('How: pass --android');
+  });
+
   it('exits 1 with the --json error envelope for a file that is not there', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const eventsFile = path.join(projectRoot, 'events.jsonl');

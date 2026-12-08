@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 
+import type { NativePlatform } from '../../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../../programName';
 import { parseArgsOrThrow } from '../../utils/args';
 import { CommandError } from '../../utils/errors';
@@ -12,8 +13,8 @@ import { easCommandPrefix } from '../../utils/easCli';
 
 export interface ExplainOptions {
   source: { kind: 'file'; path: string } | { kind: 'stdin' };
-  /** The `--platform` hint, which narrows the rule table. Null when the caller passed none. */
-  platform: 'ios' | 'android' | null;
+  /** The `--ios` / `--android` hint, which narrows the rule table. Null when the caller passed none. */
+  platform: NativePlatform | null;
   contextBefore: number;
   contextAfter: number;
   /** Report every match, not only the one the failing phase produced. */
@@ -25,12 +26,14 @@ export interface ExplainOptions {
 const EXPLAIN_ARGS = {
   '--file': String,
   '--stdin': Boolean,
-  '--platform': String,
+  '--ios': Boolean,
+  '--android': Boolean,
   '--context': String,
   '--all': Boolean,
   '--json': Boolean,
   '--no-followups': Boolean,
   '-f': '--file',
+  '--platform': String,
   '-p': '--platform',
 };
 
@@ -44,9 +47,9 @@ export interface ResolveExplainContext {
 /**
  * Resolve the arguments of `@expo/agent-cli inspect:build-log`.
  *
- * @throws {CommandError} `BAD_ARGS` for two input sources, an unusable `--platform` or
- *   `--context`, or no input source at all on a terminal; `BUILD_ID_UNSUPPORTED` for the
- *   reserved positional.
+ * @throws {CommandError} `BAD_ARGS` for two input sources, both platform flags, the retired
+ *   `--platform`, an unusable `--context`, or no input source at all on a terminal;
+ *   `BUILD_ID_UNSUPPORTED` for the reserved positional.
  */
 export function resolveExplainOptions(
   argv: string[],
@@ -73,7 +76,11 @@ export function resolveExplainOptions(
   }
 
   const source = resolveSource({ file, stdin, stdinIsTTY, cwd });
-  const platform = resolvePlatform(args['--platform']);
+  const platform = resolvePlatform({
+    ios: !!args['--ios'],
+    android: !!args['--android'],
+    retired: args['--platform'],
+  });
   const context = resolveContext(args['--context']);
 
   return {
@@ -125,22 +132,39 @@ function resolveSource({
 }
 
 /** The platform hint, or null. */
-function resolvePlatform(value?: string): 'ios' | 'android' | null {
-  if (value == null) {
-    return null;
+function resolvePlatform({
+  ios,
+  android,
+  retired,
+}: {
+  ios: boolean;
+  android: boolean;
+  retired?: string;
+}): NativePlatform | null {
+  if (retired != null) {
+    const value = retired.toLowerCase();
+    const replacement =
+      value === 'ios' || value === 'android' ? `--${value}` : '--ios or --android';
+    const error = new CommandError(
+      'BAD_ARGS',
+      `--platform is not an option of inspect:build-log any more. Why: the platform is --ios or --android, as on dev and smoke. How: pass ${replacement}, or leave the platform out and let the log decide.`
+    );
+    error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --help`;
+    throw error;
   }
-  const platform = value.toLowerCase();
-  if (platform === 'ios' || platform === 'android') {
-    return platform;
+  if (ios && android) {
+    const error = new CommandError(
+      'BAD_ARGS',
+      [
+        `Both --ios and --android were passed, and a build log is about one platform.`,
+        `Why: the platform narrows which failures the report looks for, so two platforms would narrow it to nothing.`,
+        `How: pass only the platform the build ran on, --ios or --android.`,
+      ].join('\n')
+    );
+    error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --help`;
+    throw error;
   }
-  throw new CommandError(
-    'BAD_ARGS',
-    [
-      `--platform ${value} is not a platform this command knows.`,
-      `Why: the hint narrows the rule table to the phases that platform has — pod install and xcodebuild for ios, gradle for android — so a value outside that set would narrow it to nothing.`,
-      `How: pass "--platform ios" or "--platform android", or leave it off and let the log decide.`,
-    ].join('\n')
-  );
+  return ios ? 'ios' : android ? 'android' : null;
 }
 
 /**
