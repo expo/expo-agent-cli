@@ -35,7 +35,12 @@ it.each([
   async ({ platform, serverRunning }) => {
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
     await installStubEasAsync(root);
-    const xcrun = await installStubXcrunAsync(root, { simulators: [] });
+    const parked =
+      platform === 'ios' && serverRunning
+        ? { ...BOOTED_SIMULATOR, state: 'Shutdown' as const }
+        : null;
+    const xcrun = await installStubXcrunAsync(root, { simulators: parked ? [parked] : [] });
+    if (parked) await bindingFixture(root, parked.udid);
     const adb = await installStubAdbAsync(root, 'host.exp.Exponent', { attached: false });
     const emulator = await installStubEmulatorAsync(root);
     await writeCloudBindingAsync(expoHomeOf(root), root, {
@@ -59,6 +64,19 @@ it.each([
         { reject: false, env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' } }
       );
 
+      expect(
+        xcrun
+          .calls()
+          .some(
+            ([tool, command, ...args]) =>
+              tool === 'simctl' &&
+              (command === 'create' ||
+                command === 'boot' ||
+                (command === 'bootstatus' && args.includes('-b')))
+          )
+      ).toBe(false);
+      expect(emulator.calls().some((args) => args.includes('-avd'))).toBe(false);
+      expect(readStubExpoInvocations(root).map(({ args }) => args[0])).not.toContain('start');
       expect(result.exitCode, result.all).toBe(20);
       expect(JSON.parse(result.stdout).phases).toContainEqual(
         expect.objectContaining({
@@ -67,15 +85,6 @@ it.each([
           reason: expect.stringContaining(`The bound ${platform} EAS session is expired.`),
         })
       );
-      expect(
-        xcrun
-          .calls()
-          .some(
-            ([tool, command]) => tool === 'simctl' && (command === 'create' || command === 'boot')
-          )
-      ).toBe(false);
-      expect(emulator.calls().some((args) => args.includes('-avd'))).toBe(false);
-      expect(readStubExpoInvocations(root).map(({ args }) => args[0])).not.toContain('start');
     } finally {
       await server?.close();
       await killBoundEmulatorsAsync(expoHomeOf(root));
