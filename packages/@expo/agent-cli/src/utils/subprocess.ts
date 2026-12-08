@@ -2,7 +2,9 @@
 // is reached across a process boundary. `expoCli.ts` covers the project's `expo` bin; this module
 // covers the ones `@expo/agent-cli` has to find for itself (`create-expo`, `eas`) and the two output modes
 // a command needs: hand the terminal over, or capture what the tool printed.
-import { spawn } from 'child_process';
+import { type ChildProcess, spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 
 import { isPromptShaped, lastNonEmptyLine } from '../needsHuman/promptShape';
 import { env } from './env';
@@ -76,6 +78,12 @@ export interface SubprocessOptions {
    * terminal-signal forwarder below reaches the child.
    */
   signal?: AbortSignal;
+  /**
+   * A file that also gets every byte of stdout and stderr, in the order they arrived. Truncated at
+   * the spawn, created with its directory. A file that cannot be written costs the log, never the
+   * run. Not in `inherit` mode, where no byte passes through this process.
+   */
+  logFile?: string;
 }
 
 export interface SubprocessResult {
@@ -181,6 +189,7 @@ function spawnNowAsync(
     timeoutMs,
     printFilter,
     signal,
+    logFile,
   }: SubprocessOptions = {}
 ): Promise<SubprocessResult> {
   if (signal?.aborted) return Promise.reject(signal.reason);
@@ -251,6 +260,8 @@ function spawnNowAsync(
       }
     });
 
+    if (logFile && output !== 'inherit') writeOutputToFile(child, logFile);
+
     const listeners = TERMINAL_SIGNALS.map((signal) => {
       const forward = () => {
         killProcessTree(child, signal);
@@ -290,6 +301,32 @@ function spawnNowAsync(
       resolve({ exitCode, stdout, stderr, ...(signal ? { signal } : {}) });
     });
   });
+}
+
+function writeOutputToFile(child: ChildProcess, logFile: string): void {
+  let fd: number | null;
+  try {
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fd = fs.openSync(logFile, 'w');
+  } catch {
+    return;
+  }
+  const write = (chunk: string) => {
+    try {
+      if (fd != null) fs.writeSync(fd, chunk);
+    } catch {}
+  };
+  const close = () => {
+    if (fd == null) return;
+    try {
+      fs.closeSync(fd);
+    } catch {}
+    fd = null;
+  };
+  child.stdout?.on('data', write);
+  child.stderr?.on('data', write);
+  child.once('close', close);
+  child.once('error', close);
 }
 
 /**

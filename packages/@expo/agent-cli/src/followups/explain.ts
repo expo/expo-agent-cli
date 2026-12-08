@@ -18,7 +18,7 @@ export interface ExplainFollowUpInput {
    *
    * A follow-up is the next thing to *run* ([[0009-smart-followups]]), and
    * `npx @expo/agent-cli inspect:build-log --all` with no source would be read from a terminal's stdin and
-   * fail with `BAD_ARGS`. The `--file` and build-id forms are re-runnable; a piped one is not,
+   * fail with `BAD_ARGS`. The `--file`, `--last` and build-id forms are re-runnable; a piped one is not,
    * because the bytes are gone — so a stdin run gets the rung with the pipe spelled back out.
    */
   source: ExplainSourceOption;
@@ -31,6 +31,8 @@ function sourceArgs(source: ExplainSourceOption): string {
       return `--file ${source.path}`;
     case 'eas':
       return source.buildId;
+    case 'last':
+      return `--${source.platform} --last`;
     case 'stdin':
       return '--stdin';
   }

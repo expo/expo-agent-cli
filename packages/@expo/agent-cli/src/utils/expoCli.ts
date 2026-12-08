@@ -51,6 +51,8 @@ export interface SpawnExpoOptions {
   ci?: boolean;
   /** Aborted before the spawn, nothing runs. See `SubprocessOptions.signal`. */
   signal?: AbortSignal;
+  /** See `SubprocessOptions.logFile`. */
+  logFile?: string;
 }
 
 /**
@@ -83,7 +85,7 @@ export interface SpawnExpoOptions {
 export async function spawnExpoAsync(
   projectRoot: string,
   args: string[],
-  { output = 'capture', promptGuard, ci = true, signal }: SpawnExpoOptions = {}
+  { output = 'capture', promptGuard, ci = true, signal, logFile }: SpawnExpoOptions = {}
 ): Promise<{ cli: ExpoCliCommand; result: SubprocessResult }> {
   const cli = resolveExpoCli(projectRoot, args);
   debugEvent('expo_resolved', { command: cli.command, args: cli.args });
@@ -93,6 +95,7 @@ export async function spawnExpoAsync(
     output,
     promptGuard,
     signal,
+    logFile,
     // Nothing rather than `CI=0`: a machine whose own environment says `CI` is a machine where the
     // frozen bundler is the right behaviour, and overriding it here would be this wrapper deciding
     // something about the caller's environment that it was never told.

@@ -33,7 +33,8 @@ import {
 } from '../utils/wrapperCrash';
 import { appReachedDevice } from './buildEvidence';
 import { event as devEvent } from './events';
-import { isDevServerStep } from './forwardedArgs';
+import { isDevServerStep, resolveBuildPlatform } from './forwardedArgs';
+import { prepareBuildLog, removeBuildLog } from './logFile';
 import type { DevOptions } from './resolveOptions';
 import { DevServerStepRunner } from './runDevServerStep';
 import { withRunAsync, type RunSteps } from './runSteps';
@@ -179,7 +180,9 @@ async function runPlanStepsAsync(
 // @ref llp/0027-everything-on-eas.rfc.md §The build is a simulator build
 function prepareEasBuildStep(projectRoot: string, step: PlanStep, options: DevOptions): void {
   if (step.id !== 'eas-build') return;
-  dropEasNoneEntry(projectRoot, resolveEasBuildPlatform(step));
+  const platform = resolveEasBuildPlatform(step);
+  dropEasNoneEntry(projectRoot, platform);
+  removeBuildLog(projectRoot, platform);
   if (options.deviceBackend === 'eas' && ensureSimulatorProfileSync(projectRoot)) {
     devEvent('eas_json_profile_added', { profile: EAS_SIMULATOR_PROFILE });
     Log.progress(`Added the "${EAS_SIMULATOR_PROFILE}" build profile to eas.json.`);
@@ -260,11 +263,13 @@ async function runStepAsync(
   if (step.argv[0] === 'eas') {
     return await runEasStepAsync(projectRoot, args, output, signal);
   }
+  // @ref llp/0012-build-explain.rfc.md §What ships
+  const logFile = prepareBuildLog(projectRoot, resolveBuildPlatform(step), output);
   if (output === 'inherit') {
     const exitCode = await runExpoAsync(projectRoot, args, { signal });
     return { exitCode, stdout: '', stderr: '', binPath: null };
   }
-  const { cli, result } = await spawnExpoAsync(projectRoot, args, { output, signal });
+  const { cli, result } = await spawnExpoAsync(projectRoot, args, { output, signal, logFile });
   return {
     exitCode: result.exitCode ?? 1,
     stdout: result.stdout,
@@ -407,6 +412,7 @@ function planStepFailedError(
       stderr: failure.stderr,
     });
   const tail = output === 'capture' ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
+  const explain = explainCommandFor(failure, output);
   // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
   const cause =
     tool === 'eas' && output !== 'inherit'
@@ -426,7 +432,9 @@ function planStepFailedError(
       cause ? `The EAS CLI said: ${cause.why}` : '',
       cause
         ? `How: ${cause.how}`
-        : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
+        : explain
+          ? `How: run "${explain}" to see what failed in the build.`
+          : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
       wrapperCrash
         ? wrapperCrashDetail({ tool, exitCode: failure.exitCode }, failure.binPath!)
         : tail
@@ -436,9 +444,16 @@ function planStepFailedError(
       .filter(Boolean)
       .join('\n')
   );
-  error.suggestedCommand = cause?.command ?? invocation;
+  error.suggestedCommand = cause?.command ?? explain ?? invocation;
   error.exitCode = exitCode;
   return error;
+}
+
+function explainCommandFor(failure: StepFailure, output: SubprocessOutput): string | null {
+  const platform = resolveBuildPlatform(failure.step);
+  return platform && output !== 'inherit' && !failure.buildRecorded
+    ? `${PROGRAM_PREFIX} inspect:build-log --${platform} --last`
+    : null;
 }
 
 function resolveEasBuildPlatform(step: PlanStep): NativePlatform {
@@ -501,17 +516,6 @@ function recordBuildReachedDevice(
   }
   recordBuildOf(projectRoot, step, state);
   return state.fingerprint.hash != null;
-}
-
-function resolveBuildPlatform(step: PlanStep): NativePlatform | null {
-  if (step.argv[0] !== 'expo') {
-    // @ref llp/0015-backend-selection-and-config.rfc.md §What the EAS route is made of
-    return null;
-  }
-  if (step.argv[1] === 'run:ios') {
-    return 'ios';
-  }
-  return step.argv[1] === 'run:android' ? 'android' : null;
 }
 
 const RUNNABLE_CLIS = ['expo', 'eas'];

@@ -4,12 +4,16 @@
 
 import path from 'node:path';
 
+import { buildLogPath } from '../../../dev/logFile';
 import { DEFAULT_CONTEXT_AFTER, DEFAULT_CONTEXT_BEFORE } from '../extract';
 import { resolveExplainOptions } from '../resolveOptions';
 
 const cwd = path.resolve('/project');
-const PIPED = { stdinIsTTY: false, cwd };
-const TERMINAL = { stdinIsTTY: true, cwd };
+const noProject = () => {
+  throw new Error('the project was asked for');
+};
+const PIPED = { stdinIsTTY: false, cwd, projectRoot: noProject };
+const TERMINAL = { stdinIsTTY: true, cwd, projectRoot: noProject };
 
 describe('the input source', () => {
   it('reads the file the caller named, resolved against the working directory', () => {
@@ -42,12 +46,36 @@ describe('the input source', () => {
   });
 
   it.each([
-    [['--file', 'a.log', '--stdin']],
-    [['--file', 'a.log', 'build-1']],
-    [['--stdin', 'build-1']],
-  ])('refuses two sources in %j rather than picking one', (argv) => {
+    [['--file', 'a.log', '--stdin'], '--file a.log and --stdin were passed'],
+    [['--file', 'a.log', 'build-1'], '--file a.log and the build id build-1 were passed'],
+    [['--stdin', 'build-1'], '--stdin and the build id build-1 were passed'],
+    [['--ios', '--last', '--file', 'a.log'], '--file a.log and --last were passed'],
+    [['--ios', '--last', '--stdin'], '--stdin and --last were passed'],
+    [['--ios', '--last', 'build-1'], 'The build id build-1 and --last were passed'],
+  ])('refuses two sources in %j rather than picking one', (argv, first) => {
     expect(() => resolveExplainOptions(argv, PIPED)).toThrow(
-      expect.objectContaining({ code: 'BAD_ARGS', message: expect.stringContaining('one log') })
+      expect.objectContaining({ code: 'BAD_ARGS', message: expect.stringMatching(`^${first}`) })
+    );
+  });
+});
+
+describe('--last', () => {
+  const IN_PROJECT = { ...PIPED, projectRoot: () => cwd };
+
+  it.each(['ios', 'android'] as const)('reads the log dev kept for --%s', (platform) => {
+    expect(resolveExplainOptions([`--${platform}`, '--last'], IN_PROJECT).source).toEqual({
+      kind: 'last',
+      platform,
+      path: buildLogPath(cwd, platform),
+    });
+  });
+
+  it('refuses no platform', () => {
+    expect(() => resolveExplainOptions(['--last'], IN_PROJECT)).toThrow(
+      expect.objectContaining({
+        code: 'BAD_ARGS',
+        suggestedCommand: 'npx @expo/agent-cli inspect:build-log --ios --last',
+      })
     );
   });
 });
@@ -79,15 +107,18 @@ describe('the platform', () => {
     expect(resolveExplainOptions(argv, PIPED).platform).toBe(platform);
   });
 
-  it('refuses --ios and --android together', () => {
-    expect(() => resolveExplainOptions(['--ios', '--android'], PIPED)).toThrow(
-      expect.objectContaining({
-        code: 'BAD_ARGS',
-        message: expect.stringContaining('How: pass only the platform the build ran on'),
-        suggestedCommand: 'npx @expo/agent-cli inspect:build-log --help',
-      })
-    );
-  });
+  it.each([[['--ios', '--android']], [['--ios', '--android', '--last']]])(
+    'refuses both platforms in %j',
+    (argv) => {
+      expect(() => resolveExplainOptions(argv, PIPED)).toThrow(
+        expect.objectContaining({
+          code: 'BAD_ARGS',
+          message: expect.stringContaining('How: pass only the platform the build ran on'),
+          suggestedCommand: 'npx @expo/agent-cli inspect:build-log --help',
+        })
+      );
+    }
+  );
 
   it.each([
     [['--platform', 'ios'], 'pass --ios,'],

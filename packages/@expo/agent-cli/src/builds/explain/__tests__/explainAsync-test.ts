@@ -89,6 +89,7 @@ describe('the --json shape', () => {
     expect(report.source).toEqual({
       kind: 'file',
       path: path.join(FIXTURES, 'metro-syntax-error.log'),
+      writtenAt: null,
       buildId: null,
       logFiles: null,
       platform: null,

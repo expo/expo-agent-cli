@@ -89,9 +89,12 @@ export async function runDevServerAsync(
     lock: runLock,
     phase,
     signal,
+    logFile,
   }: {
     agentSkills: boolean;
     output?: SubprocessOutput;
+    /** See `SubprocessOptions.logFile`. */
+    logFile?: string;
     /** The platform of the EAS session this run opens the app on, named on the lock. */
     easPlatform?: DevServerLockInfo['easPlatform'];
     /**
@@ -163,7 +166,7 @@ export async function runDevServerAsync(
     );
   };
   const run = withLeaseExtendedAsync(projectRoot, () =>
-    spawnDevServerAsync(projectRoot, args, output, signal)
+    spawnDevServerAsync(projectRoot, args, output, signal, logFile)
   ).finally(() => {
     running = false;
   });
@@ -268,13 +271,19 @@ async function spawnDevServerAsync(
   projectRoot: string,
   args: string[],
   output: SubprocessOutput,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  logFile: string | undefined
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   if (output === 'inherit') {
     return { exitCode: await runExpoAsync(projectRoot, args, { signal }), stdout: '', stderr: '' };
   }
 
-  const { result } = await spawnExpoAsync(projectRoot, args, { output, ci: false, signal });
+  const { result } = await spawnExpoAsync(projectRoot, args, {
+    output,
+    ci: false,
+    signal,
+    logFile,
+  });
   if (result.spawnError) {
     throw new CommandError(
       'EXPO_CLI_NOT_FOUND',

@@ -20,11 +20,24 @@ Two properties are the whole design:
 
 ## What ships
 
-Three input sources ship: `--file <path>`, `--stdin`, and an EAS build id, `inspect:build-log <build-id>`. A report is about one log, so two sources at once are `BAD_ARGS`. A build id wins over the stdin that a pipe implies, because the id is what the caller typed.
+Four input sources ship: `--file <path>`, `--stdin`, an EAS build id (`inspect:build-log <build-id>`), and `--ios --last` / `--android --last`. A report is about one log, so two sources at once are `BAD_ARGS`. A build id or `--last` wins over the stdin that a pipe implies, because that is what the caller typed.
+
+`--last` reads the log of the last local native build step `@expo/agent-cli dev` ran for the platform, so an agent explains a failed build without capturing it. The rules:
+
+| Rule                                                                                                                                                                                                        | Test                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| dev writes `.expo/dev/logs/build-<platform>.log` during each local build, the `expo run:<platform>` that starts the dev server included, stdout and stderr in arrival order, and also when the build fails. | e2e `dev-test`, unit `subprocess-test` §logFile |
+| A build on a terminal writes no log, because its output goes straight to the terminal, and deletes the older one, so `--last` never reads an older build.                                                   | unit `logFile-test`                             |
+| An EAS build step deletes the platform's log, so `--last` never reads an older local build.                                                                                                                 | e2e `dev-eas-test`                              |
+| A failed local build names `inspect:build-log --<platform> --last` as the command to run, unless the app it built reached the device.                                                                       | e2e `dev-test`                                  |
+| `--last` needs `--ios` or `--android`: dev keeps one log per platform. Only `--last` asks for a project.                                                                                                    | unit `resolveOptions-test`                      |
+| With no log, `--last` exits 1 with `NO_LOCAL_BUILD_LOG`, says it reads local builds only, and names `eas build:list` and `inspect:build-log <build-id>` for an EAS build.                                   | e2e `inspect-build-log-test`                    |
+
+An EAS build step gets no such hint: `eas build` without `--json` names its build only in prose (`See logs: <url>`).
 
 eas-cli has no `build:logs` command ([[0010-agent-conventions]] §Upstream asks), so this CLI fetches an EAS build's log itself. `eas build:view <id> --json` names the build's log files as signed URLs (`logFileUrls` since eas-cli 28, `logFiles` before). Each file is downloaded, decoded when it arrived brotli-compressed, and the files are read in order as one log. With no `--ios` or `--android`, the build's own platform narrows the rule table. A flag that names the other platform is `EAS_BUILD_PLATFORM_MISMATCH`, because that log read under the wrong rules would miss the failure. An id `eas` does not describe is `EAS_BUILD_NOT_FOUND`, with what `eas` said, and with the fix when `eas` said the project is not linked or nobody is signed in. `eas` looks a build up through the project in the current directory, so a run in no project is `NO_PROJECT` before `eas` is asked. A build with no log files, or a file that does not download, is `EAS_BUILD_LOG_UNAVAILABLE`, and log files that hold no bytes are `EMPTY_LOG` (e2e `inspect-build-log-test` §inspect:build-log <build-id>).
 
-`source.kind` is `'file' | 'stdin' | 'eas'`. `source.buildId` and `source.logFiles` (how many files were read) are null for every source but `eas`.
+`source.kind` is `'file' | 'stdin' | 'eas' | 'last'`. `source.path` is set for `file` and `last`, and `source.writtenAt` (when dev wrote the log) for `last`. `source.buildId` and `source.logFiles` (how many files were read) are null for every source but `eas`.
 
 Local logs are most of the value. `npx expo run:ios 2>&1 | npx @expo/agent-cli inspect:build-log --json` is the loop an agent driving a local build actually has.
 

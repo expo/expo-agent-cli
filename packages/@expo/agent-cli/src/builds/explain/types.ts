@@ -88,10 +88,12 @@ export interface Failure {
 
 /** Where the log came from, and what was actually read of it. */
 export interface ExplainSource {
-  /** `eas` is an EAS build's log, fetched by its id. */
-  kind: 'file' | 'stdin' | 'eas';
-  /** Absolute path for `--file`; null otherwise. */
+  /** `eas` is an EAS build's log, fetched by its id; `last` the log `dev` kept (`--last`). */
+  kind: 'file' | 'stdin' | 'eas' | 'last';
+  /** Absolute path for `--file` and `--last`; null otherwise. */
   path: string | null;
+  /** When `dev` wrote the `--last` log, as an ISO 8601 time. Null for every other source. */
+  writtenAt: string | null;
   /** The EAS build the log belongs to. Null for every other source. */
   buildId: string | null;
   /** How many log files that build had, all read into this report. Null for every other source. */

@@ -1,5 +1,7 @@
 import { spawn } from 'child_process';
 
+import { vol } from 'memfs';
+
 import { spawnSubprocessAsync } from '../subprocess';
 import { mockSpawnChild } from './fakeSpawn';
 
@@ -251,5 +253,37 @@ describe(spawnSubprocessAsync, () => {
     await promise;
     // The listener is removed once the child is gone, or `@expo/agent-cli` would keep ignoring signals.
     expect(process.listenerCount('SIGTERM')).toBe(listenersBefore);
+  });
+});
+
+// @ref llp/0012-build-explain.rfc.md §What ships
+describe('logFile', () => {
+  const logFile = '/project/.expo/dev/logs/build-ios.log';
+  afterEach(() => vol.reset());
+
+  it('replaces an older log with both streams, in arrival order', async () => {
+    vol.fromJSON({ [logFile]: 'the build before\n' });
+    const child = mockSpawnChild();
+
+    const promise = spawnSubprocessAsync('expo', ['run:ios'], { output: 'capture', logFile });
+    child.stdout!.emit('data', '› Compiling\n');
+    child.stderr!.emit('data', 'error: no such module\n');
+    child.stdout!.emit('data', '› Build Failed\n');
+    child.emit('close', 65, null);
+    await promise;
+
+    expect(vol.readFileSync(logFile, 'utf8')).toBe(
+      '› Compiling\nerror: no such module\n› Build Failed\n'
+    );
+  });
+
+  it('writes nothing in inherit mode, where no byte passes through', async () => {
+    const child = mockSpawnChild({ piped: false });
+
+    const promise = spawnSubprocessAsync('expo', ['run:ios'], { output: 'inherit', logFile });
+    child.emit('close', 0, null);
+    await promise;
+
+    expect(vol.existsSync(logFile)).toBe(false);
   });
 });
