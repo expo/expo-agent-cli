@@ -114,11 +114,13 @@ it('keeps EAS error hook output out of Gradle error lines', async () => {
       'End phase: RUN_GRADLEW',
       'Start phase: ON_BUILD_ERROR_HOOK',
       'Error: could not send build notification',
+      'Duplicate class example.Type found in modules first.jar and second.jar',
+      '* What went wrong:',
     ].join('\n')
   );
   expect(result.exitCode).toBe(0);
   const report: ExplainReport = JSON.parse(result.stdout);
-  expect(report.failure?.phase).toBe('gradle');
+  expect(report.failure).toMatchObject({ phase: 'gradle', line: 4 });
   expect(report.errorLines.map(({ text }) => text)).toEqual([
     '> Task :app:compileDebugKotlin FAILED',
     'e: Main.kt:45: Unresolved reference',

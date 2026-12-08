@@ -78,6 +78,7 @@ interface Match {
   /** 1-based. */
   line: number;
   phaseIndex: number;
+  stepStart: number;
 }
 
 /**
@@ -118,11 +119,20 @@ export function extractFailure(
   const isPhaseAllowed = (phase: Phase['name']) => phaseAllowedOnPlatform(phase, platform);
   const matches: Match[] = [];
 
+  let stepStart = 0;
+  let beforeErrorHook: number | undefined;
   for (let index = 0; index < lines.length; index++) {
+    const marker = easPhaseMarker(lines[index]!);
+    if (marker) {
+      stepStart = index + 1;
+      if (marker.start && marker.name === 'ON_BUILD_ERROR_HOOK') {
+        beforeErrorHook ??= matches.length;
+      }
+    }
     const found = anchorFor(lines[index]!, isPhaseAllowed);
     if (found) {
       const line = index + 1;
-      matches.push({ ...found, line, phaseIndex: phaseIndexForLine(phases, line) });
+      matches.push({ ...found, line, phaseIndex: phaseIndexForLine(phases, line), stepStart });
     }
   }
 
@@ -130,7 +140,7 @@ export function extractFailure(
     return { phases: markPhaseStatuses(phases, -1), failure: null, otherFailures: [] };
   }
 
-  const chosen = chooseMatch(matches);
+  const chosen = chooseMatch(beforeErrorHook ? matches.slice(0, beforeErrorHook) : matches);
   const failure = toFailure(chosen, lines, phases, { contextBefore, contextAfter });
   const otherFailures = all
     ? matches
@@ -163,7 +173,10 @@ function chooseMatch(matches: Match[]): Match {
   // `* What went wrong:` long after the compiler error — one rule reads both, because the rule is
   // about the phase and not about the order the tool chose.
   const firstCauseInPhase = matches.find(
-    (candidate) => candidate.anchor.kind === 'cause' && candidate.phaseIndex === marker.phaseIndex
+    (candidate) =>
+      candidate.anchor.kind === 'cause' &&
+      candidate.phaseIndex === marker.phaseIndex &&
+      candidate.stepStart === marker.stepStart
   );
 
   return firstCauseInPhase ?? marker;
