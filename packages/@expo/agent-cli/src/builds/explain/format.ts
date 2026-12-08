@@ -24,7 +24,7 @@ export function formatExplainReport(report: ExplainReport): string {
   const row = (label: string, value: string) =>
     lines.push(`${chalk.dim(label.padEnd(LABEL_WIDTH))}${value}`);
 
-  row('log', report.source.kind === 'file' ? report.source.path! : 'stdin');
+  row('log', logLine(report.source));
   row('read', readLine(report));
   if (report.phases.length) {
     row('phases', phasesLine(report.phases));
@@ -85,6 +85,17 @@ export function formatExplainReport(report: ExplainReport): string {
   }
 
   return lines.join('\n');
+}
+
+function logLine(source: ExplainReport['source']): string {
+  switch (source.kind) {
+    case 'file':
+      return source.path!;
+    case 'stdin':
+      return 'stdin';
+    case 'eas':
+      return `EAS build ${source.buildId} ${chalk.dim(`(${source.logFiles} log ${source.logFiles === 1 ? 'file' : 'files'}, fetched from EAS)`)}`;
+  }
 }
 
 /** What was read, and what was dropped to read it. */

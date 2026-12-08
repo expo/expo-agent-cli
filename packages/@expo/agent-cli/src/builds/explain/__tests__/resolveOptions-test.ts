@@ -1,4 +1,4 @@
-// @ref llp/0012-build-explain.rfc.md §What ships, and what is reserved
+// @ref llp/0012-build-explain.rfc.md §What ships
 // The resolver is pure — argv and two facts about the environment in, options out — so every
 // combination a caller can type is asserted here, without a log and without a process.
 
@@ -41,33 +41,32 @@ describe('the input source', () => {
     expect(() => resolveExplainOptions([], TERMINAL)).toThrow(/stdin is a terminal/);
   });
 
-  it('refuses two sources rather than picking one', () => {
-    expect(() => resolveExplainOptions(['--file', 'a.log', '--stdin'], PIPED)).toThrow(
-      /Both --file and --stdin/
+  it.each([
+    [['--file', 'a.log', '--stdin']],
+    [['--file', 'a.log', 'build-1']],
+    [['--stdin', 'build-1']],
+  ])('refuses two sources in %j rather than picking one', (argv) => {
+    expect(() => resolveExplainOptions(argv, PIPED)).toThrow(
+      expect.objectContaining({ code: 'BAD_ARGS', message: expect.stringContaining('one log') })
     );
   });
 });
 
-describe('the reserved build-id positional', () => {
-  const BUILD_ID = '2f1c9f0e-6b1e-4a3d-9c1a-0b6f1e2d3c4a';
-
-  it('is a clear error, not a dropped argument', () => {
-    // llp/0010 §Registry rules (d): an argument a command has no place for is an error. Here it
-    // also has a *reason*, which is what separates this from a typo.
-    expect(() => resolveExplainOptions([BUILD_ID], PIPED)).toThrow(/cannot fetch a build's logs/);
+describe('the build id', () => {
+  it('reads an EAS build, over the stdin a pipe implies', () => {
+    expect(resolveExplainOptions(['build-1'], PIPED).source).toEqual({
+      kind: 'eas',
+      buildId: 'build-1',
+    });
   });
 
-  it('carries its own code, so an agent can branch on "not yet" rather than on "bad flag"', () => {
-    try {
-      resolveExplainOptions([BUILD_ID], PIPED);
-      throw new Error('expected a throw');
-    } catch (error: any) {
-      expect(error.code).toBe('BUILD_ID_UNSUPPORTED');
-      expect(error.suggestedCommand).toBe(`npx --yes eas-cli build:view ${BUILD_ID}`);
-      // The two forms that do work, in the line a reader acts on.
-      expect(error.message).toContain('--file');
-      expect(error.message).toContain('inspect:build-log');
-    }
+  it('refuses a second one', () => {
+    expect(() => resolveExplainOptions(['build-1', 'build-2'], PIPED)).toThrow(
+      expect.objectContaining({
+        code: 'BAD_ARGS',
+        message: expect.stringContaining('one EAS build id'),
+      })
+    );
   });
 });
 

@@ -8,9 +8,9 @@
 // implication is the other CLI's and this one does not depend on it.
 
 import { easCliArgs, easCliLabel, mayDownloadEasCli, type EasCli } from '../utils/easCli';
-import { readEasFailure } from '../utils/easFailure';
+import { describeLookupFailure, parseBuildView, runBuildViewAsync } from '../utils/easBuildView';
 import { spawnSubprocessAsync } from '../utils/subprocess';
-import { looksLikeWrapperCrash, runnerCrashReason, runnerNoiseReason } from '../utils/wrapperCrash';
+import { looksLikeWrapperCrash, runnerCrashReason } from '../utils/wrapperCrash';
 import type { CachedBuild } from './types';
 
 /**
@@ -92,7 +92,6 @@ export type BuildLookupOutcome =
   | { state: 'unknown'; reason: string };
 
 /** How much of another CLI's failure fits in a `reason`. */
-const REASON_MAX_LENGTH = 160;
 
 /**
  * Look for a finished EAS build made from this exact fingerprint.
@@ -167,11 +166,6 @@ export async function lookUpCachedBuildAsync(
   return readLookupPayload(result.stdout);
 }
 
-/** `build:view` accepts `--json` only [observed — eas-cli 24.10.0]. */
-export function buildViewArgs(buildId: string): string[] {
-  return ['build:view', buildId, '--json'];
-}
-
 /**
  * Which platform an EAS build was made for, or null when nothing established it.
  *
@@ -195,86 +189,11 @@ export async function lookUpBuildPlatformAsync(
   if (!easCli) {
     return null;
   }
-  const result = await spawnSubprocessAsync(
-    easCli.command,
-    easCliArgs(easCli, buildViewArgs(buildId)),
-    {
-      cwd: projectRoot,
-      output: 'capture',
-      timeoutMs,
-    }
-  );
+  const result = await runBuildViewAsync(easCli, projectRoot, buildId, timeoutMs);
   if (result.spawnError || result.timedOut || result.exitCode !== 0) {
     return null;
   }
-  return parseBuildPlatform(result.stdout);
-}
-
-/**
- * Read the platform out of an `eas build:view --json` payload.
- *
- * The payload is one `BuildFragment` object rather than the array `build:list` prints, so both
- * shapes are accepted: a caller that ends up with a list is reading the same field off its first
- * entry. `IOS`/`ANDROID` is how the GraphQL enum spells it, and the field is optional here for the
- * reason every field of another CLI's payload is: a shape that moved must answer null, not throw.
- */
-export function parseBuildPlatform(stdout: string): 'ios' | 'android' | null {
-  const start = stdout.search(/[[{]/);
-  if (start < 0) {
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout.slice(start));
-  } catch {
-    return null;
-  }
-  const build = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (build == null || typeof build !== 'object') {
-    return null;
-  }
-  const platform = (build as Record<string, unknown>).platform;
-  if (typeof platform !== 'string') {
-    return null;
-  }
-  const normalized = platform.toLowerCase();
-  return normalized === 'ios' || normalized === 'android' ? normalized : null;
-}
-
-/**
- * Why a lookup that ran did not answer, in the words the EAS CLI used (`readEasFailure` in
- * `src/utils/easFailure.ts`).
- *
- * What this returns is printed as what EAS answered about the caller's builds, so a line the
- * *package runner* wrote is the one thing it may not quote: `reason: "Resolving dependencies"` is bun
- * installing, and reads as a sentence about the account that no Expo service ever said
- * [observed — live, 2026-08-27]. That run says the runner failed to deliver the CLI instead.
- *
- * Exported for the tests.
- *
- * @param invocation how the runner and package spec are written, for the sentence about them.
- */
-export function describeLookupFailure(
-  result: { exitCode: number | null; stdout: string; stderr: string },
-  invocation: string
-): string {
-  const said = readEasFailure(result);
-  switch (said.kind) {
-    case 'runner-only':
-      return runnerNoiseReason(
-        { tool: 'eas', exitCode: result.exitCode },
-        invocation,
-        said.runnerLine
-      );
-    case 'cause':
-      return said.cause.summary;
-    case 'line':
-      return said.line.length > REASON_MAX_LENGTH
-        ? `${said.line.slice(0, REASON_MAX_LENGTH).trimEnd()}…`
-        : said.line;
-    case 'nothing':
-      return 'the EAS CLI refused the lookup and printed nothing';
-  }
+  return parseBuildView(result.stdout)?.platform ?? null;
 }
 
 /**

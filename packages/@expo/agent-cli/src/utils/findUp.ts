@@ -39,8 +39,13 @@ export function findUpProjectRootOrAssert(cwd: string): string {
  * themselves, in their own words.
  */
 export function findUpProjectRootOrCwd(cwd: string): string {
+  return findUpProjectRootOrNull(cwd) ?? cwd;
+}
+
+/** The project root of a directory, or null when it is inside no project. */
+export function findUpProjectRootOrNull(cwd: string): string | null {
   const projectRoot = findUpProjectRoot(cwd);
-  return projectRoot ? path.dirname(projectRoot) : cwd;
+  return projectRoot ? path.dirname(projectRoot) : null;
 }
 
 function findUpProjectRoot(root: string): string | null {

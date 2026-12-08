@@ -19,11 +19,12 @@ import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 
 export const inspectBuildLogHelp: CommandHelp = {
   command: 'inspect:build-log',
-  usage: `${PROGRAM_PREFIX} inspect:build-log --file <path> | --stdin`,
+  usage: `${PROGRAM_PREFIX} inspect:build-log --file <path> | --stdin | <build-id>`,
   options: [
     `--file <path>          Read the log from this file`,
     `--stdin                Read the log from stdin. Implied when stdin is not a terminal`,
-    `--ios | --android      Narrow the rules to one platform's phases`,
+    `--ios | --android      Narrow the rules to one platform's phases. With a build id, the\n` +
+      `                       build's own platform is used when neither is passed`,
     `--context <n[:m]>      Lines of context around the match. Default: 8 before, 20 after`,
     `--all                  Report every match, not only the failing phase's first`,
     `--json                 Print the report as JSON`,
@@ -34,6 +35,10 @@ export const inspectBuildLogHelp: CommandHelp = {
     {
       run: `${PROGRAM_PREFIX} inspect:build-log --file ~/Downloads/xcodebuild.log`,
       gets: 'the failing phase, the line it failed on, and the lines around it',
+    },
+    {
+      run: `${PROGRAM_PREFIX} inspect:build-log <build-id>`,
+      gets: 'the same for an EAS build, its log fetched from EAS',
     },
     {
       run: `${PROGRAM_PREFIX} inspect:build-log --stdin --json`,
@@ -56,9 +61,8 @@ export const inspectBuildLogHelp: CommandHelp = {
     `tool marked as an error, in the failing phase or the end of the log, rule or no rule.`,
     `Exit codes: 0 a report was produced, "no error located" included · 1 no report could be`,
     `produced · 22 what arrived is not text, most often a log still brotli-compressed.`,
-    `"${PROGRAM_PREFIX} inspect:build-log <build-id>" is reserved and does not work yet: eas-cli has no`,
-    `build:logs, so an EAS build's log has to be saved and passed with --file. Run`,
-    `"${easCommandPrefix()} build:view" for where those files are.`,
+    `<build-id> reads the log of that EAS build: "${easCommandPrefix()} build:view <build-id> --json"`,
+    `names its log files, and they are downloaded and decoded here.`,
   ],
 };
 
@@ -76,8 +80,6 @@ export const agentCliInspectBuildLog: Command = async (argv) => {
       // CommandError.
       permissive: true,
       command: 'inspect:build-log',
-      // The build-id positional is reserved rather than rejected here: `resolveExplainOptions`
-      // owns the message that says why it does not work yet and what does.
       positionalArgs: 'own',
     }
   );

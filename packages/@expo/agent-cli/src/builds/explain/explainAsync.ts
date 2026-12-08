@@ -1,10 +1,12 @@
 // @ref llp/0012-build-explain.rfc.md
-// `@expo/agent-cli inspect:build-log --file <path>` / `--stdin`: read a build log and say what failed in it.
+// `@expo/agent-cli inspect:build-log --file <path>` / `--stdin` / `<build-id>`: read a build log and say what failed in it.
 //
 // Orchestration only. Every decision the command makes lives in a pure module next to this one —
 // `readLog` streams the bytes, `phases` cuts them into steps, `anchors` is the rule table,
 // `extract` picks the one match the report is about — so the answer a fixture pins is the answer
 // the command gives.
+
+import { Readable } from 'node:stream';
 
 import { event } from '../../events';
 import { EXIT_OUTCOME_TIMEOUT } from '../../exitCodes';
@@ -12,6 +14,8 @@ import { buildExplainFollowUps, followUpsEnabled, reportFollowUps } from '../../
 import * as Log from '../../log';
 import { PROGRAM_PREFIX } from '../../programName';
 import { CommandError } from '../../utils/errors';
+import { findUpProjectRootOrNull } from '../../utils/findUp';
+import { fetchEasBuildLogAsync, type EasBuildLog } from './easLog';
 import { collectErrorLines, extractFailure, logTail } from './extract';
 import { formatExplainReport } from './format';
 import { detectPhases } from './phases';
@@ -29,8 +33,17 @@ import { easCommandPrefix } from '../../utils/easCli';
  *   through a `CommandError` rather than through this function.
  */
 export async function explainAsync(options: ExplainOptions): Promise<void> {
-  const read =
-    options.source.kind === 'file'
+  // @ref llp/0012-build-explain.rfc.md §What ships
+  const eas =
+    options.source.kind === 'eas'
+      ? await fetchEasBuildLogAsync(findUpProjectRootOrNull(process.cwd()), {
+          buildId: options.source.buildId,
+          platform: options.platform,
+        })
+      : null;
+  const read = eas
+    ? await readLogStreamAsync(Readable.from(eas.chunks))
+    : options.source.kind === 'file'
       ? await readLogFileAsync(options.source.path)
       : await readLogStreamAsync(process.stdin);
 
@@ -42,7 +55,7 @@ export async function explainAsync(options: ExplainOptions): Promise<void> {
     throw notALogError(options, read.controlRatio);
   }
 
-  const report = buildExplainReport(read, options);
+  const report = buildExplainReport(read, options, eas);
 
   event('build_explain', {
     source: report.source.kind,
@@ -72,10 +85,15 @@ export async function explainAsync(options: ExplainOptions): Promise<void> {
  * (llp/0006 §Output contract), and they must not depend on what the log held — an agent reading
  * `failure` on a log with no error in it gets `null`, not a missing key.
  */
-export function buildExplainReport(read: ReadLogResult, options: ExplainOptions): ExplainReport {
-  const phases = detectPhases(read.lines, options.platform);
+export function buildExplainReport(
+  read: ReadLogResult,
+  options: ExplainOptions,
+  eas: Pick<EasBuildLog, 'platform' | 'logFiles'> | null = null
+): ExplainReport {
+  const platform = eas?.platform ?? options.platform;
+  const phases = detectPhases(read.lines, platform);
   const extracted = extractFailure(read.lines, phases, {
-    platform: options.platform,
+    platform,
     contextBefore: options.contextBefore,
     contextAfter: options.contextAfter,
     all: options.all,
@@ -94,7 +112,9 @@ export function buildExplainReport(read: ReadLogResult, options: ExplainOptions)
     source: {
       kind: options.source.kind,
       path: options.source.kind === 'file' ? options.source.path : null,
-      platform: options.platform,
+      buildId: options.source.kind === 'eas' ? options.source.buildId : null,
+      logFiles: eas?.logFiles ?? null,
+      platform,
       bytes: read.bytes,
       lines: read.lines.length,
       truncated: read.truncated,
@@ -126,17 +146,25 @@ export function buildExplainReport(read: ReadLogResult, options: ExplainOptions)
  * anything at all and an agent has to carry them through its own context.
  */
 function notALogError(options: ExplainOptions, controlRatio: number): CommandError {
-  const where = options.source.kind === 'file' ? options.source.path : 'the data on stdin';
-  const error = new CommandError(
-    'LOG_NOT_TEXT',
-    [
-      `${where} is not a build log, so nothing was read from it.`,
-      `Why: ${Math.round(controlRatio * 100)}% of the start of it is control characters, which no log contains — this is binary, and the usual reason is a log that is still compressed. EAS serves build logs brotli-encoded, so a response saved without decoding it looks exactly like this. Reporting "no error located" for it would say the build passed.`,
-      `How: decode it first — "brotli --decompress --output build.log build.log.br", or "curl --compressed" when fetching it — then pass the decoded file with "--file build.log". "${easCommandPrefix()} build:view <id>" prints where a build's logs are.`,
-    ].join('\n')
-  );
+  const binary = `${Math.round(controlRatio * 100)}% of the start of it is control characters, which no log contains.`;
+  const lines =
+    options.source.kind === 'eas'
+      ? [
+          `The log of EAS build ${options.source.buildId} is not a build log, so nothing was read from it.`,
+          `Why: ${binary} This CLI already decoded it from brotli where it was compressed, so what EAS served is not a text log. Reporting "no error located" for it would say the build passed.`,
+          `How: run "${easCommandPrefix()} build:view ${options.source.buildId}" to see what EAS has for the build, or open its log on expo.dev.`,
+        ]
+      : [
+          `${options.source.kind === 'file' ? options.source.path : 'The data on stdin'} is not a build log, so nothing was read from it.`,
+          `Why: ${binary} This is binary, and the usual reason is a log that is still compressed. EAS serves build logs brotli-encoded, so a response saved without decoding it looks exactly like this. Reporting "no error located" for it would say the build passed.`,
+          `How: decode it first — "brotli --decompress --output build.log build.log.br", or "curl --compressed" when fetching it — then pass the decoded file with "--file build.log". Or pass the EAS build id, and this command fetches and decodes the log itself.`,
+        ];
+  const error = new CommandError('LOG_NOT_TEXT', lines.join('\n'));
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
-  error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --help`;
+  error.suggestedCommand =
+    options.source.kind === 'eas'
+      ? `${easCommandPrefix()} build:view ${options.source.buildId}`
+      : `${PROGRAM_PREFIX} inspect:build-log --help`;
   return error;
 }
 
@@ -148,20 +176,30 @@ function notALogError(options: ExplainOptions, controlRatio: number): CommandErr
  * never arrived. Reporting the first for the second would tell an agent its build log is clean.
  */
 function emptyLogError(options: ExplainOptions): CommandError {
-  const error = new CommandError(
-    'EMPTY_LOG',
-    options.source.kind === 'stdin'
-      ? [
-          `Nothing arrived on stdin, so there is no log to explain.`,
-          `Why: this run read stdin because it is not a terminal, and the stream closed without a byte on it. An empty log is not a log with no errors in it — nothing was read at all.`,
-          `How: check that the command on the left of the pipe wrote something, and that its errors are included: "${PROGRAM_PREFIX} run:ios 2>&1 | ${PROGRAM_PREFIX} inspect:build-log". Or read a saved log with "--file <path>".`,
-        ].join('\n')
-      : [
-          `The log at ${options.source.path} is empty, so there is nothing to explain.`,
-          `Why: the file exists and was read, and it held no bytes. An empty log is not a log with no errors in it.`,
-          `How: check that the build actually wrote to this path, and that stderr was captured too: "${PROGRAM_PREFIX} run:ios > build.log 2>&1".`,
-        ].join('\n')
-  );
+  const error = new CommandError('EMPTY_LOG', emptyLogMessage(options.source).join('\n'));
   error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --help`;
   return error;
+}
+
+function emptyLogMessage(source: ExplainOptions['source']): string[] {
+  switch (source.kind) {
+    case 'stdin':
+      return [
+        `Nothing arrived on stdin, so there is no log to explain.`,
+        `Why: this run read stdin because it is not a terminal, and the stream closed without a byte on it. An empty log is not a log with no errors in it — nothing was read at all.`,
+        `How: check that the command on the left of the pipe wrote something, and that its errors are included: "${PROGRAM_PREFIX} run:ios 2>&1 | ${PROGRAM_PREFIX} inspect:build-log". Or read a saved log with "--file <path>".`,
+      ];
+    case 'file':
+      return [
+        `The log at ${source.path} is empty, so there is nothing to explain.`,
+        `Why: the file exists and was read, and it held no bytes. An empty log is not a log with no errors in it.`,
+        `How: check that the build actually wrote to this path, and that stderr was captured too: "${PROGRAM_PREFIX} run:ios > build.log 2>&1".`,
+      ];
+    case 'eas':
+      return [
+        `The log files of EAS build ${source.buildId} hold no bytes, so there is nothing to explain.`,
+        `Why: EAS named the files and they downloaded, and every one is empty. An empty log is not a log with no errors in it.`,
+        `How: run "${easCommandPrefix()} build:view ${source.buildId}" to see what EAS has for the build.`,
+      ];
+  }
 }

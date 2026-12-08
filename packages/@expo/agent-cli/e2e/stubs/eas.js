@@ -52,8 +52,11 @@
 //   equal, empty fingerprints)
 // - STUB_EAS_COMPARE_EXIT: a refusal, with one `Error:` line on stderr
 //
-// `build:view <id>`: an iOS build
-// - STUB_EAS_BUILD_VIEW_EXIT: a refusal, with one `Error:` line on stderr
+// `build:view <id>`
+// - STUB_EAS_BUILD_VIEW_PLATFORM: the platform of the build (default `IOS`)
+// - STUB_EAS_BUILD_VIEW_LOG_FILES: a JSON array of URLs printed as `logFileUrls` (default none)
+// - STUB_EAS_BUILD_VIEW_EXIT / STUB_EAS_BUILD_VIEW_STDERR: a refusal, and what goes to stderr
+//   (default one `Error:` line naming a build that does not exist)
 //
 // `simulator:availability`
 // - STUB_SIM_AVAILABLE: `false` for an account without the feature
@@ -312,14 +315,20 @@ if (command === 'fingerprint:compare') {
 if (command === 'build:view') {
   const exitCode = Number(process.env.STUB_EAS_BUILD_VIEW_EXIT || 0);
   if (exitCode !== 0) {
-    exitWith(process.stderr, `    Error: Build with ID ${args[1]} does not exist.`, exitCode);
+    exitWith(
+      process.stderr,
+      process.env.STUB_EAS_BUILD_VIEW_STDERR ||
+        `    Error: Build with ID ${args[1]} does not exist.`,
+      exitCode
+    );
   }
   printJson({
     id: args[1],
     status: 'FINISHED',
-    platform: 'IOS',
+    platform: process.env.STUB_EAS_BUILD_VIEW_PLATFORM || 'IOS',
     buildProfile: 'simulator',
     createdAt: '2026-08-19T17:37:12.674Z',
+    logFileUrls: JSON.parse(process.env.STUB_EAS_BUILD_VIEW_LOG_FILES || '[]'),
   });
   process.exit(0);
 }

@@ -1,18 +1,22 @@
-// @ref llp/0012-build-explain.rfc.md §What ships, and what is reserved
+// @ref llp/0012-build-explain.rfc.md §What ships
 // Argument resolution for `@expo/agent-cli inspect:build-log`. Pure: argv in, options out, `CommandError` for
 // anything a caller can get wrong, so every combination is unit-testable without a log.
 
 import path from 'node:path';
 
 import type { NativePlatform } from '../../plan/types';
-import { PROGRAM_NAME, PROGRAM_PREFIX } from '../../programName';
+import { PROGRAM_PREFIX } from '../../programName';
 import { parseArgsOrThrow } from '../../utils/args';
 import { CommandError } from '../../utils/errors';
 import { DEFAULT_CONTEXT_AFTER, DEFAULT_CONTEXT_BEFORE } from './extract';
-import { easCommandPrefix } from '../../utils/easCli';
+
+export type ExplainSourceOption =
+  | { kind: 'file'; path: string }
+  | { kind: 'stdin' }
+  | { kind: 'eas'; buildId: string };
 
 export interface ExplainOptions {
-  source: { kind: 'file'; path: string } | { kind: 'stdin' };
+  source: ExplainSourceOption;
   /** The `--ios` / `--android` hint, which narrows the rule table. Null when the caller passed none. */
   platform: NativePlatform | null;
   contextBefore: number;
@@ -47,35 +51,37 @@ export interface ResolveExplainContext {
 /**
  * Resolve the arguments of `@expo/agent-cli inspect:build-log`.
  *
- * @throws {CommandError} `BAD_ARGS` for two input sources, both platform flags, the retired
- *   `--platform`, an unusable `--context`, or no input source at all on a terminal;
- *   `BUILD_ID_UNSUPPORTED` for the reserved positional.
+ * @throws {CommandError} `BAD_ARGS` for two input sources, two build ids, both platform flags,
+ *   the retired `--platform`, an unusable `--context`, or no input source at all on a terminal.
  */
 export function resolveExplainOptions(
   argv: string[],
   { stdinIsTTY, cwd }: ResolveExplainContext
 ): ExplainOptions {
   const args = parseArgsOrThrow(EXPLAIN_ARGS, argv, 'inspect:build-log');
-  const positional = args._.map(String);
-
-  if (positional.length > 0) {
-    throw buildIdUnsupported(positional[0]!);
-  }
-
+  const buildId = resolveBuildId(args._.map(String));
   const file = args['--file'];
   const stdin = !!args['--stdin'];
-  if (file && stdin) {
+  const named = [
+    file ? `--file ${file}` : null,
+    stdin ? '--stdin' : null,
+    buildId ? `the build id ${buildId}` : null,
+  ].filter((name): name is string => name != null);
+  if (named.length > 1) {
     throw new CommandError(
       'BAD_ARGS',
       [
-        `Both --file and --stdin were passed, and a report is about one log.`,
+        `${named.join(' and ')} were passed, and a report is about one log.`,
         `Why: reading two sources would mean either concatenating logs from different builds or silently ignoring one of them, and both produce a report that is about no single run.`,
-        `How: pass "--file ${file}" to read that file, or "--stdin" to read what is piped in.`,
+        `How: pass one of "--file <path>" for a saved log, "--stdin" for what is piped in, or an EAS build id.`,
       ].join('\n')
     );
   }
 
-  const source = resolveSource({ file, stdin, stdinIsTTY, cwd });
+  // A build id wins over the stdin that is implied when stdin is not a terminal.
+  const source: ExplainSourceOption = buildId
+    ? { kind: 'eas', buildId }
+    : resolveSource({ file, stdin, stdinIsTTY, cwd });
   const platform = resolvePlatform({
     ios: !!args['--ios'],
     android: !!args['--android'],
@@ -94,8 +100,18 @@ export function resolveExplainOptions(
   };
 }
 
+function resolveBuildId(positional: string[]): string | null {
+  if (positional.length > 1) {
+    throw new CommandError(
+      'BAD_ARGS',
+      `${positional.length} arguments were passed, and inspect:build-log reads one EAS build id. Run "${PROGRAM_PREFIX} inspect:build-log ${positional[0]}".`
+    );
+  }
+  return positional[0]?.trim() || null;
+}
+
 /**
- * Which of the two sources this run reads.
+ * Which of the local sources this run reads.
  *
  * With neither flag, a run whose stdin is *not* a terminal is being piped to, so `--stdin` is
  * implied — `eas build:view … | @expo/agent-cli inspect:build-log` is the shape the command is for. A run on
@@ -112,7 +128,7 @@ function resolveSource({
   stdin: boolean;
   stdinIsTTY: boolean;
   cwd: string;
-}): ExplainOptions['source'] {
+}): ExplainSourceOption {
   if (file) {
     return { kind: 'file', path: path.resolve(cwd, file) };
   }
@@ -122,9 +138,9 @@ function resolveSource({
   const error = new CommandError(
     'BAD_ARGS',
     [
-      `No log to explain: neither --file nor --stdin was passed, and stdin is a terminal.`,
+      `No log to explain: no --file, --stdin or build id was passed, and stdin is a terminal.`,
       `Why: this command reads a build log and reports what failed in it. On a terminal there is nothing being piped in, so waiting on stdin would hang instead of answering.`,
-      `How: run "${PROGRAM_PREFIX} inspect:build-log --file <path>", or pipe a log in: "cat build.log | ${PROGRAM_PREFIX} inspect:build-log".`,
+      `How: run "${PROGRAM_PREFIX} inspect:build-log --file <path>", pass an EAS build id ("${PROGRAM_PREFIX} inspect:build-log <build-id>"), or pipe a log in: "cat build.log | ${PROGRAM_PREFIX} inspect:build-log".`,
     ].join('\n')
   );
   error.suggestedCommand = `${PROGRAM_PREFIX} inspect:build-log --help`;
@@ -201,28 +217,4 @@ function badContext(value: string): CommandError {
       `How: pass "--context 12" for twelve lines each side, or "--context 8:20" for eight before and twenty after.`,
     ].join('\n')
   );
-}
-
-/**
- * The error for the positional argument this command reserves but does not read yet.
- *
- * The build-id form is the whole reason the argument is reserved rather than rejected as a stray:
- * `@expo/agent-cli inspect:build-log <build-id>` is the command an agent will reach for, and it will exist.
- * Until it does, saying so precisely — and naming the two forms that work today — is a better
- * answer than the generic "reads no positional arguments" of `positionalArgs: 'none'`, which
- * would send the reader looking for a typo instead of for the flag.
- *
- * @see llp/0010-agent-conventions.rfc.md §Upstream asks, `eas build:logs`
- */
-function buildIdUnsupported(value: string): CommandError {
-  const error = new CommandError(
-    'BUILD_ID_UNSUPPORTED',
-    [
-      `"${PROGRAM_NAME} inspect:build-log ${value}" cannot fetch a build's logs yet, so it has nothing to explain.`,
-      `Why: eas-cli has no "build:logs" command, so there is no supported way for this CLI to read an EAS build's log. The argument is reserved for when there is; it is not a typo.`,
-      `How: save the log and pass it in — "${easCommandPrefix()} build:view ${value}" prints where the log files are — then run "${PROGRAM_PREFIX} inspect:build-log --file <path>". A local build's output pipes straight in: "${PROGRAM_PREFIX} run:ios 2>&1 | ${PROGRAM_PREFIX} inspect:build-log".`,
-    ].join('\n')
-  );
-  error.suggestedCommand = `${easCommandPrefix()} build:view ${value}`;
-  return error;
 }
