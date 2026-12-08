@@ -69,7 +69,7 @@ Last marker decides the phase, because a build stops where it fails, and every m
 - `medium`: a `cause` matched, but no phase anchor claimed the region around it.
 - `low`: only a `summary` matched. The signature names the tool that stopped and nothing about why, and `logTail` is where the answer is.
 
-`--platform ios|android` narrows the table by ruling out the other platform's phases. With no hint every rule runs, because a wrong guess is worse than a wide one.
+`--ios` or `--android` narrows the table by ruling out the other platform's phases. With no hint every rule runs, because a wrong guess is worse than a wide one. Both at once is `BAD_ARGS`. The flags are the spelling `dev` and `smoke` take. The older `--platform` (and `-p`) is still parsed, only to answer `BAD_ARGS` with the flag that replaced it (unit test `resolveOptions-test`, e2e `inspect-build-log-test`).
 
 ## Exit codes
 
