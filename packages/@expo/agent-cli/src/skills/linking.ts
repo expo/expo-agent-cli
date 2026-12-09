@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
+import { readIndexedSkillsAsync } from '../agents/skillIndex';
 import { Log } from '../log';
 import { directoryExistsAsync, ensureDirectoryAsync } from '../utils/dir';
 import { toPosixPath } from '../utils/filePath';
@@ -114,6 +115,8 @@ export async function restoreSkillLinksAsync(
 ): Promise<number> {
   const ignoredLinks = await readIgnoredSkillLinksAsync(projectRoot);
   if (!ignoredLinks.size) return 0;
+  const indexedSkills = await readIndexedSkillsAsync(projectRoot, skills);
+  if (!indexedSkills.size) return 0;
 
   const owners = new Map<string, DiscoveredSkill | null>();
   for (const skill of skills) {
@@ -123,8 +126,21 @@ export async function restoreSkillLinksAsync(
   let restored = 0;
   for (const agentDir of agentDirs) {
     const agentDirPath = path.join(projectRoot, agentDir);
+    // Relative targets resolve from the physical parent. Do not write through an agent directory
+    // redirected by a symlink or junction.
+    let parent = projectRoot;
+    let redirected = false;
+    for (const segment of agentDir.split('/')) {
+      parent = path.join(parent, segment);
+      if ((await lstatAsync(parent))?.isSymbolicLink()) {
+        redirected = true;
+        break;
+      }
+    }
+    if (redirected) continue;
     for (const skill of owners.values()) {
-      if (!skill || !ignoredLinks.has(toPosixPath(path.join(agentDir, skill.linkName)))) continue;
+      if (!skill || !indexedSkills.has(skill)) continue;
+      if (!ignoredLinks.has(toPosixPath(path.join(agentDir, skill.linkName)))) continue;
       const linkPath = path.join(agentDirPath, skill.linkName);
       if (await lstatAsync(linkPath)) continue;
       await ensureDirectoryAsync(agentDirPath);
@@ -142,7 +158,7 @@ async function readIgnoredSkillLinksAsync(projectRoot: string): Promise<Set<stri
     .catch(() => '');
   const lines = contents.split(/\r?\n/);
   const start = lines.indexOf(GIT_IGNORE_START);
-  const end = lines.indexOf(GIT_IGNORE_END, start + 1);
+  const end = findIgnoreBlockEnd(lines, start);
   return new Set(start >= 0 && end > start ? lines.slice(start + 1, end) : []);
 }
 
@@ -196,16 +212,17 @@ export async function updateGitIgnoreAsync(
   const blockLines = links.length ? [GIT_IGNORE_START, ...links, GIT_IGNORE_END] : [];
   const start = findIgnoreMarker(nextLines, GIT_IGNORE_START, 0);
   if (start >= 0) {
-    const end = findIgnoreMarker(nextLines, GIT_IGNORE_END, start + 1);
+    const end = findIgnoreBlockEnd(nextLines, start);
+    if (end < 0) return false;
     const suffix = nextLines[start]!.endsWith('\r') ? '\r' : '';
     const replacement = blockLines.map((line) => line + suffix);
-    nextLines.splice(start, (end >= 0 ? end + 1 : nextLines.length) - start, ...replacement);
+    nextLines.splice(start, end - start + 1, ...replacement);
 
     // Older versions could append an LF block after a CRLF block.
     const searchFrom = start + replacement.length;
     let duplicate = findIgnoreMarker(nextLines, GIT_IGNORE_START, searchFrom);
     while (duplicate >= 0) {
-      const duplicateEnd = findIgnoreMarker(nextLines, GIT_IGNORE_END, duplicate + 1);
+      const duplicateEnd = findIgnoreBlockEnd(nextLines, duplicate);
       if (duplicateEnd < 0) break;
       nextLines.splice(duplicate, duplicateEnd - duplicate + 1);
       duplicate = findIgnoreMarker(nextLines, GIT_IGNORE_START, searchFrom);
@@ -234,6 +251,12 @@ export async function updateGitIgnoreAsync(
 
 function findIgnoreMarker(lines: string[], marker: string, from: number): number {
   return lines.findIndex((line, index) => index >= from && line.replace(/\r$/, '') === marker);
+}
+
+function findIgnoreBlockEnd(lines: string[], start: number): number {
+  const end = findIgnoreMarker(lines, GIT_IGNORE_END, start + 1);
+  const nextStart = findIgnoreMarker(lines, GIT_IGNORE_START, start + 1);
+  return nextStart >= 0 && nextStart < end ? -1 : end;
 }
 
 /** Deduplicate same-named skills from different packages, the first package in sorted order wins. */

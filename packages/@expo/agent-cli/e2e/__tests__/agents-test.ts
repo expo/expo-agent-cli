@@ -373,6 +373,11 @@ describe('@expo/agent-cli agents:setup', () => {
       expect(readProjectFile(worktree, '.gitignore')).toBe(
         gitIgnore!.split('# @generated expo skills start')[0]
       );
+      // Older cleanup removed the index row but left the CRLF ignore records.
+      await fs.promises.writeFile(path.join(worktree, '.gitignore'), gitIgnore!);
+      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json']);
+      expect(fs.existsSync(link)).toBe(false);
+      expect(readProjectFile(worktree, 'AGENTS.md')).toContain('No linked package skills');
     } finally {
       await fs.promises.rm(worktree, { recursive: true, force: true });
     }

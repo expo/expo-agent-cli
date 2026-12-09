@@ -2,6 +2,8 @@ import fs from 'fs';
 import { vol } from 'memfs';
 import path from 'path';
 
+import { applyManagedBlock } from '../../agents/agentsMd';
+import { renderSkillIndex } from '../../agents/skillIndex';
 import { Log } from '../../log';
 import { toPosixPath } from '../../utils/filePath';
 import {
@@ -74,6 +76,29 @@ afterEach(() => {
 
 describe(restoreSkillLinksAsync, () => {
   const duplicate = { ...routerSkill, linkName: uiSkill.linkName };
+  beforeEach(() => {
+    vol.fromJSON(
+      {
+        'AGENTS.md': applyManagedBlock(null, renderSkillIndex([uiSkill, routerSkill])),
+      },
+      projectRoot
+    );
+  });
+
+  it('should leave a redirected agent directory untouched', async () => {
+    vol.fromJSON(
+      {
+        '.gitignore':
+          '# @generated expo skills start\n.claude/skills/expo-ui\n# @generated expo skills end\n',
+      },
+      projectRoot
+    );
+    vol.mkdirSync('/outside');
+    vol.symlinkSync('/outside', inProject('.claude'));
+
+    expect(await restoreSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills'])).toBe(0);
+    expect(vol.readdirSync('/outside')).toEqual([]);
+  });
 
   it.each([
     { reason: 'ambiguous', candidates: [duplicate, uiSkill], existing: null },
@@ -453,6 +478,14 @@ describe(updateGitIgnoreAsync, () => {
       expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(`node_modules/${eol}build/\n`);
     }
   );
+
+  it('should preserve rules below an unmatched CRLF marker', async () => {
+    const contents = 'node_modules/\r\n# @generated expo skills start\r\nuser-cache/\r\n';
+    vol.fromJSON({ '.gitignore': contents }, projectRoot);
+
+    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(false);
+    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(contents);
+  });
 
   it('should not create a .gitignore when there are no managed links', async () => {
     await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(false);
