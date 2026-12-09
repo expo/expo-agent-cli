@@ -4,8 +4,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+import { writeFileAtomicAsync } from '../utils/atomicWrite';
 import { CommandError } from '../utils/errors';
-import { getExpoHomeDirectory } from '../utils/expoHome';
+import { getAgentCliHomeDirectory } from '../utils/expoHome';
 import {
   bundleTargetDir,
   isVersionBundleName,
@@ -42,7 +43,7 @@ export interface DocsManifest {
 
 export function docsCacheDir(): string {
   const dir = process.env.AGENT_CLI_DOCS_DIR;
-  return dir ? path.resolve(dir) : path.join(getExpoHomeDirectory(), 'agent-cli', 'docs');
+  return dir ? path.resolve(dir) : path.join(getAgentCliHomeDirectory(), 'docs');
 }
 
 export function versionDir(dir: string, version: VersionBundleName): string {
@@ -85,9 +86,7 @@ export async function readManifestAsync(dir: string): Promise<DocsManifest | nul
 
 export async function writeManifestAsync(dir: string, manifest: DocsManifest): Promise<void> {
   const file = path.join(dir, MANIFEST_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.promises.writeFile(tmp, JSON.stringify(manifest, null, 2) + '\n');
-  await fs.promises.rename(tmp, file);
+  await writeFileAtomicAsync(file, JSON.stringify(manifest, null, 2) + '\n');
 }
 
 export interface DocsLockOptions {

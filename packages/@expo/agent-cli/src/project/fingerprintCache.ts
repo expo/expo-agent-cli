@@ -17,6 +17,7 @@
 import fs from 'fs';
 import path from 'path';
 
+import { writeFileAtomicAsync } from '../utils/atomicWrite';
 import { ensureDotExpoProjectDirectoryInitialized } from '../utils/dotExpo';
 import { debugEvent } from './events';
 import type { FingerprintSource } from './fingerprint';
@@ -270,7 +271,6 @@ async function writeEntryAsync(
 ): Promise<void> {
   const { hash, sources, manifest, cliVersion } = options;
   const recordPath = getRecordPath(projectRoot);
-  const temporaryPath = `${recordPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
     const after = await buildFingerprintKeyManifestAsync(projectRoot);
     if (!after.cacheable || !manifestsMatch(manifest, after)) {
@@ -295,16 +295,14 @@ async function writeEntryAsync(
     //
     // Not pretty-printed, for the reason `agent-cli-last-build.json` is not: the `sources` of a real
     // project are tens of thousands of bytes and nobody reads this file by hand.
-    await fs.promises.writeFile(
-      temporaryPath,
+    await writeFileAtomicAsync(
+      recordPath,
       JSON.stringify({
         version: FINGERPRINT_CACHE_SCHEMA_VERSION,
         entries: { ...entries, [fingerprintCacheKey(options)]: entry },
       }) + '\n'
     );
-    await fs.promises.rename(temporaryPath, recordPath);
   } catch (error) {
-    await fs.promises.rm(temporaryPath, { force: true }).catch(() => {});
     debugEvent('fingerprint_cache_write_failed', {
       error: debugEvent.error(error as Error),
     });

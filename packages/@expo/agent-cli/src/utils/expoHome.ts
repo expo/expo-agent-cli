@@ -13,3 +13,7 @@ export function getExpoHomeDirectory(): string {
     )
   );
 }
+
+export function getAgentCliHomeDirectory(): string {
+  return path.join(getExpoHomeDirectory(), 'agent-cli');
+}
