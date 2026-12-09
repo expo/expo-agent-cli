@@ -3,7 +3,6 @@
 // for errors, and print the answer. This is the step that turns "I think the fix works" into
 // "I read the value out of the running app".
 
-import type { DevServerLogEntry } from '../dev/logErrors';
 import { event } from '../events';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { buildRuntimeErrorsFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
@@ -31,7 +30,8 @@ import { preflightRuntimeAsync, type RuntimeContext } from './preflight';
 import type { RuntimeEvalOptions, RuntimeErrorsOptions } from './resolveOptions';
 import { CdpRuntimeErrorCollector, type RuntimeErrorRecord } from './runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from './symbolicate';
-import { classifyTargets } from './targetSelection';
+import { markDevServerLog, readRuntimeErrorLog } from './runtimeErrorLog';
+import { platformOfTarget } from './targetPlatform';
 import type { OutcomeExitCode } from '../exitCodes';
 
 // The family's shared type, re-exported from where it was first defined so that the commands and
@@ -180,16 +180,6 @@ export function evaluateUnsupportedError(devServerUrl: string): CommandError {
   return error;
 }
 
-/** The platforms, other than the requested one, that have an app on the dev server. */
-function otherPlatformsOf(
-  targets: Parameters<typeof classifyTargets>[0],
-  targetSelection: Parameters<typeof classifyTargets>[1],
-  deviceInventory: Parameters<typeof classifyTargets>[2]
-): NativePlatform[] {
-  const { otherPlatform } = classifyTargets(targets, targetSelection, deviceInventory);
-  return [...new Set(otherPlatform.map((entry) => entry.platform))].sort();
-}
-
 /** The error for a debugger window that could not be read. */
 function runtimeErrorsFailedError(devServerUrl: string, error: unknown): CommandError {
   if (error instanceof CommandError) {
@@ -232,19 +222,9 @@ export async function runtimeErrorsAsync(
   );
   const { devServerUrl, targetSelection, deviceInventory } = connection;
 
-  // @ref ../dev/logErrors — F105. Which *other* platforms have an app on this dev server, because
-  // the log fallback below cannot tell their lines from this one's and a caveat that does not say so
-  // is the overclaim. Computed from the read the preflight already made, so it costs nothing.
-  const otherPlatformsConnected = otherPlatformsOf(
-    connection.targets,
-    targetSelection,
-    deviceInventory
-  );
-
-  // Marked before the window opens, so the log read below is bounded the same way the debugger
-  // window is: a log is cumulative, and reporting all of it as "what happened while I watched"
-  // would be the same overclaim the empty window was, pointed the other way.
-  const logMark = markDevServerLog(context.projectRoot ?? null);
+  const projectRoot = context.projectRoot ?? null;
+  const logMark = markDevServerLog(projectRoot);
+  const windowStart = Date.now();
 
   let errors: RuntimeErrorRecord[];
   const collector = new CdpRuntimeErrorCollector({
@@ -260,7 +240,7 @@ export async function runtimeErrorsAsync(
     throw runtimeErrorsFailedError(devServerUrl, error);
   }
 
-  errors = await symbolicateRuntimeErrorsAsync(errors, devServerUrl, context.projectRoot ?? null);
+  const windowEnd = Date.now();
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Android — friction run 6, F52. When the runtime has no
   // debugger, the debugger window is silence and the dev server's own log is where the app's errors
@@ -271,12 +251,29 @@ export async function runtimeErrorsAsync(
   const capability = collector.capability ?? { blind: null, evidence: null };
   const blind = capability.blind === true;
   const logRead = blind
-    ? readDevServerLogWindow(context.projectRoot ?? null, logMark)
-    : { json: NO_DEV_SERVER_LOG, entries: [] };
-  const log: RuntimeErrorsLogJson = logRead.json.read
-    ? { ...logRead.json, otherPlatformsConnected }
-    : logRead.json;
-  errors = [...errors, ...logRecordsOf(logRead.entries)];
+    ? await readRuntimeErrorLog({
+        projectRoot,
+        devServerUrl,
+        logMark,
+        windowStart,
+        windowEnd,
+        app: collector.target?.appId ?? null,
+        platform:
+          targetSelection.platform?.value ??
+          (collector.target && platformOfTarget(collector.target, deviceInventory).platform) ??
+          null,
+      })
+    : { json: NO_DEV_SERVER_LOG, errors: [] };
+  const log = logRead.json;
+  if (log.read) {
+    log.otherPlatformsConnected = [
+      ...new Set(connection.classifiedTargets.otherPlatform.map(({ platform }) => platform)),
+    ].sort();
+  }
+  errors = [
+    ...(await symbolicateRuntimeErrorsAsync(errors, devServerUrl, projectRoot)),
+    ...logRead.errors,
+  ];
 
   event('runtime_errors', {
     devServerUrl,
@@ -296,7 +293,7 @@ export async function runtimeErrorsAsync(
       })
     : [];
 
-  const caveat = blind ? blindRuntimeCaveat(capability.evidence, log) : null;
+  const caveat = blind ? blindRuntimeCaveat(capability.evidence, log, logRead.errors) : null;
 
   if (json) {
     Log.log(
@@ -338,13 +335,17 @@ export async function runtimeErrorsAsync(
 }
 
 /** The line that has to sit above an empty window from a runtime that cannot report anything. */
-function blindRuntimeCaveat(evidence: string | null, log: RuntimeErrorsLogJson): string {
-  // F105: on a dev server with an app on another platform too, the second half of this sentence used
-  // to be false. The log is not a per-app channel — Expo's logger prefixes a platform only for an
-  // app that is not bridgeless, and every modern app is — so the honest form names the other app.
+function blindRuntimeCaveat(
+  evidence: string | null,
+  log: RuntimeErrorsLogJson,
+  errors: RuntimeErrorRecord[]
+): string {
+  const unknownSource = errors.some(
+    (error) => error.source === 'dev-server-log' && (error.app == null || error.platform == null)
+  );
   const ambiguity =
-    log.otherPlatformsConnected.length > 0
-      ? ` That log does not say which app wrote a line, and the ${log.otherPlatformsConnected.join(' and ')} app on this same dev server writes to it too — so a record below may be from ${log.otherPlatformsConnected.length === 1 ? 'that app' : 'one of those apps'} rather than this one.`
+    unknownSource || (errors.length === 0 && log.otherPlatformsConnected.length > 0)
+      ? ` The log does not say which app wrote a line when its source is missing.${log.otherPlatformsConnected.length ? ` The ${log.otherPlatformsConnected.join(' and ')} app on this dev server can also write to it.` : ''}`
       : '';
   const readClause = log.read
     ? ` The errors below marked "dev server log" were read from ${log.logFile} instead, which is where a bridgeless app's errors do arrive${log.older > 0 ? `; ${log.older} more ${log.older === 1 ? 'was' : 'were'} already in that log before this window opened` : ''}.${ambiguity}`
@@ -363,70 +364,4 @@ function inconclusiveWindowError(
     `Why: ${evidence ?? 'the runtime answered no debugger call'}. Expo Go for Android ships a JavaScript engine with no Chrome DevTools Protocol debugger, so it acknowledges the calls that open this window and then sends nothing. Exiting 0 here would report health that nothing observed. ${log.reason ?? ''}`.trim(),
     `How: start the dev server detached ("${PROGRAM_PREFIX} dev --ios|--android --detach"), which captures its log — this command reads the app's errors out of it when the runtime cannot answer. Or open the app in a development build, or on iOS, either of which carries a debuggable engine.`,
   ].join('\n');
-}
-
-/** How many lines the detached log had before the window opened, or null when there is none. */
-function markDevServerLog(projectRoot: string | null): number | null {
-  if (projectRoot == null) {
-    return null;
-  }
-  const { readDetachedLogSync } = require('../dev/logFile') as typeof import('../dev/logFile');
-  return readDetachedLogSync(projectRoot, 0)?.totalLines ?? null;
-}
-
-/** The errors the detached dev server log gained during the window. */
-function readDevServerLogWindow(
-  projectRoot: string | null,
-  mark: number | null
-): { json: RuntimeErrorsLogJson; entries: DevServerLogEntry[] } {
-  if (projectRoot == null) {
-    return {
-      json: { ...NO_DEV_SERVER_LOG, reason: 'this command was not run inside a project' },
-      entries: [],
-    };
-  }
-  const { detachedLogPath, readDetachedLogSync } =
-    require('../dev/logFile') as typeof import('../dev/logFile');
-  const { readDevServerLogErrors } =
-    require('../dev/logErrors') as typeof import('../dev/logErrors');
-
-  // The whole file: `tail` is a display cap, and the mark below is what bounds the window.
-  const read = readDetachedLogSync(projectRoot, Number.MAX_SAFE_INTEGER);
-  if (read == null) {
-    return {
-      json: {
-        ...NO_DEV_SERVER_LOG,
-        logFile: detachedLogPath(projectRoot),
-        reason: `this project has no detached dev server log (${detachedLogPath(projectRoot)}), so there was nowhere else to read the app's errors from — start the dev server with "${PROGRAM_PREFIX} dev --ios|--android --detach" to get one`,
-      },
-      entries: [],
-    };
-  }
-
-  const { errors, older } = readDevServerLogErrors(read.lines, mark ?? 0);
-  return {
-    json: {
-      read: true,
-      logFile: read.logFile,
-      count: errors.length,
-      older,
-      reason: null,
-      // Filled in by the caller, which is the only place that knows what else is connected (F105).
-      otherPlatformsConnected: [],
-    },
-    entries: errors,
-  };
-}
-
-/** The log's entries as error records, labelled for what they are. */
-function logRecordsOf(entries: DevServerLogEntry[]): RuntimeErrorRecord[] {
-  return entries.map((entry) => ({
-    source: 'dev-server-log' as const,
-    timestamp: Date.now(),
-    message: entry.message,
-    stack: entry.details || undefined,
-    // The dev server prints these for errors and nothing else, so they are errors — but there is
-    // no structured stack behind them, which is why `frames` stays absent.
-    isError: true,
-  }));
 }

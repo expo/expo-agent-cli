@@ -111,7 +111,9 @@ export function screenshot(overrides: Partial<ScreenshotResult> = {}): Screensho
 }
 
 /** React Native reports an uncaught throw through the console path, not `Runtime.exceptionThrown`. */
-export function record(overrides: Partial<RuntimeErrorRecord> = {}): RuntimeErrorRecord {
+export function record(
+  overrides: Partial<Omit<RuntimeErrorRecord, 'source'>> = {}
+): RuntimeErrorRecord {
   return {
     source: 'console',
     timestamp: 1,

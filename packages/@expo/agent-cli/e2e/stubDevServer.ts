@@ -96,6 +96,8 @@ export type StubDevServerOptions = {
    * that makes `--fail-on-error` exit 22 rather than report health nothing observed.
    */
   inspectorSocket?: 'live' | 'none' | 'no-debugger';
+  /** Emit fallback log records when the blind runtime receives the collector's Log.enable. */
+  onBlindLogEnable?: () => void;
   /**
    * What a `Page.reload` sent to a `live` inspector socket does.
    *
@@ -258,6 +260,7 @@ export async function startStubDevServerAsync({
   bundleDelayMs = 0,
   messageSocket = 'v2',
   inspectorSocket = 'live',
+  onBlindLogEnable,
   pageReload = 'replaces-context',
   messagePeers = { 'socket#1': 'role=ios' },
   markerlessTargets = [],
@@ -465,6 +468,9 @@ export async function startStubDevServerAsync({
         }
         if (message.method === 'Page.reload') {
           pageReloads.push(device);
+        }
+        if (message.method === 'Log.enable') {
+          onBlindLogEnable?.();
         }
         socket.send(
           JSON.stringify({ id: message.id, error: { code: -32601, message: 'Method not found' } })

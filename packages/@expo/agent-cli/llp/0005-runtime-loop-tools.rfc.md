@@ -67,7 +67,9 @@ Expo Go for Android has no CDP debugger: `RUNTIME_EVALUATE_UNSUPPORTED` (§Andro
 
 An empty window means that nothing happened while the CLI watched, not that the app is healthy. Only `runtime:errors` has `--fail-on-error`; a report on the app does not gate on itself ([[0010-agent-conventions]] §Exit codes).
 
-When the runtime cannot answer, `runtime:errors` reads the detached dev server's log, from a line mark taken before the window. Records carry `source: 'dev-server-log'`, and a caveat sits above the count. `devServerLog` holds `read`, `logFile`, `count`, `older` (errors from before the window, counted and not reported), `reason` and `otherPlatformsConnected`. The log names no platform, so `otherPlatformsConnected` names the other platforms whose app writes to it. `smoke`'s `errors` phase has no log fallback.
+When the runtime cannot answer, `runtime:errors` looks for `metro:client_log` events in the serving process's 2g session. Each `dev-server-log` error carries the native `app` identifier and bundle `platform` supplied by Metro. If either known value conflicts with the selected target, the command excludes the error from the report, the count of older errors and the gate. Missing values stay `null`. These fields identify an app on a platform and can be shared by multiple devices. The mixed-platform cases in `e2e/__tests__/runtime-error-attribution-test.ts` exercise this contract.
+
+When the structured log is unavailable, the command reads the detached terminal log from a line mark taken before the window. An error with unknown identity still counts. The caveat above the human report explains the ambiguity, and `devServerLog.otherPlatformsConnected` lists the other connected platforms when the run requested a platform. `smoke`'s `errors` phase has no log fallback.
 
 Beside the preflight's wait, the command waits up to 3 s more when target selection meets a dying target.
 

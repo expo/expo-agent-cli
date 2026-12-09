@@ -56,11 +56,11 @@ export interface RuntimeErrorsJson {
   untrusted: string[];
 }
 
-/** What reading the detached dev server log amounted to. Always present, with the same keys. */
+/** What reading the dev server log amounted to. Always present, with the same keys. */
 export interface RuntimeErrorsLogJson {
   /** Whether the log was read at all. */
   read: boolean;
-  /** The file that was read, or null when none was. */
+  /** The 2g session directory or detached terminal log that was read or sought. */
   logFile: string | null;
   /** Errors it carried that were written inside this window. */
   count: number;
@@ -76,16 +76,8 @@ export interface RuntimeErrorsLogJson {
   /**
    * Platforms other than the one asked for whose app is on this dev server, when the log was read.
    *
-   * @ref llp/0005-runtime-loop-tools.rfc.md §Android — F105.
-   * The log is the one channel in this command that **cannot** be scoped: Expo's logger prefixes a
-   * line with a platform only when the app is not bridgeless, and every modern app is. So a window
-   * asked about `android` can return a line the iOS app wrote, and live it did — `runtime:errors
-   * --android --fail-on-error` exited 20 on `[Error: W25 boom on ios]` [observed — 2026-08-27].
-   *
-   * Non-empty is the caller's cue that a record may belong to another app. Empty means this
-   * platform's app was the only one connected, so the ambiguity does not arise. Always `[]` when the
-   * log was not read, and always `[]` for a run that named no platform — there was nothing to
-   * confuse the records with.
+   * Records missing source metadata can belong to another connected app.
+   * Always empty when the log was not read or the run has no platform scope.
    */
   otherPlatformsConnected: string[];
 }
@@ -154,6 +146,9 @@ export function formatRuntimeErrors(
     .map((error, index) => {
       const lines = [
         `[${index + 1}] ${SOURCE_LABELS[error.source]} at ${formatTimestamp(error.timestamp)}`,
+        ...(error.source === 'dev-server-log' && (error.app || error.platform)
+          ? [`app: ${error.app ?? 'unknown'}, platform: ${error.platform ?? 'unknown'}`]
+          : []),
         `message: ${error.message}`,
       ];
       if (error.location) {
@@ -177,8 +172,6 @@ export function formatRuntimeErrors(
 const SOURCE_LABELS: Record<RuntimeErrorRecord['source'], string> = {
   exception: 'uncaught exception',
   console: 'console.error',
-  // Named for where it was read, because that is the whole of what it proves: the dev server
-  // printed this, and the log does not say which app reported it.
   'dev-server-log': 'dev server log',
 };
 

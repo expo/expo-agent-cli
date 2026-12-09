@@ -565,20 +565,9 @@ describe(`${runtimeErrorsAsync.name} on a runtime with no debugger`, () => {
     expect(report.devServerLog.reason).toContain('not run inside a project');
   });
 
-  // F105 — MED, found live on 2026-08-27, and it is the *other* half of F100. F100 was the debugger
-  // reading the wrong platform; this is the fallback reading a channel that has no platform at all.
-  //
-  // llp/0005 §Android already records the limit — "the log does not name the
-  // platform (Expo's logger only prefixes when the app is not bridgeless, and every modern app is)"
-  // — but the caveat printed above the records said they were read from the log "which is where this
-  // app's errors do arrive". With an iOS simulator on the same dev server that is false, and it was
-  // false in the direction that matters: `runtime:errors --android --fail-on-error` exited **20** on
-  // a record whose own text was `[Error: W25 boom on ios]` [observed — 2026-08-27, port 8560].
-  //
-  // The fix is not scoping — the log cannot be scoped, that is the finding — it is saying so. The
-  // caveat names the other platform, and `devServerLog.otherPlatformsConnected` puts it on the wire
-  // so an agent can branch on it rather than on prose.
-  describe('the dev server log does not say which app wrote a line (F105)', () => {
+  // Legacy Expo CLI output can omit the source on bridgeless apps. Keep reporting those records
+  // and name the other connected platform so callers can see the ambiguity (F105).
+  describe('the detached text fallback when no structured source is available', () => {
     const projectRoot = '/project';
     const ANDROID_TARGET = {
       id: 'android-1',
@@ -631,7 +620,11 @@ describe(`${runtimeErrorsAsync.name} on a runtime with no debugger`, () => {
       expect(report.devServerLog.read).toBe(true);
       expect(report.devServerLog.count).toBe(1);
       expect(report.devServerLog.otherPlatformsConnected).toEqual(['ios']);
-      expect(report.errors[0].source).toBe('dev-server-log');
+      expect(report.errors[0]).toMatchObject({
+        source: 'dev-server-log',
+        app: null,
+        platform: null,
+      });
     });
 
     it(`says nothing of the kind when this platform's app is the only one connected`, async () => {

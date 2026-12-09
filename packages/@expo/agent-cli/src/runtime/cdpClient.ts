@@ -218,7 +218,7 @@ export interface CdpClientOptions {
 const TARGET_RETRY_POLL_MS = 250;
 
 export class CdpClient {
-  private resolvedWebSocketDebuggerUrl?: string;
+  private resolvedTarget?: CdpTarget;
 
   constructor(private readonly options: CdpClientOptions) {}
 
@@ -242,8 +242,8 @@ export class CdpClient {
 
   private async resolveWebSocketDebuggerUrlAsync(): Promise<string> {
     this.options.signal?.throwIfAborted();
-    if (this.resolvedWebSocketDebuggerUrl) {
-      return this.resolvedWebSocketDebuggerUrl;
+    if (this.resolvedTarget) {
+      return this.resolvedTarget.webSocketDebuggerUrl;
     }
 
     // The default selector probes each target over its own connection, so it gets the same socket
@@ -297,8 +297,8 @@ export class CdpClient {
       }
       throw new Error('No target found.');
     }
-    this.resolvedWebSocketDebuggerUrl = target.webSocketDebuggerUrl;
-    return this.resolvedWebSocketDebuggerUrl;
+    this.resolvedTarget = target;
+    return target.webSocketDebuggerUrl;
   }
 
   async createWebSocketAsync(): Promise<WebSocket> {
@@ -314,8 +314,12 @@ export class CdpClient {
     }
   }
 
+  get target(): CdpTarget | undefined {
+    return this.resolvedTarget;
+  }
+
   getWebSocketDebuggerUrl(): string {
-    return this.resolvedWebSocketDebuggerUrl ?? '';
+    return this.resolvedTarget?.webSocketDebuggerUrl ?? '';
   }
 
   /**

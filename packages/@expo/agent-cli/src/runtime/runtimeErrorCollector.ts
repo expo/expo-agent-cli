@@ -7,7 +7,12 @@
 import type CdpMessageType from 'devtools-protocol';
 import { type WebSocket } from 'ws';
 
-import { CdpClient, RPC_METHOD_NOT_FOUND, type CdpClientOptions } from './cdpClient';
+import {
+  CdpClient,
+  RPC_METHOD_NOT_FOUND,
+  type CdpClientOptions,
+  type CdpTarget,
+} from './cdpClient';
 import {
   cdpStackFrames,
   formatCdpConsoleArgs,
@@ -23,19 +28,15 @@ import {
 } from './symbolicate';
 
 /** A single runtime error reported by the running app. */
-export interface RuntimeErrorRecord {
-  /**
-   * Where the error came from.
-   *
-   * `exception` and `console` are the two debugger channels. `dev-server-log` is not a debugger
-   * channel at all: it is a line the **dev server** printed, read back out of the detached log
-   * (`src/dev/logErrors.ts`). It exists because Expo Go for Android has no CDP debugger, so the two
-   * channels above are silent there while the dev server's log carries the same error, symbolicated
-   * and with a code frame [friction run 6, F52]. A record from that source has no structured stack
-   * and does not say which platform reported it — the log does not label one.
-   */
-  source: 'exception' | 'console' | 'dev-server-log';
-
+export type RuntimeErrorRecord = (
+  | { source: 'exception' | 'console' }
+  | {
+      source: 'dev-server-log';
+      /** Native app identifier and bundle platform supplied by Metro, when available. */
+      app: string | null;
+      platform: string | null;
+    }
+) & {
   /** Epoch timestamp in milliseconds, as the runtime reported it. */
   timestamp: number;
 
@@ -93,7 +94,7 @@ export interface RuntimeErrorRecord {
 
   /** Source location as `url:line:column`, when the runtime reported a url. */
   location?: string;
-}
+};
 
 export interface CdpRuntimeErrorCollectorConfig extends CdpClientOptions {
   /** How long to listen for errors before resolving, in milliseconds (default: 2000). */
@@ -155,7 +156,7 @@ const CAPABILITY_EXPRESSION = '1';
  */
 export class CdpRuntimeErrorCollector {
   public readonly name = 'cdp-runtime-errors';
-  private clientWebSocketDebuggerUrl?: string;
+  public target?: CdpTarget;
 
   /**
    * What the runtime said about its own debugger, filled in by {@link collectAsync}.
@@ -170,7 +171,7 @@ export class CdpRuntimeErrorCollector {
   get metadata(): Record<string, unknown> {
     return {
       metroUrl: this.config.metroUrl,
-      webSocketDebuggerUrl: this.clientWebSocketDebuggerUrl ?? '',
+      webSocketDebuggerUrl: this.target?.webSocketDebuggerUrl ?? '',
     };
   }
 
@@ -191,7 +192,7 @@ export class CdpRuntimeErrorCollector {
     // the next time an option is added to the client.
     const client = new CdpClient(clientOptions);
     const ws: WebSocket = await client.createWebSocketAsync();
-    this.clientWebSocketDebuggerUrl = client.getWebSocketDebuggerUrl();
+    this.target = client.target;
 
     const errors: RuntimeErrorRecord[] = [];
     let requestId = 0;
