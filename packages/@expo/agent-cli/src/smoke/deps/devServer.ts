@@ -20,7 +20,7 @@ import { localRequirement } from '../../toolchain/runsOn';
 import { NATIVE_BUILD_TIMEOUT_MS } from '../../utils/nativeBuild';
 import { firstLine } from '../../utils/text';
 import type { SmokeDeps, SmokeReleaseResult } from '../contract';
-import { smokeCommand } from '../suggest';
+import { reconnectEasDevCommand, smokeCommand } from '../suggest';
 import { whatAndHow } from './reasons';
 import { deviceBoundByStart, START_DEV_SERVER_ARGV, startPortArgs } from './startArgs';
 import type { SmokeDepsContext } from './shared';
@@ -69,13 +69,20 @@ async function startDevServer(
   server: DevServerState
 ): ReturnType<SmokeDeps['startDevServer']> {
   const { projectRoot, options } = ctx;
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke — the start binds a local device,
-  // so a refused session of the last `dev` stops it first.
-  if (ctx.cloudRoute.current !== 'required' && lastDevSession(projectRoot, options.platform)) {
+  const useEas = ctx.cloudRoute.current === 'required';
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
+  if (!useEas && lastDevSession(projectRoot, options.platform)) {
     const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
     if (refusal) {
       return startFailed(whatAndHow(refusal.message));
     }
+    const reconnect = reconnectEasDevCommand(
+      options.platform,
+      startPortArgs(options.devServerUrl)[1] ?? null
+    );
+    return startFailed(
+      `the last dev opened the ${options.platform} app on EAS and its dev server is stopped. Run "${reconnect}" to reconnect, then retry smoke`
+    );
   }
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
   // It says so before it starts: a silent twenty-minute build looks hung.
@@ -115,7 +122,7 @@ async function startDevServer(
     `--${options.platform}`,
     ...START_DEV_SERVER_ARGV,
     // @ref llp/0027-everything-on-eas.rfc.md §smoke
-    ...(ctx.cloudRoute.current === 'required' ? ['--eas'] : []),
+    ...(useEas ? ['--eas'] : []),
     ...startPortArgs(options.devServerUrl),
   ];
   let detached: DetachedRun;
@@ -129,6 +136,7 @@ async function startDevServer(
       // The build runs in a detached child; its log is the only progress during those minutes.
       printLogPath: built,
       reuseRunning: true,
+      preserveEasRequest: !useEas,
       onSpawn: (pid) => {
         server.spawnedPid = pid;
       },

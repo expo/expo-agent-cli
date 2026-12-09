@@ -232,22 +232,51 @@ it.each([
   60_000
 );
 
-// A live session refuses nothing: smoke starts its dev server. Off macOS, `smoke --ios` on a live
-// session gives a report with no phases, so the iOS row runs only on macOS.
-it.each((['ios', 'android'] as const).filter((p) => p !== 'ios' || process.platform === 'darwin'))(
-  'smoke --%s on a live session starts its dev server',
-  async (platform) => {
-    const { root, env } = await setupAsync(platform, 'IN_PROGRESS');
+const liveSmokeCases = [
+  { sessionPlatform: 'android', smokePlatform: 'android' },
+  ...(process.platform === 'darwin'
+    ? ([
+        { sessionPlatform: 'ios', smokePlatform: 'ios' },
+        { sessionPlatform: 'android', smokePlatform: 'ios' },
+        { sessionPlatform: 'ios', smokePlatform: 'android' },
+      ] as const)
+    : []),
+] satisfies { sessionPlatform: Platform; smokePlatform: Platform }[];
+
+it.each(liveSmokeCases)(
+  'cold smoke --$smokePlatform preserves the last dev on a live $sessionPlatform EAS session',
+  async ({ sessionPlatform, smokePlatform }) => {
+    const { root, env } = await setupAsync(sessionPlatform, 'IN_PROGRESS');
+    const lastDev = path.join(root, '.expo', 'agent-cli-last-dev.json');
+    const saved = fs.readFileSync(lastDev, 'utf8');
     const mode = await startModeAsync();
     try {
-      const result = await executeAgentCliAsync(root, ['smoke', `--${platform}`, ...mode.args], {
-        reject: false,
-        env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
-      });
+      const result = await executeAgentCliAsync(
+        root,
+        ['smoke', `--${smokePlatform}`, ...mode.args],
+        {
+          reject: false,
+          env: { ...env, ...mode.env, AGENT_CLI_COLD_ATTACH_MS: '200' },
+        }
+      );
+      expect(JSON.parse(fs.readFileSync(lastDev, 'utf8'))).toEqual(JSON.parse(saved));
       const report = JSON.parse(result.stdout);
-      expect(report.phases, result.all).toBeDefined();
       const start = phaseOf(report, 'start-dev-server');
-      expect(start.status, result.all).toBe('ok');
+      if (smokePlatform === sessionPlatform) {
+        expect(start.status, result.all).toBe('failed');
+        expect(start.reason).toContain(`dev --${sessionPlatform} --eas`);
+        const attach = await executeAgentCliAsync(
+          root,
+          ['smoke', `--${smokePlatform}`, '--no-start', ...mode.args],
+          { reject: false, env: { ...env, ...mode.env } }
+        );
+        const reconnect = `npx @expo/agent-cli dev --${sessionPlatform} --eas --detach --wait-ready --port ${mode.port}`;
+        for (const { followups } of [report, JSON.parse(attach.stdout)]) {
+          expect(followups.map(({ command }: { command: string }) => command)).toEqual([reconnect]);
+        }
+      } else {
+        expect(start.status, result.all).toBe('ok');
+      }
     } finally {
       await mode.close();
       await killBoundEmulatorsAsync(expoHomeOf(root));
@@ -274,6 +303,7 @@ async function attachModeAsync(root: string) {
 async function startModeAsync() {
   const port = await freePortAsync();
   return {
+    port,
     args: ['--port', String(port), '--json', '--no-screenshot'],
     env: startedDevServerEnv(port),
     close: async () => {},

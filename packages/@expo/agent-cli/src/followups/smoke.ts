@@ -5,6 +5,7 @@ import { quoteArgument } from '../utils/consent';
 import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { SmokeAppMismatchKind } from '../smoke/contract';
+import { reconnectEasDevCommand } from '../smoke/suggest';
 import { brokenBundleFollowUps } from './smokeBundle';
 import { staleBuildFollowUps } from './smokeStaleBuild';
 import { capFollowUps, type FollowUp } from './types';
@@ -13,6 +14,8 @@ export interface SmokeFollowUpInput {
   argv: readonly string[];
   outcome: 'passed' | 'failed' | 'inconclusive';
   devServerFound: boolean;
+  /** The stopped dev server served the last dev's bound EAS session on this platform. */
+  resumeEasDev?: boolean;
   bootstrap: boolean;
   foreignDevServer: boolean;
   bundle: Pick<BundleCheckResult, 'outcome' | 'error'> | null;
@@ -132,12 +135,16 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
         : []),
       {
         id: 'dev-detach',
-        command: `${PROGRAM_PREFIX} dev --${input.platform} --detach --wait-ready`,
-        why: input.bootstrap
-          ? 'This run tried to start a dev server and could not, so starting one on its own reports what stops it — and leaves it running rather than taking it away again.'
-          : 'Nothing answered as a dev server, and --no-start made this run attach-only. That starts one and gives the terminal back.',
+        command: input.resumeEasDev
+          ? reconnectEasDevCommand(input.platform, input.port)
+          : `${PROGRAM_PREFIX} dev --${input.platform} --detach --wait-ready`,
+        why: input.resumeEasDev
+          ? 'Restarts the dev server for the EAS session the last dev used. If that session has ended, this can start a billed session.'
+          : input.bootstrap
+            ? 'This run tried to start a dev server and could not, so starting one on its own reports what stops it — and leaves it running rather than taking it away again.'
+            : 'Nothing answered as a dev server, and --no-start made this run attach-only. That starts one and gives the terminal back.',
       },
-      ...(input.bootstrap
+      ...(input.bootstrap || input.resumeEasDev
         ? []
         : [
             {

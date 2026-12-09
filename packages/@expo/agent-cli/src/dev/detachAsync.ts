@@ -70,7 +70,7 @@ import {
   type DetachedLogRead,
 } from './logFile';
 import { isProcessAlive } from './processLiveness';
-import { recordLastDevRequest } from './lastRequest';
+import { PRESERVE_EAS_REQUEST_ENV, recordLastDevRequest } from './lastRequest';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { waitForDetachedReadyAsync } from './waitForDetachedReady';
 import {
@@ -117,6 +117,8 @@ export interface DevDetachOptions {
   printLogPath?: boolean;
   /** Report a dev server that is already running instead of stopping on it. */
   reuseRunning?: boolean;
+  /** Keep a last dev request that still has an EAS session binding. */
+  preserveEasRequest?: boolean;
   /**
    * Called with the child's pid right after the spawn, so a caller that stops what it started
    * learns the pid even when the start then throws.
@@ -140,6 +142,7 @@ interface DetachContext {
   print: boolean;
   printLogPath: boolean;
   onRunning: OnRunning;
+  preserveEasRequest: boolean;
   smokePlatform: NativePlatform;
   onSpawn: ((pid: number) => void) | null;
 }
@@ -158,6 +161,7 @@ export async function devDetachAsync(
     print = true,
     printLogPath = print,
     reuseRunning = false,
+    preserveEasRequest = false,
     onSpawn = null,
   }: DevDetachOptions = {}
 ): Promise<DetachedRun> {
@@ -185,6 +189,7 @@ export async function devDetachAsync(
     print,
     printLogPath,
     onRunning,
+    preserveEasRequest,
     onSpawn,
   };
   if (!running) return await startDetachedAsync(context);
@@ -401,7 +406,7 @@ async function sessionForExistingRunAsync(
   };
 }
 
-function spawnDetachedChild(projectRoot: string, options: DevOptions) {
+function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: DetachContext) {
   const { logFile, fd, env: logEnv } = openDetachedLogSync(projectRoot);
   const { command, args } = buildDetachSpawn(resolveBinPath(), options.detachArgv);
 
@@ -417,6 +422,7 @@ function spawnDetachedChild(projectRoot: string, options: DevOptions) {
       ...detachedEventLogEnv(process.env),
       __EXPO_AGENT_CLI_INTERNAL_INVOCATION: '1',
       __EXPO_AGENT_CLI_DETACHED: '1',
+      [PRESERVE_EAS_REQUEST_ENV]: preserveEasRequest ? '1' : '0',
       [CALLER_ARGV_ENV]: JSON.stringify(options.callerArgv),
       // The child's wait beside a run that plans is a part of this run's budget, which a caller
       // can raise (`smoke`, for a build).
@@ -476,7 +482,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   // The session bound before the spawn, expired or not, is the one the child reuses and renews.
   const keptSessionId = easPlatform ? knownSessionIdSync(projectRoot, easPlatform) : null;
 
-  const child = spawnDetachedChild(projectRoot, options);
+  const child = spawnDetachedChild(beforeLock);
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { hasExited } = child;
   if (printLogPath) printDetachedLogPath(projectRoot);
