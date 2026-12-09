@@ -8,6 +8,7 @@ import { fileExistsAsync } from '../utils/dir';
 import { parsePackageNameFromModulePath, type ProjectPackageJson } from './nodeModules';
 
 const SOURCE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'];
+const RESOLUTION_EXTENSIONS = [...SOURCE_EXTENSIONS, '.json', '.css', '.scss', '.sass'];
 const MAX_SOURCE_FILES = 128;
 const PLATFORM_IMPORTS = new Set(['expo', 'react', 'react-native', '@react-navigation/native']);
 
@@ -18,10 +19,18 @@ export async function startsReactNavigationAsync(
   manifest: ProjectPackageJson
 ): Promise<boolean> {
   try {
-    if (manifest.metro != null || (await hasCustomResolutionAsync(projectRoot))) return false;
+    if (
+      manifest.metro != null ||
+      manifest['react-native'] != null ||
+      manifest.browser != null ||
+      (await hasCustomResolutionAsync(projectRoot))
+    ) {
+      return false;
+    }
+    const root = await fs.promises.realpath(projectRoot);
     for (const platform of ['ios', 'android']) {
-      const entry = resolveEntryPoint(projectRoot, { platform, pkg: manifest });
-      if (!(await importsReactNavigationAsync(entry, platform))) return false;
+      const entry = resolveEntryPoint(root, { platform, pkg: manifest });
+      if (!(await importsReactNavigationAsync(root, entry, platform))) return false;
     }
     return true;
   } catch {
@@ -59,8 +68,12 @@ async function hasCustomResolutionAsync(projectRoot: string): Promise<boolean> {
   return false;
 }
 
-async function importsReactNavigationAsync(entry: string, platform: string): Promise<boolean> {
-  const extensions = SOURCE_EXTENSIONS.flatMap((extension) => [
+async function importsReactNavigationAsync(
+  root: string,
+  entry: string,
+  platform: string
+): Promise<boolean> {
+  const extensions = RESOLUTION_EXTENSIONS.flatMap((extension) => [
     `.${platform}${extension}`,
     `.native${extension}`,
     extension,
@@ -70,6 +83,7 @@ async function importsReactNavigationAsync(entry: string, platform: string): Pro
   let foundReactNavigation = false;
   while (pending.length > 0) {
     const file = pending.pop()!;
+    if (!(await isProjectSourceAsync(root, file))) return false;
     const specifiers = await readImportsAsync(file);
     if (specifiers == null) return false;
     for (const specifier of specifiers) {
@@ -81,15 +95,56 @@ async function importsReactNavigationAsync(entry: string, platform: string): Pro
         continue;
       }
 
-      const imported = resolveFrom(path.dirname(file), specifier, { extensions });
+      const imported = await findUnambiguousImportAsync(
+        path.resolve(path.dirname(file), specifier),
+        extensions
+      );
       if (imported == null) return false;
-      if (visited.has(imported) || !SOURCE_EXTENSIONS.includes(path.extname(imported))) continue;
+      if (visited.has(imported)) continue;
       if (visited.size >= MAX_SOURCE_FILES) return false;
       visited.add(imported);
       pending.push(imported);
     }
   }
   return foundReactNavigation;
+}
+
+async function isProjectSourceAsync(root: string, file: string): Promise<boolean> {
+  const relative = path.relative(root, file);
+  if (
+    !relative ||
+    path.isAbsolute(relative) ||
+    relative.split(path.sep).some((part) => part === '..' || part === 'node_modules') ||
+    !SOURCE_EXTENSIONS.includes(path.extname(file)) ||
+    (await fs.promises.realpath(file)) !== file
+  ) {
+    return false;
+  }
+  for (
+    let directory = path.dirname(file);
+    directory !== root;
+    directory = path.dirname(directory)
+  ) {
+    // A nested package can redirect any import from its files.
+    if (await fileExistsAsync(path.join(directory, 'package.json'))) return false;
+  }
+  return true;
+}
+
+async function findUnambiguousImportAsync(
+  file: string,
+  extensions: string[]
+): Promise<string | null> {
+  const directory = path.dirname(file);
+  const name = path.basename(file);
+  const matches = new Set([name, ...extensions.map((extension) => name + extension)]);
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+  const candidates = entries.filter((entry) => matches.has(entry.name));
+  const [candidate] = candidates;
+  // Metro and Node can select different extensions. Only use a single regular-file candidate.
+  return candidates.length === 1 && candidate?.isFile()
+    ? path.join(directory, candidate.name)
+    : null;
 }
 
 async function readImportsAsync(file: string): Promise<string[] | null> {

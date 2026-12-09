@@ -249,7 +249,10 @@ describe('@expo/agent-cli navigate', () => {
   // --require-app` both exited 0 after it. Nothing that reads the *app* can see an unmatched
   // route, because the router renders a screen for it on purpose.
   describe('route check', () => {
-    async function setupNavigationWorkspace(main: unknown = 'index.js') {
+    async function setupNavigationWorkspace(
+      main: unknown = 'index.js',
+      manifestOverrides: Record<string, unknown> = {}
+    ) {
       const workspace = getTemporaryPath();
       const projectRoot = await setupFixtureAsync('dev-client-app', path.join(workspace, 'apps'));
       const router = path.join(workspace, 'node_modules', 'expo-router');
@@ -259,7 +262,10 @@ describe('@expo/agent-cli navigate', () => {
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
       manifest.main = main;
       manifest.dependencies['@react-navigation/native'] = '^7.0.0';
-      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
+      await fs.promises.writeFile(
+        manifestPath,
+        JSON.stringify({ ...manifest, ...manifestOverrides })
+      );
       return projectRoot;
     }
 
@@ -267,6 +273,33 @@ describe('@expo/agent-cli navigate', () => {
     const routerEntry = "import 'expo-router/entry';";
 
     it.each([
+      {
+        name: 'competing startup extensions',
+        files: {
+          'index.js': "import './bootstrap';",
+          'bootstrap.js': reactNavigationEntry,
+          'bootstrap.ts': routerEntry,
+        },
+      },
+      {
+        name: 'React Native manifest redirect',
+        manifestOverrides: { 'react-native': { './bootstrap.js': './bootstrap-router.js' } },
+        files: {
+          'index.js': "import './bootstrap';",
+          'bootstrap.js': reactNavigationEntry,
+          'bootstrap-router.js': routerEntry,
+        },
+      },
+      {
+        name: 'nested package manifest redirect',
+        files: {
+          'index.js': "import './startup/index';",
+          'startup/index.js': "import './bootstrap';",
+          'startup/bootstrap.js': reactNavigationEntry,
+          'startup/bootstrap-router.js': routerEntry,
+          'startup/package.json': '{"react-native":{"./bootstrap.js":"./bootstrap-router.js"}}',
+        },
+      },
       {
         name: 'iOS entry',
         main: './index',
@@ -305,10 +338,12 @@ describe('@expo/agent-cli navigate', () => {
         },
       },
       { name: 'non-string main', main: 123, files: { 'index.js': reactNavigationEntry } },
-    ])('keeps route validation for $name', async ({ files, main }) => {
-      const projectRoot = await setupNavigationWorkspace(main);
+    ])('keeps route validation for $name', async ({ files, main, manifestOverrides }) => {
+      const projectRoot = await setupNavigationWorkspace(main, manifestOverrides);
       for (const [file, contents] of Object.entries(files)) {
-        await fs.promises.writeFile(path.join(projectRoot, file), contents);
+        const target = path.join(projectRoot, file);
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await fs.promises.writeFile(target, contents);
       }
       await writeRoutesAsync(projectRoot, ['index.tsx', 'notes.tsx']);
 

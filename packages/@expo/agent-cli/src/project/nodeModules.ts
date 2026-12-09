@@ -12,6 +12,8 @@ export interface ProjectPackageJson {
   name?: string;
   main?: string;
   metro?: unknown;
+  'react-native'?: unknown;
+  browser?: unknown;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 }
