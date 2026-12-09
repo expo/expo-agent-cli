@@ -136,7 +136,7 @@ async function startDevServer(
       // The build runs in a detached child; its log is the only progress during those minutes.
       printLogPath: built,
       reuseRunning: true,
-      preserveEasRequest: !useEas,
+      preserveEasRequest: true,
       onSpawn: (pid) => {
         server.spawnedPid = pid;
       },

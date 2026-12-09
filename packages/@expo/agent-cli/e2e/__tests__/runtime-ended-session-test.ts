@@ -19,6 +19,7 @@ import {
   expoHomeOf,
   freePortAsync,
   holdLockForAsync,
+  linkFixtureToEasAsync,
   setupFixtureAsync,
 } from '../utils';
 import {
@@ -281,6 +282,40 @@ it.each(liveSmokeCases)(
       await mode.close();
       await killBoundEmulatorsAsync(expoHomeOf(root));
     }
+  },
+  60_000
+);
+
+it.each(['android', 'ios'] as const)(
+  'cold smoke --%s --eas starts Metro and preserves the last EAS dev request',
+  async (platform) => {
+    const { root, env } = await setupAsync(platform, 'IN_PROGRESS');
+    await linkFixtureToEasAsync(root);
+    const lastDev = path.join(root, '.expo', 'agent-cli-last-dev.json');
+    const saved = fs.readFileSync(lastDev, 'utf8');
+    const mode = await startModeAsync();
+    const result = await executeAgentCliAsync(
+      root,
+      ['smoke', `--${platform}`, '--eas', '--no-reload', ...mode.args],
+      {
+        reject: false,
+        env: {
+          ...env,
+          ...mode.env,
+          AGENT_CLI_COLD_ATTACH_MS: '200',
+          STUB_EXPO_TUNNEL_HOST: 'abc.tunnel.example',
+          STUB_EXPO_TARGETS: JSON.stringify([
+            platform === 'android'
+              ? apps.androidSession
+              : { ...apps.session, appId: 'host.exp.Exponent' },
+          ]),
+        },
+      }
+    );
+    const report = JSON.parse(result.stdout);
+    expect(report.phases, result.all).toBeDefined();
+    expect(phaseOf(report, 'start-dev-server').status, result.all).toBe('ok');
+    expect(fs.readFileSync(lastDev, 'utf8')).toBe(saved);
   },
   60_000
 );
