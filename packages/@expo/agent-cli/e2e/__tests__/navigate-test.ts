@@ -26,6 +26,7 @@ import {
   installStubXcrunAsync,
   SIMULATOR_UDID,
 } from './installedAppStubs';
+import { writeRouterManifestAsync, writeRoutesAsync } from './smokeFixtures';
 
 /** The shape `navigate --json` prints, per `src/navigate/navigateAsync.ts`. */
 type NavigateReport = {
@@ -248,14 +249,67 @@ describe('@expo/agent-cli navigate', () => {
   // --require-app` both exited 0 after it. Nothing that reads the *app* can see an unmatched
   // route, because the router renders a screen for it on purpose.
   describe('route check', () => {
-    /** Give the fixture an Expo Router `app/` directory with the named route files. */
-    async function writeRoutesAsync(projectRoot: string, files: string[]) {
-      for (const file of files) {
-        const target = path.join(projectRoot, 'app', file);
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        await fs.promises.writeFile(target, 'export default function Route() { return null; }\n');
+    it('prints a link without scanning app files when Expo Router is undeclared', async () => {
+      const projectRoot = await setupFixtureAsync('dev-client-app');
+      await fs.promises.mkdir(path.join(projectRoot, 'app'));
+      await fs.promises.writeFile(path.join(projectRoot, 'app', 'index.tsx'), '');
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['navigate', '/missing', '--print-url', '--ios', '--json'],
+        { env: stubExpoEnv(projectRoot) }
+      );
+
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        url: expect.stringMatching(/missing$/),
+        routeCheck: {
+          checked: false,
+          ok: null,
+          reason:
+            'Expo Router route checks require a dependency and either an entry or a config plugin',
+        },
+      });
+    });
+
+    it('opens the root of a React Navigation development build with a src/app directory', async () => {
+      const projectRoot = await setupFixtureAsync('dev-client-app');
+      const manifestPath = path.join(projectRoot, 'package.json');
+      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+      manifest.dependencies['@react-navigation/native'] = '^7.0.0';
+      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
+      const appDirectory = path.join(projectRoot, 'src', 'app');
+      await fs.promises.mkdir(appDirectory, { recursive: true });
+      await fs.promises.writeFile(
+        path.join(appDirectory, 'App.tsx'),
+        "import { NavigationContainer } from '@react-navigation/native'; export default NavigationContainer;"
+      );
+      await fs.promises.writeFile(
+        path.join(projectRoot, 'index.js'),
+        "import { registerRootComponent } from 'expo'; import App from './src/app/App'; registerRootComponent(App);"
+      );
+      const launchedMarker = appStartedMarkerPath(projectRoot);
+      await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
+      const stub = await startStubDevServerAsync({
+        projectRoot,
+        targets: [{ id: '1', appId: 'com.example.demo', deviceName: BOOTED_SIMULATOR.name }],
+        targetsAppearWithFile: launchedMarker,
+      });
+
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['navigate', '/', '--ios', '--json', '--dev-server-url', stub.url],
+          { env: stubExpoEnv(projectRoot), reject: false }
+        );
+
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          attached: true,
+          routeCheck: { checked: false, ok: null, routeCount: 0 },
+        });
+        expect(result.exitCode).toBe(0);
+      } finally {
+        await stub.close();
       }
-    }
+    });
 
     it('refuses a route the project has not got, and lists the ones it has', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
@@ -743,6 +797,7 @@ describe('@expo/agent-cli navigate with a dynamic app config', () => {
       ].join('\n'),
       'app/index.tsx': 'export default function Route() { return null; }\n',
     });
+    await writeRouterManifestAsync(projectRoot);
     const route = path.join(projectRoot, 'routes', 'profile', '[id].tsx');
     await fs.promises.mkdir(path.dirname(route), { recursive: true });
     await fs.promises.writeFile(route, 'export default function Route() { return null; }\n');

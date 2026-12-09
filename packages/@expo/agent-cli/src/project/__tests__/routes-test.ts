@@ -5,7 +5,15 @@ import { matchProjectRoute, readProjectRoutesAsync } from '../routes';
 const projectRoot = '/project';
 
 function writeProject(files: Record<string, string>) {
-  vol.fromJSON({ [`${projectRoot}/package.json`]: '{"name":"app"}', ...files });
+  vol.fromJSON({
+    [`${projectRoot}/package.json`]: JSON.stringify({
+      name: 'app',
+      main: 'expo-router/entry',
+      dependencies: { 'expo-router': '*' },
+    }),
+    [`${projectRoot}/app.json`]: JSON.stringify({ expo: { plugins: ['expo-router'] } }),
+    ...files,
+  });
 }
 
 /** The route strings of a scan, sorted, so a test reads as the URL surface of the project. */
@@ -30,22 +38,38 @@ describe(readProjectRoutesAsync, () => {
     ).resolves.toEqual(['/', '/_sitemap', '/notes']);
   });
 
-  // `getRouterDirectory` prefers `src/app`, so a project laid out that way must not read as one
-  // with no routes at all.
-  it(`should prefer src/app over app, the way the router does`, async () => {
-    writeProject({
-      [`${projectRoot}/src/app/index.tsx`]: '',
-      [`${projectRoot}/src/app/notes.tsx`]: '',
-    });
-    const table = await readProjectRoutesAsync(projectRoot);
-    expect(table.routerRoot).toBe('src/app');
-    expect(table.routes.map((route) => route.route).sort()).toEqual(['/', '/_sitemap', '/notes']);
-  });
+  it.each([
+    { dependency: false, entry: false, plugin: false, expectedRoot: null },
+    { dependency: false, entry: false, plugin: true, expectedRoot: null },
+    { dependency: false, entry: true, plugin: false, expectedRoot: null },
+    { dependency: false, entry: true, plugin: true, expectedRoot: null },
+    { dependency: true, entry: false, plugin: false, expectedRoot: null },
+    { dependency: true, entry: false, plugin: true, expectedRoot: 'src/app' },
+    { dependency: true, entry: true, plugin: false, expectedRoot: 'src/app' },
+    { dependency: true, entry: true, plugin: true, expectedRoot: 'src/app' },
+  ])(
+    'requires the dependency and either entry or plugin (%j)',
+    async ({ dependency, entry, plugin, expectedRoot }) => {
+      writeProject({
+        [`${projectRoot}/package.json`]: JSON.stringify({
+          main: entry ? 'expo-router/entry' : 'index.js',
+          dependencies: dependency ? { 'expo-router': '*' } : {},
+        }),
+        [`${projectRoot}/app.json`]: JSON.stringify({
+          expo: { plugins: plugin ? ['expo-router/app.plugin.js'] : [] },
+        }),
+        [`${projectRoot}/app/ignored.tsx`]: '',
+        [`${projectRoot}/src/app/index.tsx`]: '',
+      });
+      const table = await readProjectRoutesAsync(projectRoot);
+      expect(table.routerRoot).toBe(expectedRoot);
+    }
+  );
 
   it(`should read the router root the app config names`, async () => {
     writeProject({
       [`${projectRoot}/app.json`]: JSON.stringify({
-        expo: { extra: { router: { root: 'routes' } } },
+        expo: { plugins: ['expo-router'], extra: { router: { root: 'routes' } } },
       }),
       [`${projectRoot}/app/index.tsx`]: '',
       [`${projectRoot}/routes/index.tsx`]: '',
@@ -148,7 +172,7 @@ describe(readProjectRoutesAsync, () => {
     await expect(readProjectRoutesAsync(projectRoot)).resolves.toEqual({
       routerRoot: null,
       routes: [],
-      reason: 'this project has no app directory, so it does not use Expo Router',
+      reason: 'this Expo Router project has no app directory',
     });
   });
 

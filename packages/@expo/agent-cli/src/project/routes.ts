@@ -20,7 +20,12 @@ import fs from 'fs';
 import path from 'path';
 
 import { directoryExistsAsync } from '../utils/dir';
-import { configOf, evaluationFailureOf, readExpoConfig } from './appConfig';
+import { configOf, evaluationFailureOf, readExpoConfig, readPluginIds } from './appConfig';
+import {
+  listDependencyNames,
+  parsePackageNameFromModulePath,
+  readProjectPackageJsonAsync,
+} from './nodeModules';
 
 /** Extensions Metro resolves for a route module. */
 const ROUTE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx'];
@@ -84,7 +89,7 @@ export async function readProjectRoutesAsync(projectRoot: string): Promise<Proje
     return {
       routerRoot: null,
       routes: [],
-      reason: unknownBecause ?? 'this project has no app directory, so it does not use Expo Router',
+      reason: unknownBecause ?? 'this Expo Router project has no app directory',
     };
   }
 
@@ -169,7 +174,24 @@ async function resolveRouterRootAsync(
       unknownBecause: `${evaluationFailureOf(read)}, so the router root is unknown`,
     };
   }
-  const configured = readConfiguredRouterRoot(configOf(read)?.config ?? null);
+  const config = configOf(read)?.config ?? null;
+  const manifest = await readProjectPackageJsonAsync(projectRoot);
+  const hasRouterEntry =
+    typeof manifest?.main === 'string' &&
+    parsePackageNameFromModulePath(manifest.main) === 'expo-router';
+  const hasRouterPlugin = readPluginIds(config?.plugins).some(
+    (plugin) => parsePackageNameFromModulePath(plugin) === 'expo-router'
+  );
+  const usesExpoRouter =
+    listDependencyNames(manifest).includes('expo-router') && (hasRouterEntry || hasRouterPlugin);
+  if (!usesExpoRouter) {
+    return {
+      root: null,
+      unknownBecause:
+        'Expo Router route checks require a dependency and either an entry or a config plugin',
+    };
+  }
+  const configured = readConfiguredRouterRoot(config);
   if (configured != null) {
     return { root: configured, unknownBecause: null };
   }
