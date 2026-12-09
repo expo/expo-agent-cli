@@ -185,6 +185,7 @@ async function resolveRouterRootAsync(
   const dependencies = listDependencyNames(manifest);
   if (
     manifest &&
+    (manifest.main === undefined || typeof manifest.main === 'string') &&
     dependencies.includes('@react-navigation/native') &&
     !dependencies.includes('expo-router') &&
     parsePackageNameFromModulePath(manifest.main ?? '') !== 'expo-router' &&

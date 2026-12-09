@@ -72,6 +72,7 @@
     "ci-info": "^3.3.0",
     "devtools-protocol": "^0.0.1113120",
     "expo-module-scripts": "^56.0.3",
+    "get-tsconfig": "4.14.3",
     "getenv": "^2.0.0",
     "memfs": "^3.2.0",
     "sandbox-cli-detector": "0.2.0",

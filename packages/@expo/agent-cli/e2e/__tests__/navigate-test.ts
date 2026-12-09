@@ -249,7 +249,7 @@ describe('@expo/agent-cli navigate', () => {
   // --require-app` both exited 0 after it. Nothing that reads the *app* can see an unmatched
   // route, because the router renders a screen for it on purpose.
   describe('route check', () => {
-    async function setupNavigationWorkspace() {
+    async function setupNavigationWorkspace(main: unknown = 'index.js') {
       const workspace = getTemporaryPath();
       const projectRoot = await setupFixtureAsync('dev-client-app', path.join(workspace, 'apps'));
       const router = path.join(workspace, 'node_modules', 'expo-router');
@@ -257,35 +257,76 @@ describe('@expo/agent-cli navigate', () => {
       await fs.promises.writeFile(path.join(router, 'package.json'), '{"name":"expo-router"}');
       const manifestPath = path.join(projectRoot, 'package.json');
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+      manifest.main = main;
       manifest.dependencies['@react-navigation/native'] = '^7.0.0';
       await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
       return projectRoot;
     }
 
+    const reactNavigationEntry = "import '@react-navigation/native';";
+    const routerEntry = "import 'expo-router/entry';";
+
     it.each([
-      ['ios', "import 'expo-router/entry';"],
-      ['android', "import '@react-navigation/native'; export { default } from './bootstrap';"],
-    ])('checks routes for a custom workspace Expo Router entry on %s', async (platform, entry) => {
-      const projectRoot = await setupNavigationWorkspace();
-      await fs.promises.writeFile(path.join(projectRoot, 'index.js'), entry);
-      await fs.promises.writeFile(
-        path.join(projectRoot, 'bootstrap.js'),
-        "import 'expo-router/entry';"
-      );
+      {
+        name: 'iOS entry',
+        main: './index',
+        files: { 'index.ios.js': routerEntry, 'index.android.js': reactNavigationEntry },
+      },
+      {
+        name: 'Android entry',
+        main: './index',
+        files: {
+          'index.ios.js': reactNavigationEntry,
+          'index.android.js': "export * from './bootstrap';",
+          'bootstrap.js': routerEntry,
+        },
+      },
+      {
+        name: 'TypeScript alias',
+        files: {
+          'index.js': reactNavigationEntry + "import '@/bootstrap';",
+          'bootstrap.js': routerEntry,
+          'tsconfig.json': '{"compilerOptions":{"paths":{"@/bootstrap":["./bootstrap.js"]}}}',
+        },
+      },
+      {
+        name: 'TypeScript alias matching a runtime package',
+        files: {
+          'index.js': reactNavigationEntry + "import 'react-native';",
+          'bootstrap.js': routerEntry,
+          'tsconfig.json': '{"compilerOptions":{"paths":{"react-native":["./bootstrap.js"]}}}',
+        },
+      },
+      {
+        name: 'explicit plugin subpath',
+        files: {
+          'index.js': reactNavigationEntry,
+          'app.json': '{"expo":{"slug":"dev-client-app","plugins":["expo-router/app.plugin.js"]}}',
+        },
+      },
+      { name: 'non-string main', main: 123, files: { 'index.js': reactNavigationEntry } },
+    ])('keeps route validation for $name', async ({ files, main }) => {
+      const projectRoot = await setupNavigationWorkspace(main);
+      for (const [file, contents] of Object.entries(files)) {
+        await fs.promises.writeFile(path.join(projectRoot, file), contents);
+      }
       await writeRoutesAsync(projectRoot, ['index.tsx', 'notes.tsx']);
 
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['navigate', '/missing', '--print-url', `--${platform}`, '--json'],
+        ['navigate', '/missing', '--print-url', '--ios', '--json'],
         { env: stubExpoEnv(projectRoot), reject: false }
       );
-
       expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: 'ROUTE_NOT_FOUND' } });
       expect(result.exitCode).toBe(1);
     });
 
     it('opens the root of a React Navigation development build in a workspace with Expo Router', async () => {
       const projectRoot = await setupNavigationWorkspace();
+      await fs.promises.writeFile(
+        path.join(projectRoot, 'tsconfig.json'),
+        '{"compilerOptions":{"strict":true}}'
+      );
       const appDirectory = path.join(projectRoot, 'src', 'app');
       await fs.promises.mkdir(appDirectory, { recursive: true });
       await fs.promises.writeFile(

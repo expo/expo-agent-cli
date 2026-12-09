@@ -11,6 +11,7 @@ import { fileExistsAsync } from '../utils/dir';
 export interface ProjectPackageJson {
   name?: string;
   main?: string;
+  metro?: unknown;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 }
