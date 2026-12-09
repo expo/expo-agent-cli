@@ -46,6 +46,8 @@ export interface NavigateDevice {
   deviceId: string;
   /** Simulator name, when the platform tool reports one. */
   name?: string;
+  /** Acquisition observed with this local device. */
+  boundAt?: string;
   /**
    * The `adb` this device was found with, so every later call uses the same binary.
    *
@@ -121,7 +123,7 @@ export async function resolveDeviceAsync(
 
   const found = await findBoundDeviceAsync(context.projectRoot, { platform, extend: true });
   if (found.device) {
-    const device = navigateDeviceOf(found.device);
+    const device = { ...navigateDeviceOf(found.device), boundAt: found.boundAt };
     debugEvent('device_resolved', { platform: device.platform, deviceId: device.deviceId });
     return device;
   }

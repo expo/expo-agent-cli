@@ -212,14 +212,15 @@ describe('@expo/agent-cli runtime:errors', () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const configPath = path.join(projectRoot, 'app.json');
     const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
-    const appId = 'dev.expo.crashprobe';
-    config.expo.android = { package: appId };
+    const appId = 'host.exp.exponent';
+    config.expo.android = { package: 'dev.expo.configured' };
     await fs.writeFile(configPath, JSON.stringify(config));
     const adb = await installStubAdbAsync(projectRoot, appId);
     const bindingFile = await androidBindingFixture(projectRoot, EMULATOR_SERIAL);
     const binding = JSON.parse(await fs.readFile(bindingFile, 'utf8'));
     let attached = false;
     let rebound = false;
+    let debuggerAppId = appId;
     const loaded = appRuntime({ __r() {} });
     const unloaded = appRuntime({});
     const target = runtimeTarget('android', {
@@ -227,14 +228,14 @@ describe('@expo/agent-cli runtime:errors', () => {
       deviceName: 'sdk_gphone64_arm64 - 16 - API 36',
     });
     const stub = await startStubDevServerAsync({
-      targets: () => (attached ? [target] : []),
+      targets: () => (attached ? [{ ...target, appId: debuggerAppId }] : []),
       inspectorEvaluate: (expression) => {
         if (!rebound) return loaded.evaluate(expression);
         writeFileSync(
           bindingFile,
           JSON.stringify({
             ...binding,
-            device: { ...binding.device, serial: 'emulator-5560' },
+            boundAt: new Date(Date.parse(binding.boundAt) + 1).toISOString(),
           })
         );
         return unloaded.evaluate(expression);
@@ -272,7 +273,7 @@ describe('@expo/agent-cli runtime:errors', () => {
       expect(result.exitCode, result.all).toBe(20);
       expect(JSON.parse(result.stdout)).toMatchObject({
         runtimeReadable: null,
-        nativeCrashCheck: { deviceId: EMULATOR_SERIAL, status: 'read' },
+        nativeCrashCheck: { appId, deviceId: EMULATOR_SERIAL, status: 'read' },
         followups: [{ id: 'smoke-again' }],
         errors: [{ source: 'native-crash', message: 'java.lang.IllegalStateException: startup' }],
       });
@@ -289,7 +290,17 @@ describe('@expo/agent-cli runtime:errors', () => {
       attached = true;
       const recovered = await runErrors();
       expect(recovered.exitCode, recovered.all).toBe(0);
-      expect(JSON.parse(recovered.stdout)).toMatchObject({ runtimeReadable: true, errors: [] });
+      expect(JSON.parse(recovered.stdout)).toMatchObject({
+        runtimeReadable: true,
+        nativeCrashCheck: { appId },
+        errors: [],
+      });
+      debuggerAppId = 'dev.expo.running';
+      const differentApp = await runErrors();
+      expect(JSON.parse(differentApp.stdout).nativeCrashCheck).toMatchObject({
+        appId: debuggerAppId,
+      });
+      debuggerAppId = appId;
       attached = false;
       const quit = await runErrors();
       expect(quit.exitCode, quit.all).toBe(22);
@@ -300,7 +311,9 @@ describe('@expo/agent-cli runtime:errors', () => {
       attached = true;
       rebound = true;
       const scopeLost = await runErrors(crashBufferAt((Date.now() / 1000).toFixed(3)));
-      expect(JSON.parse(scopeLost.stdout).error.code).toBe('APP_NOT_LOADED');
+      expect(scopeLost.exitCode, scopeLost.all).toBe(22);
+      expect(JSON.parse(scopeLost.stdout).error).toMatchObject({ code: 'APP_NOT_LOADED' });
+      expect(JSON.parse(scopeLost.stdout).error.data.nativeCrashCheck).toBeUndefined();
       expect(adb.calls()).not.toContainEqual([
         '-s',
         'emulator-5560',

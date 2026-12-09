@@ -1,4 +1,5 @@
 // @ref llp/0038-native-crash-evidence.rfc.md
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,12 +36,13 @@ interface ScanOptions {
   platform: DevicePlatform;
   deviceId: string | null;
   appId: string | null;
+  boundAt: string;
   devServerUrl: string;
   since: number;
   /** A startup failure may predate the collector but still belong to this Metro run. */
   includeStartup?: boolean;
   /** A JavaScript runtime answered during this command. */
-  runtimeAnswered?: boolean;
+  runtimeAnsweredAt?: number;
 }
 
 const NO_READ: NativeCrashRead = { check: null, records: [] };
@@ -50,10 +52,11 @@ export async function readNativeCrashesAsync({
   platform,
   deviceId,
   appId,
+  boundAt,
   devServerUrl,
   since,
   includeStartup,
-  runtimeAnswered,
+  runtimeAnsweredAt,
 }: ScanOptions): Promise<NativeCrashRead> {
   if (!projectRoot || !deviceId || !appId || devicesDisabled()) return NO_READ;
   const lock = await readDevServerLockAsync(projectRoot);
@@ -71,17 +74,19 @@ export async function readNativeCrashesAsync({
     device.platform !== platform ||
     canonicalizeExistingPath(binding.projectRoot) !== root ||
     id !== deviceId ||
+    binding.boundAt !== boundAt ||
     (device.backend === 'local-android' && !/^emulator-\d+$/.test(id))
   ) {
     return NO_READ;
   }
   const start = ownServer && includeStartup ? Date.parse(lock.startedAt) : since;
   // A later successful run retires startup crashes from an earlier launch on this binding.
+  const appKey = createHash('sha256').update(appId).digest('hex');
   const observationFile = path.join(
     root,
     '.expo',
     'agent-cli',
-    `native-crash-observation-${platform}`
+    `native-crash-observation-${platform}-${appKey}`
   );
   const identity = JSON.stringify([binding.boundAt, id, appId]);
   let cutoff = Math.max(start, Date.parse(binding.boundAt));
@@ -89,8 +94,10 @@ export async function readNativeCrashesAsync({
     cutoff = Math.max(cutoff, await readObservation(observationFile, identity));
   }
   if (!Number.isFinite(cutoff)) return NO_READ;
-  if (runtimeAnswered) {
-    await rememberObservation(file, binding, observationFile, identity, since).catch(() => {});
+  if (runtimeAnsweredAt != null) {
+    await rememberObservation(file, binding, observationFile, identity, runtimeAnsweredAt).catch(
+      () => {}
+    );
   }
   const check: NativeCrashCheck = {
     checkedAt: new Date().toISOString(),

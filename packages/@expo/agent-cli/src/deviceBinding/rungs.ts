@@ -22,7 +22,7 @@ export interface FindBoundDeviceOptions {
 }
 
 export type BoundDeviceSearch =
-  | { device: BoundDevice; refusal: null; toolError: null }
+  | { device: BoundDevice; refusal: null; toolError: null; boundAt: string }
   | {
       device: null;
       /** The refusal of the first state seen that was not `none`, for after the EAS rung. */
@@ -68,7 +68,7 @@ export async function findBoundDeviceAsync(
     const device = extend
       ? await useBoundDeviceAsync(winner.inspection, tools)
       : winner.inspection.binding!.device;
-    return { device, refusal: null, toolError: null };
+    return { device, refusal: null, toolError: null, boundAt: winner.inspection.binding!.boundAt };
   }
   return refuse(rungs, platform, hostPlatform);
 }

@@ -65,6 +65,45 @@ describe(runSmokePhasesAsync, () => {
     expect(statusOf(run, 'errors')).toBe('failed');
   });
 
+  it('keeps the JavaScript failure reason when the native scan also finds a crash', async () => {
+    let scanMs = 0;
+    const run = await runSmokePhasesAsync(
+      deps({
+        collectErrors: async () => ({
+          ok: true,
+          records: [
+            { source: 'exception', isError: true, timestamp: 90, message: 'JavaScript failed' },
+          ],
+          reason: null,
+        }),
+        now: () => scanMs,
+        readNativeCrashes: async ({ runtimeAnsweredAt }) => {
+          expect(runtimeAnsweredAt).toBe(0);
+          scanMs += 15;
+          return {
+            check: {
+              platform: 'ios',
+              deviceId: 'SIM',
+              appId: 'dev.expo.app',
+              checkedAt: 'now',
+              since: 'start',
+              status: 'read',
+              note: '',
+            },
+            records: [
+              { source: 'native-crash', isError: true, timestamp: 100, message: 'SIGABRT' },
+            ],
+          };
+        },
+      }),
+      options()
+    );
+
+    expect(reasonOf(run, 'errors')).toContain('JavaScript failed');
+    expect(reasonOf(run, 'errors')).toContain('1 native crash report');
+    expect(run.phases.find((phase) => phase.id === 'errors')?.ms).toBe(15);
+  });
+
   it.each<[string, Partial<SmokeDeps>]>([
     ['no dev server', unreachable],
     ['a broken bundle', { checkEntryBundle: async () => bundle({ outcome: 'broken' }) }],

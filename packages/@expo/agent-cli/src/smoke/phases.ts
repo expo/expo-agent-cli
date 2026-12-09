@@ -30,7 +30,7 @@ import { firstLine } from '../utils/text';
 import type { RegisteredCleanup, SmokeDeps, SmokeRun, SmokeRunContext } from './contract';
 import { stopWithPicture } from './walk/capture';
 import type { SmokeOptions } from './resolveOptions';
-import { isFailingRecord } from './results';
+import { appendReason, isFailingRecord } from './results';
 import type { SmokeCleanupJson, SmokeEnvironmentJson, SmokeOutcome } from './types';
 import { appFitStep, appStep } from './walk/app';
 import { bundlerReadyStep, bundleStep } from './walk/bundle';
@@ -49,6 +49,34 @@ export function smokeExitCode(outcome: SmokeOutcome): OutcomeExitCode {
       return EXIT_OUTCOME_FAILED;
     default:
       return EXIT_OUTCOME_TIMEOUT;
+  }
+}
+
+async function addNativeCrashEvidenceAsync(
+  deps: SmokeDeps,
+  run: WalkRun,
+  startedAt: number
+): Promise<void> {
+  const scanStartedAt = deps.now();
+  const native = await deps.readNativeCrashes(run, startedAt);
+  if (native.check) run.nativeCrashCheck = native.check;
+  const errors = run.phases.find((phase) => phase.id === 'errors');
+  if (errors && native.check) {
+    errors.ms += deps.now() - scanStartedAt;
+    if (errors.status === 'skipped') {
+      errors.status = 'inconclusive';
+      appendReason(errors, 'checked the bound device for native crashes');
+    }
+  }
+  if (native.records.length > 0) {
+    run.errors = [...run.errors, ...native.records];
+    run.outcome = 'failed';
+    if (errors) {
+      const reason = `${native.records.length} native crash ${native.records.length === 1 ? 'report' : 'reports'} matched the app on its bound device`;
+      if (errors.status === 'failed') appendReason(errors, reason);
+      else errors.reason = reason;
+      errors.status = 'failed';
+    }
   }
 }
 
@@ -82,17 +110,7 @@ export async function runSmokePhasesAsync(
       run.cloudRoute !== 'required' &&
       run.deviceBackend !== 'cloud'
     ) {
-      const native = await deps.readNativeCrashes(run, startedAt);
-      if (native.check) run.nativeCrashCheck = native.check;
-      if (native.records.length > 0) {
-        run.errors = [...run.errors, ...native.records];
-        run.outcome = 'failed';
-        const errors = run.phases.find((phase) => phase.id === 'errors');
-        if (errors) {
-          errors.status = 'failed';
-          errors.reason = `${native.records.length} native crash ${native.records.length === 1 ? 'report' : 'reports'} matched the app on its bound device`;
-        }
-      }
+      await addNativeCrashEvidenceAsync(deps, run, startedAt);
     }
     // Read off the run rather than probed, so a healthy run touches no device tool.
     if (environment.device === 'absent' && run.deviceId != null) {
@@ -190,7 +208,7 @@ async function runPhasesAsync(
   await reloadStep(walk);
   const routed = await routeStep(walk);
   if ('stop' in routed) return routed.stop;
-  const { runtime, collected } = await runtimeAndErrorsStep(walk);
+  const { runtime, runtimeAnsweredAt, collected } = await runtimeAndErrorsStep(walk);
 
   // `passed` needs a readable runtime, a window of the code on disk (@ref ./walk/reads §reloadStep)
   // and an app that fits. An error the app reported wins over all of them.
@@ -206,6 +224,7 @@ async function runPhasesAsync(
 
   // The settle already ran before the runtime read on this path.
   return stopWithPicture(walk, outcome, 'project', {
+    runtimeAnsweredAt,
     runtimeSupported: runtime.unsupported ? false : runtime.ok ? true : null,
     appMismatch,
     appMismatchKind,

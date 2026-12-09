@@ -3,6 +3,7 @@
 // for errors, and print the answer. This is the step that turns "I think the fix works" into
 // "I read the value out of the running app".
 
+import { readLastDevRequest } from '../dev/lastRequest';
 import type { DevServerLogEntry } from '../dev/logErrors';
 import { event } from '../events';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
@@ -10,6 +11,7 @@ import { buildRuntimeErrorsFollowUps, followUpsEnabled, reportFollowUps } from '
 import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
+import { resolveLaunchTargetAsync } from '../plan/launchTarget';
 import { smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
 import {
@@ -28,13 +30,16 @@ import {
   type RuntimeErrorsLogJson,
 } from './format';
 import { formatNativeCrashCheck, readNativeCrashesAsync } from './nativeCrashes';
-import { preflightRuntimeAsync, type RuntimeContext } from './preflight';
+import {
+  preflightRuntimeAsync,
+  type RuntimeContext,
+  type RuntimePreflightOptions,
+} from './preflight';
 import type { RuntimeEvalOptions, RuntimeErrorsOptions } from './resolveOptions';
-import { readConfiguredAppId } from './appId';
-import { readNativeIosAppIdAsync } from './nativeIosAppId';
+import { EXPO_GO_APP_ID, isValidAppId } from './appId';
 import { CdpRuntimeErrorCollector, type RuntimeErrorRecord } from './runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from './symbolicate';
-import { classifyTargets, scopeJson, type TargetSelection } from './targetSelection';
+import { classifyTargets, scopeJson } from './targetSelection';
 import type { OutcomeExitCode } from '../exitCodes';
 
 // The family's shared type, re-exported from where it was first defined so that the commands and
@@ -291,7 +296,9 @@ export async function runtimeErrorsAsync(
 
 async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: RuntimeContext) {
   const since = Date.now();
-  const observed: { scope?: TargetSelection } = {};
+  const observed: {
+    scope?: Parameters<NonNullable<RuntimePreflightOptions['onScopeResolved']>>[0];
+  } = {};
   const runtime = await readJavascriptErrorsAsync(options, context, (scope) => {
     observed.scope = scope;
   }).catch((error: unknown) => {
@@ -305,21 +312,30 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     return { devServerUrl: error.data.devServerUrl, error };
   });
   const { devServerUrl } = runtime;
-  const scope = observed.scope && scopeJson(observed.scope);
+  const scope = observed.scope && scopeJson(observed.scope.targetSelection);
   const root = context.projectRoot;
+  const boundAt = observed.scope?.targetSelection.boundAt;
   const native =
-    root && scope?.bound && scope.platform && scope.device?.id && scope.device.backend !== 'cloud'
+    root &&
+    boundAt &&
+    scope?.bound &&
+    scope.platform &&
+    scope.device?.id &&
+    scope.device.backend !== 'cloud'
       ? await readNativeCrashesAsync({
           projectRoot: root,
           platform: scope.platform,
           deviceId: scope.device.id,
-          appId:
-            readConfiguredAppId(root, scope.platform) ??
-            (scope.platform === 'ios' ? await readNativeIosAppIdAsync(root) : null),
+          boundAt,
+          appId: await crashAppIdAsync(
+            root,
+            scope.platform,
+            observed.scope?.classifiedTargets.read ?? []
+          ),
           devServerUrl,
           since,
           includeStartup: 'error' in runtime,
-          runtimeAnswered: 'capability' in runtime && runtime.capability.blind === false,
+          runtimeAnsweredAt: 'runtimeAnsweredAt' in runtime ? runtime.runtimeAnsweredAt : undefined,
         })
       : { check: null, records: [] };
   if ('error' in runtime && native.records.length === 0) {
@@ -341,10 +357,31 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
   return { devServerUrl, capability, log, errors, check: native.check };
 }
 
+async function crashAppIdAsync(
+  root: string,
+  platform: NativePlatform,
+  targets: Parameters<typeof classifyTargets>[0]
+): Promise<string | null> {
+  const oppositeExpoGo = EXPO_GO_APP_ID[platform === 'ios' ? 'android' : 'ios'];
+  const ids = new Set(
+    targets.map(({ appId }) => appId).filter((id) => id !== oppositeExpoGo && isValidAppId(id))
+  );
+  if (ids.size > 0) return ids.size === 1 ? ([...ids][0] ?? null) : null;
+  const last = readLastDevRequest(root);
+  return (
+    await resolveLaunchTargetAsync(
+      root,
+      platform,
+      'fallback',
+      last?.platform === platform ? last.runTarget : null
+    )
+  ).appId;
+}
+
 async function readJavascriptErrorsAsync(
   options: RuntimeErrorsOptions,
   context: RuntimeContext,
-  onScopeResolved: (selection: TargetSelection) => void
+  onScopeResolved: NonNullable<RuntimePreflightOptions['onScopeResolved']>
 ) {
   const { durationMs } = options;
   // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — friction run 4, F39.
@@ -364,6 +401,7 @@ async function readJavascriptErrorsAsync(
     },
     context
   );
+  const preflightCompletedAt = Date.now();
   const { devServerUrl, targetSelection, deviceInventory } = connection;
 
   // @ref ../dev/logErrors — F105. Which *other* platforms have an app on this dev server, because
@@ -414,6 +452,7 @@ async function readJavascriptErrorsAsync(
     : logRead.json;
   return {
     devServerUrl,
+    runtimeAnsweredAt: capability.blind === false ? preflightCompletedAt : undefined,
     errors: [...errors, ...logRecordsOf(logRead.entries)],
     capability,
     log,

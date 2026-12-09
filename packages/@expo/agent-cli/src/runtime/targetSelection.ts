@@ -54,6 +54,8 @@ export interface TargetSelection {
   platform: { value: NavigatePlatform; by: 'flag' | 'bound-device' | 'device' } | null;
   device: SelectedDevice | null;
   bound: boolean;
+  /** Identity of the acquisition observed while resolving the scope. */
+  boundAt?: string;
 }
 export const READ_EVERY_TARGET: TargetSelection = { platform: null, device: null, bound: false };
 

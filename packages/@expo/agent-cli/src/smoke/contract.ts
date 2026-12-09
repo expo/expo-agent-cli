@@ -195,10 +195,7 @@ export interface SmokeDeps {
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
   readNativeCrashes(
-    run: Pick<
-      SmokeRun,
-      'devServerUrl' | 'deviceId' | 'outcome' | 'runtimeSupported' | 'appsConnected'
-    >,
+    run: Pick<SmokeRun, 'devServerUrl' | 'deviceId' | 'runtimeSupported' | 'runtimeAnsweredAt'>,
     since: number
   ): ReturnType<typeof readNativeCrashesAsync>;
   collectErrors(devServerUrl: string, windowMs: number): Promise<SmokeErrorsResult>;
@@ -229,6 +226,8 @@ export interface SmokeRun {
   deviceId: string | null;
   deviceBackend: DeviceBackend | null;
   runtimeSupported: boolean | null;
+  /** When the runtime handshake succeeded, for retiring old crash reports. */
+  runtimeAnsweredAt?: number;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reload: SmokeReloadJson;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
