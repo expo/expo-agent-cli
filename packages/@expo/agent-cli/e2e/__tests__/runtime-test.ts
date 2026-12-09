@@ -7,13 +7,14 @@
 // llp/0002 §Tier 0 doubles the dev server, not the app. Its stub inspector answers `Runtime.evaluate`
 // with a canned value or a thrown error, so this file proves the exit code of each answer, not
 // what the app computes.
+import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { executeAgentCliAsync, setupFixtureAsync, holdLockForAsync, stubExpoEnv } from '../utils';
 import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync, InspectorThrows } from '../stubDevServer';
-import { EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
+import { androidBindingFixture, EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
 
 /**
  * A debugger target the default selector will consider.
@@ -215,14 +216,29 @@ describe('@expo/agent-cli runtime:errors', () => {
     config.expo.android = { package: appId };
     await fs.writeFile(configPath, JSON.stringify(config));
     const adb = await installStubAdbAsync(projectRoot, appId);
+    const bindingFile = await androidBindingFixture(projectRoot, EMULATOR_SERIAL);
+    const binding = JSON.parse(await fs.readFile(bindingFile, 'utf8'));
     let attached = false;
+    let rebound = false;
+    const loaded = appRuntime({ __r() {} });
+    const unloaded = appRuntime({});
     const target = runtimeTarget('android', {
       appId,
       deviceName: 'sdk_gphone64_arm64 - 16 - API 36',
     });
     const stub = await startStubDevServerAsync({
       targets: () => (attached ? [target] : []),
-      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+      inspectorEvaluate: (expression) => {
+        if (!rebound) return loaded.evaluate(expression);
+        writeFileSync(
+          bindingFile,
+          JSON.stringify({
+            ...binding,
+            device: { ...binding.device, serial: 'emulator-5560' },
+          })
+        );
+        return unloaded.evaluate(expression);
+      },
     });
     const closeLock = await holdLockForAsync(projectRoot, stub);
     try {
@@ -280,6 +296,21 @@ describe('@expo/agent-cli runtime:errors', () => {
       expect(JSON.parse(quit.stdout).error.code).toBe('NO_APP_CONNECTED');
       const crashedAgain = await runErrors(crashBufferAt((Date.now() / 1000).toFixed(3)));
       expect(crashedAgain.exitCode, crashedAgain.all).toBe(20);
+
+      attached = true;
+      rebound = true;
+      const scopeLost = await runErrors(crashBufferAt((Date.now() / 1000).toFixed(3)));
+      expect(JSON.parse(scopeLost.stdout).error.code).toBe('APP_NOT_LOADED');
+      expect(adb.calls()).not.toContainEqual([
+        '-s',
+        'emulator-5560',
+        'logcat',
+        '-b',
+        'crash',
+        '-d',
+        '-v',
+        'epoch',
+      ]);
     } finally {
       closeLock();
       await stub.close();

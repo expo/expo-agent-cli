@@ -22,6 +22,7 @@ export interface SmokeTargetSelection {
   /** The scope alone, for a caller that reads its own target list. Probes nothing. */
   scopeAsync(): Promise<TargetSelection>;
   lastObservation(): RungOneObservation | null;
+  lastTargetSelection(): TargetSelection | null;
   deviceAsync(): Promise<SmokeDeviceLookup>;
   setDevice(device: NavigateDevice | null): void;
 }
@@ -43,7 +44,7 @@ export function buildSmokeTargetSelection(
   route: () => CloudPreference
 ): SmokeTargetSelection {
   let memo: Promise<SmokeDeviceLookup> | null = null;
-  let observed: RungOneObservation | null = null;
+  let observed: (RungOneObservation & { targetSelection: TargetSelection }) | null = null;
   const scope = async () => ({
     projectRoot,
     flags: { platform: options.platform, eas: route() === 'required' },
@@ -80,10 +81,15 @@ export function buildSmokeTargetSelection(
         targets,
         devServerUrl,
       });
-      observed = { targets, deviceInventory: resolved.deviceInventory };
+      observed = {
+        targets,
+        deviceInventory: resolved.deviceInventory,
+        targetSelection: resolved.targetSelection,
+      };
       return { ...resolved, targets };
     },
     scopeAsync: async () => await resolveScopeAsync(await scope()),
     lastObservation: () => observed,
+    lastTargetSelection: () => observed?.targetSelection ?? null,
   };
 }

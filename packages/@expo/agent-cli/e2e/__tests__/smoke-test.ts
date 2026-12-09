@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { EXPO_GO_APP_ID } from '../../src/runtime/appId';
 import { automationConnectUrl } from '../../src/navigate/connectUrl';
 import { smokeHelp } from '../../src/smoke';
 import {
@@ -21,7 +22,10 @@ import {
 } from '../utils';
 import { DETACHED_LOG_PATH } from '../detachUtils';
 import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
-import { appStartedMarkerPath } from './installedAppStubs';
+import {
+  appStartedMarkerPath,
+  installStubAdbAsync as installCrashAdbAsync,
+} from './installedAppStubs';
 import {
   SIMULATOR_UDID,
   EXPO_GO_TARGET,
@@ -431,6 +435,52 @@ describe('@expo/agent-cli smoke', () => {
       expect(report.error.suggestedCommand).toBe('npx @expo/agent-cli smoke --ios --route /notes');
       expect(readXcrun().filter((argv) => argv.includes('openurl'))).toEqual([]);
     });
+  });
+
+  it('reports a startup crash from the selected Expo Go app before smoke started', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const configPath = path.join(projectRoot, 'app.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    config.expo.android = { package: 'dev.expo.configured' };
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    const appId = EXPO_GO_APP_ID.android;
+    const adb = await installCrashAdbAsync(projectRoot, appId);
+    const stub = await startStubDevServerAsync({ projectRoot, targets: [] });
+    const closeLock = await holdLockForAsync(projectRoot, stub);
+    try {
+      const time = (Date.now() / 1000).toFixed(3);
+      const crash = [
+        `${time} 101 101 E AndroidRuntime: FATAL EXCEPTION: main`,
+        `${time} 101 101 E AndroidRuntime: Process: ${appId}, PID: 101`,
+        `${time} 101 101 E AndroidRuntime: java.lang.IllegalStateException: startup`,
+      ].join('\n');
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        [
+          'smoke',
+          '--android',
+          '--no-start',
+          '--no-screenshot',
+          '--timeout',
+          '4s',
+          '--json',
+          '--dev-server-url',
+          stub.url,
+        ],
+        {
+          reject: false,
+          env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_ADB_CRASH_BUFFER: crash },
+        }
+      );
+      expect(result.exitCode, result.all).toBe(20);
+      expect(JSON.parse(result.stdout).errors).toMatchObject({
+        nativeCrashCheck: { appId },
+        records: [{ source: 'native-crash', message: 'java.lang.IllegalStateException: startup' }],
+      });
+    } finally {
+      closeLock();
+      await stub.close();
+    }
   });
 
   describe('the screenshot', () => {

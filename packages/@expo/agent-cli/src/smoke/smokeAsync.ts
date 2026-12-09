@@ -10,7 +10,7 @@ import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
 import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
-import { describeSkippedApps } from '../runtime/targetSelection';
+import { describeSkippedApps, scopeJson } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
 import { createDevServerDeps } from './deps/devServer';
@@ -182,15 +182,22 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
     ...createDevServerDeps(ctx),
     ...createDeviceDeps(ctx),
     ...createAppDeps(ctx),
-    readNativeCrashes: ({ devServerUrl, deviceId, outcome, runtimeSupported }, since) =>
-      readNativeCrashesAsync({
+    readNativeCrashes: async (
+      { devServerUrl, deviceId, outcome, runtimeSupported, appsConnected },
+      since
+    ) => {
+      const selection = ctx.lastTargetSelection();
+      return readNativeCrashesAsync({
         projectRoot,
         platform: options.platform,
         devServerUrl,
-        deviceId,
+        deviceId: deviceId ?? (selection && scopeJson(selection).device?.id) ?? null,
+        appId: (await ctx.targetAsync()).appId,
         since,
+        includeStartup: appsConnected === 0,
         runtimeAnswered: outcome === 'passed' && runtimeSupported === true,
-      }),
+      });
+    },
     waitForStableTargets,
     // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
     progress: buildSmokeProgress(options, { installKind: () => ctx.installKind }),

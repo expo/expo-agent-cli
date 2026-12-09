@@ -137,6 +137,8 @@ export interface RuntimePreflightData {
 
 export interface RuntimePreflightOptions {
   need: RuntimeNeed;
+  /** Keep the chosen scope even if a later debugger precondition refuses. */
+  onScopeResolved?: (selection: TargetSelection) => void;
   /** The `--dev-server-url`/`--port` the caller named, or null to discover one. */
   devServerUrl: string | null;
   /** Require an app on this platform instead of any app. */
@@ -193,6 +195,7 @@ const APP_RECONNECT_POLL_MS = 250;
 export async function preflightRuntimeAsync(
   {
     need,
+    onScopeResolved,
     devServerUrl,
     platform,
     cloud = false,
@@ -271,6 +274,7 @@ export async function preflightRuntimeAsync(
       devServerUrl: url,
     }
   );
+  onScopeResolved?.(targetSelection);
   const base: RuntimeConnection = {
     ...found,
     targets,

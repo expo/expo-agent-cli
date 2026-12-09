@@ -6,15 +6,13 @@ import path from 'node:path';
 import { defaultTools, devicesDisabled, deviceIdOf, localBackendOf } from '../deviceBinding';
 import { isStale } from '../deviceBinding/lease';
 import { bindingPathFor, readBindingFile, withRegistryLockAsync } from '../deviceBinding/registry';
-import type { DevicePlatform } from '../deviceBinding/types';
+import type { Binding, DevicePlatform } from '../deviceBinding/types';
 import { readDevServerLockAsync } from '../devLock';
 import { runAdbAsync } from '../device/adb';
 import { writeFileAtomicAsync } from '../utils/atomicWrite';
 import { canonicalizeExistingPath } from '../utils/dir';
-import { readConfiguredAppId } from './appId';
 import { normalizeDevServerUrl } from './devServer';
 import { parseAndroidCrashes, parseIosCrash } from './nativeCrashRecords';
-import { readNativeIosAppIdAsync } from './nativeIosAppId';
 import type { RuntimeErrorRecord } from './runtimeErrorCollector';
 
 export interface NativeCrashCheck {
@@ -35,7 +33,8 @@ interface NativeCrashRead {
 interface ScanOptions {
   projectRoot?: string | null;
   platform: DevicePlatform;
-  deviceId?: string | null;
+  deviceId: string | null;
+  appId: string | null;
   devServerUrl: string;
   since: number;
   /** A startup failure may predate the collector but still belong to this Metro run. */
@@ -50,12 +49,13 @@ export async function readNativeCrashesAsync({
   projectRoot,
   platform,
   deviceId,
+  appId,
   devServerUrl,
   since,
   includeStartup,
   runtimeAnswered,
 }: ScanOptions): Promise<NativeCrashRead> {
-  if (!projectRoot || devicesDisabled()) return NO_READ;
+  if (!projectRoot || !deviceId || !appId || devicesDisabled()) return NO_READ;
   const lock = await readDevServerLockAsync(projectRoot);
   const ownServer = lock != null && normalizeDevServerUrl(lock.url) === devServerUrl;
   if (lock?.easPlatform || (lock && !ownServer)) return NO_READ;
@@ -70,16 +70,11 @@ export async function readNativeCrashesAsync({
     device.backend === 'cloud' ||
     device.platform !== platform ||
     canonicalizeExistingPath(binding.projectRoot) !== root ||
-    (deviceId != null && id !== deviceId) ||
+    id !== deviceId ||
     (device.backend === 'local-android' && !/^emulator-\d+$/.test(id))
   ) {
     return NO_READ;
   }
-  const appId =
-    readConfiguredAppId(root, platform) ??
-    (platform === 'ios' ? await readNativeIosAppIdAsync(root) : null);
-  if (!appId) return NO_READ;
-
   const start = ownServer && includeStartup ? Date.parse(lock.startedAt) : since;
   // A later successful run retires startup crashes from an earlier launch on this binding.
   const observationFile = path.join(
@@ -95,7 +90,7 @@ export async function readNativeCrashesAsync({
   }
   if (!Number.isFinite(cutoff)) return NO_READ;
   if (runtimeAnswered) {
-    await rememberObservation(observationFile, identity, since).catch(() => {});
+    await rememberObservation(file, binding, observationFile, identity, since).catch(() => {});
   }
   const check: NativeCrashCheck = {
     checkedAt: new Date().toISOString(),
@@ -129,15 +124,7 @@ export async function readNativeCrashesAsync({
   }
 
   // A stopped or transferred binding invalidates a read that was in flight.
-  const current = readBindingFile(file);
-  if (
-    current.kind !== 'binding' ||
-    current.binding.boundAt !== binding.boundAt ||
-    deviceIdOf(current.binding.device) !== check.deviceId ||
-    isStale(current.binding, new Date())
-  ) {
-    return NO_READ;
-  }
+  if (!bindingIsCurrent(file, binding)) return NO_READ;
   return { check, records };
 }
 
@@ -148,10 +135,29 @@ async function readObservation(file: string, identity: string): Promise<number> 
   return storedIdentity === identity && Number.isFinite(timestamp) ? timestamp : 0;
 }
 
-async function rememberObservation(file: string, identity: string, timestamp: number) {
+function bindingIsCurrent(file: string, binding: Binding): boolean {
+  const current = readBindingFile(file);
+  return (
+    current.kind === 'binding' &&
+    current.binding.projectRoot === binding.projectRoot &&
+    current.binding.boundAt === binding.boundAt &&
+    current.binding.device.backend === binding.device.backend &&
+    deviceIdOf(current.binding.device) === deviceIdOf(binding.device) &&
+    !isStale(current.binding, new Date())
+  );
+}
+
+async function rememberObservation(
+  bindingFile: string,
+  binding: Binding,
+  file: string,
+  identity: string,
+  timestamp: number
+) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await withRegistryLockAsync(
     async () => {
+      if (!bindingIsCurrent(bindingFile, binding)) return;
       // A long-running check can finish after a later check. Keep the newer observation.
       if ((await readObservation(file, identity)) < timestamp) {
         await writeFileAtomicAsync(file, `${identity}\n${timestamp}\n`);

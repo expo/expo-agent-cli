@@ -30,10 +30,11 @@ import {
 import { formatNativeCrashCheck, readNativeCrashesAsync } from './nativeCrashes';
 import { preflightRuntimeAsync, type RuntimeContext } from './preflight';
 import type { RuntimeEvalOptions, RuntimeErrorsOptions } from './resolveOptions';
-import { resolveScopeAsync } from './resolveTargetSelection';
+import { readConfiguredAppId } from './appId';
+import { readNativeIosAppIdAsync } from './nativeIosAppId';
 import { CdpRuntimeErrorCollector, type RuntimeErrorRecord } from './runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from './symbolicate';
-import { classifyTargets, scopeJson } from './targetSelection';
+import { classifyTargets, scopeJson, type TargetSelection } from './targetSelection';
 import type { OutcomeExitCode } from '../exitCodes';
 
 // The family's shared type, re-exported from where it was first defined so that the commands and
@@ -290,7 +291,10 @@ export async function runtimeErrorsAsync(
 
 async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: RuntimeContext) {
   const since = Date.now();
-  const runtime = await readJavascriptErrorsAsync(options, context).catch((error: unknown) => {
+  const observed: { scope?: TargetSelection } = {};
+  const runtime = await readJavascriptErrorsAsync(options, context, (scope) => {
+    observed.scope = scope;
+  }).catch((error: unknown) => {
     if (
       !(error instanceof CommandError) ||
       !['NO_APP_CONNECTED', 'APP_NOT_LOADED', 'RUNTIME_ERRORS_FAILED'].includes(error.code) ||
@@ -301,20 +305,17 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     return { devServerUrl: error.data.devServerUrl, error };
   });
   const { devServerUrl } = runtime;
-  const selection =
-    'error' in runtime
-      ? await resolveScopeAsync({
-          projectRoot: context.projectRoot ?? null,
-          flags: { platform: options.platform, eas: false },
-        }).catch(() => null)
-      : runtime.targetSelection;
-  const scope = selection && scopeJson(selection);
+  const scope = observed.scope && scopeJson(observed.scope);
+  const root = context.projectRoot;
   const native =
-    scope?.bound && scope.platform && scope.device && scope.device.backend !== 'cloud'
+    root && scope?.bound && scope.platform && scope.device?.id && scope.device.backend !== 'cloud'
       ? await readNativeCrashesAsync({
-          projectRoot: context.projectRoot,
+          projectRoot: root,
           platform: scope.platform,
           deviceId: scope.device.id,
+          appId:
+            readConfiguredAppId(root, scope.platform) ??
+            (scope.platform === 'ios' ? await readNativeIosAppIdAsync(root) : null),
           devServerUrl,
           since,
           includeStartup: 'error' in runtime,
@@ -340,7 +341,11 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
   return { devServerUrl, capability, log, errors, check: native.check };
 }
 
-async function readJavascriptErrorsAsync(options: RuntimeErrorsOptions, context: RuntimeContext) {
+async function readJavascriptErrorsAsync(
+  options: RuntimeErrorsOptions,
+  context: RuntimeContext,
+  onScopeResolved: (selection: TargetSelection) => void
+) {
   const { durationMs } = options;
   // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — friction run 4, F39.
   // This is the command the CLI's own follow-ups name straight after a reload, so it is the one
@@ -355,6 +360,7 @@ async function readJavascriptErrorsAsync(options: RuntimeErrorsOptions, context:
       devServerUrl: options.devServerUrl,
       platform: options.platform,
       retryMs: APP_RECONNECT_GRACE_MS,
+      onScopeResolved,
     },
     context
   );
@@ -408,7 +414,6 @@ async function readJavascriptErrorsAsync(options: RuntimeErrorsOptions, context:
     : logRead.json;
   return {
     devServerUrl,
-    targetSelection,
     errors: [...errors, ...logRecordsOf(logRead.entries)],
     capability,
     log,

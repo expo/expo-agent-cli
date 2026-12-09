@@ -195,7 +195,10 @@ export interface SmokeDeps {
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
   readNativeCrashes(
-    run: Pick<SmokeRun, 'devServerUrl' | 'deviceId' | 'outcome' | 'runtimeSupported'>,
+    run: Pick<
+      SmokeRun,
+      'devServerUrl' | 'deviceId' | 'outcome' | 'runtimeSupported' | 'appsConnected'
+    >,
     since: number
   ): ReturnType<typeof readNativeCrashesAsync>;
   collectErrors(devServerUrl: string, windowMs: number): Promise<SmokeErrorsResult>;
