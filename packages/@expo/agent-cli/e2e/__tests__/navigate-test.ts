@@ -264,7 +264,8 @@ describe('@expo/agent-cli navigate', () => {
         routeCheck: {
           checked: false,
           ok: null,
-          reason: 'Expo Router route checks require a dependency, entry, and config plugin',
+          reason:
+            'Expo Router route checks require a dependency and either an entry or a config plugin',
         },
       });
     });

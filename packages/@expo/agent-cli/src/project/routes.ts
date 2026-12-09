@@ -176,17 +176,19 @@ async function resolveRouterRootAsync(
   }
   const config = configOf(read)?.config ?? null;
   const manifest = await readProjectPackageJsonAsync(projectRoot);
-  const usesExpoRouter =
-    listDependencyNames(manifest).includes('expo-router') &&
+  const hasRouterEntry =
     typeof manifest?.main === 'string' &&
-    parsePackageNameFromModulePath(manifest.main) === 'expo-router' &&
-    readPluginIds(config?.plugins).some(
-      (plugin) => parsePackageNameFromModulePath(plugin) === 'expo-router'
-    );
+    parsePackageNameFromModulePath(manifest.main) === 'expo-router';
+  const hasRouterPlugin = readPluginIds(config?.plugins).some(
+    (plugin) => parsePackageNameFromModulePath(plugin) === 'expo-router'
+  );
+  const usesExpoRouter =
+    listDependencyNames(manifest).includes('expo-router') && (hasRouterEntry || hasRouterPlugin);
   if (!usesExpoRouter) {
     return {
       root: null,
-      unknownBecause: 'Expo Router route checks require a dependency, entry, and config plugin',
+      unknownBecause:
+        'Expo Router route checks require a dependency and either an entry or a config plugin',
     };
   }
   const configured = readConfiguredRouterRoot(config);

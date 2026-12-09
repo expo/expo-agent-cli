@@ -39,25 +39,32 @@ describe(readProjectRoutesAsync, () => {
   });
 
   it.each([
-    { dependency: false, entry: true, plugin: true },
-    { dependency: true, entry: false, plugin: true },
-    { dependency: true, entry: true, plugin: false },
-    { dependency: true, entry: true, plugin: true },
-  ])('requires the dependency, entry, and plugin (%j)', async ({ dependency, entry, plugin }) => {
-    writeProject({
-      [`${projectRoot}/package.json`]: JSON.stringify({
-        main: entry ? 'expo-router/entry' : 'index.js',
-        dependencies: dependency ? { 'expo-router': '*' } : {},
-      }),
-      [`${projectRoot}/app.json`]: JSON.stringify({
-        expo: { plugins: plugin ? ['expo-router/app.plugin.js'] : [] },
-      }),
-      [`${projectRoot}/app/ignored.tsx`]: '',
-      [`${projectRoot}/src/app/index.tsx`]: '',
-    });
-    const table = await readProjectRoutesAsync(projectRoot);
-    expect(table.routerRoot).toBe(dependency && entry && plugin ? 'src/app' : null);
-  });
+    { dependency: false, entry: false, plugin: false, expectedRoot: null },
+    { dependency: false, entry: false, plugin: true, expectedRoot: null },
+    { dependency: false, entry: true, plugin: false, expectedRoot: null },
+    { dependency: false, entry: true, plugin: true, expectedRoot: null },
+    { dependency: true, entry: false, plugin: false, expectedRoot: null },
+    { dependency: true, entry: false, plugin: true, expectedRoot: 'src/app' },
+    { dependency: true, entry: true, plugin: false, expectedRoot: 'src/app' },
+    { dependency: true, entry: true, plugin: true, expectedRoot: 'src/app' },
+  ])(
+    'requires the dependency and either entry or plugin (%j)',
+    async ({ dependency, entry, plugin, expectedRoot }) => {
+      writeProject({
+        [`${projectRoot}/package.json`]: JSON.stringify({
+          main: entry ? 'expo-router/entry' : 'index.js',
+          dependencies: dependency ? { 'expo-router': '*' } : {},
+        }),
+        [`${projectRoot}/app.json`]: JSON.stringify({
+          expo: { plugins: plugin ? ['expo-router/app.plugin.js'] : [] },
+        }),
+        [`${projectRoot}/app/ignored.tsx`]: '',
+        [`${projectRoot}/src/app/index.tsx`]: '',
+      });
+      const table = await readProjectRoutesAsync(projectRoot);
+      expect(table.routerRoot).toBe(expectedRoot);
+    }
+  );
 
   it(`should read the router root the app config names`, async () => {
     writeProject({

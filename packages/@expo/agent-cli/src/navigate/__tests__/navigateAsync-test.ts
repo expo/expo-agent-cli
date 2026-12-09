@@ -432,7 +432,8 @@ describe(navigateAsync, () => {
         ok: null,
         matched: null,
         routeCount: 0,
-        reason: 'Expo Router route checks require a dependency, entry, and config plugin',
+        reason:
+          'Expo Router route checks require a dependency and either an entry or a config plugin',
       },
       followups: [
         {
