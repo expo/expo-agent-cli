@@ -9,44 +9,27 @@ import { toPosixPath } from '../utils/filePath';
 const INDEX_START = '<!-- BEGIN EXPO PACKAGE SKILLS -->';
 const INDEX_END = '<!-- END EXPO PACKAGE SKILLS -->';
 
-export interface LinkedSkill {
+export interface PackageSkillEntry {
   packageName: string;
   name: string;
   /** The package's own `SKILL.md`, relative to the project root. */
   path: string;
 }
 
-/**
- * Verify targets, rather than mistaking a user's same-named skill for a package link.
- *
- * @ref llp/0003-knowledge-tools-and-skills.rfc.md §Instruction skill index
- * The index links the file inside the package, not the agent link: AGENTS.md is committed and the
- * links are gitignored, so a new worktree has the package file after its dependency install, but
- * no link until a skill sync.
- */
-export async function collectLinkedSkillsAsync(
+/** Resolve direct package paths independently of agent discovery links. */
+export async function collectPackageSkillsAsync(
   projectRoot: string,
-  skills: DiscoveredSkill[],
-  skillsDirs: string[]
-): Promise<LinkedSkill[]> {
-  const entries: LinkedSkill[] = [];
-  const directories = [...new Set(skillsDirs)].sort();
+  skills: DiscoveredSkill[]
+): Promise<PackageSkillEntry[]> {
+  const entries: PackageSkillEntry[] = [];
   for (const skill of skills) {
     const target = await fs.promises.realpath(path.join(skill.path, 'SKILL.md')).catch(() => null);
     if (!target) continue;
-    for (const dir of directories) {
-      const linkPath = path.join(projectRoot, dir, skill.linkName);
-      const stats = await fs.promises.lstat(linkPath).catch(() => null);
-      if (!stats?.isSymbolicLink()) continue;
-      const linkedFile = path.join(linkPath, 'SKILL.md');
-      if ((await fs.promises.realpath(linkedFile).catch(() => null)) !== target) continue;
-      entries.push({
-        packageName: skill.packageName,
-        name: skill.name,
-        path: await packageSkillPathAsync(projectRoot, skill, target),
-      });
-      break;
-    }
+    entries.push({
+      packageName: skill.packageName,
+      name: skill.name,
+      path: await packageSkillPathAsync(projectRoot, skill, target),
+    });
   }
   return entries.sort((a, b) => compare(a.packageName, b.packageName) || compare(a.name, b.name));
 }
@@ -72,7 +55,7 @@ async function packageSkillPathAsync(
   return toPosixPath(path.relative(root, target));
 }
 
-export function renderSkillIndex(entries: LinkedSkill[] | null): string {
+export function renderSkillIndex(entries: PackageSkillEntry[] | null): string {
   const body = entries?.length
     ? [
         'Before using or modifying a package listed below, read its relevant skill for package-specific guidance.',
@@ -89,7 +72,7 @@ export function renderSkillIndex(entries: LinkedSkill[] | null): string {
     : [
         entries == null
           ? 'Package skills could not be inspected.'
-          : 'No linked package skills are available.',
+          : 'No package skills are available.',
       ];
   return [
     INDEX_START,

@@ -15,13 +15,10 @@ const skill: DiscoveredSkill = {
 beforeEach(() => {
   vol.reset();
   vol.fromJSON({ [skill.path + '/SKILL.md']: '# SQLite' });
-  vol.mkdirSync('/app/.claude/skills', { recursive: true });
-  vol.mkdirSync('/app/.agents/skills', { recursive: true });
 });
 
 describe('Refreshing the managed block after a skill sync', () => {
-  it('should rewrite an old block as a whole, keep the user text, and prune unlinked entries', async () => {
-    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
+  it('should rewrite an old block as a whole, keep the user text, and prune removed package entries', async () => {
     const oldBlock = applyManagedBlock(
       null,
       '- Expo Go: compatible\n- Dev client: `expo-dev-client` is not installed\n\n' +
@@ -29,27 +26,25 @@ describe('Refreshing the managed block after a skill sync', () => {
     );
     vol.writeFileSync('/app/AGENTS.md', `User rules\n\n${oldBlock}\nUser footer\n`);
 
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill]);
     const refreshed = vol.readFileSync('/app/AGENTS.md', 'utf8') as string;
     expect(refreshed).toContain('| expo-sqlite | usage |');
     expect(refreshed).not.toContain('Expo Go: compatible');
     expect(refreshed).toMatch(/^User rules\n\n<!-- BEGIN/);
     expect(refreshed).toMatch(/-->\n\nUser footer\n$/);
 
-    vol.unlinkSync('/app/.agents/skills/usage');
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', []);
     const pruned = vol.readFileSync('/app/AGENTS.md', 'utf8');
-    expect(pruned).toContain('No linked package skills are available.');
+    expect(pruned).toContain('No package skills are available.');
     expect(pruned).not.toContain('| expo-sqlite | usage |');
   });
 
   // Git for Windows checks files out with CRLF line endings by default (core.autocrlf).
   it('should rewrite a block in a CRLF file and keep its line endings', async () => {
-    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
     const oldBlock = applyManagedBlock(null, '- Expo Go: compatible\n' + renderSkillIndex([]));
     vol.writeFileSync('/app/AGENTS.md', `User rules\n\n${oldBlock}`.replace(/\n/g, '\r\n'));
 
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill]);
 
     const refreshed = vol.readFileSync('/app/AGENTS.md', 'utf8') as string;
     expect(refreshed).not.toContain('Expo Go: compatible');
@@ -57,17 +52,16 @@ describe('Refreshing the managed block after a skill sync', () => {
     expect(refreshed.replace(/\r\n/g, '')).not.toContain('\n');
 
     vol.writeFileSync('/app/AGENTS.md', refreshed.replace(/\r\n$/, ''));
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill]);
     expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(refreshed.replace(/\r\n$/, ''));
   });
 
   // Setup appends an LF block to a CRLF file, so a Windows checkout can hold both line endings.
   it('should keep the bytes outside the block and the line ending of the block in a mixed file', async () => {
-    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
     const oldBlock = applyManagedBlock(null, '- Expo Go: compatible\n' + renderSkillIndex([]));
     vol.writeFileSync('/app/AGENTS.md', `User rules\r\n\r\n${oldBlock}\nFooter\n`);
 
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill]);
 
     const refreshed = vol.readFileSync('/app/AGENTS.md', 'utf8') as string;
     expect(refreshed).not.toContain('Expo Go: compatible');
@@ -77,10 +71,10 @@ describe('Refreshing the managed block after a skill sync', () => {
   });
 
   it('should not create instruction files or edit an unmanaged file', async () => {
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill]);
     expect(vol.existsSync('/app/AGENTS.md')).toBe(false);
     vol.writeFileSync('/app/AGENTS.md', '# My instructions\n');
-    await refreshProjectInstructionsAsync('/app', [skill], ['.agents/skills']);
+    await refreshProjectInstructionsAsync('/app', [skill]);
     expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe('# My instructions\n');
   });
 });

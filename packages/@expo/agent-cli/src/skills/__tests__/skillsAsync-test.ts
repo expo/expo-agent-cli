@@ -1,6 +1,7 @@
 import { vol } from 'memfs';
 import path from 'path';
 
+import { applyManagedBlock } from '../../agents/agentsMd';
 import * as Log from '../../log';
 import { getAgentTelemetryContext } from '../../utils/agent';
 import {
@@ -572,6 +573,26 @@ describe('autoSyncSkillsAsync', () => {
 
     expect(discoverSkillsAsync).not.toHaveBeenCalled();
     expect(syncSkillLinksAsync).not.toHaveBeenCalled();
+  });
+
+  it('should refresh an existing index when no agents are detected', async () => {
+    vol.fromJSON({
+      '/root/AGENTS.md': applyManagedBlock(null, ''),
+      [path.join(testSkill.path, 'SKILL.md')]: '# Guidance',
+    });
+    try {
+      vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
+      vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
+
+      await autoSyncSkillsAsync('/root');
+
+      expect(vol.readFileSync('/root/AGENTS.md', 'utf8')).toContain(
+        '(node_modules/@acme/tool/skills/my-skill/SKILL.md)'
+      );
+      expect(syncSkillLinksAsync).not.toHaveBeenCalled();
+    } finally {
+      vol.reset();
+    }
   });
 
   it('should link installed package skills for detected agents without saving a selection', async () => {

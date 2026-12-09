@@ -112,7 +112,7 @@ export const skillsCleanHelp: CommandHelp = {
   },
   notes: [
     `Only symlinks into node_modules count as managed, so this is safe to run in a project that`,
-    `keeps hand-written skills in the same directories. Its existing AGENTS.md skill index is refreshed.`,
+    `keeps hand-written skills in the same directories. AGENTS.md still points to installed skills.`,
   ],
 };
 

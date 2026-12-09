@@ -1,6 +1,6 @@
 import { vol } from 'memfs';
 
-import { collectLinkedSkillsAsync, renderSkillIndex } from '../skillIndex';
+import { collectPackageSkillsAsync, renderSkillIndex } from '../skillIndex';
 import type { DiscoveredSkill } from '../../skills/types';
 
 const skill: DiscoveredSkill = {
@@ -13,40 +13,16 @@ const skill: DiscoveredSkill = {
 beforeEach(() => {
   vol.reset();
   vol.fromJSON({ [skill.path + '/SKILL.md']: '# SQLite' });
-  vol.mkdirSync('/app/.claude/skills', { recursive: true });
-  vol.mkdirSync('/app/.agents/skills', { recursive: true });
 });
 
-describe('Indexing linked package skills', () => {
-  it('should index a verified link once per package skill with the package file path', async () => {
-    vol.symlinkSync(skill.path, '/app/.claude/skills/usage');
-    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
-    const entries = await collectLinkedSkillsAsync(
-      '/app',
-      [skill],
-      ['.claude/skills', '.agents/skills', '.agents/skills']
-    );
-    expect(entries).toEqual([
-      {
-        packageName: 'expo-sqlite',
-        name: 'usage',
-        path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
-      },
-    ]);
-    const table = renderSkillIndex(entries);
-    expect(table).toContain('| Package | Skill | Read |');
-    expect(table).toContain('(node_modules/expo-sqlite/skills/usage/SKILL.md)');
-    expect(table).not.toContain('/app/');
-  });
-
+describe('Indexing installed package skills', () => {
   it('should link the resolved package file when node_modules/<package> is not that package', async () => {
     const stored = {
       ...skill,
       path: '/app/node_modules/.pnpm/expo-sqlite@1.0.0/node_modules/expo-sqlite/skills/usage',
     };
     vol.fromJSON({ [stored.path + '/SKILL.md']: '# SQLite' });
-    vol.symlinkSync(stored.path, '/app/.agents/skills/usage');
-    expect(await collectLinkedSkillsAsync('/app', [stored], ['.agents/skills'])).toEqual([
+    expect(await collectPackageSkillsAsync('/app', [stored])).toEqual([
       {
         packageName: 'expo-sqlite',
         name: 'usage',
@@ -55,15 +31,9 @@ describe('Indexing linked package skills', () => {
     ]);
   });
 
-  it('should omit occupied directories, wrong targets, and broken links', async () => {
-    vol.mkdirSync('/app/.claude/skills/usage');
-    vol.writeFileSync('/app/.claude/skills/usage/SKILL.md', '# User skill');
-    vol.symlinkSync('/app/node_modules/other/skills/usage', '/app/.agents/skills/usage');
-    expect(
-      await collectLinkedSkillsAsync('/app', [skill], ['.claude/skills', '.agents/skills'])
-    ).toEqual([]);
-    vol.fromJSON({ '/app/node_modules/other/skills/usage/SKILL.md': '# Other' });
-    expect(await collectLinkedSkillsAsync('/app', [skill], ['.agents/skills'])).toEqual([]);
+  it('should omit a skill whose package file disappeared', async () => {
+    vol.unlinkSync(skill.path + '/SKILL.md');
+    expect(await collectPackageSkillsAsync('/app', [skill])).toEqual([]);
   });
 
   it('should escape package metadata without letting it add table rows or instructions', () => {
@@ -85,18 +55,22 @@ describe('Indexing linked package skills', () => {
 
   it('should distinguish unavailable discovery from an empty index', () => {
     expect(renderSkillIndex(null)).toContain('Package skills could not be inspected.');
-    expect(renderSkillIndex(null)).not.toContain('No linked package skills');
+    expect(renderSkillIndex(null)).not.toContain('No package skills');
   });
 
-  it('should only attribute a duplicate skill name to its actual linked package', async () => {
+  it('should index same-named skills from different packages', async () => {
     const other = { ...skill, packageName: 'other', path: '/app/node_modules/other/skills/usage' };
     vol.fromJSON({ [other.path + '/SKILL.md']: '# Other usage' });
-    vol.symlinkSync(skill.path, '/app/.agents/skills/usage');
-    expect(await collectLinkedSkillsAsync('/app', [skill, other], ['.agents/skills'])).toEqual([
+    expect(await collectPackageSkillsAsync('/app', [skill, other])).toEqual([
       {
         packageName: 'expo-sqlite',
         name: 'usage',
         path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
+      },
+      {
+        packageName: 'other',
+        name: 'usage',
+        path: 'node_modules/other/skills/usage/SKILL.md',
       },
     ]);
   });
