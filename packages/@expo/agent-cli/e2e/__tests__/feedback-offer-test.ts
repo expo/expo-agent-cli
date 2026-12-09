@@ -99,10 +99,23 @@ describe('feedback offer', () => {
     expect(result.stderr).not.toMatch(OFFER);
   });
 
-  it('does not offer feedback in CI without an agent', async () => {
-    const result = await run(['skills:list'], agentEnv('ci', NO_AGENT));
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).not.toMatch(OFFER);
+  it.each([
+    { ci: '1', argv: ['skills:list'], exitCode: 0 },
+    { ci: 'false', argv: ['skills:list'], exitCode: 0 },
+    { ci: 'false', argv: ['statuz'], exitCode: 1 },
+  ])(
+    'does not offer feedback without an agent for $argv (CI=$ci)',
+    async ({ ci, argv, exitCode }) => {
+      const result = await run(argv, agentEnv('no-agent', { ...NO_AGENT, CI: ci }));
+      expect(result.exitCode).toBe(exitCode);
+      expect(result.stderr).not.toMatch(OFFER);
+    }
+  );
+
+  it('caps offers by directory and day for a detected agent without a session ID', async () => {
+    const env = agentEnv('no-session', { CLAUDE_CODE_SESSION_ID: undefined });
+    expect((await run(['skills:list'], env)).stderr).toMatch(OFFER);
+    expect((await run(['skills:list'], env)).stderr).not.toMatch(OFFER);
   });
 
   const scopeKey = createHash('sha256')

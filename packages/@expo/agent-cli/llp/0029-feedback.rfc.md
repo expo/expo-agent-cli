@@ -93,8 +93,9 @@ model is Claude Code's session survey: sampled, capped, and with its own opt-out
 | Success (exit 0)                                    | With a 20% chance per success, until it has shown once in the scope    |
 | Outcome exits 20–22, forwarded non-zero exits       | Never: the command answered                                            |
 
-- The scope is the agent session, from the session ID `agent-cli-detector` reads. With no session
-  ID, the scope is the working directory for one calendar day. CI with no agent gets no line.
+- Offers require a detected agent. The scope is the agent session, from the session ID
+  `agent-cli-detector` reads. When a detected agent has no session ID, the scope is the working
+  directory for one calendar day.
 - No line for `help`, `feedback`, `--help`, `--version`, internal re-invocations, or the detached
   `dev` child.
 - `DO_NOT_TRACK`, `EXPO_NO_TELEMETRY`, and `EXPO_NO_FEEDBACK_PROMPT` turn the line off. The last
@@ -102,7 +103,7 @@ model is Claude Code's session survey: sampled, capped, and with its own opt-out
 - The line is never on stdout, so `--json` output stays one object.
 - Missing or unreadable offer history can cause an extra offer.
 
-`e2e/__tests__/feedback-offer-test.ts` pins the caps, the placement, and the opt-outs.
+`e2e/__tests__/feedback-offer-test.ts` covers agent detection, caps, placement, and opt-outs.
 
 Rejected: an entry in `Suggested next:`. Follow-ups are state-aware next steps (`llp/0009`), and
 under `--json` they are part of the result object. An offer on every run: agents learn to skip a

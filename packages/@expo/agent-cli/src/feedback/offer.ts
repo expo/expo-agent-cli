@@ -1,6 +1,5 @@
 // @ref llp/0029-feedback.rfc.md §Feedback offers
 // One stderr line that offers the `feedback` command. Synchronous, so the crash handler can print it.
-import * as ciInfo from 'ci-info';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,16 +49,15 @@ export function feedbackOfferLine(outcome: Outcome): string | null {
 }
 
 /**
- * Who the cap counts for: an agent session, or a directory for one day when no session ID exists.
- * CI without an agent has no reader, so it gets no offer.
+ * The cap applies to a detected agent's session, or to its directory for one day if it has no ID.
  */
 function offerScope(): string | null {
   const agent = getAgentTelemetryContext();
-  if (agent?.sessionId) {
-    return `agent:${agent.id}:${agent.sessionId}`;
-  }
-  if (agent == null && ciInfo.isCI) {
+  if (agent == null) {
     return null;
+  }
+  if (agent.sessionId) {
+    return `agent:${agent.id}:${agent.sessionId}`;
   }
   return `dir:${process.cwd()}:${new Date().toISOString().slice(0, 10)}`;
 }

@@ -83,7 +83,7 @@ Categories are `skills`, `expo-cli`, `eas-cli`, `agent-cli`, `mcp`, `docs`, `eva
 
 Feedback uses the same Expo endpoint and request format as `submit-expo-feedback`, including agent, sandbox, environment, and Expo project metadata. It uses `EXPO_TOKEN` or the saved Expo session when available; authenticated feedback is associated with that account. `DO_NOT_TRACK=1` or `EXPO_NO_TELEMETRY=1` skips submission and metadata collection (`--json` reports `{ "sent": false, "feedbackId": null }`).
 
-Commands sometimes end with a `Feedback` line on stderr that offers this command: once per agent session after a success (sampled), and once per session for each kind of failure. Without an agent session ID, the limit is once per directory per day. Set `EXPO_NO_FEEDBACK_PROMPT=1` to hide the line; `DO_NOT_TRACK=1` and `EXPO_NO_TELEMETRY=1` also hide it.
+When the CLI detects an agent, it may print a `Feedback` offer on stderr once per session after a sampled success and once per session for each kind of failure. If the detected agent has no session ID, the same limits apply per directory per day. Set `EXPO_NO_FEEDBACK_PROMPT=1`, `DO_NOT_TRACK=1`, or `EXPO_NO_TELEMETRY=1` to hide the offer.
 
 ## Set up a coding agent
 
