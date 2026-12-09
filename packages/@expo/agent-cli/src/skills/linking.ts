@@ -192,23 +192,30 @@ export async function updateGitIgnoreAsync(
     return false;
   }
 
-  const lines = contents?.length ? contents.split('\n') : [];
+  const nextLines = contents?.length ? contents.split('\n') : [];
   const blockLines = links.length ? [GIT_IGNORE_START, ...links, GIT_IGNORE_END] : [];
-  const start = lines.indexOf(GIT_IGNORE_START);
-
-  let nextLines: string[];
+  const start = findIgnoreMarker(nextLines, GIT_IGNORE_START, 0);
   if (start >= 0) {
-    const end = lines.indexOf(GIT_IGNORE_END, start);
-    nextLines = [...lines];
-    nextLines.splice(start, (end >= 0 ? end : lines.length - 1) - start + 1, ...blockLines);
+    const end = findIgnoreMarker(nextLines, GIT_IGNORE_END, start + 1);
+    const suffix = nextLines[start]!.endsWith('\r') ? '\r' : '';
+    const replacement = blockLines.map((line) => line + suffix);
+    nextLines.splice(start, (end >= 0 ? end + 1 : nextLines.length) - start, ...replacement);
+
+    // Older versions could append an LF block after a CRLF block.
+    const searchFrom = start + replacement.length;
+    let duplicate = findIgnoreMarker(nextLines, GIT_IGNORE_START, searchFrom);
+    while (duplicate >= 0) {
+      const duplicateEnd = findIgnoreMarker(nextLines, GIT_IGNORE_END, duplicate + 1);
+      if (duplicateEnd < 0) break;
+      nextLines.splice(duplicate, duplicateEnd - duplicate + 1);
+      duplicate = findIgnoreMarker(nextLines, GIT_IGNORE_START, searchFrom);
+    }
   } else if (blockLines.length) {
-    nextLines = [...lines];
-    while (nextLines.at(-1) === '') {
+    const suffix = contents?.match(/\r?\n/)?.[0] === '\r\n' ? '\r' : '';
+    while (nextLines.at(-1) === '' || nextLines.at(-1) === '\r') {
       nextLines.pop();
     }
-    nextLines.push(...blockLines);
-  } else {
-    nextLines = lines;
+    nextLines.push(...blockLines.map((line) => line + suffix));
   }
 
   let next = nextLines.join('\n');
@@ -223,6 +230,10 @@ export async function updateGitIgnoreAsync(
     await fs.promises.writeFile(gitIgnorePath, next);
   }
   return true;
+}
+
+function findIgnoreMarker(lines: string[], marker: string, from: number): number {
+  return lines.findIndex((line, index) => index >= from && line.replace(/\r$/, '') === marker);
 }
 
 /** Deduplicate same-named skills from different packages, the first package in sorted order wins. */

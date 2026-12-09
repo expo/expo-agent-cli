@@ -91,10 +91,11 @@ describe(restoreSkillLinksAsync, () => {
     );
     if (existing) await syncSkillLinksAsync(projectRoot, [existing], [agentDir]);
     const link = inProject(agentDir, candidates[0]!.linkName);
+    const originalTarget = existing ? vol.readlinkSync(link) : null;
 
     expect(await restoreSkillLinksAsync(projectRoot, candidates, [agentDir])).toBe(0);
     if (existing) {
-      expect(vol.readlinkSync(link)).toBe(path.resolve(existing.path));
+      expect(vol.readlinkSync(link)).toBe(originalTarget);
     } else {
       expect(vol.existsSync(link)).toBe(false);
     }
@@ -431,24 +432,27 @@ describe(updateGitIgnoreAsync, () => {
     );
   });
 
-  it('should remove the block when no managed links remain', async () => {
-    vol.fromJSON(
-      {
-        '.gitignore': [
-          'node_modules/',
-          '# @generated expo skills start',
-          '.claude/skills/expo-ui',
-          '# @generated expo skills end',
-          '',
-        ].join('\n'),
-      },
-      projectRoot
-    );
+  it.each(['\n', '\r\n'])(
+    'should remove generated blocks when no managed links remain (%j)',
+    async (eol) => {
+      const block = [
+        '# @generated expo skills start',
+        '.claude/skills/expo-ui',
+        '# @generated expo skills end',
+        '',
+      ];
+      vol.fromJSON(
+        {
+          '.gitignore': `node_modules/${eol}${block.join(eol)}build/\n${block.join('\n')}`,
+        },
+        projectRoot
+      );
 
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
+      await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
 
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe('node_modules/\n');
-  });
+      expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(`node_modules/${eol}build/\n`);
+    }
+  );
 
   it('should not create a .gitignore when there are no managed links', async () => {
     await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(false);

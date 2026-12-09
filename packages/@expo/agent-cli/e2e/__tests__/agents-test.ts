@@ -361,6 +361,18 @@ describe('@expo/agent-cli agents:setup', () => {
       expect(fs.realpathSync.native(path.join(link, 'SKILL.md'))).toBe(
         fs.realpathSync.native(path.join(worktree, links[0]!))
       );
+      await executeAgentCliAsync(worktree, ['skills:sync', '--agent', 'claude-code', '--json']);
+      expect(
+        readProjectFile(worktree, '.gitignore')!.match(/# @generated expo skills start/g)
+      ).toHaveLength(1);
+      await executeAgentCliAsync(worktree, ['skills:clean', '--json']);
+      expect(fs.existsSync(link)).toBe(false);
+      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json']);
+      expect(fs.existsSync(link)).toBe(false);
+      expect(readProjectFile(worktree, 'AGENTS.md')).toContain('No linked package skills');
+      expect(readProjectFile(worktree, '.gitignore')).toBe(
+        gitIgnore!.split('# @generated expo skills start')[0]
+      );
     } finally {
       await fs.promises.rm(worktree, { recursive: true, force: true });
     }
