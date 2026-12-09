@@ -28,7 +28,6 @@ import {
   phaseOf,
   runSmokeAsync,
   startedDevServerEnv,
-  writeRoutesAsync,
 } from './smokeFixtures';
 
 type Simulator = { udid: string; name: string; state: 'Booted' | 'Shutdown' };
@@ -205,7 +204,6 @@ describe.skipIf(process.platform !== 'darwin')('@expo/agent-cli smoke', () => {
         expoGoMissing: true,
       });
       const readNpx = await installStubNpxAsync(projectRoot);
-      await writeRoutesAsync(projectRoot, ['index.tsx']);
       const eventsPath = path.join(projectRoot, 'events.jsonl');
       const runtime = appRuntime({ __r() {} });
       const bundleProbes: { answer: unknown; opens: number }[] = [];

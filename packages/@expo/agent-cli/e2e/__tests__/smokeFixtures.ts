@@ -5,6 +5,7 @@ import {
   executeAgentCliAsync,
   holdLockForAsync,
   installStubBinAsync,
+  installStubPackageAsync,
   pathEnvVars,
   readJsonLines,
   setupFixtureAsync,
@@ -175,12 +176,21 @@ export async function installStubAdbAsync(
   return { env: { ANDROID_HOME: sdk }, read: () => readJsonLines(recordPath) };
 }
 
-/** Give the fixture an Expo Router `app/` directory with the named route files. */
-export async function writeRoutesAsync(projectRoot: string, files: string[]): Promise<void> {
+export async function writeRouterManifestAsync(projectRoot: string): Promise<void> {
+  await installStubPackageAsync(projectRoot, 'expo-router', '6.0.0');
   const manifestPath = path.join(projectRoot, 'package.json');
   const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
   manifest.main = 'expo-router/entry';
   await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
+}
+
+/** Give the fixture an Expo Router `app/` directory with the named route files. */
+export async function writeRoutesAsync(projectRoot: string, files: string[]): Promise<void> {
+  await writeRouterManifestAsync(projectRoot);
+  const configPath = path.join(projectRoot, 'app.json');
+  const config = JSON.parse(await fs.promises.readFile(configPath, 'utf8'));
+  config.expo.plugins = [...(config.expo.plugins ?? []), 'expo-router'];
+  await fs.promises.writeFile(configPath, JSON.stringify(config));
   for (const file of files) {
     const target = path.join(projectRoot, 'app', file);
     await fs.promises.mkdir(path.dirname(target), { recursive: true });

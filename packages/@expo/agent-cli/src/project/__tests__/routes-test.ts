@@ -6,7 +6,12 @@ const projectRoot = '/project';
 
 function writeProject(files: Record<string, string>) {
   vol.fromJSON({
-    [`${projectRoot}/package.json`]: '{"name":"app","main":"expo-router/entry"}',
+    [`${projectRoot}/package.json`]: JSON.stringify({
+      name: 'app',
+      main: 'expo-router/entry',
+      dependencies: { 'expo-router': '*' },
+    }),
+    [`${projectRoot}/app.json`]: JSON.stringify({ expo: { plugins: ['expo-router'] } }),
     ...files,
   });
 }
@@ -33,37 +38,31 @@ describe(readProjectRoutesAsync, () => {
     ).resolves.toEqual(['/', '/_sitemap', '/notes']);
   });
 
-  // `getRouterDirectory` prefers `src/app`, so a project laid out that way must not read as one
-  // with no routes at all.
   it.each([
-    { dependencies: { 'expo-router': '*', '@react-navigation/native': '*' } },
-    { main: 'expo-router/entry', dependencies: { '@react-navigation/native': '*' } },
-  ])(`should prefer src/app over app when Expo Router is present (%j)`, async (manifest) => {
+    { dependency: false, entry: true, plugin: true },
+    { dependency: true, entry: false, plugin: true },
+    { dependency: true, entry: true, plugin: false },
+    { dependency: true, entry: true, plugin: true },
+  ])('requires the dependency, entry, and plugin (%j)', async ({ dependency, entry, plugin }) => {
     writeProject({
-      [`${projectRoot}/package.json`]: JSON.stringify(manifest),
+      [`${projectRoot}/package.json`]: JSON.stringify({
+        main: entry ? 'expo-router/entry' : 'index.js',
+        dependencies: dependency ? { 'expo-router': '*' } : {},
+      }),
+      [`${projectRoot}/app.json`]: JSON.stringify({
+        expo: { plugins: plugin ? ['expo-router/app.plugin.js'] : [] },
+      }),
       [`${projectRoot}/app/ignored.tsx`]: '',
       [`${projectRoot}/src/app/index.tsx`]: '',
-      [`${projectRoot}/src/app/notes.tsx`]: '',
     });
     const table = await readProjectRoutesAsync(projectRoot);
-    expect(table.routerRoot).toBe('src/app');
-    expect(table.routes.map((route) => route.route).sort()).toEqual(['/', '/_sitemap', '/notes']);
-  });
-
-  it('should scan the default directory when a Router plugin subpath is declared', async () => {
-    await expect(
-      routesOf({
-        [`${projectRoot}/package.json`]: '{"name":"app"}',
-        [`${projectRoot}/app.json`]: '{"expo":{"plugins":["expo-router/app.plugin.js"]}}',
-        [`${projectRoot}/app/index.tsx`]: '',
-      })
-    ).resolves.toEqual(['/', '/_sitemap']);
+    expect(table.routerRoot).toBe(dependency && entry && plugin ? 'src/app' : null);
   });
 
   it(`should read the router root the app config names`, async () => {
     writeProject({
       [`${projectRoot}/app.json`]: JSON.stringify({
-        expo: { extra: { router: { root: 'routes' } } },
+        expo: { plugins: ['expo-router'], extra: { router: { root: 'routes' } } },
       }),
       [`${projectRoot}/app/index.tsx`]: '',
       [`${projectRoot}/routes/index.tsx`]: '',

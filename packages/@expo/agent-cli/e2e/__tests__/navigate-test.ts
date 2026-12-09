@@ -26,7 +26,7 @@ import {
   installStubXcrunAsync,
   SIMULATOR_UDID,
 } from './installedAppStubs';
-import { writeRoutesAsync } from './smokeFixtures';
+import { writeRouterManifestAsync, writeRoutesAsync } from './smokeFixtures';
 
 /** The shape `navigate --json` prints, per `src/navigate/navigateAsync.ts`. */
 type NavigateReport = {
@@ -264,7 +264,7 @@ describe('@expo/agent-cli navigate', () => {
         routeCheck: {
           checked: false,
           ok: null,
-          reason: 'the project does not declare Expo Router',
+          reason: 'Expo Router route checks require a dependency, entry, and config plugin',
         },
       });
     });
@@ -796,6 +796,7 @@ describe('@expo/agent-cli navigate with a dynamic app config', () => {
       ].join('\n'),
       'app/index.tsx': 'export default function Route() { return null; }\n',
     });
+    await writeRouterManifestAsync(projectRoot);
     const route = path.join(projectRoot, 'routes', 'profile', '[id].tsx');
     await fs.promises.mkdir(path.dirname(route), { recursive: true });
     await fs.promises.writeFile(route, 'export default function Route() { return null; }\n');

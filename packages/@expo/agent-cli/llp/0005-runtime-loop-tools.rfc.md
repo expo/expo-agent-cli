@@ -101,7 +101,7 @@ The route table comes from the project's files, by expo-router's conventions:
 - `/_sitemap` is added; the router generates it.
 - `[id]` matches one segment. `[...rest]` matches the rest. A literal route wins over a dynamic one.
 
-The check fails open. `--no-route-check`, a full URL, no router directory, and a config that cannot be evaluated give `routeCheck` `checked: false, ok: null` with a `reason`, and the link opens. The CLI scans route files when the app declares Expo Router in its dependencies, package entry, or Expo config. Apps without those signals get an unchecked result and can handle the link themselves. A custom Expo Router entry backed only by a workspace dependency can also fall back to an unchecked link. The check says whether the project has the route, not whether the navigator can show it.
+The check fails open. `--no-route-check`, a full URL, no router directory, and a config that cannot be evaluated give `routeCheck` `checked: false, ok: null` with a `reason`, and the link opens. The CLI scans route files when the app declares the Expo Router dependency, package entry, and config plugin. Apps missing any of these declarations get an unchecked result and can handle the link themselves. This includes Expo Router apps with a custom package entry or a dependency declared only at the workspace root. The check says whether the project has the route, not whether the navigator can show it.
 
 Rejected: asking the dev server. No endpoint serves native routes, and the routes manifest needs internals that [[0001-agentic-cli-on-expo-cli]] §Constraints forbids.
 

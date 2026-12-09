@@ -432,7 +432,7 @@ describe(navigateAsync, () => {
         ok: null,
         matched: null,
         routeCount: 0,
-        reason: 'the project does not declare Expo Router',
+        reason: 'Expo Router route checks require a dependency, entry, and config plugin',
       },
       followups: [
         {
@@ -609,9 +609,11 @@ describe(navigateAsync, () => {
         [`${projectRoot}/package.json`]: JSON.stringify({
           name: 'demo',
           main: 'expo-router/entry',
-          dependencies: {},
+          dependencies: { 'expo-router': '*' },
         }),
-        [`${projectRoot}/app.json`]: JSON.stringify({ expo: { slug: 'demo', scheme: 'demoapp' } }),
+        [`${projectRoot}/app.json`]: JSON.stringify({
+          expo: { plugins: ['expo-router'], slug: 'demo', scheme: 'demoapp' },
+        }),
         ...Object.fromEntries(routeFiles.map((file) => [`${projectRoot}/app/${file}`, ''])),
       });
     }
@@ -1028,9 +1030,11 @@ describe(navigateAsync, () => {
         [`${projectRoot}/package.json`]: JSON.stringify({
           name: 'demo',
           main: 'expo-router/entry',
-          dependencies: {},
+          dependencies: { 'expo-router': '*' },
         }),
-        [`${projectRoot}/app.json`]: JSON.stringify({ expo: { slug: 'demo' } }),
+        [`${projectRoot}/app.json`]: JSON.stringify({
+          expo: { plugins: ['expo-router'], slug: 'demo' },
+        }),
         [`${projectRoot}/app/index.tsx`]: 'export default function Index() {}',
       });
       mockDevServer([EXPO_GO_TARGET]);

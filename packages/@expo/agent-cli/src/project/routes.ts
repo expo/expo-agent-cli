@@ -175,20 +175,23 @@ async function resolveRouterRootAsync(
     };
   }
   const config = configOf(read)?.config ?? null;
-  const configured = readConfiguredRouterRoot(config);
-  if (configured != null) {
-    return { root: configured, unknownBecause: null };
-  }
   const manifest = await readProjectPackageJsonAsync(projectRoot);
   const usesExpoRouter =
-    listDependencyNames(manifest).includes('expo-router') ||
-    (typeof manifest?.main === 'string' &&
-      parsePackageNameFromModulePath(manifest.main) === 'expo-router') ||
+    listDependencyNames(manifest).includes('expo-router') &&
+    typeof manifest?.main === 'string' &&
+    parsePackageNameFromModulePath(manifest.main) === 'expo-router' &&
     readPluginIds(config?.plugins).some(
       (plugin) => parsePackageNameFromModulePath(plugin) === 'expo-router'
     );
   if (!usesExpoRouter) {
-    return { root: null, unknownBecause: 'the project does not declare Expo Router' };
+    return {
+      root: null,
+      unknownBecause: 'Expo Router route checks require a dependency, entry, and config plugin',
+    };
+  }
+  const configured = readConfiguredRouterRoot(config);
+  if (configured != null) {
+    return { root: configured, unknownBecause: null };
   }
   if (await directoryExistsAsync(path.join(projectRoot, 'src', 'app'))) {
     return { root: 'src/app', unknownBecause: null };
