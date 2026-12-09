@@ -177,6 +177,10 @@ export async function installStubAdbAsync(
 
 /** Give the fixture an Expo Router `app/` directory with the named route files. */
 export async function writeRoutesAsync(projectRoot: string, files: string[]): Promise<void> {
+  const manifestPath = path.join(projectRoot, 'package.json');
+  const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+  manifest.main = 'expo-router/entry';
+  await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
   for (const file of files) {
     const target = path.join(projectRoot, 'app', file);
     await fs.promises.mkdir(path.dirname(target), { recursive: true });

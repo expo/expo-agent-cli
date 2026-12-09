@@ -5,7 +5,10 @@ import { matchProjectRoute, readProjectRoutesAsync } from '../routes';
 const projectRoot = '/project';
 
 function writeProject(files: Record<string, string>) {
-  vol.fromJSON({ [`${projectRoot}/package.json`]: '{"name":"app"}', ...files });
+  vol.fromJSON({
+    [`${projectRoot}/package.json`]: '{"name":"app","main":"expo-router/entry"}',
+    ...files,
+  });
 }
 
 /** The route strings of a scan, sorted, so a test reads as the URL surface of the project. */
@@ -45,6 +48,16 @@ describe(readProjectRoutesAsync, () => {
     const table = await readProjectRoutesAsync(projectRoot);
     expect(table.routerRoot).toBe('src/app');
     expect(table.routes.map((route) => route.route).sort()).toEqual(['/', '/_sitemap', '/notes']);
+  });
+
+  it('should scan the default directory when a Router plugin subpath is declared', async () => {
+    await expect(
+      routesOf({
+        [`${projectRoot}/package.json`]: '{"name":"app"}',
+        [`${projectRoot}/app.json`]: '{"expo":{"plugins":["expo-router/app.plugin.js"]}}',
+        [`${projectRoot}/app/index.tsx`]: '',
+      })
+    ).resolves.toEqual(['/', '/_sitemap']);
   });
 
   it(`should read the router root the app config names`, async () => {
@@ -153,7 +166,7 @@ describe(readProjectRoutesAsync, () => {
     await expect(readProjectRoutesAsync(projectRoot)).resolves.toEqual({
       routerRoot: null,
       routes: [],
-      reason: 'this project has no app directory, so it does not use Expo Router',
+      reason: 'this Expo Router project has no app directory',
     });
   });
 

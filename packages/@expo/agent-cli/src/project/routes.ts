@@ -21,12 +21,10 @@ import path from 'path';
 
 import { directoryExistsAsync } from '../utils/dir';
 import { configOf, evaluationFailureOf, readExpoConfig, readPluginIds } from './appConfig';
-import { startsReactNavigationAsync } from './navigationEntry';
 import {
   listDependencyNames,
   parsePackageNameFromModulePath,
   readProjectPackageJsonAsync,
-  resolvePackageRootAsync,
 } from './nodeModules';
 
 /** Extensions Metro resolves for a route module. */
@@ -91,7 +89,7 @@ export async function readProjectRoutesAsync(projectRoot: string): Promise<Proje
     return {
       routerRoot: null,
       routes: [],
-      reason: unknownBecause ?? 'this project has no app directory, so it does not use Expo Router',
+      reason: unknownBecause ?? 'this Expo Router project has no app directory',
     };
   }
 
@@ -182,23 +180,15 @@ async function resolveRouterRootAsync(
     return { root: configured, unknownBecause: null };
   }
   const manifest = await readProjectPackageJsonAsync(projectRoot);
-  const dependencies = listDependencyNames(manifest);
-  if (
-    manifest &&
-    (manifest.main === undefined || typeof manifest.main === 'string') &&
-    dependencies.includes('@react-navigation/native') &&
-    !dependencies.includes('expo-router') &&
-    parsePackageNameFromModulePath(manifest.main ?? '') !== 'expo-router' &&
-    !readPluginIds(config?.plugins).some(
+  const usesExpoRouter =
+    listDependencyNames(manifest).includes('expo-router') ||
+    (typeof manifest?.main === 'string' &&
+      parsePackageNameFromModulePath(manifest.main) === 'expo-router') ||
+    readPluginIds(config?.plugins).some(
       (plugin) => parsePackageNameFromModulePath(plugin) === 'expo-router'
-    ) &&
-    (!(await resolvePackageRootAsync(projectRoot, 'expo-router')) ||
-      (await startsReactNavigationAsync(projectRoot, manifest)))
-  ) {
-    return {
-      root: null,
-      unknownBecause: 'React Navigation routes are defined in app code',
-    };
+    );
+  if (!usesExpoRouter) {
+    return { root: null, unknownBecause: 'the project does not declare Expo Router' };
   }
   if (await directoryExistsAsync(path.join(projectRoot, 'src', 'app'))) {
     return { root: 'src/app', unknownBecause: null };

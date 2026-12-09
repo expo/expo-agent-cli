@@ -634,6 +634,7 @@ describe(reloadAsync, () => {
 
   it(`should open the route once the app is back`, async () => {
     writeProject({
+      [`${projectRoot}/package.json`]: '{"name":"demo","main":"expo-router/entry"}',
       [`${projectRoot}/app/index.tsx`]: '',
       [`${projectRoot}/app/notes.tsx`]: '',
     });
@@ -653,7 +654,10 @@ describe(reloadAsync, () => {
   // @ref llp/0005-runtime-loop-tools.rfc.md §Verifying the route — a reload that lands on the
   // "Unmatched Route" screen has replaced one wrong screen with another.
   it(`should refuse a --route the project has not got, before reloading anything`, async () => {
-    writeProject({ [`${projectRoot}/app/index.tsx`]: '' });
+    writeProject({
+      [`${projectRoot}/package.json`]: '{"name":"demo","main":"expo-router/entry"}',
+      [`${projectRoot}/app/index.tsx`]: '',
+    });
     mockDevServer([EXPO_GO_TARGET]);
     mockConnect(fakeSocket([{ 'socket#1': 'role=ios' }, { 'socket#4': 'role=ios' }]).socket);
 

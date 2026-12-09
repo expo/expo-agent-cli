@@ -53,8 +53,6 @@
   },
   "devDependencies": {
     "2g": "1.0.1",
-    "@babel/parser": "7.29.8",
-    "@babel/types": "7.29.8",
     "@clack/prompts": "1.7.0",
     "@expo/agent-eval-vitest": "0.0.2",
     "@expo/config": "^58.0.7",
@@ -72,7 +70,6 @@
     "ci-info": "^3.3.0",
     "devtools-protocol": "^0.0.1113120",
     "expo-module-scripts": "^56.0.3",
-    "get-tsconfig": "4.14.3",
     "getenv": "^2.0.0",
     "memfs": "^3.2.0",
     "sandbox-cli-detector": "0.2.0",

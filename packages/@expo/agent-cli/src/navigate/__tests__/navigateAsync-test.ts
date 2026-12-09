@@ -432,7 +432,7 @@ describe(navigateAsync, () => {
         ok: null,
         matched: null,
         routeCount: 0,
-        reason: 'this project has no app directory, so it does not use Expo Router',
+        reason: 'the project does not declare Expo Router',
       },
       followups: [
         {
@@ -606,7 +606,11 @@ describe(navigateAsync, () => {
   describe('route check', () => {
     function mockRouterProject(routeFiles: string[]) {
       vol.fromJSON({
-        [`${projectRoot}/package.json`]: JSON.stringify({ name: 'demo', dependencies: {} }),
+        [`${projectRoot}/package.json`]: JSON.stringify({
+          name: 'demo',
+          main: 'expo-router/entry',
+          dependencies: {},
+        }),
         [`${projectRoot}/app.json`]: JSON.stringify({ expo: { slug: 'demo', scheme: 'demoapp' } }),
         ...Object.fromEntries(routeFiles.map((file) => [`${projectRoot}/app/${file}`, ''])),
       });
@@ -1021,7 +1025,11 @@ describe(navigateAsync, () => {
     // The route check still runs: a URL for a route the project has not got is not an answer.
     it(`still refuses a route the project has not got`, async () => {
       vol.fromJSON({
-        [`${projectRoot}/package.json`]: JSON.stringify({ name: 'demo', dependencies: {} }),
+        [`${projectRoot}/package.json`]: JSON.stringify({
+          name: 'demo',
+          main: 'expo-router/entry',
+          dependencies: {},
+        }),
         [`${projectRoot}/app.json`]: JSON.stringify({ expo: { slug: 'demo' } }),
         [`${projectRoot}/app/index.tsx`]: 'export default function Index() {}',
       });

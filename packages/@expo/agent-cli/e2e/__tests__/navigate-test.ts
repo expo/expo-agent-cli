@@ -13,7 +13,6 @@ import { devClientConnectUrl } from '../../src/navigate/connectUrl';
 import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
-  getTemporaryPath,
   holdDevLockAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -27,6 +26,7 @@ import {
   installStubXcrunAsync,
   SIMULATOR_UDID,
 } from './installedAppStubs';
+import { writeRoutesAsync } from './smokeFixtures';
 
 /** The shape `navigate --json` prints, per `src/navigate/navigateAsync.ts`. */
 type NavigateReport = {
@@ -249,119 +249,32 @@ describe('@expo/agent-cli navigate', () => {
   // --require-app` both exited 0 after it. Nothing that reads the *app* can see an unmatched
   // route, because the router renders a screen for it on purpose.
   describe('route check', () => {
-    async function setupNavigationWorkspace(
-      main: unknown = 'index.js',
-      manifestOverrides: Record<string, unknown> = {}
-    ) {
-      const workspace = getTemporaryPath();
-      const projectRoot = await setupFixtureAsync('dev-client-app', path.join(workspace, 'apps'));
-      const router = path.join(workspace, 'node_modules', 'expo-router');
-      await fs.promises.mkdir(router, { recursive: true });
-      await fs.promises.writeFile(path.join(router, 'package.json'), '{"name":"expo-router"}');
-      const manifestPath = path.join(projectRoot, 'package.json');
-      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
-      manifest.main = main;
-      manifest.dependencies['@react-navigation/native'] = '^7.0.0';
-      await fs.promises.writeFile(
-        manifestPath,
-        JSON.stringify({ ...manifest, ...manifestOverrides })
-      );
-      return projectRoot;
-    }
-
-    const reactNavigationEntry = "import '@react-navigation/native';";
-    const routerEntry = "import 'expo-router/entry';";
-
-    it.each([
-      {
-        name: 'competing startup extensions',
-        files: {
-          'index.js': "import './bootstrap';",
-          'bootstrap.js': reactNavigationEntry,
-          'bootstrap.ts': routerEntry,
-        },
-      },
-      {
-        name: 'React Native manifest redirect',
-        manifestOverrides: { 'react-native': { './bootstrap.js': './bootstrap-router.js' } },
-        files: {
-          'index.js': "import './bootstrap';",
-          'bootstrap.js': reactNavigationEntry,
-          'bootstrap-router.js': routerEntry,
-        },
-      },
-      {
-        name: 'nested package manifest redirect',
-        files: {
-          'index.js': "import './startup/index';",
-          'startup/index.js': "import './bootstrap';",
-          'startup/bootstrap.js': reactNavigationEntry,
-          'startup/bootstrap-router.js': routerEntry,
-          'startup/package.json': '{"react-native":{"./bootstrap.js":"./bootstrap-router.js"}}',
-        },
-      },
-      {
-        name: 'iOS entry',
-        main: './index',
-        files: { 'index.ios.js': routerEntry, 'index.android.js': reactNavigationEntry },
-      },
-      {
-        name: 'Android entry',
-        main: './index',
-        files: {
-          'index.ios.js': reactNavigationEntry,
-          'index.android.js': "export * from './bootstrap';",
-          'bootstrap.js': routerEntry,
-        },
-      },
-      {
-        name: 'TypeScript alias',
-        files: {
-          'index.js': reactNavigationEntry + "import '@/bootstrap';",
-          'bootstrap.js': routerEntry,
-          'tsconfig.json': '{"compilerOptions":{"paths":{"@/bootstrap":["./bootstrap.js"]}}}',
-        },
-      },
-      {
-        name: 'TypeScript alias matching a runtime package',
-        files: {
-          'index.js': reactNavigationEntry + "import 'react-native';",
-          'bootstrap.js': routerEntry,
-          'tsconfig.json': '{"compilerOptions":{"paths":{"react-native":["./bootstrap.js"]}}}',
-        },
-      },
-      {
-        name: 'explicit plugin subpath',
-        files: {
-          'index.js': reactNavigationEntry,
-          'app.json': '{"expo":{"slug":"dev-client-app","plugins":["expo-router/app.plugin.js"]}}',
-        },
-      },
-      { name: 'non-string main', main: 123, files: { 'index.js': reactNavigationEntry } },
-    ])('keeps route validation for $name', async ({ files, main, manifestOverrides }) => {
-      const projectRoot = await setupNavigationWorkspace(main, manifestOverrides);
-      for (const [file, contents] of Object.entries(files)) {
-        const target = path.join(projectRoot, file);
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        await fs.promises.writeFile(target, contents);
-      }
-      await writeRoutesAsync(projectRoot, ['index.tsx', 'notes.tsx']);
-
+    it('prints a link without scanning app files when Expo Router is undeclared', async () => {
+      const projectRoot = await setupFixtureAsync('dev-client-app');
+      await fs.promises.mkdir(path.join(projectRoot, 'app'));
+      await fs.promises.writeFile(path.join(projectRoot, 'app', 'index.tsx'), '');
       const result = await executeAgentCliAsync(
         projectRoot,
         ['navigate', '/missing', '--print-url', '--ios', '--json'],
-        { env: stubExpoEnv(projectRoot), reject: false }
+        { env: stubExpoEnv(projectRoot) }
       );
-      expect(JSON.parse(result.stdout)).toMatchObject({ error: { code: 'ROUTE_NOT_FOUND' } });
-      expect(result.exitCode).toBe(1);
+
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        url: expect.stringMatching(/missing$/),
+        routeCheck: {
+          checked: false,
+          ok: null,
+          reason: 'the project does not declare Expo Router',
+        },
+      });
     });
 
-    it('opens the root of a React Navigation development build in a workspace with Expo Router', async () => {
-      const projectRoot = await setupNavigationWorkspace();
-      await fs.promises.writeFile(
-        path.join(projectRoot, 'tsconfig.json'),
-        '{"compilerOptions":{"strict":true}}'
-      );
+    it('opens the root of a React Navigation development build with a src/app directory', async () => {
+      const projectRoot = await setupFixtureAsync('dev-client-app');
+      const manifestPath = path.join(projectRoot, 'package.json');
+      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+      manifest.dependencies['@react-navigation/native'] = '^7.0.0';
+      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
       const appDirectory = path.join(projectRoot, 'src', 'app');
       await fs.promises.mkdir(appDirectory, { recursive: true });
       await fs.promises.writeFile(
@@ -396,15 +309,6 @@ describe('@expo/agent-cli navigate', () => {
         await stub.close();
       }
     });
-
-    /** Give the fixture an Expo Router `app/` directory with the named route files. */
-    async function writeRoutesAsync(projectRoot: string, files: string[]) {
-      for (const file of files) {
-        const target = path.join(projectRoot, 'app', file);
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        await fs.promises.writeFile(target, 'export default function Route() { return null; }\n');
-      }
-    }
 
     it('refuses a route the project has not got, and lists the ones it has', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
