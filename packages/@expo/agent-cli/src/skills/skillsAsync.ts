@@ -22,12 +22,7 @@ import {
 } from './agents';
 import { discoverSkillsAsync } from './discovery';
 import { debugEvent } from './events';
-import {
-  cleanSkillLinksAsync,
-  restoreSkillLinksAsync,
-  syncSkillLinksAsync,
-  updateGitIgnoreAsync,
-} from './linking';
+import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from './linking';
 import type {
   DiscoveredSkill,
   SkillJson,
@@ -59,7 +54,7 @@ export async function syncSkillsAsync(projectRoot: string, options: SkillsOption
     !(await detectInstalledAgentsAsync(projectRoot)).length
   ) {
     if (!options.dryRun && options.updateAgentsMd !== false) {
-      await refreshProjectInstructionsAsync(projectRoot, skills, uniqueSkillsDirs(getAllAgents()));
+      await refreshProjectInstructionsAsync(projectRoot, skills);
     }
     // Nothing to link and nobody to link it for: still a report, because a run asked for JSON gets
     // one whether or not it had work to do (llp/0006 §Output contract).
@@ -97,7 +92,7 @@ export async function syncSkillsAsync(projectRoot: string, options: SkillsOption
   });
 
   if (!options.dryRun && options.updateAgentsMd !== false) {
-    await refreshProjectInstructionsAsync(projectRoot, skills, uniqueSkillsDirs(getAllAgents()));
+    await refreshProjectInstructionsAsync(projectRoot, skills);
   }
 
   const skillPackages = [...new Set(skills.map((skill) => skill.packageName))];
@@ -266,7 +261,6 @@ export async function cleanSkillsAsync(
     dryRun: options.dryRun,
   });
   await updateGitIgnoreAsync(projectRoot, skillsDirs, { dryRun: options.dryRun });
-  if (!options.dryRun) await refreshProjectInstructionsAsync(projectRoot, [], skillsDirs);
 
   if (options.json) {
     const report: SkillsCleanJson = {
@@ -289,8 +283,8 @@ export async function cleanSkillsAsync(
  * Best-effort skill sync for install, start, and dev. Uses a saved agent selection when present,
  * otherwise detects agents from project and home markers without persisting that detection.
  * Never prompts and never throws.
- * With `packages` (the specs that were just installed), update their links and restore
- * missing links recorded in .gitignore. Without it, a full sync runs.
+ * With `packages` (the specs that were just installed), only the skills of those
+ * packages are linked and nothing is pruned. Without it, a full sync runs.
  */
 export async function autoSyncSkillsAsync(
   projectRoot: string,
@@ -300,37 +294,33 @@ export async function autoSyncSkillsAsync(
     const agents = await getConfiguredAgentsAsync(projectRoot);
     if (!agents.length) {
       debugEvent('auto_sync_skipped', { reason: 'no-agents' });
+      await refreshProjectInstructionsAsync(projectRoot);
       return;
     }
 
     const packageNames = options.packages?.map(parsePackageNameFromSpec);
     const allSkills = await discoverSkillsAsync(projectRoot);
-    const skills = packageNames
-      ? allSkills.filter((skill) => packageNames.includes(skill.packageName))
-      : allSkills;
-    const agentDirs = uniqueSkillsDirs(agents);
+    let skills = allSkills;
+    if (packageNames) {
+      skills = skills.filter((skill) => packageNames.includes(skill.packageName));
+    }
+
     const { created, pruned } = await syncSkillLinksAsync(
       projectRoot,
       skills,
-      agentDirs,
+      uniqueSkillsDirs(agents),
       packageNames ? { prune: false } : {}
     );
-    // Restored links are already ignored. Rewriting the ignore block for these links
-    // alone would discard entries for agents that were not detected in this checkout.
-    const restored = packageNames
-      ? await restoreSkillLinksAsync(projectRoot, allSkills, agentDirs)
-      : 0;
     if (created.length || pruned.length) {
       await updateGitIgnoreAsync(projectRoot, uniqueSkillsDirs(getAllAgents()), {});
     }
-    await refreshProjectInstructionsAsync(projectRoot, allSkills, uniqueSkillsDirs(getAllAgents()));
+    await refreshProjectInstructionsAsync(projectRoot, allSkills);
     // The caller may own stdout, e.g. it prints one JSON object (`--json`), and a line about
     // linked skills in the middle of that object is what makes it unparseable.
-    const linked = created.length + restored;
-    if ((linked || pruned.length) && !options.silent) {
+    if ((created.length || pruned.length) && !options.silent) {
       Log.log(
         chalk.gray(
-          `Synced agent skills: ${linked} linked, ${
+          `Synced agent skills: ${created.length} linked, ${
             pruned.length
           } removed. Run ${chalk.bold(`${PROGRAM_PREFIX} skills:list`)} for details.`
         )

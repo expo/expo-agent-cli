@@ -44,18 +44,6 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Refreshing instructions during automatic skill sync', () => {
-  it('should retain unrelated index rows during a package-scoped install sync', async () => {
-    await autoSyncSkillsAsync('/app');
-    expect(vi.mocked(Log.warn).mock.calls).toEqual([]);
-    const initial = vol.readFileSync('/app/AGENTS.md', 'utf8');
-    // The block of an older version, here one line of facts, is replaced as a whole.
-    expect(initial).not.toContain('Project facts');
-    expect(initial).toContain('| expo-one | one |');
-    expect(initial).toContain('| expo-two | two |');
-    await autoSyncSkillsAsync('/app', { packages: ['expo-two@1.0.0'], silent: true });
-    expect(vol.readFileSync('/app/AGENTS.md', 'utf8')).toBe(initial);
-  });
-
   it('should prune removed packages from the index during a full auto-sync', async () => {
     await autoSyncSkillsAsync('/app');
     expect(vi.mocked(Log.warn).mock.calls).toEqual([]);

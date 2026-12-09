@@ -1,6 +1,7 @@
 import { vol } from 'memfs';
 import path from 'path';
 
+import { applyManagedBlock } from '../../agents/agentsMd';
 import * as Log from '../../log';
 import { getAgentTelemetryContext } from '../../utils/agent';
 import {
@@ -11,12 +12,7 @@ import {
   resolveAgentsAsync,
 } from '../agents';
 import { discoverSkillsAsync } from '../discovery';
-import {
-  cleanSkillLinksAsync,
-  restoreSkillLinksAsync,
-  syncSkillLinksAsync,
-  updateGitIgnoreAsync,
-} from '../linking';
+import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from '../linking';
 import {
   autoSyncSkillsAsync,
   cleanSkillsAsync,
@@ -42,7 +38,6 @@ vi.mock('../agents', () => ({
 }));
 vi.mock('../linking', () => ({
   syncSkillLinksAsync: vi.fn(),
-  restoreSkillLinksAsync: vi.fn().mockResolvedValue(0),
   cleanSkillLinksAsync: vi.fn(),
   updateGitIgnoreAsync: vi.fn(),
 }));
@@ -580,6 +575,26 @@ describe('autoSyncSkillsAsync', () => {
     expect(syncSkillLinksAsync).not.toHaveBeenCalled();
   });
 
+  it('should refresh an existing index when no agents are detected', async () => {
+    vol.fromJSON({
+      '/root/AGENTS.md': applyManagedBlock(null, ''),
+      [path.join(testSkill.path, 'SKILL.md')]: '# Guidance',
+    });
+    try {
+      vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
+      vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
+
+      await autoSyncSkillsAsync('/root');
+
+      expect(vol.readFileSync('/root/AGENTS.md', 'utf8')).toContain(
+        '(node_modules/@acme/tool/skills/my-skill/SKILL.md)'
+      );
+      expect(syncSkillLinksAsync).not.toHaveBeenCalled();
+    } finally {
+      vol.reset();
+    }
+  });
+
   it('should link installed package skills for detected agents without saving a selection', async () => {
     vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
     vi.mocked(detectInstalledAgentsAsync).mockResolvedValueOnce([cursorAgent]);
@@ -648,7 +663,7 @@ describe('autoSyncSkillsAsync', () => {
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {});
   });
 
-  it('should keep unrelated skills eligible only for restoration during a scoped sync', async () => {
+  it('should only link skills from the given packages and skip pruning', async () => {
     const otherSkill: DiscoveredSkill = {
       name: 'other-skill',
       path: '/root/node_modules/other/skills/other-skill',
@@ -665,11 +680,6 @@ describe('autoSyncSkillsAsync', () => {
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {
       prune: false,
     });
-    expect(restoreSkillLinksAsync).toHaveBeenCalledWith(
-      '/root',
-      [testSkill, otherSkill],
-      ['.claude/skills']
-    );
   });
 
   it('should parse versioned package specs when scoping the sync', async () => {

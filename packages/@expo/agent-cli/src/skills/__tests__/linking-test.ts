@@ -2,16 +2,9 @@ import fs from 'fs';
 import { vol } from 'memfs';
 import path from 'path';
 
-import { applyManagedBlock } from '../../agents/agentsMd';
-import { renderSkillIndex } from '../../agents/skillIndex';
 import { Log } from '../../log';
 import { toPosixPath } from '../../utils/filePath';
-import {
-  cleanSkillLinksAsync,
-  restoreSkillLinksAsync,
-  syncSkillLinksAsync,
-  updateGitIgnoreAsync,
-} from '../linking';
+import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from '../linking';
 import type { DiscoveredSkill } from '../types';
 import type { MockInstance } from 'vitest';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -72,60 +65,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-});
-
-describe(restoreSkillLinksAsync, () => {
-  const duplicate = { ...routerSkill, linkName: uiSkill.linkName };
-  beforeEach(() => {
-    vol.fromJSON(
-      {
-        'AGENTS.md': applyManagedBlock(null, renderSkillIndex([uiSkill, routerSkill])),
-      },
-      projectRoot
-    );
-  });
-
-  it('should leave a redirected agent directory untouched', async () => {
-    vol.fromJSON(
-      {
-        '.gitignore':
-          '# @generated expo skills start\n.claude/skills/expo-ui\n# @generated expo skills end\n',
-      },
-      projectRoot
-    );
-    vol.mkdirSync('/outside');
-    vol.symlinkSync('/outside', inProject('.claude'));
-
-    expect(await restoreSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills'])).toBe(0);
-    expect(vol.readdirSync('/outside')).toEqual([]);
-  });
-
-  it.each([
-    { reason: 'ambiguous', candidates: [duplicate, uiSkill], existing: null },
-    { reason: 'ambiguous and occupied', candidates: [duplicate, uiSkill], existing: duplicate },
-    { reason: 'occupied', candidates: [uiSkill], existing: duplicate },
-    { reason: 'outside the generated block', candidates: [routerSkill], existing: null },
-  ])('should skip a candidate that is $reason', async ({ candidates, existing }) => {
-    const agentDir = '.claude/skills';
-    vol.fromJSON(
-      {
-        '.gitignore':
-          '.claude/skills/routing\n# @generated expo skills start\n.claude/skills/expo-ui\n# @generated expo skills end\n',
-      },
-      projectRoot
-    );
-    if (existing) await syncSkillLinksAsync(projectRoot, [existing], [agentDir]);
-    const link = inProject(agentDir, candidates[0]!.linkName);
-    const originalTarget = existing ? vol.readlinkSync(link) : null;
-
-    expect(await restoreSkillLinksAsync(projectRoot, candidates, [agentDir])).toBe(0);
-    if (existing) {
-      expect(vol.readlinkSync(link)).toBe(originalTarget);
-    } else {
-      expect(vol.existsSync(link)).toBe(false);
-    }
-    expect(Log.warn).not.toHaveBeenCalled();
-  });
 });
 
 describe(syncSkillLinksAsync, () => {
@@ -457,34 +396,23 @@ describe(updateGitIgnoreAsync, () => {
     );
   });
 
-  it.each(['\n', '\r\n'])(
-    'should remove generated blocks when no managed links remain (%j)',
-    async (eol) => {
-      const block = [
-        '# @generated expo skills start',
-        '.claude/skills/expo-ui',
-        '# @generated expo skills end',
-        '',
-      ];
-      vol.fromJSON(
-        {
-          '.gitignore': `node_modules/${eol}${block.join(eol)}build/\n${block.join('\n')}`,
-        },
-        projectRoot
-      );
+  it('should remove the block when no managed links remain', async () => {
+    vol.fromJSON(
+      {
+        '.gitignore': [
+          'node_modules/',
+          '# @generated expo skills start',
+          '.claude/skills/expo-ui',
+          '# @generated expo skills end',
+          '',
+        ].join('\n'),
+      },
+      projectRoot
+    );
 
-      await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
+    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
 
-      expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(`node_modules/${eol}build/\n`);
-    }
-  );
-
-  it('should preserve rules below an unmatched CRLF marker', async () => {
-    const contents = 'node_modules/\r\n# @generated expo skills start\r\nuser-cache/\r\n';
-    vol.fromJSON({ '.gitignore': contents }, projectRoot);
-
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(false);
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(contents);
+    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe('node_modules/\n');
   });
 
   it('should not create a .gitignore when there are no managed links', async () => {

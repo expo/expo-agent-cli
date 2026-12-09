@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 
-import { readIndexedSkillsAsync } from '../agents/skillIndex';
 import { Log } from '../log';
 import { directoryExistsAsync, ensureDirectoryAsync } from '../utils/dir';
 import { toPosixPath } from '../utils/filePath';
@@ -104,64 +103,6 @@ export async function syncSkillLinksAsync(
   return { created, pruned, skipped };
 }
 
-/**
- * Restore missing links already recorded in .gitignore. A recorded name cannot identify
- * the original package if multiple installed skills share that name.
- */
-export async function restoreSkillLinksAsync(
-  projectRoot: string,
-  skills: DiscoveredSkill[],
-  agentDirs: string[]
-): Promise<number> {
-  const ignoredLinks = await readIgnoredSkillLinksAsync(projectRoot);
-  if (!ignoredLinks.size) return 0;
-  const indexedSkills = await readIndexedSkillsAsync(projectRoot, skills);
-  if (!indexedSkills.size) return 0;
-
-  const owners = new Map<string, DiscoveredSkill | null>();
-  for (const skill of skills) {
-    owners.set(skill.linkName, owners.has(skill.linkName) ? null : skill);
-  }
-
-  let restored = 0;
-  for (const agentDir of agentDirs) {
-    const agentDirPath = path.join(projectRoot, agentDir);
-    // Relative targets resolve from the physical parent. Do not write through an agent directory
-    // redirected by a symlink or junction.
-    let parent = projectRoot;
-    let redirected = false;
-    for (const segment of agentDir.split('/')) {
-      parent = path.join(parent, segment);
-      if ((await lstatAsync(parent))?.isSymbolicLink()) {
-        redirected = true;
-        break;
-      }
-    }
-    if (redirected) continue;
-    for (const skill of owners.values()) {
-      if (!skill || !indexedSkills.has(skill)) continue;
-      if (!ignoredLinks.has(toPosixPath(path.join(agentDir, skill.linkName)))) continue;
-      const linkPath = path.join(agentDirPath, skill.linkName);
-      if (await lstatAsync(linkPath)) continue;
-      await ensureDirectoryAsync(agentDirPath);
-      await createSymlinkAsync(skill.path, linkPath);
-      restored++;
-    }
-  }
-  return restored;
-}
-
-/** Only the generated block records links that a fresh checkout is expected to lack. */
-async function readIgnoredSkillLinksAsync(projectRoot: string): Promise<Set<string>> {
-  const contents = await fs.promises
-    .readFile(path.join(projectRoot, '.gitignore'), 'utf8')
-    .catch(() => '');
-  const lines = contents.split(/\r?\n/);
-  const start = lines.indexOf(GIT_IGNORE_START);
-  const end = findIgnoreBlockEnd(lines, start);
-  return new Set(start >= 0 && end > start ? lines.slice(start + 1, end) : []);
-}
-
 /** Remove every link created by `expo skills` and leave all other entries alone. */
 export async function cleanSkillLinksAsync(
   projectRoot: string,
@@ -208,31 +149,23 @@ export async function updateGitIgnoreAsync(
     return false;
   }
 
-  const nextLines = contents?.length ? contents.split('\n') : [];
+  const lines = contents?.length ? contents.split('\n') : [];
   const blockLines = links.length ? [GIT_IGNORE_START, ...links, GIT_IGNORE_END] : [];
-  const start = findIgnoreMarker(nextLines, GIT_IGNORE_START, 0);
-  if (start >= 0) {
-    const end = findIgnoreBlockEnd(nextLines, start);
-    if (end < 0) return false;
-    const suffix = nextLines[start]!.endsWith('\r') ? '\r' : '';
-    const replacement = blockLines.map((line) => line + suffix);
-    nextLines.splice(start, end - start + 1, ...replacement);
+  const start = lines.indexOf(GIT_IGNORE_START);
 
-    // Older versions could append an LF block after a CRLF block.
-    const searchFrom = start + replacement.length;
-    let duplicate = findIgnoreMarker(nextLines, GIT_IGNORE_START, searchFrom);
-    while (duplicate >= 0) {
-      const duplicateEnd = findIgnoreBlockEnd(nextLines, duplicate);
-      if (duplicateEnd < 0) break;
-      nextLines.splice(duplicate, duplicateEnd - duplicate + 1);
-      duplicate = findIgnoreMarker(nextLines, GIT_IGNORE_START, searchFrom);
-    }
+  let nextLines: string[];
+  if (start >= 0) {
+    const end = lines.indexOf(GIT_IGNORE_END, start);
+    nextLines = [...lines];
+    nextLines.splice(start, (end >= 0 ? end : lines.length - 1) - start + 1, ...blockLines);
   } else if (blockLines.length) {
-    const suffix = contents?.match(/\r?\n/)?.[0] === '\r\n' ? '\r' : '';
-    while (nextLines.at(-1) === '' || nextLines.at(-1) === '\r') {
+    nextLines = [...lines];
+    while (nextLines.at(-1) === '') {
       nextLines.pop();
     }
-    nextLines.push(...blockLines.map((line) => line + suffix));
+    nextLines.push(...blockLines);
+  } else {
+    nextLines = lines;
   }
 
   let next = nextLines.join('\n');
@@ -247,16 +180,6 @@ export async function updateGitIgnoreAsync(
     await fs.promises.writeFile(gitIgnorePath, next);
   }
   return true;
-}
-
-function findIgnoreMarker(lines: string[], marker: string, from: number): number {
-  return lines.findIndex((line, index) => index >= from && line.replace(/\r$/, '') === marker);
-}
-
-function findIgnoreBlockEnd(lines: string[], start: number): number {
-  const end = findIgnoreMarker(lines, GIT_IGNORE_END, start + 1);
-  const nextStart = findIgnoreMarker(lines, GIT_IGNORE_START, start + 1);
-  return nextStart >= 0 && nextStart < end ? -1 : end;
 }
 
 /** Deduplicate same-named skills from different packages, the first package in sorted order wins. */

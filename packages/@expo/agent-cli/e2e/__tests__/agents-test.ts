@@ -283,7 +283,7 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(result.exitCode).not.toBe(0);
     expect(result.all).toContain('nope');
   });
-  it('should refresh and prune the skill index with sync and cleanup while preserving other instructions', async () => {
+  it('should refresh the skill index on sync and keep package rows after link cleanup', async () => {
     await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), '# User rules\n');
     await executeAgentCliAsync(projectRoot, [
       'agents:setup',
@@ -311,12 +311,8 @@ describe('@expo/agent-cli agents:setup', () => {
     await executeAgentCliAsync(projectRoot, ['skills:sync', '--json']);
     expect(readProjectFile(projectRoot, 'AGENTS.md')).toBe(initial);
     await executeAgentCliAsync(projectRoot, ['skills:clean', '--json']);
-    const cleaned = readProjectFile(projectRoot, 'AGENTS.md')!;
-    expect(cleaned).toContain('No linked package skills are available.');
-    expect(cleaned).not.toContain('usage/SKILL.md');
-    expect(cleaned.split('<!-- BEGIN EXPO PACKAGE SKILLS -->')[0]).toBe(
-      initial.split('<!-- BEGIN EXPO PACKAGE SKILLS -->')[0]
-    );
+    expect(fs.existsSync(path.join(projectRoot, '.agents/skills/usage'))).toBe(false);
+    expect(readProjectFile(projectRoot, 'AGENTS.md')).toBe(initial);
   });
 
   // AGENTS.md is committed and the agent links are gitignored, so a new worktree has no links.
@@ -327,8 +323,6 @@ describe('@expo/agent-cli agents:setup', () => {
       '--no-plugins',
       '--agent',
       'claude-code',
-      '--agent',
-      'grok',
     ]);
     const git = (cwd: string, ...args: string[]) =>
       execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], {
@@ -349,7 +343,6 @@ describe('@expo/agent-cli agents:setup', () => {
       await fs.promises.mkdir(path.dirname(path.dirname(link)), { recursive: true });
       await installStubExpoAsync(worktree);
       const gitIgnore = readProjectFile(worktree, '.gitignore');
-      expect(gitIgnore).toContain('.grok/skills/usage\r\n');
       await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json'], {
         env: { GROK_HOME: path.join(worktree, 'no-grok-config') },
       });
@@ -357,27 +350,8 @@ describe('@expo/agent-cli agents:setup', () => {
       const index = readProjectFile(worktree, 'AGENTS.md')!.split('## Package skills')[1]!;
       const links = [...index.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
       expect(links).toEqual(['node_modules/fake-module-with-skills/skills/usage/SKILL.md']);
-      expect(fs.existsSync(path.join(worktree, links[0]!))).toBe(true);
-      expect(fs.realpathSync.native(path.join(link, 'SKILL.md'))).toBe(
-        fs.realpathSync.native(path.join(worktree, links[0]!))
-      );
-      await executeAgentCliAsync(worktree, ['skills:sync', '--agent', 'claude-code', '--json']);
-      expect(
-        readProjectFile(worktree, '.gitignore')!.match(/# @generated expo skills start/g)
-      ).toHaveLength(1);
-      await executeAgentCliAsync(worktree, ['skills:clean', '--json']);
+      expect(await fs.promises.readFile(path.join(worktree, links[0]!), 'utf8')).toBeTruthy();
       expect(fs.existsSync(link)).toBe(false);
-      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json']);
-      expect(fs.existsSync(link)).toBe(false);
-      expect(readProjectFile(worktree, 'AGENTS.md')).toContain('No linked package skills');
-      expect(readProjectFile(worktree, '.gitignore')).toBe(
-        gitIgnore!.split('# @generated expo skills start')[0]
-      );
-      // Older cleanup removed the index row but left the CRLF ignore records.
-      await fs.promises.writeFile(path.join(worktree, '.gitignore'), gitIgnore!);
-      await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json']);
-      expect(fs.existsSync(link)).toBe(false);
-      expect(readProjectFile(worktree, 'AGENTS.md')).toContain('No linked package skills');
     } finally {
       await fs.promises.rm(worktree, { recursive: true, force: true });
     }
@@ -437,7 +411,7 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(fs.existsSync(path.join(projectRoot, '.claude/skills/extra'))).toBe(true);
   });
 
-  it('should omit a user-owned skill that occupies the package link name', async () => {
+  it('should index the package file when a user skill occupies the automatic discovery path', async () => {
     await fs.promises.mkdir(path.join(projectRoot, '.agents/skills/usage'), { recursive: true });
     await fs.promises.writeFile(
       path.join(projectRoot, '.agents/skills/usage/SKILL.md'),
@@ -451,9 +425,9 @@ describe('@expo/agent-cli agents:setup', () => {
       'codex',
     ]);
     expect(readProjectFile(projectRoot, 'AGENTS.md')).toContain(
-      'No linked package skills are available.'
+      '(node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
     );
-    expect(readProjectFile(projectRoot, 'AGENTS.md')).not.toContain('| fake-module-with-skills |');
+    expect(readProjectFile(projectRoot, '.agents/skills/usage/SKILL.md')).toBe('# User guidance');
   });
   it.skipIf(process.platform === 'win32')(
     'should reuse a root CLAUDE.md target through setup and skill cleanup',
@@ -472,9 +446,7 @@ describe('@expo/agent-cli agents:setup', () => {
       expect(contents).toContain('(node_modules/fake-module-with-skills/skills/usage/SKILL.md)');
       expect(contents).not.toContain('@AGENTS.md');
       await executeAgentCliAsync(projectRoot, ['skills:clean', '--json']);
-      expect(readProjectFile(projectRoot, 'CLAUDE.md')).toContain(
-        'No linked package skills are available.'
-      );
+      expect(readProjectFile(projectRoot, 'CLAUDE.md')).toBe(contents);
       expect((await fs.promises.lstat(path.join(projectRoot, 'AGENTS.md'))).isSymbolicLink()).toBe(
         true
       );
