@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isValidAppId } from '../../runtime/appId';
-import { spawnCaptureAsync } from '../../utils/spawnCapture';
+import { isValidAppId } from './appId';
+import { spawnCaptureAsync } from '../utils/spawnCapture';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

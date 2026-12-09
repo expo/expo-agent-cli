@@ -181,6 +181,7 @@ describe(smokeResultToJson, () => {
   // A window that never opened is not evidence of zero errors.
   it(`reports a window that never opened as null, not as zero`, () => {
     expect(json(run({ windowMs: null, errors: [] })).errors).toEqual({
+      nativeCrashCheck: null,
       windowMs: null,
       count: null,
       failing: null,

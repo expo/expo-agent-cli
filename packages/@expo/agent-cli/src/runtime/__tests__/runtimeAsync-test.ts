@@ -423,6 +423,7 @@ describe(runtimeErrorsAsync, () => {
         reason: 'the runtime answered the debugger, so the dev server log was not needed',
         otherPlatformsConnected: [],
       },
+      nativeCrashCheck: null,
       untrusted: ['errors'],
       followups: [
         {
@@ -456,6 +457,7 @@ describe(runtimeErrorsAsync, () => {
       'durationMs',
       'errors',
       'followups',
+      'nativeCrashCheck',
       'runtimeEvidence',
       'runtimeReadable',
       'untrusted',

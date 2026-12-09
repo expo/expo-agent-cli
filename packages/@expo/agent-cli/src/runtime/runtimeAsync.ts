@@ -27,11 +27,13 @@ import {
   NO_DEV_SERVER_LOG,
   type RuntimeErrorsLogJson,
 } from './format';
+import { formatNativeCrashCheck, readNativeCrashesAsync } from './nativeCrashes';
 import { preflightRuntimeAsync, type RuntimeContext } from './preflight';
 import type { RuntimeEvalOptions, RuntimeErrorsOptions } from './resolveOptions';
+import { resolveScopeAsync } from './resolveTargetSelection';
 import { CdpRuntimeErrorCollector, type RuntimeErrorRecord } from './runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from './symbolicate';
-import { classifyTargets } from './targetSelection';
+import { classifyTargets, scopeJson } from './targetSelection';
 import type { OutcomeExitCode } from '../exitCodes';
 
 // The family's shared type, re-exported from where it was first defined so that the commands and
@@ -214,6 +216,132 @@ export async function runtimeErrorsAsync(
 ): Promise<OutcomeExitCode> {
   const { durationMs, json, failOnError } = options;
 
+  const { devServerUrl, capability, log, errors, check } = await readErrorWindowAsync(
+    options,
+    context
+  );
+  const blind = capability.blind === true;
+
+  event('runtime_errors', {
+    devServerUrl,
+    durationMs,
+    count: errors.length,
+    symbolicated: errors.filter((error) => error.symbolicated).length,
+  });
+
+  // @ref llp/0009-smart-followups.rfc.md §Examples per command — the two outcomes need opposite
+  // next steps: errors mean "fix, then prove the window is clean", an empty window means the
+  // failure was probably never reproduced inside it.
+  const followups = followUpsEnabled(options.followups)
+    ? buildRuntimeErrorsFollowUps({
+        count: errors.length,
+        durationMs,
+        platform: check?.platform ?? options.platform ?? null,
+        nativeCrash: errors.some((error) => error.source === 'native-crash'),
+      })
+    : [];
+
+  const caveat = [
+    blind ? blindRuntimeCaveat(capability.evidence, log) : null,
+    check ? formatNativeCrashCheck(check) : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (json) {
+    Log.log(
+      JSON.stringify(
+        {
+          ...runtimeErrorsToJson(devServerUrl, durationMs, errors, {
+            runtimeReadable: capability.blind == null ? null : !blind,
+            runtimeEvidence: capability.evidence,
+            devServerLog: log,
+            nativeCrashCheck: check,
+          }),
+          followups,
+        },
+        null,
+        2
+      )
+    );
+  } else {
+    Log.log(formatRuntimeErrors(devServerUrl, durationMs, errors, caveat));
+  }
+  reportFollowUps('runtime:errors', followups, { json });
+
+  // Collected errors are a report, not a failure of the command: the app was reached and answered,
+  // and a window that catches nothing is the common case. `--fail-on-error` is the opt-in for a
+  // caller using this as a gate, which is what `smoke` is by default — the two differ because
+  // an empty window here means "nothing happened while I watched", not "the app is healthy".
+  if (failOnError && errors.length > 0) {
+    return EXIT_OUTCOME_FAILED;
+  }
+  // ...and an empty window on a runtime with no debugger is not even that. It is *no observation*,
+  // so a gate must not read it as a pass. `22` is llp/0010's code for "nothing was shown to be
+  // wrong and nothing was proved right", which is exactly this — and it differs from llp/0010's
+  // earlier reading of `runtime:errors` as always-0-unless-caught, which was written before any
+  // runtime that cannot answer had been seen (llp/0005-runtime-loop-tools.rfc.md §Android records the change).
+  if (failOnError && blind && !log.read) {
+    Log.error(inconclusiveWindowError(devServerUrl, capability.evidence, log));
+    return EXIT_OUTCOME_TIMEOUT;
+  }
+  return 0;
+}
+
+async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: RuntimeContext) {
+  const since = Date.now();
+  const runtime = await readJavascriptErrorsAsync(options, context).catch((error: unknown) => {
+    if (
+      !(error instanceof CommandError) ||
+      !['NO_APP_CONNECTED', 'APP_NOT_LOADED', 'RUNTIME_ERRORS_FAILED'].includes(error.code) ||
+      typeof error.data?.devServerUrl !== 'string'
+    ) {
+      throw error;
+    }
+    return { devServerUrl: error.data.devServerUrl, error };
+  });
+  const { devServerUrl } = runtime;
+  const selection =
+    'error' in runtime
+      ? await resolveScopeAsync({
+          projectRoot: context.projectRoot ?? null,
+          flags: { platform: options.platform, eas: false },
+        }).catch(() => null)
+      : runtime.targetSelection;
+  const scope = selection && scopeJson(selection);
+  const native =
+    scope?.bound && scope.platform && scope.device && scope.device.backend !== 'cloud'
+      ? await readNativeCrashesAsync({
+          projectRoot: context.projectRoot,
+          platform: scope.platform,
+          deviceId: scope.device.id,
+          devServerUrl,
+          since,
+          includeStartup: 'error' in runtime,
+          runtimeAnswered: 'capability' in runtime && runtime.capability.blind === false,
+        })
+      : { check: null, records: [] };
+  if ('error' in runtime && native.records.length === 0) {
+    if (native.check) {
+      runtime.error.message += `\n${formatNativeCrashCheck(native.check)}`;
+      runtime.error.data = { ...runtime.error.data, nativeCrashCheck: native.check };
+    }
+    throw runtime.error;
+  }
+  const capability =
+    'error' in runtime
+      ? { blind: null, evidence: 'the JavaScript runtime could not be read' }
+      : runtime.capability;
+  const log =
+    'error' in runtime
+      ? { ...NO_DEV_SERVER_LOG, reason: 'the JavaScript error window could not open' }
+      : runtime.log;
+  const errors = [...('error' in runtime ? [] : runtime.errors), ...native.records];
+  return { devServerUrl, capability, log, errors, check: native.check };
+}
+
+async function readJavascriptErrorsAsync(options: RuntimeErrorsOptions, context: RuntimeContext) {
+  const { durationMs } = options;
   // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — friction run 4, F39.
   // This is the command the CLI's own follow-ups name straight after a reload, so it is the one
   // that lands inside the app's reconnect window: for a second or so the dev server lists the
@@ -257,7 +385,9 @@ export async function runtimeErrorsAsync(
   try {
     errors = await collector.collectAsync();
   } catch (error: unknown) {
-    throw runtimeErrorsFailedError(devServerUrl, error);
+    const failure = runtimeErrorsFailedError(devServerUrl, error);
+    failure.data = { ...failure.data, devServerUrl };
+    throw failure;
   }
 
   errors = await symbolicateRuntimeErrorsAsync(errors, devServerUrl, context.projectRoot ?? null);
@@ -276,65 +406,13 @@ export async function runtimeErrorsAsync(
   const log: RuntimeErrorsLogJson = logRead.json.read
     ? { ...logRead.json, otherPlatformsConnected }
     : logRead.json;
-  errors = [...errors, ...logRecordsOf(logRead.entries)];
-
-  event('runtime_errors', {
+  return {
     devServerUrl,
-    durationMs,
-    count: errors.length,
-    symbolicated: errors.filter((error) => error.symbolicated).length,
-  });
-
-  // @ref llp/0009-smart-followups.rfc.md §Examples per command — the two outcomes need opposite
-  // next steps: errors mean "fix, then prove the window is clean", an empty window means the
-  // failure was probably never reproduced inside it.
-  const followups = followUpsEnabled(options.followups)
-    ? buildRuntimeErrorsFollowUps({
-        count: errors.length,
-        durationMs,
-        platform: options.platform ?? null,
-      })
-    : [];
-
-  const caveat = blind ? blindRuntimeCaveat(capability.evidence, log) : null;
-
-  if (json) {
-    Log.log(
-      JSON.stringify(
-        {
-          ...runtimeErrorsToJson(devServerUrl, durationMs, errors, {
-            runtimeReadable: capability.blind == null ? null : !blind,
-            runtimeEvidence: capability.evidence,
-            devServerLog: log,
-          }),
-          followups,
-        },
-        null,
-        2
-      )
-    );
-  } else {
-    Log.log(formatRuntimeErrors(devServerUrl, durationMs, errors, caveat));
-  }
-  reportFollowUps('runtime:errors', followups, { json });
-
-  // Collected errors are a report, not a failure of the command: the app was reached and answered,
-  // and a window that catches nothing is the common case. `--fail-on-error` is the opt-in for a
-  // caller using this as a gate, which is what `smoke` is by default — the two differ because
-  // an empty window here means "nothing happened while I watched", not "the app is healthy".
-  if (failOnError && errors.length > 0) {
-    return EXIT_OUTCOME_FAILED;
-  }
-  // ...and an empty window on a runtime with no debugger is not even that. It is *no observation*,
-  // so a gate must not read it as a pass. `22` is llp/0010's code for "nothing was shown to be
-  // wrong and nothing was proved right", which is exactly this — and it differs from llp/0010's
-  // earlier reading of `runtime:errors` as always-0-unless-caught, which was written before any
-  // runtime that cannot answer had been seen (llp/0005-runtime-loop-tools.rfc.md §Android records the change).
-  if (failOnError && blind && !log.read) {
-    Log.error(inconclusiveWindowError(devServerUrl, capability.evidence, log));
-    return EXIT_OUTCOME_TIMEOUT;
-  }
-  return 0;
+    targetSelection,
+    errors: [...errors, ...logRecordsOf(logRead.entries)],
+    capability,
+    log,
+  };
 }
 
 /** The line that has to sit above an empty window from a runtime that cannot report anything. */

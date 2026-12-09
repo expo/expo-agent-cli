@@ -5,6 +5,7 @@ import chalk from 'chalk';
 import type { FollowUp } from '../followups';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import { bundleToJson } from '../runtime/bundleCheck';
+import { formatNativeCrashCheck } from '../runtime/nativeCrashes';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import type { SmokeRun } from './contract';
 import { isFailingRecord } from './results';
@@ -26,6 +27,7 @@ export function smokeResultToJson(
   followups: FollowUp[]
 ): SmokeResultJson {
   const failing = run.errors.filter(isFailingRecord).length;
+  const readErrors = run.windowMs != null || run.errors.length > 0;
   const untrusted = ['errors.records'];
   const failedBundlePhase = run.phases.findIndex(isFailedBundlePhase);
   if (failedBundlePhase !== -1) {
@@ -61,10 +63,11 @@ export function smokeResultToJson(
     appMismatchKind: run.appMismatchKind,
     errors: {
       windowMs: run.windowMs,
+      nativeCrashCheck: run.nativeCrashCheck ?? null,
       // Null, not 0, for a window that never opened: zero errors is evidence, no window is not.
-      count: run.windowMs == null ? null : run.errors.length,
-      failing: run.windowMs == null ? null : failing,
-      logs: run.windowMs == null ? null : run.errors.length - failing,
+      count: readErrors ? run.errors.length : null,
+      failing: readErrors ? failing : null,
+      logs: readErrors ? run.errors.length - failing : null,
       records: run.errors,
     },
     screenshot: run.screenshot,
@@ -114,6 +117,9 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
     }
   }
 
+  if (run.nativeCrashCheck) {
+    lines.push(row('', formatNativeCrashCheck(run.nativeCrashCheck)));
+  }
   // The records last and fenced, because everything in them is a string the app produced.
   if (run.errors.length > 0) {
     lines.push(
@@ -121,7 +127,7 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
         run.errors
           .map((error, index) =>
             [
-              `[${index + 1}] ${isFailingRecord(error) ? 'error reported by the app' : 'console.error'}`,
+              `[${index + 1}] ${error.source === 'native-crash' ? 'native crash' : isFailingRecord(error) ? 'error reported by the app' : 'console.error'}`,
               `message: ${error.message}`,
               ...(error.stack ? ['stack:', error.stack] : []),
             ].join('\n')

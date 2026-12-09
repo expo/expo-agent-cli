@@ -1,6 +1,7 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // Types only, so the formatter and the follow-ups can name a result without importing the walk.
 
+import type { NativeCrashCheck, readNativeCrashesAsync } from '../runtime/nativeCrashes';
 import type { ScreenshotResult } from '../device/screenshot';
 import type { AcquireAction, ReleasedDevice } from '../deviceBinding';
 import type { CloudPreference, DeviceBackend } from '../navigate/device';
@@ -193,6 +194,10 @@ export interface SmokeDeps {
     reason: string | null;
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
+  readNativeCrashes(
+    run: Pick<SmokeRun, 'devServerUrl' | 'deviceId' | 'outcome' | 'runtimeSupported'>,
+    since: number
+  ): ReturnType<typeof readNativeCrashesAsync>;
   collectErrors(devServerUrl: string, windowMs: number): Promise<SmokeErrorsResult>;
   captureScreenshot(deviceId: string, backend: DeviceBackend | null): Promise<ScreenshotResult>;
   /** Nothing says "rendered", so wait until the app stops re-registering targets. */
@@ -228,6 +233,7 @@ export interface SmokeRun {
   appMismatchKind: SmokeAppMismatchKind | null;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildAttempted: boolean;
+  nativeCrashCheck?: NativeCrashCheck;
   windowMs: number | null;
   errors: RuntimeErrorRecord[];
   screenshot: ScreenshotResult;

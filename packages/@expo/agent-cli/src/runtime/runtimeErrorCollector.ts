@@ -33,8 +33,9 @@ export interface RuntimeErrorRecord {
    * channels above are silent there while the dev server's log carries the same error, symbolicated
    * and with a code frame [friction run 6, F52]. A record from that source has no structured stack
    * and does not say which platform reported it — the log does not label one.
+   * `native-crash` comes from the bound device and carries its native stack.
    */
-  source: 'exception' | 'console' | 'dev-server-log';
+  source: 'exception' | 'console' | 'dev-server-log' | 'native-crash';
 
   /** Epoch timestamp in milliseconds, as the runtime reported it. */
   timestamp: number;

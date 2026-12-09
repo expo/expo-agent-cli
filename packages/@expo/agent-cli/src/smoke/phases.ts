@@ -74,6 +74,26 @@ export async function runSmokePhasesAsync(
       cleanups,
       environment,
     });
+    const app = run.phases.find((phase) => phase.id === 'app');
+    if (
+      app &&
+      app.status !== 'skipped' &&
+      run.projectRootMatched !== false &&
+      run.cloudRoute !== 'required' &&
+      run.deviceBackend !== 'cloud'
+    ) {
+      const native = await deps.readNativeCrashes(run, startedAt);
+      if (native.check) run.nativeCrashCheck = native.check;
+      if (native.records.length > 0) {
+        run.errors = [...run.errors, ...native.records];
+        run.outcome = 'failed';
+        const errors = run.phases.find((phase) => phase.id === 'errors');
+        if (errors) {
+          errors.status = 'failed';
+          errors.reason = `${native.records.length} native crash ${native.records.length === 1 ? 'report' : 'reports'} matched the app on its bound device`;
+        }
+      }
+    }
     // Read off the run rather than probed, so a healthy run touches no device tool.
     if (environment.device === 'absent' && run.deviceId != null) {
       environment.device = 'reused';

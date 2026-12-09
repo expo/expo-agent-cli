@@ -69,6 +69,8 @@ An empty window means that nothing happened while the CLI watched, not that the 
 
 When the runtime cannot answer, `runtime:errors` reads the detached dev server's log, from a line mark taken before the window. Records carry `source: 'dev-server-log'`, and a caveat sits above the count. `devServerLog` holds `read`, `logFile`, `count`, `older` (errors from before the window, counted and not reported), `reason` and `otherPlatformsConnected`. The log names no platform, so `otherPlatformsConnected` names the other platforms whose app writes to it. `smoke`'s `errors` phase has no log fallback.
 
+Native crashes from the bound local device appear as `source: 'native-crash'`. See [[0038-native-crash-evidence]] for the scan scope and report contract.
+
 Beside the preflight's wait, the command waits up to 3 s more when target selection meets a dying target.
 
 ## navigate

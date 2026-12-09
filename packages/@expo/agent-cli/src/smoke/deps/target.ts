@@ -4,7 +4,7 @@ import { PROGRAM_PREFIX } from '../../programName';
 import { firstLine } from '../../utils/text';
 import type { StartPlan } from '../../project/types';
 import type { SmokeOptions } from '../resolveOptions';
-import { readNativeIosAppIdAsync } from './nativeIosAppId';
+import { readNativeIosAppIdAsync } from '../../runtime/nativeIosAppId';
 
 export interface SmokeTarget {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */

@@ -7,8 +7,13 @@
 // llp/0002 §Tier 0 doubles the dev server, not the app. Its stub inspector answers `Runtime.evaluate`
 // with a canned value or a thrown error, so this file proves the exit code of each answer, not
 // what the app computes.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
 import { executeAgentCliAsync, setupFixtureAsync, holdLockForAsync, stubExpoEnv } from '../utils';
+import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync, InspectorThrows } from '../stubDevServer';
+import { EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
 
 /**
  * A debugger target the default selector will consider.
@@ -198,6 +203,85 @@ describe('@expo/agent-cli runtime:errors', () => {
       expect(result.exitCode).toBe(22);
       expect(JSON.parse(result.stdout).error.code).toBe('NO_APP_CONNECTED');
     } finally {
+      await stub.close();
+    }
+  });
+
+  it('reports a startup crash until the bound app has run again', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const configPath = path.join(projectRoot, 'app.json');
+    const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    const appId = 'dev.expo.crashprobe';
+    config.expo.android = { package: appId };
+    await fs.writeFile(configPath, JSON.stringify(config));
+    const adb = await installStubAdbAsync(projectRoot, appId);
+    let attached = false;
+    const target = runtimeTarget('android', {
+      appId,
+      deviceName: 'sdk_gphone64_arm64 - 16 - API 36',
+    });
+    const stub = await startStubDevServerAsync({
+      targets: () => (attached ? [target] : []),
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+    });
+    const closeLock = await holdLockForAsync(projectRoot, stub);
+    try {
+      const crashBufferAt = (time: string) =>
+        [
+          '--------- beginning of crash',
+          `         ${time}  101  101 E AndroidRuntime: FATAL EXCEPTION: main`,
+          `         ${time}  101  101 E AndroidRuntime: Process: ${appId}, PID: 101`,
+          `         ${time}  101  101 E AndroidRuntime: java.lang.IllegalStateException: startup`,
+        ].join('\n');
+      const firstCrash = crashBufferAt((Date.now() / 1000).toFixed(3));
+      const runErrors = (crashBuffer = firstCrash) =>
+        executeAgentCliAsync(
+          projectRoot,
+          [
+            'runtime:errors',
+            '--android',
+            '--dev-server-url',
+            stub.url,
+            '--duration',
+            '200ms',
+            '--fail-on-error',
+            '--json',
+          ],
+          {
+            reject: false,
+            env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_ADB_CRASH_BUFFER: crashBuffer },
+          }
+        );
+      const result = await runErrors();
+      expect(result.exitCode, result.all).toBe(20);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        runtimeReadable: null,
+        nativeCrashCheck: { deviceId: EMULATOR_SERIAL, status: 'read' },
+        followups: [{ id: 'smoke-again' }],
+        errors: [{ source: 'native-crash', message: 'java.lang.IllegalStateException: startup' }],
+      });
+      expect(adb.calls()).toContainEqual([
+        '-s',
+        EMULATOR_SERIAL,
+        'logcat',
+        '-b',
+        'crash',
+        '-d',
+        '-v',
+        'epoch',
+      ]);
+      attached = true;
+      const recovered = await runErrors();
+      expect(recovered.exitCode, recovered.all).toBe(0);
+      expect(JSON.parse(recovered.stdout)).toMatchObject({ runtimeReadable: true, errors: [] });
+      attached = false;
+      const quit = await runErrors();
+      expect(quit.exitCode, quit.all).toBe(22);
+      expect(JSON.parse(quit.stdout).error.code).toBe('NO_APP_CONNECTED');
+      const crashedAgain = await runErrors(crashBufferAt((Date.now() / 1000).toFixed(3)));
+      expect(crashedAgain.exitCode, crashedAgain.all).toBe(20);
+    } finally {
+      closeLock();
       await stub.close();
     }
   });

@@ -45,6 +45,26 @@ describe(runSmokePhasesAsync, () => {
     expect(run.durationMs).toBeGreaterThan(0);
   });
 
+  it('fails with the native record when the app dies before the debugger attaches', async () => {
+    const crash = {
+      source: 'native-crash',
+      isError: true,
+      message: 'SIGABRT',
+      timestamp: 100,
+    } as const;
+    const run = await runSmokePhasesAsync(
+      deps({
+        ...nothingAttaches,
+        readNativeCrashes: async () => ({ records: [crash], check: null }),
+      }),
+      options()
+    );
+
+    expect(smokeExitCode(run.outcome)).toBe(20);
+    expect(run.errors).toEqual([crash]);
+    expect(statusOf(run, 'errors')).toBe('failed');
+  });
+
   it.each<[string, Partial<SmokeDeps>]>([
     ['no dev server', unreachable],
     ['a broken bundle', { checkEntryBundle: async () => bundle({ outcome: 'broken' }) }],
