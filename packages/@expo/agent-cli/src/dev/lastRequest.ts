@@ -19,6 +19,7 @@ export type LastDevRequest = Pick<
 };
 
 const FILE = 'agent-cli-last-dev.json';
+export const PRESERVE_EAS_REQUEST_ENV = '__EXPO_AGENT_CLI_PRESERVE_EAS_REQUEST';
 
 export function readLastDevRequest(projectRoot: string): LastDevRequest | null {
   try {
@@ -54,6 +55,9 @@ export function recordLastDevRequest(
   { easOpened = false }: { easOpened?: boolean } = {}
 ): void {
   if (options.mode !== 'run') return;
+  // Smoke can start a temporary dev server on the other platform. Check under the run lock,
+  // where the write would happen, in case another dev recorded its EAS session in the meantime.
+  if (process.env[PRESERVE_EAS_REQUEST_ENV] === '1' && lastDevSession(projectRoot, null)) return;
   const deviceBackend = easOpened
     ? 'eas'
     : easOpenPlatform(options) != null

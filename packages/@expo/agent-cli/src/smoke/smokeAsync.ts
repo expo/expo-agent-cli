@@ -2,7 +2,7 @@
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 // The decisions are in `phases.ts` and `walk/*`, given the deps so they can be tested against fakes.
 
-import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
+import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
@@ -68,7 +68,7 @@ export async function smokeAsync(
   });
 
   const followups = followUpsEnabled(options.followups)
-    ? buildFollowUps(run, options, argv, readLastDevRequest(projectRoot))
+    ? buildFollowUps(projectRoot, run, options, argv)
     : [];
 
   if (options.json) {
@@ -84,15 +84,16 @@ export async function smokeAsync(
   return smokeExitCode(run.outcome);
 }
 
-function buildFollowUps(
-  run: SmokeRun,
-  options: SmokeOptions,
-  argv: string[],
-  request: LastDevRequest | null
-) {
+function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOptions, argv: string[]) {
+  const request = readLastDevRequest(projectRoot);
+  const devServerFound = run.discovery?.reachable ?? false;
   return buildSmokeFollowUps({
     outcome: run.outcome,
-    devServerFound: run.discovery?.reachable ?? false,
+    devServerFound,
+    resumeEasDev:
+      !devServerFound &&
+      run.cloudRoute !== 'required' &&
+      lastDevSession(projectRoot, options.platform) != null,
     bootstrap: options.bootstrap,
     foreignDevServer: run.projectRootMatched === false,
     bundle: run.bundle,

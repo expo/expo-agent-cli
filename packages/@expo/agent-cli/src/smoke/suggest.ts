@@ -13,6 +13,10 @@ export function devCommand(platform: PlanPlatform, flags?: string): string {
   return `${PROGRAM_PREFIX} dev --${platform}${flags ? ` ${flags}` : ''}`;
 }
 
+export function reconnectEasDevCommand(platform: NativePlatform, port: string | null): string {
+  return `${devCommand(platform, '--eas --detach --wait-ready')}${port == null ? '' : ` --port ${port}`}`;
+}
+
 export function statedSmokePlatform(value: PlanPlatform | null | undefined): NativePlatform | null {
   return value === 'ios' || value === 'android' ? value : null;
 }
