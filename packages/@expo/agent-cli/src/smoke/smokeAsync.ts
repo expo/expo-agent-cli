@@ -182,11 +182,8 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
     ...createDevServerDeps(ctx),
     ...createDeviceDeps(ctx),
     ...createAppDeps(ctx),
-    readNativeCrashes: async (
-      { devServerUrl, deviceId, runtimeSupported, runtimeAnsweredAt },
-      since
-    ) => {
-      const selection = ctx.lastTargetSelection();
+    readNativeCrashes: async ({ devServerUrl, deviceId, observation }, since) => {
+      const selection = observation?.scope ?? ctx.lastTargetSelection();
       const scopedId = selection && scopeJson(selection).device?.id;
       if (!selection?.boundAt || !scopedId || (deviceId != null && deviceId !== scopedId)) {
         return { check: null, records: [] };
@@ -197,10 +194,10 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
         devServerUrl,
         deviceId: scopedId,
         boundAt: selection.boundAt,
-        appId: (await ctx.targetAsync()).appId,
+        appId: observation?.appId ?? (await ctx.targetAsync()).appId,
         since,
-        includeStartup: runtimeSupported == null,
-        runtimeAnsweredAt,
+        includeStartup: observation?.answeredAt == null,
+        runtimeAnsweredAt: observation?.answeredAt,
       });
     },
     waitForStableTargets,

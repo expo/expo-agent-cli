@@ -7,7 +7,12 @@
 import type CdpMessageType from 'devtools-protocol';
 import { type WebSocket } from 'ws';
 
-import { CdpClient, RPC_METHOD_NOT_FOUND, type CdpClientOptions } from './cdpClient';
+import {
+  CdpClient,
+  RPC_METHOD_NOT_FOUND,
+  type CdpClientOptions,
+  type RuntimeAppObservation,
+} from './cdpClient';
 import {
   cdpStackFrames,
   formatCdpConsoleArgs,
@@ -108,6 +113,7 @@ interface CdpMessage {
   id?: number;
   method?: string;
   params?: any;
+  result?: { result?: { value?: unknown } };
   error?: { message?: string; code?: number };
 }
 
@@ -156,7 +162,14 @@ const CAPABILITY_EXPRESSION = '1';
  */
 export class CdpRuntimeErrorCollector {
   public readonly name = 'cdp-runtime-errors';
-  private clientWebSocketDebuggerUrl?: string;
+  private client?: CdpClient;
+  private answeredAt?: number;
+
+  get observation(): RuntimeAppObservation | undefined {
+    const app = this.client?.selectedApp;
+    if (!app) return undefined;
+    return { ...app, answeredAt: this.capability.blind === false ? this.answeredAt : undefined };
+  }
 
   /**
    * What the runtime said about its own debugger, filled in by {@link collectAsync}.
@@ -171,7 +184,7 @@ export class CdpRuntimeErrorCollector {
   get metadata(): Record<string, unknown> {
     return {
       metroUrl: this.config.metroUrl,
-      webSocketDebuggerUrl: this.clientWebSocketDebuggerUrl ?? '',
+      webSocketDebuggerUrl: this.client?.getWebSocketDebuggerUrl() ?? '',
     };
   }
 
@@ -191,8 +204,9 @@ export class CdpRuntimeErrorCollector {
     // answers `-32601`, and Expo Go for Android is the second kind. A rest spread cannot go stale
     // the next time an option is added to the client.
     const client = new CdpClient(clientOptions);
+    this.client = client;
+    this.answeredAt = undefined;
     const ws: WebSocket = await client.createWebSocketAsync();
-    this.clientWebSocketDebuggerUrl = client.getWebSocketDebuggerUrl();
 
     const errors: RuntimeErrorRecord[] = [];
     let requestId = 0;
@@ -285,6 +299,7 @@ export class CdpRuntimeErrorCollector {
             sawEvidence(true, announced);
           }
           if (message.id === capabilityRequestId && capabilityRequestId > 0) {
+            if (!message.error && message.result?.result?.value === 1) this.answeredAt = Date.now();
             sawEvidence(
               message.error?.code === RPC_METHOD_NOT_FOUND,
               message.error?.code === RPC_METHOD_NOT_FOUND

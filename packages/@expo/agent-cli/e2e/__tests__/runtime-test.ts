@@ -221,6 +221,7 @@ describe('@expo/agent-cli runtime:errors', () => {
     let attached = false;
     let rebound = false;
     let debuggerAppId = appId;
+    let nextAppId = appId;
     const loaded = appRuntime({ __r() {} });
     const unloaded = appRuntime({});
     const target = runtimeTarget('android', {
@@ -230,6 +231,7 @@ describe('@expo/agent-cli runtime:errors', () => {
     const stub = await startStubDevServerAsync({
       targets: () => (attached ? [{ ...target, appId: debuggerAppId }] : []),
       inspectorEvaluate: (expression) => {
+        debuggerAppId = nextAppId;
         if (!rebound) return loaded.evaluate(expression);
         writeFileSync(
           bindingFile,
@@ -295,17 +297,18 @@ describe('@expo/agent-cli runtime:errors', () => {
         nativeCrashCheck: { appId },
         errors: [],
       });
-      debuggerAppId = 'dev.expo.running';
+      const crashBeforeSwitch = crashBufferAt((Date.now() / 1000).toFixed(3));
+      nextAppId = 'dev.expo.running';
       const differentApp = await runErrors();
       expect(JSON.parse(differentApp.stdout).nativeCrashCheck).toMatchObject({
-        appId: debuggerAppId,
+        appId: nextAppId,
       });
       debuggerAppId = appId;
       attached = false;
       const quit = await runErrors();
       expect(quit.exitCode, quit.all).toBe(22);
       expect(JSON.parse(quit.stdout).error.code).toBe('NO_APP_CONNECTED');
-      const crashedAgain = await runErrors(crashBufferAt((Date.now() / 1000).toFixed(3)));
+      const crashedAgain = await runErrors(crashBeforeSwitch);
       expect(crashedAgain.exitCode, crashedAgain.all).toBe(20);
 
       attached = true;

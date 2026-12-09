@@ -19,6 +19,7 @@ import {
   CdpPromisePendingError,
   isMethodNotFoundError,
   type CdpEvaluateResult,
+  type RuntimeAppObservation,
 } from './cdpClient';
 import { APP_RECONNECT_GRACE_MS } from './devServer';
 import {
@@ -294,27 +295,31 @@ export async function runtimeErrorsAsync(
   return 0;
 }
 
+interface ErrorWindowObservation {
+  scope?: Parameters<NonNullable<RuntimePreflightOptions['onScopeResolved']>>[0];
+  app?: RuntimeAppObservation;
+}
+
 async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: RuntimeContext) {
   const since = Date.now();
-  const observed: {
-    scope?: Parameters<NonNullable<RuntimePreflightOptions['onScopeResolved']>>[0];
-  } = {};
-  const runtime = await readJavascriptErrorsAsync(options, context, (scope) => {
-    observed.scope = scope;
-  }).catch((error: unknown) => {
-    if (
-      !(error instanceof CommandError) ||
-      !['NO_APP_CONNECTED', 'APP_NOT_LOADED', 'RUNTIME_ERRORS_FAILED'].includes(error.code) ||
-      typeof error.data?.devServerUrl !== 'string'
-    ) {
-      throw error;
+  const observed: ErrorWindowObservation = {};
+  const runtime = await readJavascriptErrorsAsync(options, context, observed).catch(
+    (error: unknown) => {
+      if (
+        !(error instanceof CommandError) ||
+        !['NO_APP_CONNECTED', 'APP_NOT_LOADED', 'RUNTIME_ERRORS_FAILED'].includes(error.code) ||
+        typeof error.data?.devServerUrl !== 'string'
+      ) {
+        throw error;
+      }
+      return { devServerUrl: error.data.devServerUrl, error };
     }
-    return { devServerUrl: error.data.devServerUrl, error };
-  });
+  );
   const { devServerUrl } = runtime;
-  const scope = observed.scope && scopeJson(observed.scope.targetSelection);
+  const selection = observed.app?.scope ?? observed.scope?.targetSelection;
+  const scope = selection && scopeJson(selection);
   const root = context.projectRoot;
-  const boundAt = observed.scope?.targetSelection.boundAt;
+  const boundAt = selection?.boundAt;
   const native =
     root &&
     boundAt &&
@@ -327,15 +332,17 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
           platform: scope.platform,
           deviceId: scope.device.id,
           boundAt,
-          appId: await crashAppIdAsync(
-            root,
-            scope.platform,
-            observed.scope?.classifiedTargets.read ?? []
-          ),
+          appId:
+            observed.app?.appId ??
+            (await crashAppIdAsync(
+              root,
+              scope.platform,
+              observed.scope?.classifiedTargets.read ?? []
+            )),
           devServerUrl,
           since,
           includeStartup: 'error' in runtime,
-          runtimeAnsweredAt: 'runtimeAnsweredAt' in runtime ? runtime.runtimeAnsweredAt : undefined,
+          runtimeAnsweredAt: observed.app?.answeredAt,
         })
       : { check: null, records: [] };
   if ('error' in runtime && native.records.length === 0) {
@@ -381,7 +388,7 @@ async function crashAppIdAsync(
 async function readJavascriptErrorsAsync(
   options: RuntimeErrorsOptions,
   context: RuntimeContext,
-  onScopeResolved: NonNullable<RuntimePreflightOptions['onScopeResolved']>
+  observed: ErrorWindowObservation
 ) {
   const { durationMs } = options;
   // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — friction run 4, F39.
@@ -397,11 +404,12 @@ async function readJavascriptErrorsAsync(
       devServerUrl: options.devServerUrl,
       platform: options.platform,
       retryMs: APP_RECONNECT_GRACE_MS,
-      onScopeResolved,
+      onScopeResolved: (scope) => {
+        observed.scope = scope;
+      },
     },
     context
   );
-  const preflightCompletedAt = Date.now();
   const { devServerUrl, targetSelection, deviceInventory } = connection;
 
   // @ref ../dev/logErrors — F105. Which *other* platforms have an app on this dev server, because
@@ -432,6 +440,8 @@ async function readJavascriptErrorsAsync(
     const failure = runtimeErrorsFailedError(devServerUrl, error);
     failure.data = { ...failure.data, devServerUrl };
     throw failure;
+  } finally {
+    observed.app = collector.observation;
   }
 
   errors = await symbolicateRuntimeErrorsAsync(errors, devServerUrl, context.projectRoot ?? null);
@@ -452,7 +462,6 @@ async function readJavascriptErrorsAsync(
     : logRead.json;
   return {
     devServerUrl,
-    runtimeAnsweredAt: capability.blind === false ? preflightCompletedAt : undefined,
     errors: [...errors, ...logRecordsOf(logRead.entries)],
     capability,
     log,

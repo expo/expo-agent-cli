@@ -12,6 +12,7 @@ import { readDevServerLockAsync } from '../devLock';
 import { runAdbAsync } from '../device/adb';
 import { writeFileAtomicAsync } from '../utils/atomicWrite';
 import { canonicalizeExistingPath } from '../utils/dir';
+import { EXPO_GO_APP_ID, isValidAppId } from './appId';
 import { normalizeDevServerUrl } from './devServer';
 import { parseAndroidCrashes, parseIosCrash } from './nativeCrashRecords';
 import type { RuntimeErrorRecord } from './runtimeErrorCollector';
@@ -59,6 +60,8 @@ export async function readNativeCrashesAsync({
   runtimeAnsweredAt,
 }: ScanOptions): Promise<NativeCrashRead> {
   if (!projectRoot || !deviceId || !appId || devicesDisabled()) return NO_READ;
+  if (!isValidAppId(appId) || appId === EXPO_GO_APP_ID[platform === 'ios' ? 'android' : 'ios'])
+    return NO_READ;
   const lock = await readDevServerLockAsync(projectRoot);
   const ownServer = lock != null && normalizeDevServerUrl(lock.url) === devServerUrl;
   if (lock?.easPlatform || (lock && !ownServer)) return NO_READ;

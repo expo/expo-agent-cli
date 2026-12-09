@@ -20,6 +20,7 @@ import {
   holdLockForAsync,
   readEvents,
 } from '../utils';
+import { expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import { DETACHED_LOG_PATH } from '../detachUtils';
 import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
 import {
@@ -437,22 +438,28 @@ describe('@expo/agent-cli smoke', () => {
     });
   });
 
-  it.each([false, true])(
-    'reports a startup crash before smoke with a listed debugger target: %s',
-    async (listed) => {
+  it.each(['absent', 'unreachable', 'unsupported'] as const)(
+    'reports a startup crash before smoke when the debugger is %s',
+    async (debuggerState) => {
       const projectRoot = await setupFixtureAsync('go-app');
       const configPath = path.join(projectRoot, 'app.json');
       const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       config.expo.android = { package: 'dev.expo.configured' };
       fs.writeFileSync(configPath, JSON.stringify(config));
-      const appId = EXPO_GO_APP_ID.android;
+      const appId = debuggerState === 'unsupported' ? 'dev.expo.attached' : EXPO_GO_APP_ID.android;
       const adb = await installCrashAdbAsync(projectRoot, appId);
       const stub = await startStubDevServerAsync({
         projectRoot,
-        targets: listed
-          ? [{ ...EXPO_GO_TARGET, appId, deviceName: 'sdk_gphone64_arm64 - 16 - API 36' }]
-          : [],
-        inspectorSocket: 'none',
+        targets:
+          debuggerState !== 'absent'
+            ? [
+                expoGoRuntimeTarget('android', {
+                  appId,
+                  deviceName: 'sdk_gphone64_arm64 - 16 - API 36',
+                }),
+              ]
+            : [],
+        inspectorSocket: debuggerState === 'unsupported' ? 'no-debugger' : 'none',
       });
       const closeLock = await holdLockForAsync(projectRoot, stub);
       try {
@@ -468,6 +475,7 @@ describe('@expo/agent-cli smoke', () => {
             'smoke',
             '--android',
             '--no-start',
+            '--no-reload',
             '--no-screenshot',
             '--timeout',
             '4s',
@@ -481,7 +489,9 @@ describe('@expo/agent-cli smoke', () => {
           }
         );
         expect(result.exitCode, result.all).toBe(20);
-        expect(JSON.parse(result.stdout).errors).toMatchObject({
+        const report = JSON.parse(result.stdout);
+        if (debuggerState === 'unsupported') expect(report.runtimeSupported).toBe(false);
+        expect(report.errors).toMatchObject({
           nativeCrashCheck: { appId },
           records: [
             { source: 'native-crash', message: 'java.lang.IllegalStateException: startup' },

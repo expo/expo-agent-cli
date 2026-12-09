@@ -26,6 +26,7 @@
 
 import type { ReleasedDevice } from '../deviceBinding';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
+import { scopeJson } from '../runtime/targetSelection';
 import { firstLine } from '../utils/text';
 import type { RegisteredCleanup, SmokeDeps, SmokeRun, SmokeRunContext } from './contract';
 import { stopWithPicture } from './walk/capture';
@@ -208,7 +209,7 @@ async function runPhasesAsync(
   await reloadStep(walk);
   const routed = await routeStep(walk);
   if ('stop' in routed) return routed.stop;
-  const { runtime, runtimeAnsweredAt, collected } = await runtimeAndErrorsStep(walk);
+  const { runtime, collected } = await runtimeAndErrorsStep(walk);
 
   // `passed` needs a readable runtime, a window of the code on disk (@ref ./walk/reads §reloadStep)
   // and an app that fits. An error the app reported wins over all of them.
@@ -222,9 +223,19 @@ async function runPhasesAsync(
       ? 'passed'
       : 'inconclusive';
 
+  const probe = runtime.observation;
+  const window = collected.observation;
+  const sameApp =
+    probe &&
+    window &&
+    probe.appId === window.appId &&
+    probe.scope.boundAt === window.scope.boundAt &&
+    scopeJson(probe.scope).device?.id === scopeJson(window.scope).device?.id;
+  const observation = sameApp ? probe : (window ?? probe);
+
   // The settle already ran before the runtime read on this path.
   return stopWithPicture(walk, outcome, 'project', {
-    runtimeAnsweredAt,
+    observation,
     runtimeSupported: runtime.unsupported ? false : runtime.ok ? true : null,
     appMismatch,
     appMismatchKind,

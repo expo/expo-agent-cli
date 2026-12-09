@@ -4,6 +4,7 @@
 // The core of the outcome table, the environment the run brings, and the exit codes. The other
 // `phases*-test.ts` files hold the rest, one topic each.
 
+import { READ_EVERY_TARGET } from '../../runtime/targetSelection';
 import type { SmokeDeps } from '../contract';
 import { runSmokePhasesAsync, smokeExitCode } from '../phases';
 import { SMOKE_ALWAYS_PHASE_IDS } from '../types';
@@ -65,6 +66,26 @@ describe(runSmokePhasesAsync, () => {
     expect(statusOf(run, 'errors')).toBe('failed');
   });
 
+  it.each([
+    ['dev.expo.replacement', 'first'],
+    ['dev.expo.app', 'second'],
+  ])('keeps the error window scoped to %s on acquisition %s', async (appId, boundAt) => {
+    const probe = {
+      appId: 'dev.expo.app',
+      scope: { ...READ_EVERY_TARGET, boundAt: 'first' },
+      answeredAt: 100,
+    };
+    const window = { appId, scope: { ...READ_EVERY_TARGET, boundAt } };
+    const run = await runSmokePhasesAsync(
+      deps({
+        evaluate: async () => ({ ok: true, unsupported: false, reason: null, observation: probe }),
+        collectErrors: async () => ({ ok: true, records: [], reason: null, observation: window }),
+      }),
+      options()
+    );
+    expect(run.observation).toEqual(window);
+  });
+
   it('keeps the JavaScript failure reason when the native scan also finds a crash', async () => {
     let scanMs = 0;
     const run = await runSmokePhasesAsync(
@@ -76,9 +97,15 @@ describe(runSmokePhasesAsync, () => {
           ],
           reason: null,
         }),
+        evaluate: async () => ({
+          observation: { appId: 'dev.expo.app', scope: READ_EVERY_TARGET, answeredAt: 0 },
+          ok: true,
+          unsupported: false,
+          reason: null,
+        }),
         now: () => scanMs,
-        readNativeCrashes: async ({ runtimeAnsweredAt }) => {
-          expect(runtimeAnsweredAt).toBe(0);
+        readNativeCrashes: async ({ observation }) => {
+          expect(observation).toMatchObject({ appId: 'dev.expo.app', answeredAt: 0 });
           scanMs += 15;
           return {
             check: {

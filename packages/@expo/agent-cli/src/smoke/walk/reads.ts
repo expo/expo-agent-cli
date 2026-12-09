@@ -137,7 +137,6 @@ async function evaluateUntilReadableAsync(walk: PhaseWalk): Promise<SmokeEvaluat
 
 export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
   runtime: SmokeEvaluateResult;
-  runtimeAnsweredAt?: number;
   collected: SmokeErrorsResult;
 }> {
   const { deps, options } = walk;
@@ -158,8 +157,6 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
       value: result,
     };
   });
-
-  const runtimeAnsweredAt = runtime.ok ? deps.now() : undefined;
 
   // Opened even for an unreadable runtime, but its empty window is silence, not health
   // (llp/0005-runtime-loop-tools.rfc.md §Android).
@@ -200,5 +197,5 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
     },
     { budgetMs: null }
   );
-  return { runtime, runtimeAnsweredAt, collected };
+  return { runtime, collected };
 }
