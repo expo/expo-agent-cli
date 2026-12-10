@@ -2,6 +2,7 @@
 //
 // A fresh clone has no node_modules, so `expo install` cannot read the SDK. A bare `install` then
 // runs the package manager's own install, and a named package is refused until it has.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -106,6 +107,86 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
     const cwd = where === 'parent' ? parentDir : fs.realpathSync.native(projectRoot);
     expect(calls()).toEqual([{ args: ['install'], cwd }]);
   });
+
+  it.each(['match', 'different lockfile', 'stale install', 'missing source', 'missing binaries'])(
+    'should select the bootstrap path with a %s in the main checkout',
+    async (scenario) => {
+      const { projectRoot, parentDir, env, calls } = await setupUninstalledProjectAsync();
+      const worktree = path.join(parentDir, 'linked app');
+      const lockfile = 'package-lock.json';
+      const sourceModules = path.join(projectRoot, 'node_modules');
+      const manifest = { name: 'app', version: '1.0.0', dependencies: { expo: '54.0.0' } };
+      const entry = {
+        version: '54.0.0',
+        resolved: 'https://registry.npmjs.org/expo/-/expo-54.0.0.tgz',
+        integrity: 'sha512-fixture',
+        bin: { expo: 'cli.js' },
+      };
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: projectRoot, stdio: 'pipe' });
+
+      try {
+        fs.writeFileSync(path.join(projectRoot, 'package.json'), JSON.stringify(manifest));
+        const lock = JSON.stringify({
+          lockfileVersion: 3,
+          packages: { '': manifest, 'node_modules/expo': entry },
+        });
+        fs.writeFileSync(path.join(projectRoot, lockfile), lock);
+        git('init');
+        git('add', 'package.json', lockfile);
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
+        git('worktree', 'add', '--detach', worktree);
+
+        if (scenario !== 'missing source') {
+          fs.mkdirSync(path.join(sourceModules, 'expo'));
+          fs.writeFileSync(
+            path.join(sourceModules, 'expo', 'package.json'),
+            '{"version":"54.0.0"}'
+          );
+          if (process.platform === 'darwin') {
+            const binDir = path.join(sourceModules, '.bin');
+            fs.rmSync(binDir, { recursive: true });
+            if (scenario !== 'missing binaries') {
+              fs.mkdirSync(binDir);
+              fs.writeFileSync(path.join(sourceModules, 'expo', 'cli.js'), '', { mode: 0o755 });
+              fs.symlinkSync('../expo/cli.js', path.join(binDir, 'expo'));
+            }
+          }
+          fs.writeFileSync(
+            path.join(sourceModules, '.package-lock.json'),
+            JSON.stringify({
+              lockfileVersion: 3,
+              packages: {
+                'node_modules/expo':
+                  scenario === 'stale install' ? { ...entry, version: '53.0.0' } : entry,
+              },
+            })
+          );
+        }
+        if (scenario === 'different lockfile') {
+          fs.appendFileSync(path.join(worktree, lockfile), '\n');
+        }
+
+        const canClone = process.platform === 'darwin' && scenario === 'match';
+        const result = await executeAgentCliAsync(
+          worktree,
+          ['install', '--json', '--no-agent-skills'],
+          { env }
+        );
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          installed: true,
+          method: canClone ? 'worktree-clone' : 'package-manager',
+        });
+        expect(calls()).toEqual(
+          canClone ? [] : [{ args: ['install'], cwd: fs.realpathSync.native(worktree) }]
+        );
+        expect(fs.readFileSync(path.join(worktree, lockfile), 'utf8')).toBe(canClone ? lock : '{}');
+        expect(fs.readFileSync(path.join(projectRoot, lockfile), 'utf8')).toBe(lock);
+      } finally {
+        fs.rmSync(parentDir, { recursive: true, force: true });
+      }
+    }
+  );
 
   it(`should exit with the package manager's code when its install fails`, async () => {
     const { projectRoot, env } = await setupUninstalledProjectAsync();

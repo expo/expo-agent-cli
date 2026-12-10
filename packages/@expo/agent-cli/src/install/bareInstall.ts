@@ -7,6 +7,8 @@ import { createForProject, resolveWorkspaceRoot } from '@expo/package-manager';
 import * as Log from '../log';
 import { describeMissing, missingDependenciesSync } from '../project/expoApp';
 import { CommandError } from '../utils/errors';
+import { tryCloneWorktreeDependenciesAsync } from './cloneWorktreeDependencies';
+import type { InstallReport } from './types';
 
 /**
  * Run the bare install, in the workspace root the project belongs to, or in the project.
@@ -14,14 +16,26 @@ import { CommandError } from '../utils/errors';
  * Output follows `expo install`'s: inherited for a person, captured and sent to stderr under
  * `--json`, whose stdout holds one object.
  *
- * @returns the package manager's exit code.
+ * @returns the bootstrap method and its exit code.
  * @throws {CommandError} `PACKAGE_MANAGER_NOT_FOUND` when the manager could not be started, and
  * `DEPENDENCIES_NOT_INSTALLED` when it exited 0 and a declared package still does not resolve.
  */
-export async function runBareInstallAsync(projectRoot: string, json: boolean): Promise<number> {
+export async function runBareInstallAsync(
+  projectRoot: string,
+  json: boolean
+): Promise<Pick<InstallReport, 'method' | 'exitCode'>> {
   const cwd = resolveWorkspaceRoot(projectRoot) ?? projectRoot;
   // Its own log goes to stdout, so it is replaced by the line below.
   const manager = createForProject(projectRoot, { cwd, silent: json, log: () => {} });
+  if (
+    manager.bin === 'npm' &&
+    cwd === projectRoot &&
+    (await tryCloneWorktreeDependenciesAsync(cwd))
+  ) {
+    (json ? Log.error : Log.log)('Cloned node_modules from the main checkout.');
+    return { exitCode: 0, method: 'worktree-clone' };
+  }
+
   const command = `${manager.bin} install`;
   (json ? Log.error : Log.log)(`Installing the dependencies with ${command} in ${cwd}`);
 
@@ -44,7 +58,7 @@ export async function runBareInstallAsync(projectRoot: string, json: boolean): P
   if (missing.length) {
     throw stillUnresolvedError(command, cwd, missing);
   }
-  return exitCode;
+  return { exitCode, method: 'package-manager' };
 }
 
 /** What `@expo/spawn-async` attaches to the error it rejects with. */

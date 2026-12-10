@@ -16,6 +16,8 @@ export interface InstallReport {
   installed: boolean;
   /** The exit code of the `expo install` subprocess, forwarded as this command's own. */
   exitCode: number;
+  /** How the command installed or checked the dependencies. */
+  method: 'worktree-clone' | 'package-manager' | 'expo';
   /**
    * What each named package changed, and what has to rerun because of it.
    *
