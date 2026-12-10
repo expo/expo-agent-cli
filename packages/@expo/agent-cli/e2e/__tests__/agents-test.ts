@@ -195,45 +195,48 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(readProjectFile(projectRoot, 'AGENTS.md')).toBe(withBlock);
   });
 
-  it.each(['text', 'json'])(
-    'should report external command rewrites in %s output',
-    async (format) => {
-      const start = 'Use `npx expo start` to develop.';
-      const doctor = 'Run `npx expo-doctor` to diagnose issues.';
-      const before = [start, BLOCK_START, 'npx expo install expo-camera', BLOCK_END, doctor, ''];
-      const rewrites = [
-        { line: 1, before: start, after: 'Use `npx @expo/agent-cli start` to develop.' },
-        { line: 5, before: doctor, after: 'Run `npx @expo/agent-cli doctor` to diagnose issues.' },
-      ];
-      await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), before.join('\n'));
+  it.each([
+    { format: 'text', eol: '\n' },
+    { format: 'json', eol: '\r\n' },
+  ])('should report external command rewrites in $format output', async ({ format, eol }) => {
+    const start = 'Use `npx expo start` to develop.';
+    const doctor = 'Run `npx expo-doctor` to diagnose issues.';
+    const before = [start, BLOCK_START, 'npx expo install expo-camera', BLOCK_END, doctor, ''];
+    const rewrites = [
+      { line: 1, before: start, after: 'Use `npx @expo/agent-cli start` to develop.' },
+      { line: 5, before: doctor, after: 'Run `npx @expo/agent-cli doctor` to diagnose issues.' },
+    ];
+    await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), before.join(eol));
 
-      const args = ['agents:setup', '--yes', '--no-plugins', '--agent', 'claude-code'];
-      const result = await executeAgentCliAsync(projectRoot, [
-        ...args,
-        ...(format === 'json' ? ['--json'] : []),
-      ]);
-      if (format === 'json') {
-        expect(JSON.parse(result.stdout).agentsMd.rewrittenLines).toEqual(rewrites);
-      } else {
-        expect(result.stdout).toContain('Rewrote commands outside the managed block');
-        for (const { line, before, after } of rewrites) {
-          expect(result.stdout).toContain(
-            `line ${line}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`
-          );
-        }
-        expect(result.stdout).not.toContain('npx expo install expo-camera');
+    const args = ['agents:setup', '--yes', '--no-plugins', '--agent', 'claude-code'];
+    const result = await executeAgentCliAsync(projectRoot, [
+      ...args,
+      ...(format === 'json' ? ['--json'] : []),
+    ]);
+    if (format === 'json') {
+      expect(JSON.parse(result.stdout).agentsMd.rewrittenLines).toEqual(rewrites);
+    } else {
+      expect(result.stdout).toContain('Rewrote commands outside the managed block');
+      for (const { line, before, after } of rewrites) {
+        expect(result.stdout).toContain(
+          `line ${line}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`
+        );
       }
-      const contents = readProjectFile(projectRoot, 'AGENTS.md')!;
-      expect(contents.startsWith(rewrites[0]!.after + '\n')).toBe(true);
-      expect(contents.endsWith('\n' + rewrites[1]!.after + '\n')).toBe(true);
-
-      const rerun = await executeAgentCliAsync(projectRoot, [...args, '--json']);
-      expect(JSON.parse(rerun.stdout).agentsMd).toMatchObject({
-        action: 'skipped',
-        rewrittenLines: [],
-      });
+      expect(result.stdout).not.toContain('npx expo install expo-camera');
     }
-  );
+    const contents = readProjectFile(projectRoot, 'AGENTS.md')!;
+    expect(contents.startsWith(rewrites[0]!.after + eol)).toBe(true);
+    expect(contents.endsWith(eol + rewrites[1]!.after + eol)).toBe(true);
+
+    expect(contents.split(BLOCK_START)).toHaveLength(2);
+    expect(new Set(contents.match(/\r?\n/g))).toEqual(new Set([eol]));
+
+    const rerun = await executeAgentCliAsync(projectRoot, [...args, '--json']);
+    expect(JSON.parse(rerun.stdout).agentsMd).toMatchObject({
+      action: 'skipped',
+      rewrittenLines: [],
+    });
+  });
 
   it('should append a Claude import while preserving its existing rules', async () => {
     const claudeMd = '# Rules for this project\n';

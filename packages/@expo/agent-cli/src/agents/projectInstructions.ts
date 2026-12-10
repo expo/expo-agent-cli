@@ -7,9 +7,8 @@ import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
 import {
   AGENTS_MD_FILE,
-  applyManagedBlock,
-  BLOCK_END,
-  BLOCK_START,
+  findManagedBlock,
+  replaceManagedBlock,
   resolveAgentsMdPathAsync,
   writeManagedBlockAsync,
 } from './agentsMd';
@@ -44,28 +43,19 @@ export async function refreshProjectInstructionsAsync(
       throw error;
     });
   if (contents == null) return;
-  // Git for Windows checks files out with CRLF line endings, and setup appends an LF block, so
-  // markers are matched without `\r`, the block keeps its own line ending, and the rest is kept.
   const lines = contents.split('\n');
-  const bare = lines.map((line) => line.replace(/\r$/, ''));
-  const start = bare.indexOf(BLOCK_START);
-  if (start < 0) return;
+  const block = findManagedBlock(lines);
+  if (!block) return;
   const filePath = await resolveAgentsMdPathAsync(projectRoot);
   const packageSkills = await collectPackageSkillsAsync(
     projectRoot,
     skills ?? (await discoverSkillsAsync(projectRoot))
   );
-  const rewritten = applyManagedBlock(
-    bare.join('\n'),
+  const next = replaceManagedBlock(
+    lines,
+    block,
     await renderBlockAsync(projectRoot, packageSkills)
-  ).split('\n');
-  const end = bare.indexOf(BLOCK_END, start);
-  const block = rewritten.slice(start, rewritten.indexOf(BLOCK_END, start) + 1);
-  // The end marker keeps its own ending, since a file can end on it without a newline.
-  const eol = lines[start]!.endsWith('\r') ? '\r' : '';
-  const lastEol = lines[end]!.endsWith('\r') ? '\r' : '';
-  const blockLines = block.map((line, i) => line + (i === block.length - 1 ? lastEol : eol));
-  const next = [...lines.slice(0, start), ...blockLines, ...lines.slice(end + 1)].join('\n');
+  );
   if (next !== contents) await fs.promises.writeFile(filePath, next);
 }
 
