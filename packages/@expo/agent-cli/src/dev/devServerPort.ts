@@ -75,6 +75,9 @@ export async function planDevServerPortAsync(
         rebuild: running.rebuild,
       },
     };
+    if (running.rebuild !== 'none' && options.port != null) {
+      plan = withDevServerPort(plan, options.port);
+    }
   } else if (serving) {
     const planned =
       claim.claimedPort != null

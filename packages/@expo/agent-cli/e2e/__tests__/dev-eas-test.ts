@@ -1300,7 +1300,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
         ).toBe(true);
         const result = await executeAgentCliAsync(
           projectRoot,
-          ['dev', `--${platform}`, '--eas', '--plan', '--json'],
+          ['dev', `--${platform}`, '--eas', '--plan', '--json', '--port', '19001'],
           { env }
         );
         expect(result.exitCode, result.stderr).toBe(0);
@@ -1309,10 +1309,19 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           'eas',
           ...easBuildArgs(platform),
         ]);
+        expect(plan.steps.find((step: { id: string }) => step.id === 'start').argv).toEqual([
+          'expo',
+          'start',
+          '--dev-client',
+          '--tunnel',
+          '--port',
+          '19001',
+        ]);
+        expect(plan.devServerPort).toMatchObject({ state: 'running', port });
         expect(plan.followups).toEqual([
           expect.objectContaining({
             id: 'dev-server-restart',
-            command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --detach --wait-ready`,
+            command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --port 19001 --detach --wait-ready`,
           }),
         ]);
       } finally {
