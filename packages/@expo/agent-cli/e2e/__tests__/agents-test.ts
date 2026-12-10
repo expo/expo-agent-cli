@@ -198,6 +198,7 @@ describe('@expo/agent-cli agents:setup', () => {
   it.each([
     { format: 'text', eol: '\n' },
     { format: 'json', eol: '\r\n' },
+    { format: 'json', eol: '\r' },
   ])('should report external command rewrites in $format output', async ({ format, eol }) => {
     const start = 'Use `npx expo start` to develop.';
     const doctor = 'Run `npx expo-doctor` to diagnose issues.';
@@ -229,7 +230,7 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(contents.endsWith(eol + rewrites[1]!.after + eol)).toBe(true);
 
     expect(contents.split(BLOCK_START)).toHaveLength(2);
-    expect(new Set(contents.match(/\r?\n/g))).toEqual(new Set([eol]));
+    expect(new Set(contents.match(/\r\n|[\r\n]/g))).toEqual(new Set([eol]));
 
     const rerun = await executeAgentCliAsync(projectRoot, [...args, '--json']);
     expect(JSON.parse(rerun.stdout).agentsMd).toMatchObject({
@@ -281,6 +282,36 @@ describe('@expo/agent-cli agents:setup', () => {
     );
     expect(result.exitCode, result.all).toBe(0);
     expect(readProjectFile(projectRoot, 'AGENTS.md')).toContain(example + '\n' + BLOCK_START);
+  });
+
+  it.each([
+    ['HTML comment', ['<!-- Draft notes', '```sh', '-->']],
+    ['raw HTML', ['<pre>', '```sh', '</pre>']],
+  ])('should recognize a managed block after fence-like text in %s', async (_label, prefix) => {
+    const before = [
+      ...prefix,
+      BLOCK_START,
+      'npx expo install expo-camera',
+      BLOCK_END,
+      'Keep fixture data local.',
+      '',
+      '```',
+      'normal example',
+      '```',
+      '',
+    ].join('\r\n');
+    await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), before);
+    const result = await executeAgentCliAsync(projectRoot, [
+      'agents:setup',
+      '--yes',
+      '--no-plugins',
+      '--json',
+    ]);
+    expect(JSON.parse(result.stdout).agentsMd.rewrittenLines).toEqual([]);
+    const after = readProjectFile(projectRoot, 'AGENTS.md')!;
+    expect(after.split(BLOCK_START)).toHaveLength(2);
+    expect(after).toContain('Keep fixture data local.');
+    expect(after).not.toContain('npx expo install expo-camera');
   });
 
   it('should append a Claude import while preserving its existing rules', async () => {

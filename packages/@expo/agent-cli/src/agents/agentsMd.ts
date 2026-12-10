@@ -2,6 +2,7 @@
 // One managed block inside a file the user owns. Supported Expo command instructions are
 // migrated to agent-cli; other instructions outside the markers are preserved.
 import fs from 'fs';
+import MarkdownIt from 'markdown-it';
 import path from 'path';
 
 import { forwardedCommands } from '../commandRegistry';
@@ -19,43 +20,58 @@ export const BLOCK_END = '<!-- END EXPO AGENT CLI MANAGED BLOCK -->';
 const EXPO_COMMANDS = new Set(['install', 'start', 'add', ...forwardedCommands]);
 
 type BlockRange = { start: number; end: number };
+type InstructionLine = { text: string; eol: string };
 
-/** Lines are split on LF so a splice can retain the original CRLF bytes. */
-export function findManagedBlock(lines: string[]): BlockRange | null {
-  const markers: { line: string; index: number }[] = [];
-  let fence: string | null = null;
-  let markersBeforeFence = 0;
-  for (const [index, rawLine] of lines.entries()) {
-    const line = rawLine.replace(/\r$/, '');
-    const next = nextFence(line, fence);
-    if (!fence && next) markersBeforeFence = markers.length;
-    // A closed example can contain marker text without owning an instructions block.
-    if (fence && !next) markers.length = markersBeforeFence;
-    fence = next;
-    if (line === BLOCK_START || line === BLOCK_END) markers.push({ line, index });
+const markdown = new MarkdownIt('commonmark');
+
+export function parseManagedInstructions(contents: string) {
+  const lines: InstructionLine[] = [];
+  for (const [full, text = '', eol = ''] of contents.matchAll(/([^\r\n]*)(\r\n|[\r\n]|$)/g)) {
+    if (full) lines.push({ text, eol });
   }
-  const openingIndex = markers.findIndex(({ line }) => line === BLOCK_START);
-  if (openingIndex < 0) return null;
-  const closing = markers[openingIndex + 1];
-  if (closing?.line !== BLOCK_END) {
-    throw new CommandError(
-      'AGENTS_MD_UNCLOSED_BLOCK',
-      `${AGENTS_MD_FILE} has a "${BLOCK_START}" marker without a matching "${BLOCK_END}" marker, so the managed block has no end and rewriting it would delete the rest of the file. Add the end marker back, or delete the start marker to let the block be appended again, then run the command again.`
-    );
+
+  const blocks: BlockRange[] = [];
+  let opening: number | undefined;
+  for (const { type, level, map } of markdown.parse(contents, {})) {
+    // Managed markers are whole-line HTML comments at the Markdown document root.
+    if (type !== 'html_block' || level !== 0 || !map || map[1] !== map[0] + 1) continue;
+    const index = map[0];
+    const marker = lines[index]?.text;
+    if (marker === BLOCK_START) {
+      if (opening !== undefined) throw unclosedManagedBlock();
+      opening = index;
+    } else if (marker === BLOCK_END && opening !== undefined) {
+      blocks.push({ start: opening, end: index });
+      opening = undefined;
+    }
   }
-  return { start: markers[openingIndex]!.index, end: closing.index };
+  if (opening !== undefined) throw unclosedManagedBlock();
+  return { lines, blocks };
+}
+
+function unclosedManagedBlock(): CommandError {
+  return new CommandError(
+    'AGENTS_MD_UNCLOSED_BLOCK',
+    `${AGENTS_MD_FILE} has a "${BLOCK_START}" marker without a matching "${BLOCK_END}" marker, so the managed block has no end and rewriting it would delete the rest of the file. Add the end marker back, or delete the start marker to let the block be appended again, then run the command again.`
+  );
+}
+
+function joinInstructionLines(lines: InstructionLine[]): string {
+  return lines.map(({ text, eol }) => text + eol).join('');
 }
 
 /** Keep the opening marker's newline style and the closing marker's original terminator. */
 export function replaceManagedBlock(
-  lines: string[],
+  lines: InstructionLine[],
   { start, end }: BlockRange,
   body: string
 ): string {
-  const eol = lines[start]!.endsWith('\r') ? '\r\n' : '\n';
-  const bodyLines = body.replace(/(?:\r?\n)+$/, '').split(/\r?\n/);
-  const block = [BLOCK_START, ...bodyLines, lines[end]!].join(eol);
-  return [...lines.slice(0, start), block, ...lines.slice(end + 1)].join('\n');
+  const eol = lines[start]!.eol;
+  const bodyLines = body.replace(/(?:\r\n|[\r\n])+$/, '').split(/\r\n|[\r\n]/);
+  const block = [BLOCK_START, ...bodyLines, BLOCK_END].join(eol) + lines[end]!.eol;
+  return (
+    joinInstructionLines(lines.slice(0, start)) + block + joinInstructionLines(lines.slice(end + 1))
+  );
 }
 
 export function applyManagedBlock(
@@ -63,29 +79,35 @@ export function applyManagedBlock(
   body: string,
   rewriteUserLine?: (line: string, index: number) => string
 ): string {
-  const lines = contents ? contents.split('\n') : [];
-  const block = findManagedBlock(lines);
+  const { lines, blocks } = parseManagedInstructions(contents ?? '');
   if (rewriteUserLine) {
-    let offset = 0;
-    let nextBlock = block;
+    let blockIndex = 0;
     for (let index = 0; index < lines.length; index++) {
-      if (nextBlock && index === offset + nextBlock.start) {
-        index = offset + nextBlock.end;
-        // Earlier CLI versions could append a second block to a CRLF file.
-        offset = index + 1;
-        nextBlock = findManagedBlock(lines.slice(offset));
+      const block = blocks[blockIndex];
+      if (block?.start === index) {
+        index = block.end;
+        blockIndex++;
       } else {
-        lines[index] = rewriteUserLine(lines[index]!, index);
+        const line = lines[index]!;
+        line.text = rewriteUserLine(line.text, index);
       }
     }
   }
-  if (block) return withTrailingNewline(replaceManagedBlock(lines, block, body));
+  const firstBlock = blocks[0];
+  if (firstBlock) return replaceManagedBlock(lines, firstBlock, body);
 
-  const wrapped = [BLOCK_START, body.replace(/\n+$/, ''), BLOCK_END].join('\n');
-  // Append after the user's content, separated by one blank line.
-  if (!contents) return wrapped + '\n';
-  while (lines.at(-1) === '') lines.pop();
-  return [...lines, '', wrapped, ''].join('\n');
+  const wrapped = [BLOCK_START, body.replace(/\n+$/, ''), BLOCK_END].join('\n') + '\n';
+  if (!contents) return wrapped;
+  const rewritten = joinInstructionLines(lines);
+  const next = rewritten.replace(/\n+$/, '') + '\n\n' + wrapped;
+  // Appending within an unterminated Markdown example would hide the new markers from the next run.
+  if (!parseManagedInstructions(next).blocks.length) {
+    throw new CommandError(
+      'AGENTS_MD_UNCLOSED_EXAMPLE',
+      'AGENTS.md ends inside a Markdown code block or HTML block. Close it before rerunning setup.'
+    );
+  }
+  return next;
 }
 
 /**
@@ -107,11 +129,7 @@ export async function writeManagedBlockAsync(
   const next = applyManagedBlock(contents, blockBody, (before, index) => {
     const after = rewriteExpoCommands(before);
     if (after !== before) {
-      rewrittenLines.push({
-        line: index + 1,
-        before: before.replace(/\r$/, ''),
-        after: after.replace(/\r$/, ''),
-      });
+      rewrittenLines.push({ line: index + 1, before, after });
     }
     return after;
   });
@@ -228,8 +246,4 @@ function claudeImportText(contents: string): { prose: string; openBlock: boolean
     prose: lines.join('\n').replace(/(`+)[\s\S]*?\1/g, ''),
     openBlock: openComment || fence != null,
   };
-}
-
-function withTrailingNewline(contents: string): string {
-  return contents.endsWith('\n') ? contents : contents + '\n';
 }

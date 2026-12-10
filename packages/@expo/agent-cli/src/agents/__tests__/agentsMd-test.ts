@@ -95,6 +95,20 @@ describe(applyManagedBlock, () => {
     expect(applyManagedBlock(null, 'Body line.\n\n')).toBe(applyManagedBlock(null, 'Body line.'));
   });
 
+  it('should preserve a closing marker at EOF without adding a newline', () => {
+    const before = [BLOCK_START, 'Old body.', BLOCK_END].join('\r\n');
+
+    expect(applyManagedBlock(before, 'New body.')).toBe(
+      [BLOCK_START, 'New body.', BLOCK_END].join('\r\n')
+    );
+  });
+
+  it('should refuse to append markers inside an unterminated Markdown example', () => {
+    expect(() => applyManagedBlock('Example:\n\n~~~md\n# Instructions\n', 'Body line.')).toThrow(
+      'AGENTS.md ends inside a Markdown code block or HTML block.'
+    );
+  });
+
   it('should report an unclosed managed block instead of overwriting the rest of the file', () => {
     const before = ['# My rules', BLOCK_START, 'Old body.', '', 'User content.', ''].join('\n');
 

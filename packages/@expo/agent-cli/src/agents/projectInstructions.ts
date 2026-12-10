@@ -7,7 +7,7 @@ import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
 import {
   AGENTS_MD_FILE,
-  findManagedBlock,
+  parseManagedInstructions,
   replaceManagedBlock,
   resolveAgentsMdPathAsync,
   writeManagedBlockAsync,
@@ -43,8 +43,10 @@ export async function refreshProjectInstructionsAsync(
       throw error;
     });
   if (contents == null) return;
-  const lines = contents.split('\n');
-  const block = findManagedBlock(lines);
+  const {
+    lines,
+    blocks: [block],
+  } = parseManagedInstructions(contents);
   if (!block) return;
   const filePath = await resolveAgentsMdPathAsync(projectRoot);
   const packageSkills = await collectPackageSkillsAsync(
