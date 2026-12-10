@@ -317,8 +317,8 @@ export function buildStartPlanFollowUps(
   { eas = false }: { eas?: boolean } = {}
 ): FollowUp[] {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a plan that stops on this
-  // project's running dev server has no steps, so the one follow-up is the one the run's error
-  // suggests: the server when it answers, `status` until it does, never the command that would
+  // project's running dev server shows a rebuild after a restart. Otherwise the follow-up
+  // names the server when it answers, `status` until it does, never the command that would
   // stop in the same place. The smoke example needs a device platform, which `--web` is not: a web
   // caller gets the project's default by the rule the run's error uses.
   if (plan.devServerPort?.state === 'running') {
@@ -329,13 +329,14 @@ export function buildStartPlanFollowUps(
         : defaultSmokePlatform(state.nativeDirs);
     const row = runningRow(
       plan.devServerPort,
-      rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv)
+      rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv),
+      eas
     );
     return [
       {
         id: row.restarts ? 'dev-server-restart' : 'dev-server-running',
         command: row.command ?? `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`,
-        why: `${row.state({ port })}, so the plan has no steps. ${row.does}`,
+        why: `${row.state({ port })}${row.restarts ? '.' : ', so the plan has no steps.'} ${row.does}`,
       },
     ];
   }
