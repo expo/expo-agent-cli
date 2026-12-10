@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, it } from 'vitest';
 
+import { withEventLogFile } from '../../event-log.mjs';
 import { runProcess } from '../process';
 import { packageRoot } from '../workspace';
 
@@ -28,12 +29,7 @@ it('keeps Tier 0 evidence when the evaluator is already logging to 2g', async ()
       ],
       {
         cwd: packageRoot,
-        env: {
-          ...process.env,
-          TMPDIR: temp,
-          LOG_EVENTS: path.join(temp, 'parent.jsonl'),
-          __eventLogIpc: undefined,
-        },
+        env: withEventLogFile({ ...process.env, TMPDIR: temp }, path.join(temp, 'parent.jsonl')),
       }
     );
 

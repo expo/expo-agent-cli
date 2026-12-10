@@ -11,6 +11,7 @@ import type { EventCapture } from '2g/api';
 
 import { LAST_BUILD_FILE_NAME } from '../src/plan/lastBuild';
 import { pathFromEnv } from '../src/utils/pathLookup';
+import { withoutEventLogIpc } from '../src/utils/withoutEventLogIpc.mjs';
 
 import type { StubDevServer } from './stubDevServer';
 
@@ -454,37 +455,32 @@ export function spawnAgentCli(
     }
   }
 
-  // An explicit file is needed for detached runs and must win over the test runner's IPC.
-  if (env?.LOG_EVENTS) {
-    delete processEnv.__eventLogIpc;
-    delete processEnv.__eventLogProcessOrigin;
-    delete processEnv.__eventLogDebug;
-  }
-
+  const childEnv: NodeJS.ProcessEnv = {
+    ...processEnv,
+    // Deterministic, non-interactive output.
+    CI: '1',
+    EXPO_NO_TELEMETRY: '1',
+    FORCE_COLOR: '0',
+    NO_COLOR: '1',
+    // This tier doubles the dev server, never a device (llp/0002 §Tier 0): without this, a
+    // `dev` run on a developer's Mac would boot a real simulator against a stub dev server.
+    AGENT_CLI_NO_DEVICE: '1',
+    // Per project, so one test's Expo home state never reaches another test or the real home.
+    __UNSAFE_EXPO_HOME_DIRECTORY: expoHomeOf(cwd),
+    // Setup, `new`, install and a stale search would otherwise download docs from the network.
+    AGENT_CLI_NO_DOCS_SYNC: '1',
+    ...stubExpoEnv(cwd),
+    // `dev` picks the port before the plan and passes it as `--port`, which the stub listens on
+    // over its own env var. Expo's default variable makes the two the same port.
+    ...(env?.STUB_EXPO_DEV_SERVER_PORT ? { RCT_METRO_PORT: env.STUB_EXPO_DEV_SERVER_PORT } : {}),
+    ...env,
+  };
   const options: SpawnOptions = {
     cwd,
     // Own process group, so `killAsync` can stop the `expo` subprocess the wrapper spawned too.
     detached: process.platform !== 'win32',
-    env: {
-      ...processEnv,
-      // Deterministic, non-interactive output.
-      CI: '1',
-      EXPO_NO_TELEMETRY: '1',
-      FORCE_COLOR: '0',
-      NO_COLOR: '1',
-      // This tier doubles the dev server, never a device (llp/0002 §Tier 0): without this, a
-      // `dev` run on a developer's Mac would boot a real simulator against a stub dev server.
-      AGENT_CLI_NO_DEVICE: '1',
-      // Per project, so one test's Expo home state never reaches another test or the real home.
-      __UNSAFE_EXPO_HOME_DIRECTORY: expoHomeOf(cwd),
-      // Setup, `new`, install and a stale search would otherwise download docs from the network.
-      AGENT_CLI_NO_DOCS_SYNC: '1',
-      ...stubExpoEnv(cwd),
-      // `dev` picks the port before the plan and passes it as `--port`, which the stub listens on
-      // over its own env var. Expo's default variable makes the two the same port.
-      ...(env?.STUB_EXPO_DEV_SERVER_PORT ? { RCT_METRO_PORT: env.STUB_EXPO_DEV_SERVER_PORT } : {}),
-      ...env,
-    },
+    // File and pipe captures must win over any IPC in the merged environment.
+    env: childEnv.LOG_EVENTS || capture ? withoutEventLogIpc(childEnv) : childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   };
   const child = spawn(process.execPath, [bin, ...args], capture?.spawnOptions(options) ?? options);

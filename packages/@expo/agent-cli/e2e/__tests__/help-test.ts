@@ -33,6 +33,21 @@ describe('event logging for help and version', () => {
     }
   );
 
+  it('uses the requested event file even when the spawn overrides contain stale IPC', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const eventsFile = path.join(projectRoot, 'events.jsonl');
+    const result = await executeAgentCliAsync(projectRoot, ['--version'], {
+      env: {
+        LOG_EVENTS: eventsFile,
+        __eventLogIpc: path.join(projectRoot, 'closed.sock'),
+        __eventLogProcessOrigin: '123',
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(readEvents(eventsFile)).toContainEqual(expect.objectContaining({ _e: 'root:init' }));
+  });
+
   it.each([
     { args: ['--version'] },
     { args: ['--help'] },

@@ -1,5 +1,7 @@
 import { getEventLoggerInfo } from '2g';
 
+import { withoutEventLogIpc } from './withoutEventLogIpc.mjs';
+
 /**
  * Set on a detached child whose parent recorded debug events, so the child records them too.
  *
@@ -21,10 +23,9 @@ export const DETACHED_EVENT_DEBUG_ENV = '__EXPO_AGENT_CLI_EVENT_DEBUG';
  * public way to detach a child from the parent's log yet.
  */
 export function detachedEventLogEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { __eventLogIpc, __eventLogProcessOrigin, __eventLogDebug, ...rest } = env;
   const info = getEventLoggerInfo();
   return {
-    ...rest,
+    ...withoutEventLogIpc(env),
     ...(info?.file ? { LOG_EVENTS: info.file } : {}),
     ...(info?.debug ? { [DETACHED_EVENT_DEBUG_ENV]: '1' } : {}),
   };
