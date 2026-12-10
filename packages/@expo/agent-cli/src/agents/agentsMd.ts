@@ -8,7 +8,7 @@ import { forwardedCommands } from '../commandRegistry';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { nextFence } from '../utils/markdownFence';
-import type { AgentsMdResult, ClaudeMdResult } from './types';
+import type { AgentsMdRewriteResult, ClaudeMdResult } from './types';
 
 /** The file the block is maintained in, relative to the project root. */
 export const AGENTS_MD_FILE = 'AGENTS.md';
@@ -65,23 +65,43 @@ export function applyManagedBlock(contents: string | null, blockBody: string): s
 export async function writeManagedBlockAsync(
   projectRoot: string,
   blockBody: string
-): Promise<AgentsMdResult> {
+): Promise<AgentsMdRewriteResult> {
   const filePath = await resolveAgentsMdPathAsync(projectRoot);
   const contents = await fs.promises.readFile(filePath, 'utf8').catch((error) => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
-  const next = applyManagedBlock(
-    contents == null ? null : rewriteExpoCommands(contents),
-    blockBody
-  );
+  const rewritten = contents == null ? null : rewriteExpoCommands(contents);
+  const next = applyManagedBlock(rewritten, blockBody);
 
   if (next === contents) {
-    return { path: AGENTS_MD_FILE, action: 'skipped' };
+    return { path: AGENTS_MD_FILE, action: 'skipped', rewrittenLines: [] };
   }
 
+  const rewrittenLines =
+    contents == null || rewritten == null ? [] : collectRewrittenLines(contents, rewritten);
   await fs.promises.writeFile(filePath, next);
-  return { path: AGENTS_MD_FILE, action: contents == null ? 'created' : 'updated' };
+  return { path: AGENTS_MD_FILE, action: contents == null ? 'created' : 'updated', rewrittenLines };
+}
+
+function collectRewrittenLines(
+  contents: string,
+  rewritten: string
+): AgentsMdRewriteResult['rewrittenLines'] {
+  if (contents === rewritten) return [];
+
+  const originalLines = contents.split('\n');
+  const start = originalLines.indexOf(BLOCK_START);
+  const end = start < 0 ? -1 : originalLines.indexOf(BLOCK_END, start);
+
+  // The replacements preserve line breaks. Compare before splicing the new block into the file.
+  return rewritten.split('\n').flatMap((after, index) => {
+    const before = originalLines[index]!;
+    if (before === after || (index >= start && index <= end)) return [];
+    return [
+      { line: index + 1, before: before.replace(/\r$/, ''), after: after.replace(/\r$/, '') },
+    ];
+  });
 }
 
 /** Keep template examples consistent with the managed commands, including Bun runners. */

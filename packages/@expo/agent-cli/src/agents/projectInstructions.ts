@@ -15,13 +15,13 @@ import {
 } from './agentsMd';
 import { generateAgentsMdBlock } from './content';
 import { collectPackageSkillsAsync, type PackageSkillEntry } from './skillIndex';
-import type { AgentsMdResult } from './types';
+import type { AgentsMdRewriteResult } from './types';
 
 /** Shared by setup and scaffolding, including projects whose dependencies are not installed. */
 export async function writeProjectInstructionsAsync(
   projectRoot: string,
   discovered?: DiscoveredSkill[] | null
-): Promise<AgentsMdResult> {
+): Promise<AgentsMdRewriteResult> {
   discovered ??= await discoverSkillsAsync(projectRoot).catch(() => null);
   const packageSkills =
     discovered == null ? null : await collectPackageSkillsAsync(projectRoot, discovered);

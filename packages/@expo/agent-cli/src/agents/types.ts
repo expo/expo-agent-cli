@@ -30,6 +30,11 @@ export interface AgentsMdResult {
   action: AgentsMdAction;
 }
 
+export interface AgentsMdRewriteResult extends AgentsMdResult {
+  /** Changed lines outside the block, numbered from 1 in the original file. */
+  rewrittenLines: { line: number; before: string; after: string }[];
+}
+
 export interface SetupSkillsResult {
   /** False only when the sync was skipped, which `--no-agent-skills` never reaches. */
   synced: boolean;
@@ -53,7 +58,7 @@ export interface SetupReport {
   /** Null when `--no-agent-skills` skipped the sync. */
   skills: SetupSkillsResult | null;
   /** Null when `--no-agents-md` skipped the file. */
-  agentsMd: AgentsMdResult | null;
+  agentsMd: AgentsMdRewriteResult | null;
   /** The Claude import, when Claude was selected and instruction setup ran. */
   claudeMd: ClaudeMdResult | null;
   /** The docs sync. Null without a project, or when `--no-docs` skipped it. */

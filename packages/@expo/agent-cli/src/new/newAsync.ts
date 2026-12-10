@@ -121,7 +121,8 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
     );
   }
   try {
-    agentsMd = await writeProjectInstructionsAsync(projectRoot);
+    const { path, action } = await writeProjectInstructionsAsync(projectRoot);
+    agentsMd = { path, action };
   } catch (error) {
     errors.push(`AGENTS.md: ${error instanceof Error ? error.message : String(error)}`);
   }

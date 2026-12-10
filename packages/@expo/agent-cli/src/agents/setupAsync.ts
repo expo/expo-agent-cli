@@ -206,6 +206,12 @@ function summaryLines(report: SetupReport): string[] {
 
   if (report.agentsMd) {
     row('AGENTS.md', `${report.agentsMd.action} (managed block)`);
+    if (report.agentsMd.rewrittenLines.length > 0) {
+      row('', 'Rewrote commands outside the managed block (original line numbers):');
+      for (const { line, before, after } of report.agentsMd.rewrittenLines) {
+        row('', `  line ${line}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+      }
+    }
   } else {
     row(
       'AGENTS.md',

@@ -70,7 +70,7 @@ describe(runSetupAsync, () => {
         agents: ['claude-code'],
         skillsDirs: ['.claude/skills'],
       },
-      agentsMd: { path: 'AGENTS.md', action: 'created' },
+      agentsMd: { path: 'AGENTS.md', action: 'created', rewrittenLines: [] },
       claudeMd: { path: 'CLAUDE.md', action: 'created' },
       docs: { status: 'skipped', reason: 'AGENT_CLI_NO_DOCS_SYNC is set' },
       notes: [],
@@ -105,7 +105,7 @@ describe(runSetupAsync, () => {
 
     const report = await runSetupAsync(projectRoot, options());
 
-    expect(report.agentsMd).toEqual({ path: 'AGENTS.md', action: 'skipped' });
+    expect(report.agentsMd).toEqual({ path: 'AGENTS.md', action: 'skipped', rewrittenLines: [] });
     expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toBe(first);
   });
 

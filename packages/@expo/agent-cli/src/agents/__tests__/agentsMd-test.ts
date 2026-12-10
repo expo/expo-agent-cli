@@ -185,6 +185,7 @@ describe(writeManagedBlockAsync, () => {
     await expect(writeManagedBlockAsync(projectRoot, 'Body line.')).resolves.toEqual({
       path: AGENTS_MD_FILE,
       action: 'created',
+      rewrittenLines: [],
     });
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(
@@ -201,6 +202,7 @@ describe(writeManagedBlockAsync, () => {
     await expect(writeManagedBlockAsync(projectRoot, 'New body.')).resolves.toEqual({
       path: AGENTS_MD_FILE,
       action: 'updated',
+      rewrittenLines: [],
     });
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toContain('New body.');
@@ -213,6 +215,7 @@ describe(writeManagedBlockAsync, () => {
     await expect(writeManagedBlockAsync(projectRoot, 'Body line.')).resolves.toEqual({
       path: AGENTS_MD_FILE,
       action: 'skipped',
+      rewrittenLines: [],
     });
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(before);
@@ -318,6 +321,7 @@ describe('Writing AGENTS.md that is not a regular file', () => {
     await expect(writeManagedBlockAsync(projectRoot, 'Body line.')).resolves.toEqual({
       path: AGENTS_MD_FILE,
       action: 'updated',
+      rewrittenLines: [],
     });
   });
 });

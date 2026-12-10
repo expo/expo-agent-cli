@@ -362,12 +362,13 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
             'Keep this rule.\n',
         },
       });
-      expect(JSON.parse(result.stdout)).toMatchObject({
+      const report: NewProjectReport = JSON.parse(result.stdout);
+      expect(report).toMatchObject({
         created: true,
         installed: !flags.includes('--no-install'),
-        agentsMd: { path: 'AGENTS.md', action: 'updated' },
         errors: [],
       });
+      expect(report.agentsMd).toEqual({ path: 'AGENTS.md', action: 'updated' });
       const instructions = fs.readFileSync(path.join(workDir, 'my-app', 'AGENTS.md'), 'utf8');
       expect(instructions).toContain(
         '# Template rules\nUse `bunx @expo/agent-cli install expo-camera`.\n' +

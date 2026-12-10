@@ -355,7 +355,7 @@ describeLive('live-project', gate)(
 
         expectExit(result, 0);
         const payload = parseJson(result);
-        expect(payload.agentsMd).toEqual({ path: 'AGENTS.md', action: 'updated' });
+        expect(payload.agentsMd).toMatchObject({ path: 'AGENTS.md', action: 'updated' });
         expect(payload.skills.synced).toBe(true);
 
         const after = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
