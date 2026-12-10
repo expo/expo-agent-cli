@@ -1,11 +1,15 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — ready includes the app.
 import type { DevServerLockInfo } from '../devLock';
-import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
+import { EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
+import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { LoadedAppWait } from '../runtime/appLoaded';
+import type { CdpTarget } from '../runtime/cdpClient';
 import { resolveScopeAsync } from '../runtime/resolveTargetSelection';
+import { CdpRuntimeErrorCollector } from '../runtime/runtimeErrorCollector';
 import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
+import { EMPTY_DEVICE_INVENTORY, READ_EVERY_TARGET } from '../runtime/targetSelection';
 import { CommandError } from '../utils/errors';
 
 export interface DevAppOpen {
@@ -64,7 +68,7 @@ export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
 /**
  * Waits on the scope that a runtime command with the run's flags reads.
  *
- * @throws {CommandError} exit 22 when the wait ends with no app attached, or with no bundle run.
+ * @throws {CommandError} exit 22 when the app fails to attach or run a bundle, and exit 20 when it reports errors.
  */
 export async function waitForDevAppAsync(
   projectRoot: string,
@@ -91,7 +95,27 @@ export async function waitForDevAppAsync(
   const wait = await waitAsync(startedAt + budgetMs, {
     stillWanted,
     staleTargetIds: opened.staleTargetIds,
+    onLoadedTarget: async (target) => {
+      if (!stillWanted()) return;
+      const count = await readStartupErrorCountAsync(lock.url, target);
+      if (!stillWanted()) return;
+      if (count === 0) return;
+      const command = `${PROGRAM_PREFIX} runtime:errors --${opened.platform}`;
+      if (count == null) {
+        Log.warn(`Could not read runtime errors from the attached app. Try: ${command}`);
+        return;
+      }
+      const error = new CommandError(
+        'DEV_APP_REPORTED_ERRORS',
+        `The app attached and reported ${count} runtime error(s). The dev server is still running at ${lock.url}.\nHow: run "${command}" to read the errors.`
+      );
+      error.exitCode = EXIT_OUTCOME_FAILED;
+      error.suggestedCommand = command;
+      error.data = { url: lock.url, platform: opened.platform, count };
+      throw error;
+    },
   });
+  if (!stillWanted()) return { gone: 'exited' };
   const waitedMs = Date.now() - startedAt;
   switch (wait.kind) {
     case 'loaded':
@@ -103,6 +127,31 @@ export async function waitForDevAppAsync(
       throw devAppWaitError(wait, { lock, opened, waitedMs });
     case 'not-loaded':
       throw devAppWaitError(wait, { lock, opened, waitedMs });
+  }
+}
+
+async function readStartupErrorCountAsync(
+  metroUrl: string,
+  target: CdpTarget | null
+): Promise<number | null> {
+  if (target == null) return null;
+  const collector = new CdpRuntimeErrorCollector({
+    metroUrl,
+    signal: AbortSignal.timeout(2000),
+    targetSelection: READ_EVERY_TARGET,
+    deviceInventory: EMPTY_DEVICE_INVENTORY,
+    // The readiness probe already scoped this target and excluded pre-reload targets.
+    targetSelector: async (targets) =>
+      targets.find(
+        ({ id, webSocketDebuggerUrl }) =>
+          id === target.id && webSocketDebuggerUrl === target.webSocketDebuggerUrl
+      ) ?? null,
+  });
+  try {
+    const errors = await collector.collectAsync();
+    return errors.length > 0 || collector.capability.blind === false ? errors.length : null;
+  } catch {
+    return null;
   }
 }
 

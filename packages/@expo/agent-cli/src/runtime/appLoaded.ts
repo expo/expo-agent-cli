@@ -30,19 +30,26 @@ export async function readAppLoadedAsync(
   targets: readonly CdpTarget[],
   deadline?: number
 ): Promise<AppLoaded> {
+  return (await probeAppLoadedAsync(targets, deadline)).loaded;
+}
+
+async function probeAppLoadedAsync(
+  targets: readonly CdpTarget[],
+  deadline?: number
+): Promise<{ target: CdpTarget | null; loaded: AppLoaded }> {
+  let target: CdpTarget | null = null;
   try {
-    const target = await createDefaultTargetSelector()([...targets]);
-    if (target == null) return null;
+    target = await createDefaultTargetSelector()([...targets]);
+    if (target == null) return { target, loaded: null };
     const left = deadline == null ? Infinity : deadline - Date.now();
-    return appLoadedFromAnswer(
-      await evaluateJsFromCdpAsync(
-        target.webSocketDebuggerUrl,
-        APP_LOADED_EXPRESSION,
-        Math.min(APP_LOADED_PROBE_MS, Math.max(APP_LOADED_PROBE_FLOOR_MS, left))
-      )
+    const answer = await evaluateJsFromCdpAsync(
+      target.webSocketDebuggerUrl,
+      APP_LOADED_EXPRESSION,
+      Math.min(APP_LOADED_PROBE_MS, Math.max(APP_LOADED_PROBE_FLOOR_MS, left))
     );
+    return { target, loaded: appLoadedFromAnswer(answer) };
   } catch {
-    return null;
+    return { target, loaded: null };
   }
 }
 
@@ -120,11 +127,14 @@ export async function waitForLoadedAppAsync(
     stillWanted = () => true,
     staleTargetIds = [],
     requireLoaded = false,
+    onLoadedTarget,
   }: {
     stillWanted?: () => boolean;
     staleTargetIds?: readonly string[];
     /** Keep polling an unreadable runtime until it confirms bundle execution or time runs out. */
     requireLoaded?: boolean;
+    /** Observe the same scoped target that answered the bundle probe. */
+    onLoadedTarget?: (target: CdpTarget | null) => Promise<void>;
   } = {}
 ): Promise<LoadedAppWait> {
   const stale = new Set(staleTargetIds);
@@ -140,12 +150,15 @@ export async function waitForLoadedAppAsync(
     const read =
       Date.now() < staleUntil ? scoped.filter((target) => !stale.has(target.id)) : scoped;
     if (read.length > 0) {
-      const loaded = await readAppLoadedAsync(read, deadline);
+      const { loaded, target } = await probeAppLoadedAsync(read, deadline);
       if (loaded === false) {
         seen = { kind: 'not-loaded', targets: read.length };
       } else {
         seen = { kind: 'loaded', targets: read.length, loaded };
-        if (loaded || !requireLoaded) return seen;
+        if (loaded || !requireLoaded) {
+          await onLoadedTarget?.(target);
+          return seen;
+        }
       }
     }
     if (!stillWanted()) return { kind: 'abandoned' };

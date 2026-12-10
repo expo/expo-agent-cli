@@ -19,7 +19,7 @@ import {
   waitForDevLockAsync,
 } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
-import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import {
   androidBindingFixture,
   BOOTED_SIMULATOR,
@@ -307,21 +307,26 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
 
   // The runtime of the app on the bound simulator answers the bundle question.
   it.skipIf(process.platform !== 'darwin').each([
-    ['exits 0 for an app that ran its bundle', { __r() {} }, 8626],
-    ['exits 22 APP_NOT_LOADED for an app that ran no bundle', {}, 8627],
+    ['exits 0 for an app that ran its bundle', { __r() {} }, 8626, undefined],
+    ['exits 20 for an attached app with a render error', { __r() {} }, 8628, 'Render error'],
+    ['exits 22 APP_NOT_LOADED for an app that ran no bundle', {}, 8627, undefined],
   ])(
     '--wait-ready on iOS %s',
-    async (_case, globals, port) => {
+    async (_case, globals, port, error) => {
       const { projectRoot, env } = await setupIosAsync('go-app');
       const runtime = await startStubDevServerAsync({
         projectRoot,
         targets: [],
         inspectorEvaluate: appRuntime(globals).evaluate,
+        inspectorErrors: { android: 'Unrelated Android error', ...(error ? { sim: error } : {}) },
       });
       const target = runtimeTarget('sim', {
         appId: 'host.exp.Exponent',
         deviceName: BOOTED_SIMULATOR.name,
         webSocketDebuggerUrl: `ws://127.0.0.1:${new URL(runtime.url).port}/inspector/debug?device=sim&page=1`,
+      });
+      const other = expoGoRuntimeTarget('android', {
+        webSocketDebuggerUrl: `ws://127.0.0.1:${new URL(runtime.url).port}/inspector/debug?device=android&page=1`,
       });
       try {
         const startedAt = Date.now();
@@ -332,7 +337,7 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
             env: {
               ...env,
               ...WAIT_ENV,
-              STUB_EXPO_TARGETS: JSON.stringify([target]),
+              STUB_EXPO_TARGETS: JSON.stringify([other, target]),
               AGENT_CLI_DEV_APP_WAIT_MS: '1500',
             },
             reject: false,
@@ -340,6 +345,13 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
         );
 
         const report = JSON.parse(result.stdout);
+        if (error) {
+          expect(result.exitCode).toBe(20);
+          expect(report.error.code).toBe('DEV_APP_REPORTED_ERRORS');
+          expect(report.error.suggestedCommand).toBe('npx @expo/agent-cli runtime:errors --ios');
+          expect((await fetch(`http://127.0.0.1:${port}/status`)).ok).toBe(true);
+          return;
+        }
         if ('__r' in globals) {
           expect(result.exitCode).toBe(0);
           expect(report.app).toMatchObject({ attached: true, loaded: true });
