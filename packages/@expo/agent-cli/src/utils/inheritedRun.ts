@@ -7,7 +7,8 @@
 // reaching for the EAS CLI too. The signal forwarding below is the reason it is shared rather than
 // copied: getting it subtly different for one of the two CLIs is a bug nobody would look for.
 
-import { spawn } from 'child_process';
+import { getEventLoggerInfo } from '2g';
+import { spawn, type StdioOptions } from 'child_process';
 
 import { withRunnerLockAsync, runnerSpawnKey } from './runnerLock';
 import { resolveSpawnTarget } from './windowsShim';
@@ -18,7 +19,8 @@ const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
 /**
  * Run a command with this process's stdio, and resolve with the exit code it reported.
  *
- * The child inherits stdio, so what the tool prints is unchanged and what it asks can be answered.
+ * The child inherits the terminal. When 2g reserves stdout or stderr for events, both outputs
+ * go to the other stream, just as this process's console does.
  *
  * While the child runs, terminal signals are forwarded to it instead of ending this process. The
  * default action would kill the wrapper first, cutting off the child's shutdown output and losing
@@ -74,9 +76,16 @@ function runInheritedNowAsync(
   return new Promise<number>((resolve, reject) => {
     // On Windows the resolved bin is a batch shim, which only `cmd.exe` can run.
     const target = resolveSpawnTarget(command, args, process.env);
+    const destination = getEventLoggerInfo()?.destination;
+    let stdio: StdioOptions = 'inherit';
+    if (destination === 'stdout') {
+      stdio = [0, 2, 2];
+    } else if (destination === 'stderr') {
+      stdio = [0, 1, 1];
+    }
     const child = spawn(target.command, target.args, {
       cwd,
-      stdio: 'inherit',
+      stdio,
       shell: target.shell,
     });
 

@@ -400,6 +400,32 @@ describe('expo passthrough', () => {
     expect(readStubExpoInvocations(projectRoot)[0]?.args).toEqual(['export', '--platform', 'web']);
   });
 
+  it.each([
+    { fd: '1', eventsStream: 'stdout', childStream: 'stderr' },
+    { fd: '2', eventsStream: 'stderr', childStream: 'stdout' },
+  ] as const)(
+    'keeps LOG_EVENTS=$fd parseable through an Expo subprocess',
+    async ({ fd, eventsStream, childStream }) => {
+      const result = await executeAgentCliAsync(projectRoot, ['export', '--platform', 'web'], {
+        env: {
+          LOG_EVENTS: fd,
+          STUB_EXPO_STDOUT: 'Expo output',
+          STUB_EXPO_STDERR: 'Expo diagnostic',
+        },
+      });
+
+      const events = result[eventsStream]
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(events).toContainEqual(
+        expect.objectContaining({ _e: 'cli:expo_passthrough', command: 'export' })
+      );
+      expect(result[childStream]).toContain('Expo output');
+      expect(result[childStream]).toContain('Expo diagnostic');
+    }
+  );
+
   it('forwards a colon-named expo command of the set', async () => {
     const result = await executeAgentCliAsync(projectRoot, ['export:web'], { reject: false });
 
