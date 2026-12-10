@@ -50,10 +50,17 @@ describe(resolveDevOptions, () => {
     }
   );
 
+  it('rounds a fractional millisecond up before passing the budget to the child', () => {
+    expect(
+      resolveDevOptions(['--ios', '--detach', '--wait-ready', '--timeout=20.0005s']).detachTimeoutMs
+    ).toBe(20_001);
+  });
+
   it.each(
     [
       ['--ios', '--timeout=20m'],
       ['--ios', '--detach', '--timeout=20m'],
+      ['--ios', '--timeout=20m', '--', '--detach', '--wait-ready'],
       ['--ios', '--detach', '--wait-ready', '--timeout'],
       ['--ios', '--detach', '--wait-ready', '--timeout=0'],
       ['--ios', '--detach', '--wait-ready', '--timeout=20min'],

@@ -29,6 +29,7 @@ import {
   type DetachEas,
 } from './detachReport';
 import { otherPlatformSessionAsync } from './openAppEas';
+import { waitForEasReopenAsync } from './reopenEasWorker';
 import { reopenEasAsync } from './reopenEas';
 import { devServerRunningStopAsync } from './runningDevServer';
 
@@ -39,13 +40,12 @@ import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
-import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
-import { fetchAdvertisedUrlAsync, readDevServerLogSync } from './advertisedUrl';
+import { currentTunnelUrlAsync, waitForTunnelUrlAsync } from './detachTunnel';
 import {
   childOpensPlatform,
   parseDetachedChildPid,
@@ -315,7 +315,7 @@ async function reuseRunningAsync(
   }
   const lock = checked?.lock ?? running;
   // Reuse only reads the current tunnel; it does not wait for a new one to appear.
-  const tunnelUrl = await currentTunnelUrlAsync(projectRoot, lock.url);
+  const tunnelUrl = await currentTunnelUrlAsync(projectRoot, lock.url, sharedRemainingMs(context));
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   // A reopen beside a child still starting its session would start a second one, or exit 1 on a
   // queued one.
@@ -326,7 +326,10 @@ async function reuseRunningAsync(
     checked?.result.ready === true ? await isOwnBundlerAnsweringAsync(projectRoot, lock.url) : null;
   // Read the verdict and PID after all probes: any can outlast the running server.
   await checkReuseFailureAsync(context, hasExited, lock, statusAnswering);
-  if (session.kind === 'reopened') {
+  if (
+    session.kind === 'reopened' &&
+    (!options.sharedDetachDeadline || easOpenPlatform(options) == null)
+  ) {
     recordLastDevRequest(projectRoot, options, { easOpened: easOpenPlatform(options) != null });
   }
   const app = await appWaitAsync(context, lock, {
@@ -413,7 +416,17 @@ async function sessionForExistingRunAsync(
       : null;
     return { kind: 'followed', sessionId };
   }
-  const reopen = await reopenEasAsync(projectRoot, options, lock.url, tunnelUrl);
+  const reopen =
+    options.sharedDetachDeadline && sessionPlatform != null && tunnelUrl != null
+      ? await waitForEasReopenAsync(
+          projectRoot,
+          options,
+          lock,
+          tunnelUrl,
+          context.readyBy,
+          resolveBinPath()
+        )
+      : await reopenEasAsync(projectRoot, options, lock.url, tunnelUrl);
   return {
     kind: 'reopened',
     sessionId: reopen?.sessionId ?? null,
@@ -864,66 +877,6 @@ function relayChildWait(logFile: string): () => void {
   }, CHILD_WAIT_POLL_MS);
   timer.unref();
   return () => clearInterval(timer);
-}
-
-/**
- * How long a `--tunnel` run waits for its tunnel URL. The tunnel comes up after `/status` answers,
- * so without this wait a `navigate --print-url` gets this machine's address. Bounded, so a tunnel
- * that fails does not hold a dev server that came up: the run reports `tunnelUrl: null`.
- */
-export const TUNNEL_URL_WAIT_MS = 20_000;
-
-const TUNNEL_URL_POLL_MS = 250;
-
-/** The tunnel this project's dev server currently advertises, or null. */
-function currentTunnelUrlSync(projectRoot: string): string | null {
-  const captured = readDevServerLogSync(projectRoot);
-  return captured?.advertised?.hostType === 'tunnel' ? captured.advertised.url : null;
-}
-
-/**
- * The tunnel host, from the log or else from the dev server's manifest. The log costs nothing, but
- * it can hold no host while the tunnel is up.
- */
-async function currentTunnelUrlAsync(
-  projectRoot: string,
-  devServerUrl: string
-): Promise<string | null> {
-  const fromLog = currentTunnelUrlSync(projectRoot);
-  if (fromLog != null) {
-    return fromLog;
-  }
-  const advertised = await fetchAdvertisedUrlAsync(devServerUrl);
-  return advertised?.hostType === 'tunnel' ? advertised.url : null;
-}
-
-/**
- * Wait for the tunnel URL, only for a run that asked for one. `hasExited` ends the wait early: a
- * tunnel cannot arrive from a process that is gone.
- */
-async function waitForTunnelUrlAsync(
-  projectRoot: string,
-  options: DevOptions,
-  hasExited: () => boolean,
-  readyBy: number
-): Promise<string | null> {
-  if (!requestsTunnel(options.expoArgs)) {
-    return null;
-  }
-  const lock = await readDevServerLockAsync(projectRoot);
-  const deadline = options.sharedDetachDeadline ? readyBy : Date.now() + TUNNEL_URL_WAIT_MS;
-  for (;;) {
-    const url =
-      lock == null
-        ? currentTunnelUrlSync(projectRoot)
-        : await currentTunnelUrlAsync(projectRoot, lock.url);
-    if (url != null || hasExited() || Date.now() >= deadline) {
-      return url;
-    }
-    await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(TUNNEL_URL_POLL_MS, Math.max(0, deadline - Date.now())))
-    );
-  }
 }
 
 /** Read from the binding file, under the same conditions `dev` binds under. */

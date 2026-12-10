@@ -17,6 +17,7 @@ import { fetchAdvertisedUrlAsync } from '../advertisedUrl';
 import { otherPlatformSessionAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
+import { currentTunnelUrlAsync } from '../detachTunnel';
 import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
 import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
@@ -252,6 +253,14 @@ describe.each(['final check', 'grace'] as const)(
     });
   }
 );
+
+it('uses only the remaining time on a detached tunnel manifest lookup', async () => {
+  vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
+  await currentTunnelUrlAsync(projectRoot, serving.url, 0);
+  expect(fetchAdvertisedUrlAsync).not.toHaveBeenCalled();
+  await currentTunnelUrlAsync(projectRoot, serving.url, 123);
+  expect(fetchAdvertisedUrlAsync).toHaveBeenCalledWith(serving.url, { timeoutMs: 123 });
+});
 
 describe('reusing a running server', () => {
   beforeEach(() => {

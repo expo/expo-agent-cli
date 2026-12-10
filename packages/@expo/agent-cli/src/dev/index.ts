@@ -111,6 +111,13 @@ export const agentCliDev: Command = async (argv) => {
     const { readAgentCliSettings } = require('../settings') as typeof import('../settings');
     const options = resolveDevOptions(argv ?? [], readAgentCliSettings(projectRoot).settings);
     assertDependenciesInstalledSync(projectRoot);
+    const owner = Number(process.env.__EXPO_AGENT_CLI_EAS_REOPEN_OWNER);
+    delete process.env.__EXPO_AGENT_CLI_EAS_REOPEN_OWNER;
+    if (process.send && Number.isSafeInteger(owner) && owner > 0) {
+      const { runEasReopenWorkerAsync } = await import('./reopenEasWorker');
+      await runEasReopenWorkerAsync(projectRoot, options, owner);
+      return 0;
+    }
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
     const { devAsync } = require('./devAsync') as typeof import('./devAsync');

@@ -1119,6 +1119,51 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     }
   });
 
+  it('ends a timed EAS reopen wait while the session is still starting', async () => {
+    const projectRoot = await setupAsync('go-app');
+    const env = { ...easRunEnv(projectRoot, 8536), STUB_SIM_START_DELAY_MS: '10000' };
+    const args = ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--json'];
+    try {
+      const first = await executeAgentCliAsync(projectRoot, [...args, '--no-open'], { env });
+      const startedAt = Date.now();
+      const rerun = await executeAgentCliAsync(projectRoot, [...args, '--timeout', '4s'], {
+        env,
+        reject: false,
+      });
+      expect(rerun.exitCode, rerun.all).toBe(22);
+      expect(Date.now() - startedAt).toBeLessThan(8000);
+      expect(easRan(projectRoot, 'simulator')).toBe(true);
+      const competing = await executeAgentCliAsync(projectRoot, [...args, '--timeout', '4s'], {
+        env,
+        reject: false,
+      });
+      expect(competing.exitCode, competing.all).toBe(22);
+      expect(
+        (await easInvocationsAfterAsync(projectRoot, 'simulator')).filter(
+          ([verb]) => verb === 'simulator'
+        )
+      ).toHaveLength(1);
+      expect(JSON.parse(rerun.stdout).error).toMatchObject({
+        code: 'DEV_DETACH_SESSION_PENDING',
+        data: { pid: JSON.parse(first.stdout).pid },
+      });
+      await cleanUpAsync(projectRoot, ['--eas']);
+      // The service can return an allocation after Metro stops. The worker must stop that ID.
+      expect(
+        await waitForAsync(
+          () =>
+            easInvocationArgs(projectRoot).some(
+              ([verb, ...args]) =>
+                verb === 'simulator:stop' && args[args.indexOf('--id') + 1] === 'sess-e2e-started'
+            ),
+          15_000
+        )
+      ).toBe(true);
+    } finally {
+      await cleanUpAsync(projectRoot, ['--eas']);
+    }
+  });
+
   it('an EAS re-run on a running server waits for the app only with --wait-ready', async () => {
     const projectRoot = await setupAsync('go-app');
     await writeCloudSessionFileAsync(projectRoot, 'sess-e2e');
@@ -1217,7 +1262,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
       const startedAt = Date.now();
       const again = await executeAgentCliAsync(
         projectRoot,
-        [...devArgs, '--wait-ready', '--json'],
+        [...devArgs, '--wait-ready', '--json', ...(devClient ? ['--timeout=30s'] : [])],
         {
           env,
           reject: false,

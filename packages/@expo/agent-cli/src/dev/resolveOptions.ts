@@ -158,7 +158,9 @@ export function resolveDevOptions(
   }
 
   const { timeoutMs, remainingArgv } = resolveDetachTimeout(argv);
-  if (timeoutMs !== undefined && (!detach || !waitReady)) {
+  const separator = remainingArgv.indexOf('--');
+  const own = separator < 0 ? remainingArgv : remainingArgv.slice(0, separator);
+  if (timeoutMs !== undefined && (!own.includes('--detach') || !own.includes('--wait-ready'))) {
     throw new CommandError('BAD_ARGS', '--timeout requires --detach --wait-ready.');
   }
 
@@ -232,9 +234,12 @@ function resolveDetachTimeout(argv: string[]): {
       if (!value?.trim() || value.startsWith('-')) {
         throw new CommandError('BAD_ARGS', '--timeout needs a positive duration such as 20m.');
       }
-      timeoutMs = resolveDuration(value, '--timeout', env.AGENT_CLI_DETACH_TIMEOUT_MS, {
-        allowZero: false,
-      });
+      timeoutMs = Math.ceil(
+        resolveDuration(value, '--timeout', env.AGENT_CLI_DETACH_TIMEOUT_MS, { allowZero: false })
+      );
+      if (timeoutMs > 2_147_483_647) {
+        throw new CommandError('BAD_ARGS', '--timeout must be at most 2147483647ms.');
+      }
     } else {
       remainingArgv.push(arg);
     }
