@@ -12,6 +12,8 @@
 // under `--json`. `Notes` is last because it is the part that varies.
 
 import { commandSummary } from '../commandRegistry';
+import { EXIT_OK } from '../exitCodes';
+import { setFeedbackOfferSubject } from '../feedback/offer';
 import * as Log from '../log';
 import { color } from '../utils/color';
 import { ON_RAMP_FOOTER } from './onRamp';
@@ -111,13 +113,9 @@ function section(title: string, body: string[]): string[] {
   ];
 }
 
-/**
- * Print one command's help and exit 0.
- *
- * Every command's `--help` branch ends here, the way every command's failure ends in
- * `reportCmdError`: the exit code of a help request is 0 on all of them, and the block is on stdout on
- * all of them, because a caller asked for it and got it.
- */
-export function printCommandHelp(help: CommandHelp): Promise<never> {
-  return Log.exit(renderCommandHelp(help.command, help), 0);
+/** Print the requested help and return success without offering feedback. */
+export function printCommandHelp(help: CommandHelp): typeof EXIT_OK {
+  setFeedbackOfferSubject(null);
+  Log.log(renderCommandHelp(help.command, help));
+  return EXIT_OK;
 }

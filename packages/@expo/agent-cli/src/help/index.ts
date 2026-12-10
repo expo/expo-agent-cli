@@ -73,7 +73,8 @@ export const agentCliHelp: Command = async (argv) => {
     const asked = args._.map(String)[0] ?? null;
 
     if (asked == null) {
-      return Log.exit(listing.formatTopLevelHelp(), EXIT_OK);
+      Log.log(listing.formatTopLevelHelp());
+      return EXIT_OK;
     }
 
     // Topics before commands: a topic is what this command is *for*, and a command that one day
@@ -81,7 +82,8 @@ export const agentCliHelp: Command = async (argv) => {
     const { findHelpTopic } = require('./topics') as typeof import('./topics');
     const topic = findHelpTopic(asked);
     if (topic) {
-      return Log.exit(topic.render(), EXIT_OK);
+      Log.log(topic.render());
+      return EXIT_OK;
     }
 
     // Everything else is a command name, answered by that command rather than about it.

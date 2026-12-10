@@ -140,7 +140,8 @@ if (args['--version']) {
   Log.log(version);
   void exitAsync(EXIT_OK);
 } else if (resolution == null) {
-  void Log.exit(formatTopLevelHelp(), EXIT_OK);
+  Log.log(formatTopLevelHelp());
+  void exitAsync(EXIT_OK);
 } else {
   dispatch(resolution);
 }
@@ -179,13 +180,11 @@ function dispatch(resolution: NonNullable<ReturnType<typeof resolveCommand>>): v
     // does something has to document what that something takes.
     case 'group-help': {
       const { defaultAction, actions } = commandGroups[resolution.group]!;
+      Log.log(formatGroupHelp(resolution.group));
       if (!defaultAction) {
-        Log.log(formatGroupHelp(resolution.group));
         void exitAsync(EXIT_OK);
         break;
       }
-      // The action's own `--help` path prints its block and exits 0, so nothing follows this.
-      Log.log(formatGroupHelp(resolution.group));
       runCommand(actions[defaultAction]!.load().then((exec) => exec(['--help'])));
       break;
     }
