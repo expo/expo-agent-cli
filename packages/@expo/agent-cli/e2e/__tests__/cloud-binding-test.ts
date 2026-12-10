@@ -19,6 +19,7 @@ import {
   executeAgentCliAsync,
   getTemporaryPath,
   installStubFingerprintAsync,
+  readEvents,
   readStubExpoInvocations,
   setupFixtureAsync,
   stubExpoEnv,
@@ -331,6 +332,37 @@ it('a session the dotenv does not name is refused with dev:stop --eas, which end
   expect(stops).toEqual(expect.arrayContaining(['ios-A', 'android-B']));
   expect(fs.readFileSync(path.join(root, '.env.eas-simulator'), 'utf8')).not.toContain('=');
 });
+it.each([
+  ['ios', 'android', 'an Android'],
+  ['android', 'ios', 'an iOS'],
+] as const)(
+  'a plan for %s previews the refusal beside a %s session',
+  async (wanted, active, label) => {
+    const root = await project();
+    const id = 'existing-session';
+    await writeCloudBindingAsync(expoHome, root, { id, platform: active });
+    list([{ id, platform: active.toUpperCase() }]);
+    await writeCloudSessionFileAsync(root, id);
+    const flags = ['dev', `--${wanted}`, '--eas'];
+    const eventsFile = path.join(root, 'events.jsonl');
+    const result = await executeAgentCliAsync(root, [...flags, '--plan', '--json'], {
+      env: { ...envFor(root), LOG_EVENTS: eventsFile },
+    });
+    const plan = JSON.parse(result.stdout);
+    expect(plan.reasons.join('\n')).toContain(`session ${id} is ${label} session`);
+    expect(plan.steps).toEqual([]);
+    expect(readEvents(eventsFile).find((event) => event._e === 'cli:start_plan')).toMatchObject({
+      mode: 'plan',
+      steps: [],
+      reasons: plan.reasons,
+    });
+    expect(plan.followups.map((followup: { command: string }) => followup.command)).toEqual([
+      'npx @expo/agent-cli dev:stop --eas',
+    ]);
+    expect(stubEasArgs(root).map(([verb]) => verb)).not.toContain('simulator');
+  }
+);
+
 it('a start for the other platform beside a bound session refuses and spawns nothing', async () => {
   const root = await project();
   await writeCloudBindingAsync(expoHome, root, { id: 's-ios' });

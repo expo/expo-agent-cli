@@ -1,4 +1,5 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
+import { otherPlatformSessionError } from '../device/cloudErrors';
 import {
   acquireDeviceAsync,
   acquireLine,
@@ -16,6 +17,7 @@ import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
 import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import type { FollowUp } from '../followups/types';
 import { Log } from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
@@ -47,9 +49,10 @@ import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
 import { claimDetachedLog } from './logFile';
+import { otherPlatformSessionAsync } from './openAppEas';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
-import { localOpenPlatform, type DevOptions } from './resolveOptions';
+import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
 import { reserveRunLockAsync } from './runningDevServer';
 import type { OutcomeExitCode } from '../exitCodes';
@@ -132,6 +135,20 @@ async function planOrRunAsync(
 
   // @ref llp/0009-smart-followups.rfc.md §Examples per command
   if (options.mode === 'plan') {
+    // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree at the open
+    const platform = easOpenPlatform(options);
+    const other = platform ? await otherPlatformSessionAsync(projectRoot, platform) : null;
+    if (platform && other) {
+      const refusal = otherPlatformSessionError(other.platform, {
+        wanted: platform,
+        sessionId: other.sessionId,
+        devServerRunning:
+          plan.devServerPort?.state === 'running' && plan.devServerPort.phase === 'serving',
+      });
+      emitPlanOnly(plan, state, options, refusal);
+      return null;
+    }
+
     // A plan that stops binds nothing, so it says nothing about a device.
     if (!implicitEas && !stopped) {
       if (bindsHere) {
@@ -238,13 +255,35 @@ async function reportRunResultAsync(
 }
 
 /** Print the `--plan` result with its follow-ups. */
-function emitPlanOnly(plan: StartPlan, state: ProjectState, options: DevOptions): void {
-  const followups = followUpsEnabled(options.followups)
-    ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
-      buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
+function emitPlanOnly(
+  plan: StartPlan,
+  state: ProjectState,
+  options: DevOptions,
+  refusal?: CommandError
+): void {
+  const followups: FollowUp[] = [];
+  if (refusal) {
+    plan = {
+      ...plan,
+      steps: [],
+      buildLocation: null,
+      reasons: `Will refuse — ${refusal.message}`.split('\n'),
+    };
+    if (followUpsEnabled(options.followups) && refusal.suggestedCommand) {
+      followups.push({
+        id: 'eas-session-platform-mismatch',
+        command: refusal.suggestedCommand,
+        why: 'Ends the existing EAS Simulator session so this worktree can switch platforms.',
+      });
+    }
+  } else if (followUpsEnabled(options.followups)) {
+    // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
+    followups.push(
+      ...buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
       })
-    : [];
+    );
+  }
   emitStartPlan(plan, { mode: 'plan', json: options.json, followups });
   reportFollowUps('dev', followups, { json: options.json });
 }

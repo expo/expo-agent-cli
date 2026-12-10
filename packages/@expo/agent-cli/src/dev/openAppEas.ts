@@ -91,8 +91,8 @@ export async function findLatestSimulatorBuildIdAsync(
 }
 
 /**
- * Read-only check before a detached run starts. Null when discovery is unsure: the child then
- * decides. A session with no platform counts, so this agrees with `ensureSessionAsync`.
+ * Read-only check for a plan or before a detached run starts. Null when discovery is unsure: the
+ * open then decides. A session with no platform counts, so this agrees with `ensureSessionAsync`.
  */
 export async function otherPlatformSessionAsync(
   projectRoot: string,
