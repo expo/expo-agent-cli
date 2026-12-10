@@ -94,6 +94,8 @@ async function bootDevice(
   const { projectRoot, options } = ctx;
   ctx.setDevice(null);
   const platform = options.platform;
+  const expired = ctx.expiredCloudReason();
+  if (expired) return bootFailed(expired);
   // @ref src/navigate/device §resolveDeviceAsync — the session of the last `dev` is the device, and
   // one that gave no device is refused, not replaced by a local one.
   if (lastDevSession(projectRoot, platform)) {

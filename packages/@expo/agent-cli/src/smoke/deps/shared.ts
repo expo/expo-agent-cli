@@ -4,10 +4,14 @@ import {
   localBackendOf,
   type Binding,
 } from '../../deviceBinding';
+import { readCloudBindings } from '../../deviceBinding/cloud';
+import { cloudBindingError } from '../../deviceBinding/errors';
+import { isExpired } from '../../deviceBinding/lease';
 import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import type { CloudRouteCell } from '../contract';
 import type { SmokeOptions } from '../resolveOptions';
 import { buildSmokeTargetSelection, type SmokeTargetSelection } from '../targetSelection';
+import { whatAndHow } from './reasons';
 import { resolveSmokeTargetAsync, type SmokeTarget } from './target';
 
 export interface SmokeDepsContext extends SmokeTargetSelection {
@@ -25,6 +29,7 @@ export interface SmokeDepsContext extends SmokeTargetSelection {
    */
   forgetTarget(): void;
   ownBinding(): Binding | null;
+  expiredCloudReason(): string | null;
 }
 
 export function createSmokeDepsContext(
@@ -51,6 +56,14 @@ export function createSmokeDepsContext(
       )),
     forgetTarget: () => {
       target = null;
+    },
+    expiredCloudReason: () => {
+      const { platform } = options;
+      const { bindings } = readCloudBindings(projectRoot);
+      const binding = bindings.find((entry) => entry.device.platform === platform);
+      return binding && isExpired(binding, new Date())
+        ? whatAndHow(cloudBindingError(platform, 'expired').message)
+        : null;
     },
     ownBinding: () => {
       const bindsDevice =
