@@ -129,13 +129,14 @@ export async function spawnExpoAsync(
 export function runExpoAsync(
   projectRoot: string,
   args: string[],
-  { signal }: { signal?: AbortSignal } = {}
+  { signal, env }: { signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {}
 ): Promise<number> {
   const { command, args: commandArgs } = resolveExpoCli(projectRoot, args);
   debugEvent('expo_resolved', { command, args: commandArgs });
 
   return runInheritedAsync(command, commandArgs, {
     cwd: projectRoot,
+    env,
     signal,
     onExit: (code, exitSignal) =>
       debugEvent('expo_exit', { code, signal: exitSignal ?? undefined }),

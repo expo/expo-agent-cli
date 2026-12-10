@@ -1,8 +1,6 @@
 // @ref llp/0006-agent-native-cli-surface.rfc.md §The `@expo/agent-cli` launcher
-// An `expo` command `@expo/agent-cli` does not wrap is forwarded there verbatim: `@expo/agent-cli prebuild --clean`
-// is `expo prebuild --clean`. Nothing is added — no probe, no skill sync, no follow-ups — and
-// nothing is interpreted, so the arguments, the output, the errors and the exit code all stay the
-// Expo CLI's. Which commands reach here is `forwardedCommands` in `src/commandRegistry.ts`, a fixed
+// An `expo` command `@expo/agent-cli` does not wrap is forwarded there with its arguments intact: `@expo/agent-cli prebuild --clean`
+// is `expo prebuild --clean`. The output, errors and exit code come from the Expo CLI. Which commands reach here is `forwardedCommands` in `src/commandRegistry.ts`, a fixed
 // list: a name in neither surface never gets this far, because it is not a command at all.
 
 import { authCommands } from '../commandRegistry';
@@ -43,7 +41,14 @@ export function agentCliExpoPassthrough(command: string): Command {
       // Not the asserting project-root lookup the other commands use: `expo login` and
       // `expo whoami` need no project, and the commands that do need one say so themselves.
       const projectRoot = findUpProjectRootOrCwd(process.cwd());
-      return forwardedExit(await runExpoAsync(projectRoot, [command, ...args]));
+      // Expo lint checks stdout for a terminal, even when nobody can answer on stdin.
+      const expoArgs = [command, ...args];
+      if (command === 'lint' && process.stdout.isTTY && !process.stdin.isTTY) {
+        return forwardedExit(
+          await runExpoAsync(projectRoot, expoArgs, { env: { ...process.env, CI: '1' } })
+        );
+      }
+      return forwardedExit(await runExpoAsync(projectRoot, expoArgs));
     })();
   };
 }
