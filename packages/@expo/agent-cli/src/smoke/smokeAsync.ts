@@ -5,6 +5,7 @@
 import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import { appendScreenshotRetry } from '../followups/smokeScreenshot';
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
@@ -88,7 +89,16 @@ export async function smokeAsync(
 function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOptions, argv: string[]) {
   const request = readLastDevRequest(projectRoot);
   const devServerFound = run.discovery?.reachable ?? false;
-  return buildSmokeFollowUps({
+  const cleanup = cleanupLeft(run.environment);
+  const canRetryScreenshot =
+    run.deviceBackend === 'cloud' &&
+    !run.screenshot.ok &&
+    run.screenshot.command != null &&
+    devServerFound &&
+    run.projectRootMatched !== false &&
+    !cleanup.serverStopped &&
+    !run.environment.cleanup.some(({ resource, ok }) => resource === 'session' && ok);
+  const followups = buildSmokeFollowUps({
     outcome: run.outcome,
     devServerFound,
     resumeEasDev:
@@ -112,12 +122,15 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     appMismatchKind: run.appMismatchKind,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
-    ...cleanupLeft(run.environment),
+    ...cleanup,
     port: startPortArgs(options.devServerUrl)[1] ?? null,
     savedDevArgs: savedRequestArgs(request?.platform === options.platform ? request : null),
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
   });
+  return canRetryScreenshot
+    ? appendScreenshotRetry(followups, options.platform, run.devServerUrl)
+    : followups;
 }
 
 // Built from the first phase that was not `ok`: the rest followed from it.

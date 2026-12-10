@@ -100,6 +100,7 @@
 //
 // `simulator:exec`
 // - STUB_SIM_EXEC_EXIT / STUB_SIM_STDERR: a verb the session refused
+// - STUB_SIM_SCREENSHOT_EXIT: override the exit code for a screenshot only
 // - STUB_SIM_OPEN_FAILS_AFTER_CLOSE: an `open` that comes after a `close` exits 1
 // - STUB_SIM_ALERT: what `alert get` answers. Unset is the controller's own empty answer — exit 1
 //   and `Error (COMMAND_FAILED): alert not found` [observed — `agent-device@latest alert get`,
@@ -593,7 +594,11 @@ if (command === 'simulator:exec') {
   ) {
     exitWith(process.stderr, 'open failed', 1);
   }
-  const exitCode = Number(process.env.STUB_SIM_EXEC_EXIT || 0);
+  const exitCode = Number(
+    (has('screenshot') && process.env.STUB_SIM_SCREENSHOT_EXIT) ||
+      process.env.STUB_SIM_EXEC_EXIT ||
+      0
+  );
   if (exitCode !== 0) {
     exitWith(
       process.stderr,
