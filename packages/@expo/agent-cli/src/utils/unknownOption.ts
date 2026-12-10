@@ -46,7 +46,7 @@ export const OPTION_OWNERS: { [option: string]: string[] } = {
   '--platform': ['smoke', 'runtime:eval', 'runtime:errors'],
   '--route': ['runtime:reload', 'smoke'],
   '--app-id': ['runtime:stop'],
-  '--timeout': ['dev:stop', 'runtime:reload', 'smoke'],
+  '--timeout': ['dev', 'dev:stop', 'runtime:reload', 'smoke'],
   '--json': ['dev', 'dev:stop', 'status', 'typecheck', 'install', 'navigate'],
   // Three more from friction run 5 (F48-2). Each is an option a caller reached for on the
   // *neighbour* of the command that has it, which is the only thing that earns a row here:

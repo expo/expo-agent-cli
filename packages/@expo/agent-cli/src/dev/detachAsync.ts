@@ -192,11 +192,25 @@ export async function devDetachAsync(
     preserveEasRequest,
     onSpawn,
   };
-  if (!running) return await startDetachedAsync(context);
-  if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
-    printDetachedLogPath(projectRoot);
+  const progress =
+    print && options.sharedDetachDeadline
+      ? setInterval(() => {
+          if (Date.now() < context.readyBy) {
+            Log.progress(
+              `Still waiting for the detached run (${Math.floor((Date.now() - startedAt) / 1000)} s elapsed, ${Math.ceil(remainingMs(context) / 1000)} s left).`
+            );
+          }
+        }, 60_000).unref()
+      : null;
+  try {
+    if (!running) return await startDetachedAsync(context);
+    if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
+      printDetachedLogPath(projectRoot);
+    }
+    return await followRunningAsync(context, running);
+  } finally {
+    if (progress) clearInterval(progress);
   }
-  return await followRunningAsync(context, running);
 }
 
 /** Whether the detached log is the one the run with `pid` writes; a foreground run writes none. */
@@ -394,6 +408,7 @@ async function sessionForExistingRunAsync(
           knownId: knownSessionIdSync(projectRoot, sessionPlatform),
           hasExited,
           callerArgv: options.callerArgv,
+          timeoutMs: sharedRemainingMs(context),
         })
       : null;
     return { kind: 'followed', sessionId };
@@ -467,6 +482,10 @@ function remainingMs({ readyBy }: DetachContext): number {
   return Math.max(0, readyBy - Date.now());
 }
 
+function sharedRemainingMs(context: DetachContext): number | undefined {
+  return context.options.sharedDetachDeadline ? remainingMs(context) : undefined;
+}
+
 async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, readyBy, printLogPath } = beforeLock;
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
@@ -533,7 +552,7 @@ async function reportNamedChildAsync(
   const ready = readiness.status === 'ready' ? true : null;
   const projectRootMatched = readiness.status === 'ready' ? readiness.projectRootMatched : null;
 
-  const tunnelUrl = await waitForTunnelUrlAsync(projectRoot, options, childIsGone);
+  const tunnelUrl = await waitForTunnelUrlAsync(projectRoot, options, childIsGone, context.readyBy);
   const device = await boundDeviceAsync(projectRoot, options);
 
   const log = await checkSpawnedHealthAsync(context, lock, child, childIsGone, ready);
@@ -549,6 +568,7 @@ async function reportNamedChildAsync(
       knownId: keptSessionId,
       hasExited: childIsGone,
       callerArgv: options.callerArgv,
+      timeoutMs: sharedRemainingMs(context),
     });
     if (sessionId == null) throw await childGoneErrorAsync(context, lock, child, eas, 'exited');
     eas = { sessionId };
@@ -680,7 +700,7 @@ async function appWaitAsync(
   const result = await waitForDevAppAsync(context.projectRoot, {
     lock,
     opened,
-    budgetMs: env.AGENT_CLI_DEV_APP_WAIT_MS,
+    budgetMs: sharedRemainingMs(context) ?? env.AGENT_CLI_DEV_APP_WAIT_MS,
     stillWanted,
   });
   if ('gone' in result) throw await serverGoneAsync(result.gone);
@@ -884,13 +904,14 @@ async function currentTunnelUrlAsync(
 async function waitForTunnelUrlAsync(
   projectRoot: string,
   options: DevOptions,
-  hasExited: () => boolean = () => false
+  hasExited: () => boolean,
+  readyBy: number
 ): Promise<string | null> {
   if (!requestsTunnel(options.expoArgs)) {
     return null;
   }
   const lock = await readDevServerLockAsync(projectRoot);
-  const deadline = Date.now() + TUNNEL_URL_WAIT_MS;
+  const deadline = options.sharedDetachDeadline ? readyBy : Date.now() + TUNNEL_URL_WAIT_MS;
   for (;;) {
     const url =
       lock == null
@@ -899,7 +920,9 @@ async function waitForTunnelUrlAsync(
     if (url != null || hasExited() || Date.now() >= deadline) {
       return url;
     }
-    await new Promise((resolve) => setTimeout(resolve, TUNNEL_URL_POLL_MS));
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(TUNNEL_URL_POLL_MS, Math.max(0, deadline - Date.now())))
+    );
   }
 }
 

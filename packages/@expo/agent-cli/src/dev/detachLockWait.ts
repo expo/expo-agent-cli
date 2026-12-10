@@ -24,6 +24,7 @@ async function waitForLockAsync(
     readyBy: initialReadyBy,
     timeoutMs,
     buildTimeoutMs,
+    sharedDeadline,
     hasExited,
     acceptBuilding,
     follows,
@@ -31,6 +32,7 @@ async function waitForLockAsync(
     readyBy: number;
     timeoutMs: number;
     buildTimeoutMs: number;
+    sharedDeadline: boolean;
     hasExited: () => boolean;
     acceptBuilding: boolean;
     follows: Follows | null;
@@ -45,8 +47,10 @@ async function waitForLockAsync(
     if (lock && follows && !isFollowed(lock, follows)) return { lock, readyBy };
     if (lock?.phase === 'building') {
       building = lock;
-      buildBy ??= Date.now() + buildTimeoutMs;
-      readyBy = Date.now() + timeoutMs;
+      if (!sharedDeadline) {
+        buildBy ??= Date.now() + buildTimeoutMs;
+        readyBy = Date.now() + timeoutMs;
+      }
     }
     if (lock?.phase === 'building' && acceptBuilding) return { lock, readyBy };
     if (lock && lock.phase !== 'building') {
@@ -120,6 +124,7 @@ export async function waitForDetachedStartupAsync(
     readyBy,
     timeoutMs: options.detachTimeoutMs,
     buildTimeoutMs: env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS,
+    sharedDeadline: options.sharedDetachDeadline === true,
     hasExited,
     acceptBuilding: !options.waitReady,
     follows,

@@ -36,6 +36,35 @@ describe(resolveDevOptions, () => {
     port: null,
   };
 
+  it.each([{ flags: ['--timeout', '20m'] }, { flags: ['--timeout=20m'] }])(
+    'keeps the timeout out of Expo and the detached child (%j)',
+    ({ flags }) => {
+      const argv = ['--ios', '--detach', '--wait-ready', '--clear'];
+      expect(resolveDevOptions([...argv, ...flags])).toMatchObject({
+        detachTimeoutMs: 1_200_000,
+        sharedDetachDeadline: true,
+        expoArgs: ['--clear'],
+        detachArgv: argv,
+        callerArgv: [...argv, ...flags],
+      });
+    }
+  );
+
+  it.each(
+    [
+      ['--ios', '--timeout=20m'],
+      ['--ios', '--detach', '--timeout=20m'],
+      ['--ios', '--detach', '--wait-ready', '--timeout'],
+      ['--ios', '--detach', '--wait-ready', '--timeout=0'],
+      ['--ios', '--detach', '--wait-ready', '--timeout=20min'],
+    ].map((argv) => ({ argv }))
+  )('refuses an unusable timeout ($argv)', ({ argv }) => {
+    expect(errorOf(argv)).toMatchObject({
+      code: 'BAD_ARGS',
+      message: expect.stringContaining('--timeout'),
+    });
+  });
+
   it.each([
     [['--web', '--port', '8082'], { platform: 'web', expoArgs: ['--web'], port: 8082 }],
     [

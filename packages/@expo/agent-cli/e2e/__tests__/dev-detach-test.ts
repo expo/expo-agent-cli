@@ -643,38 +643,50 @@ describe('@expo/agent-cli dev --detach', () => {
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes
     // first. A --no-open run publishes no local open, so its retry would not follow.
-    it('names its log while it waits, and dev:logs, not a retry, when a --no-open run is still building at its deadline', async () => {
-      const projectRoot = await setupFixtureAsync('bare-app');
-      await installStubFingerprintAsync(projectRoot);
-      const env = {
-        ...servingEnv(projectRoot),
-        STUB_EXPO_BUILD_DELAY_MS: '15000',
-        AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '5000',
-      };
-      const logLine = `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)} (read it with "npx @expo/agent-cli dev:logs")`;
-      try {
-        const child = spawnAgentCli(
-          projectRoot,
-          ['dev', '--ios', '--local', '--no-open', '--detach', '--wait-ready', '--json'],
-          { env }
-        );
-        const output = collectOutput(child);
-        expect(await waitForAsync(() => output.stderr.includes(logLine), 4000), output.all).toBe(
-          true
-        );
-        expect(child.exitCode).toBeNull();
-        expect(output.stdout).toBe('');
+    it.each([{ flags: [] }, { flags: ['--timeout', '5s'] }])(
+      'names its log while it waits and reports a --no-open build at its deadline (%j)',
+      async ({ flags }) => {
+        const projectRoot = await setupFixtureAsync('bare-app');
+        await installStubFingerprintAsync(projectRoot);
+        const env = {
+          ...servingEnv(projectRoot),
+          STUB_EXPO_BUILD_DELAY_MS: '15000',
+          AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: flags.length ? '60000' : '5000',
+        };
+        const logLine = `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)} (read it with "npx @expo/agent-cli dev:logs")`;
+        try {
+          const child = spawnAgentCli(
+            projectRoot,
+            [
+              'dev',
+              '--ios',
+              '--local',
+              '--no-open',
+              '--detach',
+              '--wait-ready',
+              '--json',
+              ...flags,
+            ],
+            { env }
+          );
+          const output = collectOutput(child);
+          expect(await waitForAsync(() => output.stderr.includes(logLine), 4000), output.all).toBe(
+            true
+          );
+          expect(child.exitCode).toBeNull();
+          expect(output.stdout).toBe('');
 
-        const result = await waitForExitAsync(child, output);
-        expect(result.exitCode, result.all).toBe(22);
-        expect(JSON.parse(result.stdout).error).toMatchObject({
-          code: 'DEV_DETACH_STILL_BUILDING',
-          suggestedCommand: 'npx @expo/agent-cli dev:logs',
-        });
-      } finally {
-        await cleanUpDetachedAsync(projectRoot);
+          const result = await waitForExitAsync(child, output);
+          expect(result.exitCode, result.all).toBe(22);
+          expect(JSON.parse(result.stdout).error).toMatchObject({
+            code: 'DEV_DETACH_STILL_BUILDING',
+            suggestedCommand: 'npx @expo/agent-cli dev:logs',
+          });
+        } finally {
+          await cleanUpDetachedAsync(projectRoot);
+        }
       }
-    });
+    );
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — the log path comes first.
