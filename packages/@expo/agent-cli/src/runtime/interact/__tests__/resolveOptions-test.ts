@@ -4,6 +4,7 @@
 import { CommandError } from '../../../utils/errors';
 import {
   DEFAULT_MAX_NODES,
+  DEFAULT_MAX_VERIFY_CHANGES,
   resolveTapOptions,
   resolveTreeOptions,
   resolveTypeOptions,
@@ -87,7 +88,7 @@ describe(resolveTapOptions, () => {
       allScreens: false,
       force: false,
       verify: false,
-      maxNodes: DEFAULT_MAX_NODES,
+      maxNodes: DEFAULT_MAX_VERIFY_CHANGES,
       devServerUrl: null,
       platform: undefined,
       json: false,

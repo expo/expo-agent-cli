@@ -249,7 +249,7 @@ describe('a tap on a switch', () => {
   ])(`the row of $shape has the value $value, which --verify compares`, ({ tree, value }) => {
     const answer = against<RuntimeTreeJson>(
       { name: 'Root', props: {}, children: [tree] },
-      buildSnapshotExpression({ allScreens: true, maxNodes: 200 })
+      buildSnapshotExpression({ allScreens: true })
     );
 
     expect(answer.nodes.find((node) => node.testID === 'reminders')).toMatchObject({ value });
