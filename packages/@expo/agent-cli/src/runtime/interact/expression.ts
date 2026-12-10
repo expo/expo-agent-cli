@@ -439,7 +439,7 @@ export interface TreeExpressionOptions {
   /** Restrict the report to the elements carrying this testID, or null for the whole screen. */
   testID: string | null;
   /** How many nodes to report before truncating. */
-  maxNodes: number;
+  maxNodes: number | null;
 }
 
 /**
@@ -526,7 +526,7 @@ export function buildTreeExpression({
   // nodes said "42 kept, and 38 of them are still to come" to a caller who had already been given
   // everything this run would give [friction run 7, F74]. \`nodeCount\` is what came back.
   var total = nodes.length;
-  var truncated = total > MAX;
+  var truncated = MAX != null && total > MAX;
   return {
     supported: true,
     reason: null,
@@ -554,17 +554,10 @@ export function buildTreeExpression({
  * handler and no testID. Live against the spike's notes app, an interactive snapshot reported only
  * the input clearing and missed the row the tap had appended [observed — 2026-08-26].
  *
- * The size argument that bounds the default does not apply here, because `--max-nodes` bounds this
- * too and nothing prints the snapshot: only the diff between two of them is reported.
+ * Compare the complete projection. The report limits the diff after both walks.
  */
-export function buildSnapshotExpression({
-  allScreens,
-  maxNodes,
-}: {
-  allScreens: boolean;
-  maxNodes: number;
-}): string {
-  return buildTreeExpression({ full: true, allScreens, testID: null, maxNodes });
+export function buildSnapshotExpression({ allScreens }: { allScreens: boolean }): string {
+  return buildTreeExpression({ full: true, allScreens, testID: null, maxNodes: null });
 }
 
 export interface CallExpressionOptions {

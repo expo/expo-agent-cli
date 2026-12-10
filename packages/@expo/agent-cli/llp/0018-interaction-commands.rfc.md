@@ -169,18 +169,17 @@ A pre-scan of the caller's argv catches `--index` and `--max-nodes` values match
 
 ## What `--verify` claims
 
-It walks the full projection before and after, keys each node by its testID (or its
-component name) plus its position among nodes with the same key, and reports what was
-added, what was removed, and whose text changed. The interactive projection is the wrong
-choice for a diff: the row a tap appends is often a `Text` with no testID and no
-handler.
+It compares the full projection before and after the tap, including nodes beyond the
+tree listing limit. Tagged nodes are paired by testID and by occurrence for repeated
+testIDs. Untagged text is compared by content, component and screen, with one entry per
+occurrence. Changed untagged text appears as an addition and a removal.
 
-`changed: false` is a real answer and is printed as one: the handler ran, and whatever
-it did is not visible in the component tree. That covers a network call, a navigation
-this walk cannot see, or nothing at all. It is never rendered as "the tap did nothing".
+`changed: false` means the walks found no difference. The handler may still have made
+a network call or changed something outside this projection.
 
-The full projection is bounded by the same `--max-nodes`. Nothing prints a snapshot,
-only the diff between two of them.
+`--max-nodes` limits the number of diff entries shown and defaults to 20 for tap
+verification. A size limit also applies to the reported details. Text and JSON report
+how many entries were omitted, and `changed` includes those entries.
 
 Without `--verify`, the only claim is that the handler was called. Nothing reports an
 effect it did not observe.
