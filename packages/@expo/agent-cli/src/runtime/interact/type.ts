@@ -9,7 +9,7 @@ export const runtimeTypeHelp: CommandHelp = {
   command: 'runtime:type',
   usage: `${PROGRAM_PREFIX} runtime:type <text> --testID <id>`,
   options: [
-    `--testID <id>             The input the text goes into (required)`,
+    `--testID <id>             The input the text goes into (or pass the testID before the text)`,
     `--submit                  Call onSubmitEditing after the text`,
     `--index <n>               Which of several matched inputs, from 0 (default: the only one)`,
     `--all-screens             Look on every mounted screen, not only the focused one`,
@@ -25,7 +25,7 @@ export const runtimeTypeHelp: CommandHelp = {
   ],
   examples: [
     {
-      run: `${PROGRAM_PREFIX} runtime:type "a new note" --testID note-input`,
+      run: `${PROGRAM_PREFIX} runtime:type note-input "a new note"`,
       gets: 'the app’s own onChangeText is called with that string',
     },
     {
