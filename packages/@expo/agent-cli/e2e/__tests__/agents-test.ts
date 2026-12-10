@@ -255,7 +255,7 @@ describe('@expo/agent-cli agents:setup', () => {
       await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), before);
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['agents:setup', '--yes', '--no-plugins', '--json'],
+        ['agents:setup', '--yes', '--agent', 'codex', '--no-plugins', '--json'],
         { reject: false }
       );
       const report = JSON.parse(result.stdout);
@@ -265,8 +265,11 @@ describe('@expo/agent-cli agents:setup', () => {
         expect(report.agentsMd.rewrittenLines).toEqual([]);
         expect(after).toContain(localRule + '\r\n' + legacyBlock);
       } else {
-        expect(result.exitCode).not.toBe(0);
-        expect(report.errors[0]).toContain('without a matching');
+        expect(result.exitCode, result.all).toBe(20);
+        expect(report).toMatchObject({
+          agentsMd: null,
+          errors: [expect.stringContaining('without a matching')],
+        });
         expect(after).toBe(before);
       }
     }
@@ -277,7 +280,7 @@ describe('@expo/agent-cli agents:setup', () => {
     await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), example);
     const result = await executeAgentCliAsync(
       projectRoot,
-      ['agents:setup', '--yes', '--no-plugins', '--json'],
+      ['agents:setup', '--yes', '--agent', 'codex', '--no-plugins', '--json'],
       { reject: false }
     );
     expect(result.exitCode, result.all).toBe(0);
@@ -304,6 +307,8 @@ describe('@expo/agent-cli agents:setup', () => {
     const result = await executeAgentCliAsync(projectRoot, [
       'agents:setup',
       '--yes',
+      '--agent',
+      'codex',
       '--no-plugins',
       '--json',
     ]);
