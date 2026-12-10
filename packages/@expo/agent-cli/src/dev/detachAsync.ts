@@ -398,7 +398,7 @@ async function sessionForExistingRunAsync(
       : null;
     return { kind: 'followed', sessionId };
   }
-  const reopen = await reopenEasAsync(projectRoot, options, lock.url, tunnelUrl);
+  const reopen = await reopenEasAsync(projectRoot, options, lock, tunnelUrl);
   return {
     kind: 'reopened',
     sessionId: reopen?.sessionId ?? null,
