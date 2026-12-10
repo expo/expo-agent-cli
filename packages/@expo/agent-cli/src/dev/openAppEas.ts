@@ -1,7 +1,7 @@
 // @ref llp/0027-everything-on-eas.rfc.md §The open is a session
 // Never throws: `dev`'s server outlives a failed open, the same as for a local device.
 
-import { claimable, readCloudBindings } from '../deviceBinding/cloud';
+import { claimable, readCloudBindings, type CloudBinding } from '../deviceBinding/cloud';
 import { releaseStartedSessionAsync } from '../deviceBinding/cloudRelease';
 
 import {
@@ -96,11 +96,12 @@ export async function findLatestSimulatorBuildIdAsync(
  */
 export async function otherPlatformSessionAsync(
   projectRoot: string,
-  platform: NativePlatform
+  platform: NativePlatform,
+  bindings: CloudBinding[] = readCloudBindings(projectRoot).bindings
 ): Promise<{ sessionId: string; platform: CloudPlatform | null } | null> {
-  const bindings = claimable(readCloudBindings(projectRoot).bindings, platform, new Date());
-  const ids = bindings.map(({ device }) => device.id);
-  const askedIds = bindings.flatMap(({ device }) =>
+  const eligible = claimable(bindings, platform, new Date());
+  const ids = eligible.map(({ device }) => device.id);
+  const askedIds = eligible.flatMap(({ device }) =>
     device.platform === platform ? [device.id] : []
   );
   const dotenvId = readCloudSessionIdSync(projectRoot);

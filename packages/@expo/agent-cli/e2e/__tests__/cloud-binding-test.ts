@@ -393,6 +393,7 @@ it.each([
     STUB_EXPO_LISTEN: '1',
     STUB_EXPO_DELAY_MS: '90000',
     STUB_EXPO_TUNNEL_HOST: tunnel,
+    STUB_FINGERPRINT_HASH: 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344',
   };
   await executeAgentCliAsync(
     root,
@@ -405,16 +406,45 @@ it.each([
   expect(error.code).toBe(code);
   expect(error.suggestedCommand).toBe(`npx @expo/agent-cli ${stop}`);
 
-  const preview = await executeAgentCliAsync(root, [...flags, '--plan'], { env });
+  const before = stubEasArgs(root).length;
+  const preview = await executeAgentCliAsync(root, [...flags, '--plan', '--no-fingerprint-cache'], {
+    env,
+  });
   const plan = JSON.parse(preview.stdout);
+  expect(
+    stubEasArgs(root)
+      .slice(before)
+      .map(([command]) => command)
+  ).toEqual(['simulator:list']);
   expect(plan.reasons.join('\n')).toContain(reason);
-  expect(plan.reasons.join('\n')).toContain(
-    '--go asked for Expo Go. Expo Go cannot run this project'
-  );
+  expect(plan.reasons).toContain('--go asked for Expo Go.');
+  expect(plan.reasons.join('\n')).toContain('Expo Go cannot run this project');
+  expect(plan.reasons.join('\n')).not.toContain('the plan is a development build');
+  expect(plan.target).toBe('dev-client');
+  expect(plan.rule).toBe('eas-open-refused');
   expect(plan.steps).toEqual([]);
   expect(plan.followups.map((followup: { command: string }) => followup.command)).toEqual([
     error.suggestedCommand,
   ]);
+});
+
+it('does not advise ending the other session when the requested binding is unreadable', async () => {
+  const root = await project();
+  const id = 'bound-ios';
+  await writeCloudBindingAsync(expoHome, root, { id });
+  await writeCloudSessionFileAsync(root, id);
+  fs.writeFileSync(bindingFile(root, 'android'), '{');
+  list([{ id }]);
+  const result = await executeAgentCliAsync(
+    root,
+    ['dev', '--android', '--eas', '--plan', '--json'],
+    {
+      env: envFor(root),
+    }
+  );
+  const plan = JSON.parse(result.stdout);
+  expect(plan.rule).not.toBe('eas-open-refused');
+  expect(stubEasArgs(root).map(([command]) => command)).not.toContain('simulator:list');
 });
 
 it('a start for the other platform beside a bound session refuses and spawns nothing', async () => {

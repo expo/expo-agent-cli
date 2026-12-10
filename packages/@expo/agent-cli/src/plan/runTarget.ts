@@ -88,3 +88,14 @@ export function describeExpoGo(state: ProjectState): string {
   const joined = details.join('; ');
   return `Expo Go cannot run this project: ${joined.endsWith('.') ? joined : `${joined}.`}`;
 }
+
+/** The kind of native app this project targets, independent of how it gets built or opened. */
+export function selectNativePlanTarget(
+  state: ProjectState,
+  preference: RunTargetChoice | null
+): 'bare' | 'dev-client' | 'expo-go' {
+  if (state.nativeDirs.ios || state.nativeDirs.android) return 'bare';
+  return state.usesDevClient || !state.expoGo.compatible || preference?.target === 'dev-build'
+    ? 'dev-client'
+    : 'expo-go';
+}

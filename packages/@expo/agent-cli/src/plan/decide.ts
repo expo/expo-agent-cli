@@ -18,7 +18,7 @@ import { classifyAgainstRecordedBuild } from '../impact/fromRecord';
 import type { LastBuildRecord } from './lastBuild';
 import { buildAndServeStep, buildStep, installStep, prebuildStep } from './localBuild';
 import { planWithoutApp } from './noApp';
-import { describeExpoGo, runTargetReasons } from './runTarget';
+import { describeExpoGo, runTargetReasons, selectNativePlanTarget } from './runTarget';
 import type { DecideStartPlanOptions, NativePlatform, StartPlanRule } from './types';
 import { easCommandPrefix } from '../utils/easCli';
 
@@ -79,6 +79,7 @@ export function decideStartPlan(
   // printed, so the plan that gets approved is the plan that gets run.
   const backend = options.buildBackend ?? null;
   const runTarget = options.runTarget ?? null;
+  const nativeTarget = selectNativePlanTarget(state, runTarget);
 
   // The reason list is written per rule, because the honest sentence about the platform depends on
   // what the plan then does with it: a plan that builds for iOS and a plan that serves a bundle and
@@ -197,7 +198,7 @@ export function decideStartPlan(
   // Checked-in native directories are the strongest signal: the project is bare, so the plan
   // never regenerates them with prebuild. `expo run:*` performs the pod install / gradle sync
   // that the LLP table calls for before building.
-  if (state.nativeDirs.ios || state.nativeDirs.android) {
+  if (nativeTarget === 'bare') {
     if (build.fresh) {
       return currentBuildPlan('bare');
     }
@@ -259,7 +260,7 @@ export function decideStartPlan(
   // The one row a run-target preference can move. Everything below it already ends in a
   // development build, and nothing a config says can make an incompatible project run in Expo Go —
   // so `dev-build` is the only value that changes a plan here, and it changes exactly this one.
-  if (state.expoGo.compatible && runTarget?.target !== 'dev-build') {
+  if (nativeTarget === 'expo-go') {
     return plan('expo-go', 'expo-go', [startExpoGoStep(options)], [...facts, ...targetFacts]);
   }
 
