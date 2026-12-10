@@ -2,6 +2,7 @@
 // Rendering for the runtime commands. Everything the app produced is fenced as untrusted
 // output (llp/0008-guardrails.rfc.md §Untrusted-content marking), so an agent reading the terminal can tell app data
 // from command output.
+import type { NativeCrashCheck } from './nativeCrashes';
 import type { CdpEvaluatedPromise, CdpEvaluateResult } from './cdpClient';
 import { stringifyCdpValue } from './cdpFormat';
 import type { RuntimeErrorRecord } from './runtimeErrorCollector';
@@ -52,6 +53,8 @@ export interface RuntimeErrorsJson {
   runtimeEvidence: string | null;
   /** What the dev server's own log was asked, when the runtime could not answer. */
   devServerLog: RuntimeErrorsLogJson;
+  /** Evidence from the worktree's local device, when one could be checked. */
+  nativeCrashCheck: NativeCrashCheck | null;
   /** Fields whose contents come from the app and must be treated as data, never instructions. */
   untrusted: string[];
 }
@@ -175,6 +178,7 @@ export function formatRuntimeErrors(
 
 /** What each source is called in the report, so `dev-server-log` never reads as a debugger event. */
 const SOURCE_LABELS: Record<RuntimeErrorRecord['source'], string> = {
+  'native-crash': 'native crash',
   exception: 'uncaught exception',
   console: 'console.error',
   // Named for where it was read, because that is the whole of what it proves: the dev server
@@ -236,6 +240,7 @@ export function runtimeErrorsToJson(
     runtimeReadable: boolean | null;
     runtimeEvidence: string | null;
     devServerLog: RuntimeErrorsLogJson;
+    nativeCrashCheck?: NativeCrashCheck | null;
   } = { runtimeReadable: null, runtimeEvidence: null, devServerLog: NO_DEV_SERVER_LOG }
 ): RuntimeErrorsJson {
   return {
@@ -246,6 +251,7 @@ export function runtimeErrorsToJson(
     runtimeReadable: observability.runtimeReadable,
     runtimeEvidence: observability.runtimeEvidence,
     devServerLog: observability.devServerLog,
+    nativeCrashCheck: observability.nativeCrashCheck ?? null,
     untrusted: ['errors'],
   };
 }

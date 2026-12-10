@@ -3,8 +3,7 @@ import path from 'node:path';
 
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 import { spawnCaptureAsync } from '../../utils/spawnCapture';
-import { resolveSmokeTargetAsync } from '../deps/target';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveLaunchTargetAsync } from '../../plan/launchTarget';
 
 vi.mock('../../utils/spawnCapture', () => ({ spawnCaptureAsync: vi.fn() }));
 
@@ -45,9 +44,10 @@ it.each([
     }),
   });
 
-  await expect(
-    resolveSmokeTargetAsync('/project', resolveSmokeOptions(['--ios']), 'off')
-  ).resolves.toMatchObject({ installWithKind: 'native-build', appId: expected });
+  await expect(resolveLaunchTargetAsync('/project', 'ios', 'off')).resolves.toMatchObject({
+    installWithKind: 'native-build',
+    appId: expected,
+  });
   expect(spawnCaptureAsync).toHaveBeenCalledWith(
     'plutil',
     ['-convert', 'json', '-o', '-', path.normalize(projectFile)],

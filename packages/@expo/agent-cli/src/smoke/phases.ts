@@ -26,11 +26,13 @@
 
 import type { ReleasedDevice } from '../deviceBinding';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
+import type { RuntimeAppObservation } from '../runtime/cdpClient';
+import { selectedDeviceId } from '../runtime/targetSelection';
 import { firstLine } from '../utils/text';
 import type { RegisteredCleanup, SmokeDeps, SmokeRun, SmokeRunContext } from './contract';
 import { stopWithPicture } from './walk/capture';
 import type { SmokeOptions } from './resolveOptions';
-import { isFailingRecord } from './results';
+import { appendReason, isFailingRecord } from './results';
 import type { SmokeCleanupJson, SmokeEnvironmentJson, SmokeOutcome } from './types';
 import { appFitStep, appStep } from './walk/app';
 import { bundlerReadyStep, bundleStep } from './walk/bundle';
@@ -49,6 +51,34 @@ export function smokeExitCode(outcome: SmokeOutcome): OutcomeExitCode {
       return EXIT_OUTCOME_FAILED;
     default:
       return EXIT_OUTCOME_TIMEOUT;
+  }
+}
+
+async function addNativeCrashEvidenceAsync(
+  deps: SmokeDeps,
+  run: WalkRun,
+  startedAt: number
+): Promise<void> {
+  const scanStartedAt = deps.now();
+  const native = await deps.readNativeCrashes(run, startedAt);
+  if (native.check) run.nativeCrashCheck = native.check;
+  const errors = run.phases.find((phase) => phase.id === 'errors');
+  if (errors && native.check) {
+    errors.ms += deps.now() - scanStartedAt;
+    if (errors.status === 'skipped') {
+      errors.status = 'inconclusive';
+      appendReason(errors, 'checked the bound device for native crashes');
+    }
+  }
+  if (native.records.length > 0) {
+    run.errors = [...run.errors, ...native.records];
+    run.outcome = 'failed';
+    if (errors) {
+      const reason = `${native.records.length} native crash ${native.records.length === 1 ? 'report' : 'reports'} matched the app on its bound device`;
+      if (errors.status === 'failed') appendReason(errors, reason);
+      else errors.reason = reason;
+      errors.status = 'failed';
+    }
   }
 }
 
@@ -74,6 +104,16 @@ export async function runSmokePhasesAsync(
       cleanups,
       environment,
     });
+    const app = run.phases.find((phase) => phase.id === 'app');
+    if (
+      app &&
+      app.status !== 'skipped' &&
+      run.projectRootMatched !== false &&
+      run.cloudRoute !== 'required' &&
+      run.deviceBackend !== 'cloud'
+    ) {
+      await addNativeCrashEvidenceAsync(deps, run, startedAt);
+    }
     // Read off the run rather than probed, so a healthy run touches no device tool.
     if (environment.device === 'absent' && run.deviceId != null) {
       environment.device = 'reused';
@@ -149,6 +189,20 @@ async function releaseAsync(
   }
 }
 
+function sameObservedApp(probe: RuntimeAppObservation, window: RuntimeAppObservation): boolean {
+  const left = probe.scope;
+  const right = window.scope;
+  return (
+    probe.appId === window.appId &&
+    left.platform?.value === right.platform?.value &&
+    left.bound === right.bound &&
+    left.boundAt === right.boundAt &&
+    left.device?.backend === right.device?.backend &&
+    (left.device && selectedDeviceId(left.device)) ===
+      (right.device && selectedDeviceId(right.device))
+  );
+}
+
 async function runPhasesAsync(
   deps: SmokeDeps,
   options: SmokeOptions,
@@ -184,8 +238,19 @@ async function runPhasesAsync(
       ? 'passed'
       : 'inconclusive';
 
+  const probe = runtime.observation;
+  const window = collected.observation;
+  let observation = window ?? probe;
+  if (probe && window && probe.answeredAt != null && sameObservedApp(probe, window)) {
+    observation = {
+      ...window,
+      answeredAt: Math.max(probe.answeredAt, window.answeredAt ?? probe.answeredAt),
+    };
+  }
+
   // The settle already ran before the runtime read on this path.
   return stopWithPicture(walk, outcome, 'project', {
+    observation,
     runtimeSupported: runtime.unsupported ? false : runtime.ok ? true : null,
     appMismatch,
     appMismatchKind,

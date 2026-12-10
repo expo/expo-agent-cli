@@ -8,6 +8,7 @@ import { capFollowUps, type FollowUp } from './types';
 export interface RuntimeErrorsFollowUpInput {
   /** How many errors the window collected. */
   count: number;
+  nativeCrash?: boolean;
   /** The window that was listened on, in milliseconds. */
   durationMs: number;
   /**
@@ -23,10 +24,13 @@ export interface RuntimeErrorsFollowUpInput {
 
 export function buildRuntimeErrorsFollowUps({
   count,
+  nativeCrash,
   durationMs,
   platform,
 }: RuntimeErrorsFollowUpInput): FollowUp[] {
   const flag = platform == null ? '' : ` --${platform}`;
+
+  if (nativeCrash) return nativeCrashFollowUps(`${PROGRAM_PREFIX} smoke${flag}`);
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Reloading the app
   // is a trap this command used to walk agents into [observed — friction run 3, F31]: an app whose
@@ -64,4 +68,14 @@ export function buildRuntimeErrorsFollowUps({
       why: 'An empty window is not a healthy app: a property that does not exist is undefined rather than a throw, so the screen renders wrongly and nothing here reports it.',
     },
   ]);
+}
+
+export function nativeCrashFollowUps(command: string): FollowUp[] {
+  return [
+    {
+      id: 'smoke-again',
+      command,
+      why: 'Use the native crash stack to fix the app, then rerun the gate to verify startup.',
+    },
+  ];
 }

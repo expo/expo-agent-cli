@@ -113,7 +113,7 @@ async function bootDevice(
   }
   try {
     const acquired = await acquireDeviceAsync(projectRoot, platform);
-    ctx.setDevice(navigateDeviceOf(acquired.device));
+    ctx.setDevice({ ...navigateDeviceOf(acquired.device), boundAt: acquired.binding?.boundAt });
     bound.bootBinding = acquired.binding;
     Log.progress(acquireLine(acquired));
     return {

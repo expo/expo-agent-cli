@@ -135,9 +135,10 @@ async function evaluateUntilReadableAsync(walk: PhaseWalk): Promise<SmokeEvaluat
   }
 }
 
-export async function runtimeAndErrorsStep(
-  walk: PhaseWalk
-): Promise<{ runtime: SmokeEvaluateResult; collected: SmokeErrorsResult }> {
+export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
+  runtime: SmokeEvaluateResult;
+  collected: SmokeErrorsResult;
+}> {
   const { deps, options } = walk;
   const { devServerUrl } = walk.report;
   // @ref ../timeouts §APP_SETTLE_MS

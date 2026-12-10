@@ -120,6 +120,7 @@ describe(resolveDeviceAsync, () => {
       platform: 'ios',
       deviceId: 'IOS-1',
       name: 'iPhone 17',
+      boundAt: '2026-10-08T09:00:00.000Z',
     });
     // One subprocess for the one binding, and never the booted-only listing.
     expect(spawn).toHaveBeenCalledTimes(1);

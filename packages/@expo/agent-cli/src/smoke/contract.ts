@@ -1,6 +1,7 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // Types only, so the formatter and the follow-ups can name a result without importing the walk.
 
+import type { NativeCrashCheck, readNativeCrashesAsync } from '../runtime/nativeCrashes';
 import type { ScreenshotResult } from '../device/screenshot';
 import type { AcquireAction, ReleasedDevice } from '../deviceBinding';
 import type { CloudPreference, DeviceBackend } from '../navigate/device';
@@ -8,6 +9,7 @@ import type { ExpoGoProjectOpen, OpenRouteResult } from '../navigate/openRoute';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { DevServerDiscovery } from '../runtime/devServer';
+import type { RuntimeAppObservation } from '../runtime/cdpClient';
 import type { RuntimeErrorRecord } from '../runtime/runtimeErrorCollector';
 import type { SkippedApp } from '../runtime/targetSelection';
 import type { AppConnectionResult, BundlerReadyResult } from '../runtime/waitReady';
@@ -62,6 +64,7 @@ export interface SmokeSessionResult {
 }
 
 export interface SmokeEvaluateResult {
+  observation?: RuntimeAppObservation;
   ok: boolean;
   /**
    * No `Runtime.evaluate` handler (Expo Go Android, llp/0005-runtime-loop-tools.rfc.md §Android).
@@ -99,6 +102,7 @@ export interface SmokeAppFit {
 }
 
 export interface SmokeErrorsResult {
+  observation?: RuntimeAppObservation;
   ok: boolean;
   records: RuntimeErrorRecord[];
   reason: string | null;
@@ -193,6 +197,10 @@ export interface SmokeDeps {
     reason: string | null;
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
+  readNativeCrashes(
+    run: Pick<SmokeRun, 'devServerUrl' | 'deviceId' | 'observation'>,
+    since: number
+  ): ReturnType<typeof readNativeCrashesAsync>;
   collectErrors(devServerUrl: string, windowMs: number): Promise<SmokeErrorsResult>;
   captureScreenshot(deviceId: string, backend: DeviceBackend | null): Promise<ScreenshotResult>;
   /** Nothing says "rendered", so wait until the app stops re-registering targets. */
@@ -221,6 +229,7 @@ export interface SmokeRun {
   deviceId: string | null;
   deviceBackend: DeviceBackend | null;
   runtimeSupported: boolean | null;
+  observation?: RuntimeAppObservation;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reload: SmokeReloadJson;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
@@ -228,6 +237,7 @@ export interface SmokeRun {
   appMismatchKind: SmokeAppMismatchKind | null;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildAttempted: boolean;
+  nativeCrashCheck?: NativeCrashCheck;
   windowMs: number | null;
   errors: RuntimeErrorRecord[];
   screenshot: ScreenshotResult;

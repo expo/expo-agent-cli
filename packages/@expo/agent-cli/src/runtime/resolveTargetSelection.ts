@@ -67,9 +67,13 @@ export async function resolveScopeAsync(
 ): Promise<TargetSelection> {
   const binding =
     !options.device && options.projectRoot
-      ? await boundDeviceAsync(options.projectRoot, options.flags)
+      ? await findScopeBindingAsync(options.projectRoot, options.flags)
       : null;
-  return targetSelectionOf({ ...options, binding });
+  const boundAt = options.device?.boundAt ?? binding?.boundAt;
+  return {
+    ...targetSelectionOf({ ...options, binding: binding?.device }),
+    ...(boundAt == null ? {} : { boundAt }),
+  };
 }
 
 /** Resolve the device scope and place the caller's target observation. */
@@ -101,18 +105,18 @@ export async function resolveTargetSelectionAsync(
  *
  * @throws `NO_BOUND_DEVICE` when an own binding file cannot be read.
  */
-async function boundDeviceAsync(
+async function findScopeBindingAsync(
   projectRoot: string,
   flags: ResolveTargetSelectionOptions['flags']
-): Promise<BoundDevice | null> {
+): Promise<Binding | null> {
   if (!flags.eas) {
     // The session that the last `dev` opened is the device the actors drive, so it comes first.
     const session = lastDevSession(projectRoot, flags.platform);
-    if (session) return session.device;
+    if (session) return session;
     // AGENT_CLI_NO_DEVICE keeps this machine's devices untouched; an EAS session is not one of them.
     if (!devicesDisabled()) {
       const local = liveLocalBinding(projectRoot, flags.platform ?? undefined);
-      if (local) return local.device;
+      if (local) return local;
     }
   }
   const { bindings, unreadable } = readCloudBindings(projectRoot);
@@ -121,7 +125,7 @@ async function boundDeviceAsync(
   const sessions = live(bindings, new Date()).filter(
     (binding) => flags.platform == null || binding.device.platform === flags.platform
   );
-  return sessions.length === 1 ? sessions[0]!.device : null;
+  return sessions.length === 1 ? (sessions[0] ?? null) : null;
 }
 
 /** With no platform, iOS (on macOS) and Android; of two live bindings, the newer one. */

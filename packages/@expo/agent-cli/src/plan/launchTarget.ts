@@ -1,12 +1,13 @@
-import type { CloudPreference } from '../../navigate/device';
-import { Log } from '../../log';
-import { PROGRAM_PREFIX } from '../../programName';
-import { firstLine } from '../../utils/text';
-import type { StartPlan } from '../../project/types';
-import type { SmokeOptions } from '../resolveOptions';
-import { readNativeIosAppIdAsync } from './nativeIosAppId';
+import type { CloudPreference } from '../navigate/device';
+import { Log } from '../log';
+import { PROGRAM_PREFIX } from '../programName';
+import { firstLine } from '../utils/text';
+import type { StartPlan } from '../project/types';
+import type { NativePlatform } from './types';
+import type { ResolveStartPlanOptions } from './resolveAsync';
+import { readNativeIosAppIdAsync } from '../runtime/nativeIosAppId';
 
-export interface SmokeTarget {
+export interface LaunchTarget {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildLocation: StartPlan['buildLocation'];
   /**
@@ -24,21 +25,20 @@ export interface SmokeTarget {
 }
 
 /** Never throws. */
-export async function resolveSmokeTargetAsync(
+export async function resolveLaunchTargetAsync(
   projectRoot: string,
-  options: SmokeOptions,
-  route: CloudPreference
-): Promise<SmokeTarget> {
+  platform: NativePlatform,
+  route: CloudPreference,
+  requestedTarget?: ResolveStartPlanOptions['requestedTarget']
+): Promise<LaunchTarget> {
   const { probeProjectStateAsync } =
-    require('../../project/probe') as typeof import('../../project/probe');
-  const { readLastBuildRecord } =
-    require('../../plan/lastBuild') as typeof import('../../plan/lastBuild');
-  const { resolveStartPlanAsync } =
-    require('../../plan/resolveAsync') as typeof import('../../plan/resolveAsync');
+    require('../project/probe') as typeof import('../project/probe');
+  const { readLastBuildRecord } = require('./lastBuild') as typeof import('./lastBuild');
+  const { resolveStartPlanAsync } = require('./resolveAsync') as typeof import('./resolveAsync');
   const { EXPO_GO_APP_ID, readConfiguredAppId } =
-    require('../../runtime/appId') as typeof import('../../runtime/appId');
+    require('../runtime/appId') as typeof import('../runtime/appId');
 
-  const unknown: SmokeTarget = {
+  const unknown: LaunchTarget = {
     buildLocation: null,
     appId: null,
     appLabel: null,
@@ -52,7 +52,8 @@ export async function resolveSmokeTargetAsync(
     const state = await probeProjectStateAsync(projectRoot);
     plan = (
       await resolveStartPlanAsync(projectRoot, state, {
-        platform: options.platform,
+        platform,
+        requestedTarget,
         lastBuild: readLastBuildRecord(projectRoot),
         // @ref llp/0027-everything-on-eas.rfc.md §smoke — the same plan `dev --eas` makes.
         ...(route === 'required'
@@ -63,16 +64,16 @@ export async function resolveSmokeTargetAsync(
   } catch (error: unknown) {
     // A courtesy, not a gate: refusing on an unread plan would stop runs that would have worked.
     Log.warn(
-      `The start plan could not be read (${firstLine(error instanceof Error ? error.message : String(error))}), so smoke installs no app on the device.`
+      `The start plan could not be read (${firstLine(error instanceof Error ? error.message : String(error))}), so the launch target could not be identified.`
     );
     return unknown;
   }
 
   const expoGo = plan.rule === 'expo-go';
   const appId = expoGo
-    ? EXPO_GO_APP_ID[options.platform]
-    : (readConfiguredAppId(projectRoot, options.platform) ??
-      (options.platform === 'ios' && route !== 'required'
+    ? EXPO_GO_APP_ID[platform]
+    : (readConfiguredAppId(projectRoot, platform) ??
+      (platform === 'ios' && route !== 'required'
         ? await readNativeIosAppIdAsync(projectRoot)
         : null));
 
@@ -82,8 +83,8 @@ export async function resolveSmokeTargetAsync(
     appLabel: expoGo ? 'Expo Go' : appId,
     // `expo start --ios` installs Expo Go (llp/0004 §Decision table); a development build is `dev`'s.
     installWith: expoGo
-      ? `${PROGRAM_PREFIX} start --${options.platform}`
-      : `${PROGRAM_PREFIX} dev --${options.platform}${route === 'required' ? ' --eas' : ''}`,
+      ? `${PROGRAM_PREFIX} start --${platform}`
+      : `${PROGRAM_PREFIX} dev --${platform}${route === 'required' ? ' --eas' : ''}`,
     installWithKind: expoGo ? 'expo-go' : 'native-build',
   };
 }

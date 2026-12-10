@@ -183,6 +183,12 @@ export class CdpPromisePendingError extends Error {
 /** How often the app is asked whether the promise has settled. */
 const PROMISE_POLL_INTERVAL_MS = 50;
 
+export interface RuntimeAppObservation {
+  appId: string;
+  scope: TargetSelection;
+  answeredAt?: number;
+}
+
 export interface CdpClientOptions {
   /** Cancels discovery (including its response body) and closes the owned session. */
   signal?: AbortSignal;
@@ -218,7 +224,13 @@ export interface CdpClientOptions {
 const TARGET_RETRY_POLL_MS = 250;
 
 export class CdpClient {
-  private resolvedWebSocketDebuggerUrl?: string;
+  private selectedTarget?: CdpTarget;
+
+  get selectedApp(): RuntimeAppObservation | undefined {
+    if (!this.selectedTarget) return undefined;
+    const { appId } = this.selectedTarget;
+    return { appId: typeof appId === 'string' ? appId : '', scope: this.options.targetSelection };
+  }
 
   constructor(private readonly options: CdpClientOptions) {}
 
@@ -242,8 +254,8 @@ export class CdpClient {
 
   private async resolveWebSocketDebuggerUrlAsync(): Promise<string> {
     this.options.signal?.throwIfAborted();
-    if (this.resolvedWebSocketDebuggerUrl) {
-      return this.resolvedWebSocketDebuggerUrl;
+    if (this.selectedTarget) {
+      return this.selectedTarget.webSocketDebuggerUrl;
     }
 
     // The default selector probes each target over its own connection, so it gets the same socket
@@ -297,8 +309,8 @@ export class CdpClient {
       }
       throw new Error('No target found.');
     }
-    this.resolvedWebSocketDebuggerUrl = target.webSocketDebuggerUrl;
-    return this.resolvedWebSocketDebuggerUrl;
+    this.selectedTarget = target;
+    return target.webSocketDebuggerUrl;
   }
 
   async createWebSocketAsync(): Promise<WebSocket> {
@@ -315,7 +327,7 @@ export class CdpClient {
   }
 
   getWebSocketDebuggerUrl(): string {
-    return this.resolvedWebSocketDebuggerUrl ?? '';
+    return this.selectedTarget?.webSocketDebuggerUrl ?? '';
   }
 
   /**

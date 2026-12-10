@@ -11,8 +11,8 @@ import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import type { CloudRouteCell } from '../contract';
 import type { SmokeOptions } from '../resolveOptions';
 import { buildSmokeTargetSelection, type SmokeTargetSelection } from '../targetSelection';
+import { resolveLaunchTargetAsync, type LaunchTarget } from '../../plan/launchTarget';
 import { whatAndHow } from './reasons';
-import { resolveSmokeTargetAsync, type SmokeTarget } from './target';
 
 export interface SmokeDepsContext extends SmokeTargetSelection {
   readonly projectRoot: string;
@@ -20,9 +20,9 @@ export interface SmokeDepsContext extends SmokeTargetSelection {
   /** Read `current` at call time. */
   readonly cloudRoute: CloudRouteCell;
   /** `null` until something asked for the target. */
-  readonly installKind: SmokeTarget['installWithKind'];
+  readonly installKind: LaunchTarget['installWithKind'];
   /** Shared so no two phases disagree about the app. Lazy: a run that fails early spawns nothing. */
-  targetAsync(): Promise<SmokeTarget>;
+  targetAsync(): Promise<LaunchTarget>;
   /**
    * @ref llp/0005-runtime-loop-tools.rfc.md §A build changes the project it was read from
    * Called after a start that compiled: `expo prebuild` can write the app id into the config.
@@ -37,8 +37,8 @@ export function createSmokeDepsContext(
   options: SmokeOptions,
   cloudRoute: CloudRouteCell
 ): SmokeDepsContext {
-  let target: Promise<SmokeTarget> | null = null;
-  let installKind: SmokeTarget['installWithKind'] = null;
+  let target: Promise<LaunchTarget> | null = null;
+  let installKind: LaunchTarget['installWithKind'] = null;
   const ctx: SmokeDepsContext = {
     ...buildSmokeTargetSelection(projectRoot, options, () => cloudRoute.current),
     projectRoot,
@@ -48,7 +48,7 @@ export function createSmokeDepsContext(
       return installKind;
     },
     targetAsync: () =>
-      (target ??= resolveSmokeTargetAsync(projectRoot, options, cloudRoute.current).then(
+      (target ??= resolveLaunchTargetAsync(projectRoot, options.platform, cloudRoute.current).then(
         (resolved) => {
           installKind = resolved.installWithKind;
           return resolved;

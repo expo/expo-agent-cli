@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { EXPO_GO_APP_ID } from '../../src/runtime/appId';
 import { automationConnectUrl } from '../../src/navigate/connectUrl';
 import { smokeHelp } from '../../src/smoke';
 import {
@@ -19,9 +20,13 @@ import {
   holdLockForAsync,
   readEvents,
 } from '../utils';
+import { expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import { DETACHED_LOG_PATH } from '../detachUtils';
 import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
-import { appStartedMarkerPath } from './installedAppStubs';
+import {
+  appStartedMarkerPath,
+  installStubAdbAsync as installCrashAdbAsync,
+} from './installedAppStubs';
 import {
   SIMULATOR_UDID,
   EXPO_GO_TARGET,
@@ -432,6 +437,72 @@ describe('@expo/agent-cli smoke', () => {
       expect(readXcrun().filter((argv) => argv.includes('openurl'))).toEqual([]);
     });
   });
+
+  it.each(['absent', 'unreachable', 'unsupported'] as const)(
+    'reports a startup crash before smoke when the debugger is %s',
+    async (debuggerState) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const configPath = path.join(projectRoot, 'app.json');
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      config.expo.android = { package: 'dev.expo.configured' };
+      fs.writeFileSync(configPath, JSON.stringify(config));
+      const appId = debuggerState === 'unsupported' ? 'dev.expo.attached' : EXPO_GO_APP_ID.android;
+      const adb = await installCrashAdbAsync(projectRoot, appId);
+      const stub = await startStubDevServerAsync({
+        projectRoot,
+        targets:
+          debuggerState !== 'absent'
+            ? [
+                expoGoRuntimeTarget('android', {
+                  appId,
+                  deviceName: 'sdk_gphone64_arm64 - 16 - API 36',
+                }),
+              ]
+            : [],
+        inspectorSocket: debuggerState === 'unsupported' ? 'no-debugger' : 'none',
+      });
+      const closeLock = await holdLockForAsync(projectRoot, stub);
+      try {
+        const time = (Date.now() / 1000).toFixed(3);
+        const crash = [
+          `${time} 101 101 E AndroidRuntime: FATAL EXCEPTION: main`,
+          `${time} 101 101 E AndroidRuntime: Process: ${appId}, PID: 101`,
+          `${time} 101 101 E AndroidRuntime: java.lang.IllegalStateException: startup`,
+        ].join('\n');
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          [
+            'smoke',
+            '--android',
+            '--no-start',
+            '--no-reload',
+            '--no-screenshot',
+            '--timeout',
+            '4s',
+            '--json',
+            '--dev-server-url',
+            stub.url,
+          ],
+          {
+            reject: false,
+            env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_ADB_CRASH_BUFFER: crash },
+          }
+        );
+        expect(result.exitCode, result.all).toBe(20);
+        const report = JSON.parse(result.stdout);
+        if (debuggerState === 'unsupported') expect(report.runtimeSupported).toBe(false);
+        expect(report.errors).toMatchObject({
+          nativeCrashCheck: { appId },
+          records: [
+            { source: 'native-crash', message: 'java.lang.IllegalStateException: startup' },
+          ],
+        });
+      } finally {
+        closeLock();
+        await stub.close();
+      }
+    }
+  );
 
   describe('the screenshot', () => {
     it('hands xcrun simctl io the udid and the path', async () => {

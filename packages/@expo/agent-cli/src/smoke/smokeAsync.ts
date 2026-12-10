@@ -9,7 +9,8 @@ import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
-import { describeSkippedApps } from '../runtime/targetSelection';
+import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
+import { describeSkippedApps, scopeJson } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
 import { createDevServerDeps } from './deps/devServer';
@@ -61,7 +62,7 @@ export async function smokeAsync(
     appsConnected: run.appsConnected,
     bundle: run.bundle?.outcome ?? null,
     runtimeSupported: run.runtimeSupported,
-    errorCount: run.windowMs == null ? null : run.errors.length,
+    errorCount: run.windowMs == null && run.errors.length === 0 ? null : run.errors.length,
     screenshot: run.screenshot.ok,
     durationMs: run.durationMs,
     phases: run.phases.map((phase) => ({ id: phase.id, status: phase.status, ms: phase.ms })),
@@ -101,6 +102,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     appsConnected: run.appsConnected,
     runtimeSupported: run.runtimeSupported,
     failing: run.errors.filter(isFailingRecord).length,
+    nativeCrash: run.errors.some((record) => record.source === 'native-crash'),
     screenshotTaken: run.screenshot.ok,
     screenshotPath: run.screenshot.ok ? run.screenshot.path : null,
     route: options.route,
@@ -120,9 +122,10 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
 
 // Built from the first phase that was not `ok`: the rest followed from it.
 function explainOutcome(run: SmokeRun, options: SmokeOptions): string {
-  const culprit = run.phases.find(
-    (phase) => phase.status === 'failed' || phase.status === 'inconclusive'
-  );
+  const nativeFailure = run.errors.some((record) => record.source === 'native-crash');
+  const culprit = nativeFailure
+    ? run.phases.find((phase) => phase.id === 'errors')
+    : run.phases.find((phase) => phase.status === 'failed' || phase.status === 'inconclusive');
   const what =
     run.outcome === 'failed'
       ? `The smoke gate failed at "${culprit?.id ?? 'an unknown phase'}".`
@@ -130,7 +133,9 @@ function explainOutcome(run: SmokeRun, options: SmokeOptions): string {
   const why =
     (culprit && displayPhaseReason(culprit)) ??
     'no phase reported a reason, which is a bug in this command.';
-  const how = explainNextStep(run, culprit, options);
+  const how = nativeFailure
+    ? 'Read the exception and stack in the native crash record, then rerun the gate after fixing the crash.'
+    : explainNextStep(run, culprit, options);
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
 }
 
@@ -177,6 +182,23 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
     ...createDevServerDeps(ctx),
     ...createDeviceDeps(ctx),
     ...createAppDeps(ctx),
+    readNativeCrashes: async ({ devServerUrl, deviceId, observation }, since) => {
+      const selection = observation?.scope ?? ctx.lastTargetSelection();
+      const scopedId = selection && scopeJson(selection).device?.id;
+      if (!selection?.boundAt || !scopedId || (deviceId != null && deviceId !== scopedId)) {
+        return { check: null, records: [] };
+      }
+      return readNativeCrashesAsync({
+        projectRoot,
+        platform: options.platform,
+        devServerUrl,
+        deviceId: scopedId,
+        boundAt: selection.boundAt,
+        appId: observation?.appId ?? (await ctx.targetAsync()).appId,
+        since,
+        runtimeAnsweredAt: observation?.answeredAt,
+      });
+    },
     waitForStableTargets,
     // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
     progress: buildSmokeProgress(options, { installKind: () => ctx.installKind }),

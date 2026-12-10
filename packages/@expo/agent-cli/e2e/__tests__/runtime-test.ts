@@ -7,8 +7,21 @@
 // llp/0002 §Tier 0 doubles the dev server, not the app. Its stub inspector answers `Runtime.evaluate`
 // with a canned value or a thrown error, so this file proves the exit code of each answer, not
 // what the app computes.
-import { executeAgentCliAsync, setupFixtureAsync, holdLockForAsync, stubExpoEnv } from '../utils';
+import { writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import {
+  executeAgentCliAsync,
+  setupFixtureAsync,
+  holdLockForAsync,
+  stubExpoEnv,
+  waitForAsync,
+} from '../utils';
+import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync, InspectorThrows } from '../stubDevServer';
+import { androidBindingFixture, EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
 
 /**
  * A debugger target the default selector will consider.
@@ -202,38 +215,202 @@ describe('@expo/agent-cli runtime:errors', () => {
     }
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §Android — a gate given no observation must not exit 0.
-  // This is the 20-vs-22 rule at the process boundary: 22 is "nothing was shown to be wrong and
-  // nothing was proved right", and it is the answer whenever the window could not observe.
-  it('exits 22, never 0, for a gate that could observe nothing', async () => {
+  it('reports a startup crash until the bound app has run again', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
-    // A runtime with no debugger behind a listed page: the socket is open and every method comes
-    // back -32601, which is what Expo Go for Android does.
-    const stub = await startStubDevServerAsync({
-      targets: [EXPO_GO_TARGET],
-      inspectorSocket: 'no-debugger',
+    const configPath = path.join(projectRoot, 'app.json');
+    const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    const appId = 'host.exp.exponent';
+    config.expo.android = { package: 'dev.expo.configured' };
+    await fs.writeFile(configPath, JSON.stringify(config));
+    const adb = await installStubAdbAsync(projectRoot, appId);
+    const bindingFile = await androidBindingFixture(projectRoot, EMULATOR_SERIAL);
+    const binding = JSON.parse(await fs.readFile(bindingFile, 'utf8'));
+    let attached = false;
+    let rebound = false;
+    let debuggerAppId = appId;
+    let nextAppId = appId;
+    const loaded = appRuntime({ __r() {} });
+    const unloaded = appRuntime({});
+    const target = runtimeTarget('android', {
+      appId,
+      deviceName: 'sdk_gphone64_arm64 - 16 - API 36',
     });
+    const stub = await startStubDevServerAsync({
+      targets: () => (attached ? [{ ...target, appId: debuggerAppId }] : []),
+      inspectorEvaluate: (expression) => {
+        debuggerAppId = nextAppId;
+        if (!rebound) return loaded.evaluate(expression);
+        writeFileSync(
+          bindingFile,
+          JSON.stringify({
+            ...binding,
+            boundAt: new Date(Date.parse(binding.boundAt) + 1).toISOString(),
+          })
+        );
+        return unloaded.evaluate(expression);
+      },
+    });
+    const closeLock = await holdLockForAsync(projectRoot, stub);
     try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
+      const crashBufferAt = (time: string) =>
         [
-          'runtime:errors',
-          '--dev-server-url',
-          stub.url,
-          '--duration',
-          '400ms',
-          '--fail-on-error',
-          '--json',
-        ],
-        { reject: false }
-      );
+          '--------- beginning of crash',
+          `         ${time}  101  101 E AndroidRuntime: FATAL EXCEPTION: main`,
+          `         ${time}  101  101 E AndroidRuntime: Process: ${appId}, PID: 101`,
+          `         ${time}  101  101 E AndroidRuntime: java.lang.IllegalStateException: startup`,
+        ].join('\n');
+      const firstCrash = crashBufferAt((Date.now() / 1000).toFixed(3));
+      const runErrors = (crashBuffer = firstCrash) =>
+        executeAgentCliAsync(
+          projectRoot,
+          [
+            'runtime:errors',
+            '--android',
+            '--dev-server-url',
+            stub.url,
+            '--duration',
+            '200ms',
+            '--fail-on-error',
+            '--json',
+          ],
+          {
+            reject: false,
+            env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_ADB_CRASH_BUFFER: crashBuffer },
+          }
+        );
+      const result = await runErrors();
+      expect(result.exitCode, result.all).toBe(20);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        runtimeReadable: null,
+        nativeCrashCheck: { appId, deviceId: EMULATOR_SERIAL, status: 'read' },
+        followups: [{ id: 'smoke-again' }],
+        errors: [{ source: 'native-crash', message: 'java.lang.IllegalStateException: startup' }],
+      });
+      expect(adb.calls()).toContainEqual([
+        '-s',
+        EMULATOR_SERIAL,
+        'logcat',
+        '-b',
+        'crash',
+        '-d',
+        '-v',
+        'epoch',
+      ]);
+      attached = true;
+      // Another worktree holds the device registry lock through the debugger's recovery reply.
+      const registryLock = path.join(path.dirname(bindingFile), '.lock');
+      await fs.mkdir(registryLock);
+      await fs.writeFile(path.join(registryLock, `pid-${process.pid}-abcdef`), '');
+      const recovering = runErrors();
+      try {
+        expect(await waitForAsync(() => loaded.answers().includes(1), 10_000)).toBe(true);
+        await delay(1_000);
+      } finally {
+        await fs.rm(registryLock, { recursive: true });
+      }
+      const recovered = await recovering;
+      expect(recovered.exitCode, recovered.all).toBe(0);
+      expect(JSON.parse(recovered.stdout)).toMatchObject({
+        runtimeReadable: true,
+        nativeCrashCheck: { appId },
+        errors: [],
+      });
+      const crashBeforeSwitch = crashBufferAt((Date.now() / 1000).toFixed(3));
+      nextAppId = 'dev.expo.running';
+      const differentApp = await runErrors();
+      expect(JSON.parse(differentApp.stdout).nativeCrashCheck).toMatchObject({
+        appId: nextAppId,
+      });
+      debuggerAppId = appId;
+      attached = false;
+      const quit = await runErrors();
+      expect(quit.exitCode, quit.all).toBe(22);
+      expect(JSON.parse(quit.stdout).error.code).toBe('NO_APP_CONNECTED');
+      const crashedAgain = await runErrors(crashBeforeSwitch);
+      expect(crashedAgain.exitCode, crashedAgain.all).toBe(20);
 
-      expect(result.exitCode).toBe(22);
-      expect(result.exitCode).not.toBe(0);
+      attached = true;
+      rebound = true;
+      const scopeLost = await runErrors(crashBufferAt((Date.now() / 1000).toFixed(3)));
+      expect(scopeLost.exitCode, scopeLost.all).toBe(22);
+      expect(JSON.parse(scopeLost.stdout).error).toMatchObject({ code: 'APP_NOT_LOADED' });
+      expect(JSON.parse(scopeLost.stdout).error.data.nativeCrashCheck).toBeUndefined();
+      expect(adb.calls()).not.toContainEqual([
+        '-s',
+        'emulator-5560',
+        'logcat',
+        '-b',
+        'crash',
+        '-d',
+        '-v',
+        'epoch',
+      ]);
     } finally {
+      closeLock();
       await stub.close();
     }
   });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Android — a gate given no observation must not exit 0.
+  // This is the 20-vs-22 rule at the process boundary: 22 is "nothing was shown to be wrong and
+  // nothing was proved right", and it is the answer whenever the window could not observe.
+  it.each([false, true])(
+    'reports startup crash evidence, if present (%s), without a readable debugger',
+    async (hasCrash) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      // A runtime with no debugger behind a listed page: the socket is open and every method comes
+      // back -32601, which is what Expo Go for Android does.
+      const appId = 'host.exp.exponent';
+      const stub = await startStubDevServerAsync({
+        targets: [
+          runtimeTarget('android', { appId, deviceName: 'sdk_gphone64_arm64 - 16 - API 36' }),
+        ],
+        inspectorSocket: 'no-debugger',
+      });
+      const adb = await installStubAdbAsync(projectRoot, appId);
+      await androidBindingFixture(projectRoot, EMULATOR_SERIAL);
+      const closeLock = await holdLockForAsync(projectRoot, stub);
+      const time = (Date.now() / 1000).toFixed(3);
+      const crash = [
+        `${time} 101 101 E AndroidRuntime: FATAL EXCEPTION: main`,
+        `${time} 101 101 E AndroidRuntime: Process: ${appId}, PID: 101`,
+        `${time} 101 101 E AndroidRuntime: java.lang.IllegalStateException: startup`,
+      ].join('\n');
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          [
+            'runtime:errors',
+            '--android',
+            '--dev-server-url',
+            stub.url,
+            '--duration',
+            '400ms',
+            '--fail-on-error',
+            '--json',
+          ],
+          {
+            reject: false,
+            env: {
+              ...adb.env,
+              AGENT_CLI_NO_DEVICE: '0',
+              STUB_ADB_CRASH_BUFFER: hasCrash ? crash : '',
+            },
+          }
+        );
+
+        expect(result.exitCode, result.all).toBe(hasCrash ? 20 : 22);
+        const report = JSON.parse(result.stdout);
+        expect(report.nativeCrashCheck).toMatchObject({ appId });
+        expect(report.errors).toEqual(
+          hasCrash ? [expect.objectContaining({ source: 'native-crash' })] : []
+        );
+      } finally {
+        closeLock();
+        await stub.close();
+      }
+    }
+  );
 
   it('exits 0 for the same window without the gate flag', async () => {
     const projectRoot = await setupFixtureAsync('go-app');

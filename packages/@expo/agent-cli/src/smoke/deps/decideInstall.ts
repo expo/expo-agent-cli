@@ -1,13 +1,13 @@
 import type { ExpoGoVersionCheck } from '../../device/expoGoVersion';
 import type { DeviceBackend } from '../../navigate/device';
-import type { SmokeTarget } from './target';
+import type { LaunchTarget } from '../../plan/launchTarget';
 
 // `undefined` on a device read means not asked yet; `hasApp: null` means the device could not answer.
 export interface InstallFacts {
   deviceId: string;
   createdByBoot: boolean;
   backend: DeviceBackend | null;
-  kind: SmokeTarget['installWithKind'];
+  kind: LaunchTarget['installWithKind'];
   appId: string | null;
   hasApp?: boolean | null;
   expoGoVerdict?: ExpoGoVersionCheck['verdict'];

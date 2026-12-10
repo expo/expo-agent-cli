@@ -1,6 +1,7 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 
+import type { NativeCrashCheck } from '../runtime/nativeCrashes';
 import type { ScreenshotResult } from '../device/screenshot';
 import type { AcquireAction } from '../deviceBinding';
 import type { FollowUp } from '../followups';
@@ -137,6 +138,7 @@ export interface SmokeResultJson {
   /** Null exactly when `appMismatch` is. Lets an agent pick the fix without matching English. */
   appMismatchKind: SmokeAppMismatchKind | null;
   errors: {
+    nativeCrashCheck: NativeCrashCheck | null;
     windowMs: number | null;
     count: number | null;
     /** Records with their own stack. React Native reports an uncaught throw through the console path. */

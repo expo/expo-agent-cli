@@ -172,30 +172,40 @@ async function evaluate(
   ctx: SmokeDepsContext,
   devServerUrl: string
 ): ReturnType<SmokeDeps['evaluate']> {
+  let client: CdpClient | undefined;
   try {
     const { targetSelection, deviceInventory } = await ctx.targetSelectionAsync(devServerUrl);
     // Any answer proves the debugger answers; only "no bundle ran" is unreadable (llp/0005 §A loaded app).
-    const answer = await new CdpClient({
+    client = new CdpClient({
       metroUrl: devServerUrl,
       targetSelection,
       deviceInventory,
-    }).evaluateAsync(APP_LOADED_EXPRESSION, {
+    });
+    const answer = await client.evaluateAsync(APP_LOADED_EXPRESSION, {
       awaitPromise: false,
       timeoutMs: LIVENESS_TIMEOUT_MS,
     });
     if (appLoadedFromAnswer(answer.value) === false) {
       return {
         ok: false,
+        observation: client.selectedApp,
         unsupported: false,
         reason: `the app's runtime answers the debugger, and no JavaScript bundle ran in it: ${NO_BUNDLE_STATES}`,
       };
     }
-    return { ok: true, unsupported: false, reason: null };
+    const app = client.selectedApp;
+    return {
+      ok: true,
+      observation: app && { ...app, answeredAt: Date.now() },
+      unsupported: false,
+      reason: null,
+    };
   } catch (error: unknown) {
     // Expo Go Android: no CDP debugger, so the error window will report nothing either.
     if (isMethodNotFoundError(error)) {
       return {
         ok: false,
+        observation: client?.selectedApp,
         unsupported: true,
         reason: 'the runtime answered Runtime.evaluate with "method not found"',
       };
@@ -203,6 +213,7 @@ async function evaluate(
     return {
       ok: false,
       unsupported: false,
+      observation: client?.selectedApp,
       reason: debuggerFailureReason(error),
     };
   }
@@ -213,22 +224,26 @@ async function collectErrors(
   devServerUrl: string,
   windowMs: number
 ): ReturnType<SmokeDeps['collectErrors']> {
+  let collector: CdpRuntimeErrorCollector | undefined;
   try {
     const { targetSelection, deviceInventory } = await ctx.targetSelectionAsync(devServerUrl);
-    const records = await new CdpRuntimeErrorCollector({
+    collector = new CdpRuntimeErrorCollector({
       metroUrl: devServerUrl,
       durationMs: windowMs,
       targetSelection,
       deviceInventory,
-    }).collectAsync();
+    });
+    const records = await collector.collectAsync();
     return {
       ok: true,
+      observation: collector.observation,
       records: await symbolicateRuntimeErrorsAsync(records, devServerUrl, ctx.projectRoot),
       reason: null,
     };
   } catch (error: unknown) {
     return {
       ok: false,
+      observation: collector?.observation,
       records: [],
       reason: `the app could not be watched (${debuggerFailureReason(error)})`,
     };

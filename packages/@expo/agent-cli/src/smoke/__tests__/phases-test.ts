@@ -4,6 +4,7 @@
 // The core of the outcome table, the environment the run brings, and the exit codes. The other
 // `phases*-test.ts` files hold the rest, one topic each.
 
+import { READ_EVERY_TARGET } from '../../runtime/targetSelection';
 import type { SmokeDeps } from '../contract';
 import { runSmokePhasesAsync, smokeExitCode } from '../phases';
 import { SMOKE_ALWAYS_PHASE_IDS } from '../types';
@@ -43,6 +44,120 @@ describe(runSmokePhasesAsync, () => {
     ]);
     expect(run.screenshot.ok).toBe(true);
     expect(run.durationMs).toBeGreaterThan(0);
+  });
+
+  it('fails with the native record when the app dies before the debugger attaches', async () => {
+    const crash = {
+      source: 'native-crash',
+      isError: true,
+      message: 'SIGABRT',
+      timestamp: 100,
+    } as const;
+    const run = await runSmokePhasesAsync(
+      deps({
+        ...nothingAttaches,
+        readNativeCrashes: async () => ({ records: [crash], check: null }),
+      }),
+      options()
+    );
+
+    expect(smokeExitCode(run.outcome)).toBe(20);
+    expect(run.errors).toEqual([crash]);
+    expect(statusOf(run, 'errors')).toBe('failed');
+  });
+
+  it.each([
+    ['dev.expo.replacement', 'first'],
+    ['dev.expo.app', 'second'],
+  ])('keeps the error window scoped to %s on acquisition %s', async (appId, boundAt) => {
+    const probe = {
+      appId: 'dev.expo.app',
+      scope: { ...READ_EVERY_TARGET, boundAt: 'first' },
+      answeredAt: 100,
+    };
+    const window = { appId, scope: { ...READ_EVERY_TARGET, boundAt } };
+    const run = await runSmokePhasesAsync(
+      deps({
+        evaluate: async () => ({ ok: true, unsupported: false, reason: null, observation: probe }),
+        collectErrors: async () => ({ ok: true, records: [], reason: null, observation: window }),
+      }),
+      options()
+    );
+    expect(run.observation).toEqual(window);
+  });
+
+  it.each([
+    [undefined, 200, 200],
+    [100, 200, 200],
+    [100, undefined, 100],
+  ])(
+    'keeps the latest debugger reply for the same app (%s, %s)',
+    async (probeAt, windowAt, expected) => {
+      const selection = { appId: 'dev.expo.app', scope: READ_EVERY_TARGET };
+      const run = await runSmokePhasesAsync(
+        deps({
+          evaluate: async () => ({
+            ok: probeAt != null,
+            unsupported: false,
+            reason: null,
+            observation: { ...selection, answeredAt: probeAt },
+          }),
+          collectErrors: async () => ({
+            ok: true,
+            records: [],
+            reason: null,
+            observation: { ...selection, answeredAt: windowAt },
+          }),
+        }),
+        options({ reload: false })
+      );
+      expect(run.observation?.answeredAt).toBe(expected);
+    }
+  );
+
+  it('keeps the JavaScript failure reason when the native scan also finds a crash', async () => {
+    let scanMs = 0;
+    const run = await runSmokePhasesAsync(
+      deps({
+        collectErrors: async () => ({
+          ok: true,
+          records: [
+            { source: 'exception', isError: true, timestamp: 90, message: 'JavaScript failed' },
+          ],
+          reason: null,
+        }),
+        evaluate: async () => ({
+          observation: { appId: 'dev.expo.app', scope: READ_EVERY_TARGET, answeredAt: 0 },
+          ok: true,
+          unsupported: false,
+          reason: null,
+        }),
+        now: () => scanMs,
+        readNativeCrashes: async ({ observation }) => {
+          expect(observation).toMatchObject({ appId: 'dev.expo.app', answeredAt: 0 });
+          scanMs += 15;
+          return {
+            check: {
+              platform: 'ios',
+              deviceId: 'SIM',
+              appId: 'dev.expo.app',
+              checkedAt: 'now',
+              since: 'start',
+              status: 'read',
+              note: '',
+            },
+            records: [
+              { source: 'native-crash', isError: true, timestamp: 100, message: 'SIGABRT' },
+            ],
+          };
+        },
+      }),
+      options()
+    );
+
+    expect(reasonOf(run, 'errors')).toContain('JavaScript failed');
+    expect(reasonOf(run, 'errors')).toContain('1 native crash report');
+    expect(run.phases.find((phase) => phase.id === 'errors')?.ms).toBe(15);
   });
 
   it.each<[string, Partial<SmokeDeps>]>([

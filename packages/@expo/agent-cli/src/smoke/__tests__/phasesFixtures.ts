@@ -203,6 +203,7 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
     stopDevServer: async () => ({ ok: true, target: 'http://127.0.0.1:8081', reason: null }),
     releaseDevice: async () => ({ ok: true, target: 'SIM-BOOTED', reason: null }),
     readBoundDevice: () => null,
+    readNativeCrashes: async () => ({ records: [], check: null }),
     bootDevice: async () => BOOTED,
     ensureEasSession: async () => ({
       ok: true,
