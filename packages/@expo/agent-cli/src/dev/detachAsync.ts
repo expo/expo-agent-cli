@@ -29,7 +29,7 @@ import {
   type DetachEas,
 } from './detachReport';
 import { otherPlatformSessionAsync } from './openAppEas';
-import { waitForEasReopenAsync } from './reopenEasWorker';
+import { reopenEasOnClientAsync, waitForEasReopenAsync } from './reopenEasWorker';
 import { reopenEasAsync } from './reopenEas';
 import { devServerRunningStopAsync } from './runningDevServer';
 
@@ -323,7 +323,9 @@ async function reuseRunningAsync(
   const easSessionId = session.kind === 'none' ? null : session.sessionId;
   const device = await boundDeviceAsync(projectRoot, options);
   const statusAnswering =
-    checked?.result.ready === true ? await isOwnBundlerAnsweringAsync(projectRoot, lock.url) : null;
+    checked?.result.ready === true
+      ? await isOwnBundlerAnsweringAsync(projectRoot, lock.url, sharedRemainingMs(context))
+      : null;
   // Read the verdict and PID after all probes: any can outlast the running server.
   await checkReuseFailureAsync(context, hasExited, lock, statusAnswering);
   if (
@@ -426,7 +428,9 @@ async function sessionForExistingRunAsync(
           context.readyBy,
           resolveBinPath()
         )
-      : await reopenEasAsync(projectRoot, options, lock.url, tunnelUrl);
+      : sessionPlatform != null && tunnelUrl != null
+        ? await reopenEasOnClientAsync(projectRoot, options, lock, tunnelUrl)
+        : await reopenEasAsync(projectRoot, options, lock.url, tunnelUrl);
   return {
     kind: 'reopened',
     sessionId: reopen?.sessionId ?? null,
@@ -504,7 +508,9 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
   // Reusing a running server gets the same refusal from reopenEasAsync.
   const easPlatform = easOpenPlatform(options);
-  const other = easPlatform ? await otherPlatformSessionAsync(projectRoot, easPlatform) : null;
+  const other = easPlatform
+    ? await otherPlatformSessionAsync(projectRoot, easPlatform, sharedRemainingMs(beforeLock))
+    : null;
   if (easPlatform && other)
     throw otherPlatformSessionError(other.platform, {
       wanted: easPlatform,
@@ -714,6 +720,7 @@ async function appWaitAsync(
     lock,
     opened,
     budgetMs: sharedRemainingMs(context) ?? env.AGENT_CLI_DEV_APP_WAIT_MS,
+    strictDeadline: context.options.sharedDetachDeadline,
     stillWanted,
   });
   if ('gone' in result) throw await serverGoneAsync(result.gone);
@@ -809,7 +816,9 @@ async function checkSpawnedHealthAsync(
   // The probe can outlast the child. Read its state and log only after that await, so a handoff
   // written while the probe was pending outranks the probe's generic "not answering" result.
   const statusAnswering =
-    ready === true ? await isOwnBundlerAnsweringAsync(projectRoot, lock.url) : null;
+    ready === true
+      ? await isOwnBundlerAnsweringAsync(projectRoot, lock.url, sharedRemainingMs(context))
+      : null;
   // One read of the whole log, for the phase, the verdict and the report's port move.
   const log = readLogFileSync(child.logFile, WHOLE_LOG);
   const opensPlatform = log != null && childOpensPlatform(log.lines);
@@ -831,6 +840,7 @@ async function checkSpawnedHealthAsync(
       ),
       // Only a run that waited for the bundler may be failed on the bundler.
       watchStatus: ready === true,
+      capStatusProbe: options.sharedDetachDeadline,
     });
     failure = grace.failure;
     verdict = grace.verdict ?? verdict;

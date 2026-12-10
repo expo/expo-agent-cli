@@ -15,6 +15,7 @@ import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
 import type { TargetSelection } from '../runtime/targetSelection';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
+import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 
 export interface DevAppOpen {
   on: 'eas' | 'local';
@@ -80,43 +81,57 @@ export async function waitForDevAppAsync(
     lock,
     opened,
     budgetMs,
+    strictDeadline,
     stillWanted,
   }: {
     lock: DevServerLockInfo;
     opened: DevAppOpen;
     budgetMs: number;
+    strictDeadline?: boolean;
     stillWanted: () => boolean;
   }
 ): Promise<DevAppReport | DevServerGone> {
   const startedAt = Date.now();
-  const targetSelection = await resolveScopeAsync({
-    projectRoot,
-    flags: { platform: opened.platform, eas: opened.on === 'eas' },
-  });
-  const reader = await scopedAppReaderAsync(lock.url, targetSelection, projectRoot);
-  // The child ran `adb reverse` for a local Android open; an EAS session has no adb.
-  const waitAsync = reader.waiter(opened.on === 'local' && opened.platform === 'android');
-  const wait = await waitAsync(startedAt + budgetMs, {
-    stillWanted,
-    staleTargetIds: opened.staleTargetIds,
-  });
-  if (!stillWanted()) return { gone: 'exited' };
-  const waitedMs = Date.now() - startedAt;
-  switch (wait.kind) {
-    case 'loaded': {
-      const errors = await readStartupErrorsAsync(wait.target, targetSelection);
-      if (!stillWanted()) return { gone: 'exited' };
-      reportStartupErrors(errors, lock, opened.platform);
-      return { attached: true, loaded: wait.loaded, waitedMs: Date.now() - startedAt };
+  const readApp = async (): Promise<DevAppReport | DevServerGone> => {
+    const targetSelection = await resolveScopeAsync({
+      projectRoot,
+      flags: { platform: opened.platform, eas: opened.on === 'eas' },
+    });
+    const reader = await scopedAppReaderAsync(lock.url, targetSelection, projectRoot);
+    // The child ran `adb reverse` for a local Android open; an EAS session has no adb.
+    const wait = reader.waiter(opened.on === 'local' && opened.platform === 'android');
+    const readiness = await wait(startedAt + budgetMs, {
+      stillWanted,
+      staleTargetIds: opened.staleTargetIds,
+    });
+    if (!stillWanted()) return { gone: 'exited' };
+    const waitedMs = Date.now() - startedAt;
+    switch (readiness.kind) {
+      case 'loaded': {
+        const errors = await readStartupErrorsAsync(readiness.target, targetSelection);
+        if (!stillWanted()) return { gone: 'exited' };
+        reportStartupErrors(errors, lock, opened.platform);
+        return { attached: true, loaded: readiness.loaded, waitedMs: Date.now() - startedAt };
+      }
+      case 'abandoned':
+        return { gone: 'exited' };
+      case 'not-attached':
+        if (!readiness.devServerAnswered) return { gone: 'not-answering' };
+        throw devAppWaitError(readiness, { lock, opened, waitedMs });
+      case 'not-loaded':
+        throw devAppWaitError(readiness, { lock, opened, waitedMs });
     }
-    case 'abandoned':
-      return { gone: 'exited' };
-    case 'not-attached':
-      if (!wait.devServerAnswered) return { gone: 'not-answering' };
-      throw devAppWaitError(wait, { lock, opened, waitedMs });
-    case 'not-loaded':
-      throw devAppWaitError(wait, { lock, opened, waitedMs });
-  }
+  };
+  const timeout = () =>
+    devAppWaitError(
+      { kind: 'not-attached', devServerAnswered: true },
+      { lock, opened, waitedMs: budgetMs },
+      true
+    );
+  if (strictDeadline && budgetMs <= 0) throw timeout();
+  return strictDeadline
+    ? await withSubprocessDeadlineAsync(budgetMs, timeout(), readApp)
+    : await readApp();
 }
 
 function reportStartupErrors(
@@ -163,7 +178,8 @@ async function readStartupErrorsAsync(
 
 function devAppWaitError(
   wait: Extract<LoadedAppWait, { kind: 'not-loaded' | 'not-attached' }>,
-  { lock, opened, waitedMs }: { lock: DevServerLockInfo; opened: DevAppOpen; waitedMs: number }
+  { lock, opened, waitedMs }: { lock: DevServerLockInfo; opened: DevAppOpen; waitedMs: number },
+  readinessTimedOut = false
 ): CommandError {
   const { platform } = opened;
   const eas = opened.on === 'eas';
@@ -179,8 +195,12 @@ function devAppWaitError(
           `How: run "${navigate}", which waits for the bundle. "${PROGRAM_PREFIX} dev:logs" shows what the bundler did.`,
         ]
       : [
-          `The dev server is up on ${lock.url} (pid ${lock.pid}), and no app on ${where} attached to it within ${waitedMs}ms.`,
-          `Why: --wait-ready waits for the app that the next runtime command reads, and the dev server lists no debugger target for it. The open may have failed, or the app may still load its first bundle. The dev server is still running.`,
+          readinessTimedOut
+            ? `The dev server is up on ${lock.url} (pid ${lock.pid}), and the CLI could not confirm an app on ${where} was ready within ${waitedMs}ms.`
+            : `The dev server is up on ${lock.url} (pid ${lock.pid}), and no app on ${where} attached to it within ${waitedMs}ms.`,
+          readinessTimedOut
+            ? 'Why: reading the app state used the remaining wait budget.'
+            : `Why: --wait-ready waits for the app that the next runtime command reads, and the dev server lists no debugger target for it. The open may have failed, or the app may still load its first bundle. The dev server is still running.`,
           `How: run "${navigate}", which opens the app and waits for it. "${PROGRAM_PREFIX} dev:logs" says what the open did.`,
         ];
   const error = new CommandError(

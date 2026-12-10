@@ -1,3 +1,4 @@
+import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 // @ref llp/0027-everything-on-eas.rfc.md §The open is a session
 // Never throws: `dev`'s server outlives a failed open, the same as for a local device.
 
@@ -96,7 +97,8 @@ export async function findLatestSimulatorBuildIdAsync(
  */
 export async function otherPlatformSessionAsync(
   projectRoot: string,
-  platform: NativePlatform
+  platform: NativePlatform,
+  remainingMs?: number
 ): Promise<{ sessionId: string; platform: CloudPlatform | null } | null> {
   const bindings = claimable(readCloudBindings(projectRoot).bindings, platform, new Date());
   const ids = bindings.map(({ device }) => device.id);
@@ -111,14 +113,26 @@ export async function otherPlatformSessionAsync(
   if (!easCli) {
     return null;
   }
-  const probe = await probeCloudSessionAsync({
-    projectRoot,
-    easCli,
-    platform,
-    boundIds: ids,
-    timeoutMs: CLOUD_SESSION_TIMEOUT_MS,
-  });
-  return otherPlatformSession(probe, platform);
+  const probe = () =>
+    probeCloudSessionAsync({
+      projectRoot,
+      easCli,
+      platform,
+      boundIds: ids,
+      timeoutMs: CLOUD_SESSION_TIMEOUT_MS,
+    });
+  if (remainingMs === undefined) return otherPlatformSession(await probe(), platform);
+  if (remainingMs <= 0) return null;
+  const expired = new Error('EAS session discovery reached the detached wait deadline.');
+  try {
+    return otherPlatformSession(
+      await withSubprocessDeadlineAsync(remainingMs, expired, probe),
+      platform
+    );
+  } catch (error) {
+    if (error === expired) return null;
+    throw error;
+  }
 }
 
 export async function openAppOnEasAsync(

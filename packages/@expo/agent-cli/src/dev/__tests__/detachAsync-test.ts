@@ -18,7 +18,7 @@ import { otherPlatformSessionAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { currentTunnelUrlAsync } from '../detachTunnel';
-import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
+import { isOwnBundlerAnsweringAsync, OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
 import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
 import { CALLER_ARGV_ENV } from '../deviceOption';
@@ -253,6 +253,16 @@ describe.each(['final check', 'grace'] as const)(
     });
   }
 );
+
+it('caps an explicit detached Metro health probe at the remaining budget', async () => {
+  expect(await isOwnBundlerAnsweringAsync(projectRoot, serving.url, 0)).toBeNull();
+  expect(waitForBundlerReadyAsync).not.toHaveBeenCalled();
+  await isOwnBundlerAnsweringAsync(projectRoot, serving.url, 123);
+  expect(waitForBundlerReadyAsync).toHaveBeenCalledWith(
+    serving.url,
+    expect.objectContaining({ timeoutMs: 123 })
+  );
+});
 
 it('uses only the remaining time on a detached tunnel manifest lookup', async () => {
   vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);

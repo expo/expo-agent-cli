@@ -40,35 +40,28 @@ export async function runEasReopenWorkerAsync(
 ) {
   let reply: Reply;
   try {
-    const result = await withRegistryLockAsync(
-      async () => {
-        const lock = await readDevServerLockAsync(projectRoot);
-        if (lock?.phase !== 'serving' || lock.pid !== owner) {
-          throw new CommandError(
-            'DEV_DETACH_DIED',
-            'The dev server changed before the EAS app could reopen.'
-          );
-        }
-        const reach = await resolveDevServerReachAsync(projectRoot);
-        const opened = await reopenEasAsync(
-          projectRoot,
-          options,
-          lock.url,
-          reach.advertised?.hostType === 'tunnel' ? reach.advertised.url : null,
-          () => isProcessAlive(owner)
+    const result = await withEasReopenLockAsync(projectRoot, async () => {
+      const lock = await readDevServerLockAsync(projectRoot);
+      if (lock?.phase !== 'serving' || lock.pid !== owner) {
+        throw new CommandError(
+          'DEV_DETACH_DIED',
+          'The dev server changed before the EAS app could reopen.'
         );
-        if (opened) recordLastDevRequest(projectRoot, options, { easOpened: true });
-        return opened;
-      },
-      {
-        directory: path.join(path.dirname(detachedLogPath(projectRoot)), 'eas-reopen'),
-        tools: { isPidAlive: isProcessAlive },
-        waitMs: 0,
       }
-    );
+      const reach = await resolveDevServerReachAsync(projectRoot);
+      const opened = await reopenEasAsync(
+        projectRoot,
+        options,
+        lock.url,
+        reach.advertised?.hostType === 'tunnel' ? reach.advertised.url : null,
+        () => isProcessAlive(owner)
+      );
+      if (opened) recordLastDevRequest(projectRoot, options, { easOpened: true });
+      return opened;
+    });
     reply = { kind: 'result', result };
   } catch (error) {
-    if (error instanceof CommandError && error.code === 'DEVICE_REGISTRY_LOCKED') {
+    if (isReopenBusy(error)) {
       reply = { kind: 'busy' };
     } else {
       const message = error instanceof Error ? error.message : String(error);
@@ -93,6 +86,65 @@ export async function runEasReopenWorkerAsync(
   }
 }
 
+function reopenLogPath(projectRoot: string): string {
+  return path.join(path.dirname(detachedLogPath(projectRoot)), 'eas-reopen.log');
+}
+
+/** Both clients must claim the worktree before probing or starting a replacement session. */
+function withEasReopenLockAsync<T>(projectRoot: string, work: () => Promise<T>): Promise<T> {
+  return withRegistryLockAsync(work, {
+    directory: path.join(path.dirname(detachedLogPath(projectRoot)), 'eas-reopen'),
+    tools: { isPidAlive: isProcessAlive },
+    waitMs: 0,
+  });
+}
+
+function isReopenBusy(error: unknown): boolean {
+  return error instanceof CommandError && error.code === 'DEVICE_REGISTRY_LOCKED';
+}
+
+const REOPEN_IN_PROGRESS = 'An EAS app reopen is already in progress in this worktree.';
+
+function reopenPending(
+  options: DevOptions,
+  lock: DevServerLockInfo,
+  tunnelUrl: string,
+  startedAt: number,
+  reason: string
+): CommandError {
+  const error = new CommandError(
+    'DEV_DETACH_SESSION_PENDING',
+    `${reason} This request targets ${lock.url} (pid ${lock.pid}). Stop the run and its session with "${PROGRAM_PREFIX} dev:stop --eas".`
+  );
+  error.exitCode = EXIT_OUTCOME_TIMEOUT;
+  error.suggestedCommand = rerunDevCommand(options.platform, options.callerArgv);
+  error.data = {
+    pid: lock.pid,
+    url: lock.url,
+    tunnelUrl,
+    platform: options.platform,
+    waitedMs: Date.now() - startedAt,
+  };
+  return error;
+}
+
+export async function reopenEasOnClientAsync(
+  projectRoot: string,
+  options: DevOptions,
+  lock: DevServerLockInfo,
+  tunnelUrl: string
+): Promise<Reopen> {
+  const startedAt = Date.now();
+  try {
+    return await withEasReopenLockAsync(projectRoot, () =>
+      reopenEasAsync(projectRoot, options, lock.url, tunnelUrl, () => isProcessAlive(lock.pid))
+    );
+  } catch (error) {
+    if (!isReopenBusy(error)) throw error;
+    throw reopenPending(options, lock, tunnelUrl, startedAt, REOPEN_IN_PROGRESS);
+  }
+}
+
 export async function waitForEasReopenAsync(
   projectRoot: string,
   options: DevOptions,
@@ -102,24 +154,11 @@ export async function waitForEasReopenAsync(
   bin: string
 ): Promise<Reopen> {
   const startedAt = Date.now();
-  const logFile = path.join(path.dirname(detachedLogPath(projectRoot)), 'eas-reopen.log');
-  const pending = () => {
-    const error = new CommandError(
-      'DEV_DETACH_SESSION_PENDING',
-      `The EAS app reopen on ${lock.url} (pid ${lock.pid}) has not finished. Read ${logFile} or stop the run and its session with "${PROGRAM_PREFIX} dev:stop --eas".`
-    );
-    error.exitCode = EXIT_OUTCOME_TIMEOUT;
-    error.suggestedCommand = rerunDevCommand(options.platform, options.callerArgv);
-    error.data = {
-      pid: lock.pid,
-      url: lock.url,
-      tunnelUrl,
-      platform: options.platform,
-      waitedMs: Date.now() - startedAt,
-    };
-    return error;
-  };
-  if (startedAt >= readyBy) throw pending();
+  const logFile = reopenLogPath(projectRoot);
+  const pending = (reason: string) => reopenPending(options, lock, tunnelUrl, startedAt, reason);
+  if (startedAt >= readyBy) {
+    throw pending('The readiness budget expired before an EAS app reopen could start.');
+  }
 
   Log.progress(`Waiting for the EAS app reopen. Log: ${logFile}`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -152,9 +191,12 @@ export async function waitForEasReopenAsync(
           new CommandError('DEVICE_UNAVAILABLE', `The EAS reopen process exited. Read ${logFile}.`)
         )
       );
-      timer = setTimeout(() => reject(pending()), Math.max(0, readyBy - Date.now()));
+      timer = setTimeout(
+        () => reject(pending(`The EAS app reopen has not finished. Read ${logFile}.`)),
+        Math.max(0, readyBy - Date.now())
+      );
     });
-    if (reply.kind === 'busy') throw pending();
+    if (reply.kind === 'busy') throw pending(REOPEN_IN_PROGRESS);
     if (reply.kind === 'error') {
       const { code, message, exitCode, suggestedCommand, data, needsHuman } = reply;
       const error = needsHuman

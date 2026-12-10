@@ -668,6 +668,9 @@ describe('@expo/agent-cli dev --detach', () => {
           expect(result.exitCode, result.all).toBe(22);
           expect(JSON.parse(result.stdout).error).toMatchObject({
             code: 'DEV_DETACH_STILL_BUILDING',
+            message: expect.stringContaining(
+              flags.length ? 'Pass a longer --timeout' : 'AGENT_CLI_DETACH_BUILD_TIMEOUT_MS'
+            ),
             suggestedCommand: 'npx @expo/agent-cli dev:logs',
           });
         } finally {

@@ -1,4 +1,6 @@
-import { appWaitOf, type DevRun, type ReuseSession } from '../waitForDevApp';
+import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { resolveScopeAsync } from '../../runtime/resolveTargetSelection';
+import { appWaitOf, waitForDevAppAsync, type DevRun, type ReuseSession } from '../waitForDevApp';
 
 const spawned = (run: Partial<Extract<DevRun, { kind: 'child-opens' }>> = {}): DevRun => ({
   kind: 'child-opens',
@@ -46,4 +48,29 @@ describe(appWaitOf, () => {
   ] as const)('%s', (_case, waitReady, run, expected) => {
     expect(appWaitOf(waitReady, run)).toEqual(expected);
   });
+});
+
+vi.mock('../../runtime/resolveTargetSelection', () => ({ resolveScopeAsync: vi.fn() }));
+
+it('returns a readiness timeout while the app scope is still being read', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(resolveScopeAsync).mockImplementationOnce(() => new Promise(() => {}));
+    const result = waitForDevAppAsync('/project', {
+      lock: lockInfo(),
+      opened: { on: 'eas', platform: 'ios', staleTargetIds: [] },
+      budgetMs: 200,
+      strictDeadline: true,
+      stillWanted: () => true,
+    });
+    const check = expect(result).rejects.toMatchObject({
+      code: 'DEV_DETACH_APP_NOT_ATTACHED',
+      exitCode: 22,
+      data: { waitedMs: 200 },
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    await check;
+  } finally {
+    vi.useRealTimers();
+  }
 });
