@@ -3,6 +3,7 @@
 // migrated to agent-cli; other instructions outside the markers are preserved.
 import fs from 'fs';
 import MarkdownIt from 'markdown-it';
+import { defaultTreeAdapter, parseFragment } from 'parse5';
 import path from 'path';
 
 import { forwardedCommands } from '../commandRegistry';
@@ -23,6 +24,8 @@ type BlockRange = { start: number; end: number };
 type InstructionLine = { text: string; eol: string };
 
 const markdown = new MarkdownIt('commonmark');
+const VOID_HTML_ELEMENT =
+  /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
 
 export function parseManagedInstructions(contents: string) {
   const lines: InstructionLine[] = [];
@@ -32,10 +35,7 @@ export function parseManagedInstructions(contents: string) {
 
   const blocks: BlockRange[] = [];
   let opening: number | undefined;
-  for (const { type, level, map } of markdown.parse(contents, {})) {
-    // Managed markers are whole-line HTML comments at the Markdown document root.
-    if (type !== 'html_block' || level !== 0 || !map || map[1] !== map[0] + 1) continue;
-    const index = map[0];
+  for (const index of standaloneHtmlCommentLines(contents, lines)) {
     const marker = lines[index]?.text;
     if (marker === BLOCK_START) {
       if (opening !== undefined) throw unclosedManagedBlock();
@@ -47,6 +47,56 @@ export function parseManagedInstructions(contents: string) {
   }
   if (opening !== undefined) throw unclosedManagedBlock();
   return { lines, blocks };
+}
+
+function* standaloneHtmlCommentLines(contents: string, lines: InstructionLine[]) {
+  let offset = 0;
+  let remaining = contents;
+  while (remaining) {
+    let resumeAt: number | undefined;
+    for (const { type, level, map, content } of markdown.parse(remaining, {})) {
+      if (type !== 'html_block' || level !== 0 || !map) continue;
+      const [start, end] = map;
+      if (end === start + 1) {
+        yield offset + start;
+        continue;
+      }
+      const followingLine = lineAfterClosedHtml(content);
+      if (followingLine !== undefined) {
+        resumeAt = offset + start + followingLine;
+        break;
+      }
+    }
+    if (resumeAt === undefined) return;
+    // CommonMark can absorb lines after a closing tag until the next blank line.
+    // Resume Markdown parsing after the HTML so later fences and comments are still respected.
+    offset = resumeAt;
+    remaining = joinInstructionLines(lines.slice(offset));
+  }
+}
+
+function lineAfterClosedHtml(content: string): number | undefined {
+  if (!content.includes(BLOCK_START) && !content.includes(BLOCK_END)) return undefined;
+
+  const fragment = parseFragment(content, { sourceCodeLocationInfo: true });
+  const first = fragment.childNodes.find(
+    (node) => !defaultTreeAdapter.isTextNode(node) || node.value.trim()
+  );
+  if (!first || !defaultTreeAdapter.isElementNode(first)) return undefined;
+
+  const { startTag, endTag } = first.sourceCodeLocation ?? {};
+  // The fragment parser can discard wrapper tags. Only split at the end of the element
+  // that actually began this Markdown HTML block.
+  if (!startTag || startTag.startOffset !== content.length - content.trimStart().length) {
+    return undefined;
+  }
+  const closingTag = endTag ?? (VOID_HTML_ELEMENT.test(first.tagName) ? startTag : undefined);
+  if (!closingTag) return undefined;
+  const suffix = content.slice(closingTag.endOffset);
+  if (/^[ \t]*\n/.test(suffix) && (suffix.includes(BLOCK_START) || suffix.includes(BLOCK_END))) {
+    return closingTag.endLine;
+  }
+  return undefined;
 }
 
 function unclosedManagedBlock(): CommandError {

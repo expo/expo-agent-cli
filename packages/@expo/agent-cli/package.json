@@ -74,6 +74,7 @@
     "getenv": "^2.0.0",
     "markdown-it": "^14.3.0",
     "memfs": "^3.2.0",
+    "parse5": "^7.3.0",
     "sandbox-cli-detector": "0.2.0",
     "semver": "^7.8.5",
     "typescript": "~6.0.3",

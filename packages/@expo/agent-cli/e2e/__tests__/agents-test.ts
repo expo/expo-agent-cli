@@ -319,6 +319,29 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(after).not.toContain('npx expo install expo-camera');
   });
 
+  it.each([
+    [
+      'a disclosure',
+      '<details>\n<summary>Project notes</summary>\n' + BLOCK_START + '\n</details>\n',
+    ],
+    ['a trailing HTML comment', '<details>notes</details>\n<!-- End of project notes -->\n'],
+    ['trailing prose', '<details>notes</details>\nProject notes continue here.\n'],
+    ['a void element', '<hr>\n'],
+  ])('should keep the managed block after %s without a blank line', async (_label, prefix) => {
+    const args = ['agents:setup', '--yes', '--agent', 'codex', '--no-plugins', '--json'];
+    await executeAgentCliAsync(projectRoot, args);
+    const file = path.join(projectRoot, 'AGENTS.md');
+    const before = prefix + readProjectFile(projectRoot, 'AGENTS.md');
+    await fs.promises.writeFile(file, before);
+
+    const rerun = await executeAgentCliAsync(projectRoot, args);
+    expect(JSON.parse(rerun.stdout).agentsMd).toMatchObject({
+      action: 'skipped',
+      rewrittenLines: [],
+    });
+    expect(readProjectFile(projectRoot, 'AGENTS.md')).toBe(before);
+  });
+
   it('should append a Claude import while preserving its existing rules', async () => {
     const claudeMd = '# Rules for this project\n';
     await fs.promises.writeFile(path.join(projectRoot, 'CLAUDE.md'), claudeMd);
