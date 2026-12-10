@@ -17,27 +17,30 @@ export function assertCliEvidence(raw, port) {
       }
       return event;
     });
-  const exportInvocations = events.filter(
-    (event) =>
-      event._e === 'cli:expo_passthrough' &&
-      event.command === 'export' &&
-      Array.isArray(event.args) &&
-      !event.args.some((arg) => ['--help', '-h'].includes(arg))
-  );
-  let pendingExport = false;
+  let exportInvocations = 0;
   let successfulExports = 0;
+  // File logs can mix root invocations with events forwarded by children and workers.
+  const pendingExports = new Set();
   for (const event of events) {
+    const origin = event._w;
     if (event._e === 'root:init' || event._e === 'cli:start_plan') {
-      pendingExport = false;
+      pendingExports.delete(origin);
     }
     if (event._e === 'cli:expo_passthrough') {
-      pendingExport = exportInvocations.includes(event);
+      pendingExports.delete(origin);
+      if (
+        event.command === 'export' &&
+        Array.isArray(event.args) &&
+        !event.args.some((arg) => ['--help', '-h'].includes(arg))
+      ) {
+        exportInvocations++;
+        pendingExports.add(origin);
+      }
     }
-    if (event._e === 'cli:expo_exit' && pendingExport) {
+    if (event._e === 'cli:expo_exit' && pendingExports.delete(origin)) {
       if (event.code === 0 && !event.signal) {
         successfulExports++;
       }
-      pendingExport = false;
     }
   }
   const plans = events.filter(
@@ -66,7 +69,7 @@ export function assertCliEvidence(raw, port) {
     );
   }
   return {
-    exportInvocations: exportInvocations.length,
+    exportInvocations,
     successfulExports,
     webDevPlans: plans.length,
     startSteps: starts.length,

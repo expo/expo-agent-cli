@@ -36,6 +36,56 @@ describe(assertCliEvidence, () => {
     }
   });
 
+  it.each([
+    {
+      name: 'child and worker initialization during a root export',
+      invocationOrigin: undefined,
+      exitOrigin: undefined,
+      between: [
+        { _e: 'root:init', _w: 'event_log_child:321' },
+        { _e: 'root:init', _w: 'worker_thread:1' },
+      ],
+      valid: true,
+    },
+    {
+      name: 'another CLI starting during a marked export',
+      invocationOrigin: 'event_log_child:321',
+      exitOrigin: 'event_log_child:321',
+      between: [{ _e: 'root:init', _w: 'event_log_child:654' }],
+      valid: true,
+    },
+    {
+      name: 'a different process exiting successfully',
+      invocationOrigin: 'event_log_child:321',
+      exitOrigin: 'event_log_child:654',
+      between: [],
+      valid: false,
+    },
+    {
+      name: 'a new unmarked invocation before an unmatched exit',
+      invocationOrigin: undefined,
+      exitOrigin: undefined,
+      between: [{ _e: 'root:init' }],
+      valid: false,
+    },
+  ])('grades $name by event origin', ({ invocationOrigin, exitOrigin, between, valid }) => {
+    const [init, invocation, exit, ...dev] = events;
+    const evidence = raw([
+      init,
+      { ...invocation, _w: invocationOrigin },
+      ...between,
+      { ...exit, _w: exitOrigin },
+      ...dev,
+    ]);
+    if (valid) {
+      expect(assertCliEvidence(evidence, port).successfulExports).toBe(1);
+    } else {
+      expect(() => assertCliEvidence(evidence, port)).toThrow(
+        'Missing agent-cli export invocation'
+      );
+    }
+  });
+
   it('should not accept Expo-only logs, help, plan-only, reused servers or malformed evidence', () => {
     expect(() =>
       assertCliEvidence(raw([{ _e: 'expo:export', command: 'export' }]), port)
@@ -56,16 +106,6 @@ describe(assertCliEvidence, () => {
       )
     ).toThrow();
     expect(() => assertCliEvidence(replace('cli:expo_exit', { code: 1 }), port)).toThrow();
-    expect(() =>
-      assertCliEvidence(
-        raw([
-          ...events.map((event) => (event._e === 'cli:expo_exit' ? { ...event, code: 1 } : event)),
-          { _e: 'root:init' },
-          { _e: 'cli:expo_exit', code: 0 },
-        ]),
-        port
-      )
-    ).toThrow();
     expect(() => assertCliEvidence(raw(events) + '\ntruncated', port)).toThrow();
     expect(() => assertCliEvidence(raw(events), port + 1)).toThrow();
   });
