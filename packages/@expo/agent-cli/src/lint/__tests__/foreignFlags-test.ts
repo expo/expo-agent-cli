@@ -152,6 +152,8 @@ describe('the flags this CLI writes onto a command line', () => {
     // `--template` and `--example` in `src/new/createExpo.ts` were verified outside this repo
     // [observed — live, 2026-09-16: `npx --yes create-expo@latest <dir> --yes --no-install`
     // with `--template blank-typescript` and `--example with-router` both scaffolded and exited 0].
+    // The clone rows are macOS osascript flags. A live run with -l JavaScript -e called
+    // clonefile and produced a matching destination on APFS.
     // Verified against published eas-cli 28.0.0: whoami --json returned signed-out at exit 1.
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
@@ -214,6 +216,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "-bool  src/device/approveScheme.ts",
           "-convert  src/runtime/nativeIosAppId.ts",
           "-d  src/device/installExpoGo.ts",
+          "-e  src/install/cloneWorktreeDependencies.ts",
           "-extract  src/device/expoGoVersion.ts",
           "-extract  src/device/installedApps.ts",
           "-j  src/deviceBinding/ios.ts",
@@ -221,6 +224,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "-j  src/deviceBinding/ios.ts",
           "-j  src/runtime/targetSelection.ts",
           "-l  src/deviceBinding/emulator.ts",
+          "-l  src/install/cloneWorktreeDependencies.ts",
           "-list-avds  src/deviceBinding/emulator.ts",
           "-nP  src/dev/portListener.ts",
           "-no-snapshot-save  src/deviceBinding/android.ts",
