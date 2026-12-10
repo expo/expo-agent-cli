@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createWorkspace, type CheckFn, type DefineChecks } from '@expo/agent-eval-vitest';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { withEventLogFile } from '../../event-log.mjs';
 import type { CliFixture, EvalInput, EvalOutput, FixtureSession } from '../cli';
 import { setupImpactFixture } from '../impact-fixture';
 import { addCheckedInNativeProject } from '../prebuilt-fixture';
@@ -123,7 +124,10 @@ describe('Grading developer tasks with built CLI evidence', () => {
     async ({ task, input, baseline }) => {
       const root = copyWorkspace(input.fixture, input.linkDependencies);
       const artifacts = fs.mkdtempSync(path.join(os.tmpdir(), 'developer-eval-test-'));
-      const env = { ...process.env, CI: '1', LOG_EVENTS: path.join(artifacts, 'events.jsonl') };
+      const env = withEventLogFile(
+        { ...process.env, CI: '1' },
+        path.join(artifacts, 'events.jsonl')
+      );
       let fixture: FixtureSession | undefined;
       try {
         fixture = await input.setupProject?.({ root, artifacts, env });

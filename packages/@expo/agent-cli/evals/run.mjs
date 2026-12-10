@@ -22,6 +22,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { withEventLogFile } from './event-log.mjs';
+
 const EVALS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(EVALS_DIR, '..');
 const SCENARIOS_DIR = path.join(EVALS_DIR, 'scenarios');
@@ -431,9 +433,11 @@ async function runTier0Scenario(scenario) {
   }
 
   const command = scenario.command;
+  const env = { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1', ...command.env };
+  const eventsFile = command.env?.LOG_EVENTS;
   const result = await runCli(command.argv, {
     cwd: workspace,
-    env: { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1', ...command.env },
+    env: eventsFile ? withEventLogFile(env, eventsFile) : env,
     timeoutMs: command.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
 

@@ -9,15 +9,45 @@
 // is reachable by all three spellings a caller will try, and that a `--json` run in a pipe carries
 // no escape sequences into the object.
 import path from 'node:path';
+import { captureEvents } from '2g/api';
 
 import {
   executeAgentCliAsync,
   readEvents,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
 } from '../utils';
 
 describe('event logging for help and version', () => {
+  // The direct Node spawn can inherit an extra descriptor on POSIX. Keep the file suite for
+  // Windows and for exercising explicit LOG_EVENTS independently of pipe capture.
+  it.skipIf(process.platform === 'win32')(
+    'captures a one-shot Node command through 2g',
+    async () => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const capture = captureEvents();
+      spawnAgentCli(projectRoot, ['--version'], { capture });
+
+      expect(await capture.collect()).toContainEqual(expect.objectContaining({ _e: 'root:init' }));
+    }
+  );
+
+  it('uses the requested event file even when the spawn overrides contain stale IPC', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const eventsFile = path.join(projectRoot, 'events.jsonl');
+    const result = await executeAgentCliAsync(projectRoot, ['--version'], {
+      env: {
+        LOG_EVENTS: eventsFile,
+        __eventLogIpc: path.join(projectRoot, 'closed.sock'),
+        __eventLogProcessOrigin: '123',
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(readEvents(eventsFile)).toContainEqual(expect.objectContaining({ _e: 'root:init' }));
+  });
+
   it.each([
     { args: ['--version'] },
     { args: ['--help'] },

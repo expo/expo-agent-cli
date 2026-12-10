@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAgentEval, type AgentRunner, type ProjectSetup } from '@expo/agent-eval-vitest';
 
+import { withEventLogFile } from '../event-log.mjs';
 import { runLoop, type CommandResult, type LoopEvent, AgentAttemptError } from './loop';
 import { chat, identifyModel } from './ollama';
 import { runProcess } from './process';
@@ -52,18 +53,20 @@ export function setupProject(input: EvalInput): ProjectSetup<CliFixture> {
       copyWorkspace(input.fixture, input.linkDependencies, root);
       const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-eval-home-'));
       onCleanup(() => fs.rmSync(isolatedHome, { recursive: true, force: true }));
-      const env = {
-        ...process.env,
-        HOME: isolatedHome,
-        USERPROFILE: isolatedHome,
-        XDG_CONFIG_HOME: path.join(isolatedHome, '.config'),
-        GROK_HOME: '',
-        CI: '1',
-        NO_COLOR: '1',
-        npm_config_user_agent: '',
-        npm_execpath: '',
-        LOG_EVENTS: path.join(artifacts, 'cli-events.jsonl'),
-      };
+      const env = withEventLogFile(
+        {
+          ...process.env,
+          HOME: isolatedHome,
+          USERPROFILE: isolatedHome,
+          XDG_CONFIG_HOME: path.join(isolatedHome, '.config'),
+          GROK_HOME: '',
+          CI: '1',
+          NO_COLOR: '1',
+          npm_config_user_agent: '',
+          npm_execpath: '',
+        },
+        path.join(artifacts, 'cli-events.jsonl')
+      );
       const session = await input.setupProject?.({ root, artifacts, env });
       if (session?.close) {
         onCleanup(session.close);
