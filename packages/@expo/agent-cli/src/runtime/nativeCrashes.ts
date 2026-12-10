@@ -4,7 +4,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { defaultTools, devicesDisabled, deviceIdOf, localBackendOf } from '../deviceBinding';
+import {
+  defaultTools,
+  devicesDisabled,
+  deviceIdOf,
+  localBackendOf,
+  WRITE_LOCK_WAIT_MS,
+} from '../deviceBinding';
 import { isStale } from '../deviceBinding/lease';
 import { bindingPathFor, readBindingFile, withRegistryLockAsync } from '../deviceBinding/registry';
 import type { Binding, DevicePlatform } from '../deviceBinding/types';
@@ -96,9 +102,7 @@ export async function readNativeCrashesAsync({
   }
   if (!Number.isFinite(cutoff)) return NO_READ;
   if (runtimeAnsweredAt != null) {
-    await rememberObservation(file, binding, observationFile, identity, runtimeAnsweredAt).catch(
-      () => {}
-    );
+    await rememberObservation(file, binding, observationFile, identity, runtimeAnsweredAt);
   }
   const check: NativeCrashCheck = {
     checkedAt: new Date().toISOString(),
@@ -171,7 +175,7 @@ async function rememberObservation(
         await writeFileAtomicAsync(file, `${identity}\n${timestamp}\n`);
       }
     },
-    { waitMs: 200, tools: defaultTools() }
+    { waitMs: WRITE_LOCK_WAIT_MS, tools: defaultTools() }
   );
 }
 

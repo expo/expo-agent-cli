@@ -10,8 +10,15 @@
 import { writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
-import { executeAgentCliAsync, setupFixtureAsync, holdLockForAsync, stubExpoEnv } from '../utils';
+import {
+  executeAgentCliAsync,
+  setupFixtureAsync,
+  holdLockForAsync,
+  stubExpoEnv,
+  waitForAsync,
+} from '../utils';
 import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync, InspectorThrows } from '../stubDevServer';
 import { androidBindingFixture, EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
@@ -290,7 +297,18 @@ describe('@expo/agent-cli runtime:errors', () => {
         'epoch',
       ]);
       attached = true;
-      const recovered = await runErrors();
+      // Another worktree holds the device registry lock through the debugger's recovery reply.
+      const registryLock = path.join(path.dirname(bindingFile), '.lock');
+      await fs.mkdir(registryLock);
+      await fs.writeFile(path.join(registryLock, `pid-${process.pid}-abcdef`), '');
+      const recovering = runErrors();
+      try {
+        expect(await waitForAsync(() => loaded.answers().includes(1), 10_000)).toBe(true);
+        await delay(1_000);
+      } finally {
+        await fs.rm(registryLock, { recursive: true });
+      }
+      const recovered = await recovering;
       expect(recovered.exitCode, recovered.all).toBe(0);
       expect(JSON.parse(recovered.stdout)).toMatchObject({
         runtimeReadable: true,
