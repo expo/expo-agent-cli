@@ -116,6 +116,7 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
       const main = path.join(fixture, 'main');
       const clone = path.join(fixture, 'clone');
       const noBins = path.join(fixture, 'no bin links');
+      const externalLink = path.join(fixture, 'external link');
       const manifest = { name: 'worktree-app', version: '1.0.0', dependencies: { expo: '54.0.0' } };
       const execAsync = promisify(execFile);
       const git = (...args: string[]) => execFileSync('git', args, { cwd: main, stdio: 'pipe' });
@@ -136,6 +137,7 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
         git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
         git('worktree', 'add', '--detach', clone);
         git('worktree', 'add', '--detach', noBins);
+        git('worktree', 'add', '--detach', externalLink);
 
         const args = ['install', '--json', '--no-agent-skills'];
         const result = await executeAgentCliAsync(clone, args, { env });
@@ -153,6 +155,23 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
         const original = fs.readFileSync(path.join(main, installedManifest), 'utf8');
         fs.appendFileSync(path.join(clone, installedManifest), '\n');
         expect(fs.readFileSync(path.join(main, installedManifest), 'utf8')).toBe(original);
+
+        fs.symlinkSync(
+          path.join(main, 'package.json'),
+          path.join(main, 'node_modules', 'external-manifest')
+        );
+        const rejectedClone = await executeAgentCliAsync(externalLink, args, { env });
+        expect(JSON.parse(rejectedClone.stdout)).toMatchObject({
+          installed: true,
+          method: 'package-manager',
+        });
+        expect(fs.existsSync(path.join(externalLink, 'node_modules', 'external-manifest'))).toBe(
+          false
+        );
+        expect(
+          fs.readdirSync(externalLink).filter((name) => name.startsWith('.node_modules-clone-'))
+        ).toEqual([]);
+        fs.unlinkSync(path.join(main, 'node_modules', 'external-manifest'));
 
         fs.writeFileSync(config, 'bin-links=false\n');
         const fallback = await executeAgentCliAsync(noBins, args, { env });
