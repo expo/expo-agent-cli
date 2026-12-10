@@ -374,6 +374,49 @@ it.each([
   }
 );
 
+it.each([
+  { tunnel: '', code: 'DEVICE_UNAVAILABLE', stop: 'dev:stop', reason: 'has no tunnel' },
+  {
+    tunnel: 'cloud.tunnel.example',
+    code: 'CLOUD_SIMULATOR_PLATFORM_MISMATCH',
+    stop: 'dev:stop --eas',
+    reason: 'is an iOS session',
+  },
+])('a plan beside a serving Metro previews $code', async ({ tunnel, code, stop, reason }) => {
+  const root = await project('dev-client-fresh-app');
+  const id = 'parked-ios';
+  await writeCloudBindingAsync(expoHome, root, { id });
+  list([{ id }]);
+  await writeCloudSessionFileAsync(root, id);
+  const env = {
+    ...envFor(root),
+    STUB_EXPO_LISTEN: '1',
+    STUB_EXPO_DELAY_MS: '90000',
+    STUB_EXPO_TUNNEL_HOST: tunnel,
+  };
+  await executeAgentCliAsync(
+    root,
+    ['dev', '--web', '--no-open', '--detach', '--wait-ready', '--json'],
+    { env }
+  );
+  const flags = ['dev', '--android', '--eas', '--go', '--json'];
+  const result = await executeAgentCliAsync(root, [...flags, '--detach'], { env, reject: false });
+  const { error } = JSON.parse(result.stdout);
+  expect(error.code).toBe(code);
+  expect(error.suggestedCommand).toBe(`npx @expo/agent-cli ${stop}`);
+
+  const preview = await executeAgentCliAsync(root, [...flags, '--plan'], { env });
+  const plan = JSON.parse(preview.stdout);
+  expect(plan.reasons.join('\n')).toContain(reason);
+  expect(plan.reasons.join('\n')).toContain(
+    '--go asked for Expo Go. Expo Go cannot run this project'
+  );
+  expect(plan.steps).toEqual([]);
+  expect(plan.followups.map((followup: { command: string }) => followup.command)).toEqual([
+    error.suggestedCommand,
+  ]);
+});
+
 it('a start for the other platform beside a bound session refuses and spawns nothing', async () => {
   const root = await project();
   await writeCloudBindingAsync(expoHome, root, { id: 's-ios' });

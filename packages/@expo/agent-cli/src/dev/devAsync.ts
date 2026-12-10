@@ -23,11 +23,12 @@ import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import { describeExpoGo, runTargetReasons, selectRunTarget } from '../plan/runTarget';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { probeProjectStateAsync } from '../project/probe';
 import type { ProjectState, StartPlan } from '../project/types';
-import { CONFIG_LOCATION } from '../settings/read';
+import { CONFIG_LOCATION, readAgentCliSettings } from '../settings/read';
 import {
   EAS_REQUIREMENT,
   EAS_WHERE,
@@ -36,6 +37,7 @@ import {
   localTool,
 } from '../toolchain/runsOn';
 import { CommandError } from '../utils/errors';
+import { currentTunnelUrlAsync } from './currentTunnel';
 import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
 import {
@@ -52,6 +54,7 @@ import { claimDetachedLog } from './logFile';
 import { otherPlatformSessionAsync } from './openAppEas';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
+import { easReopenNoTunnelError } from './reopenEas';
 import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
 import { reserveRunLockAsync } from './runningDevServer';
@@ -136,31 +139,23 @@ async function planOrRunAsync(
   // @ref llp/0009-smart-followups.rfc.md §Examples per command
   if (options.mode === 'plan') {
     // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree at the open
-    const platform = easOpenPlatform(options);
-    const other = platform ? await otherPlatformSessionAsync(projectRoot, platform) : null;
-    if (platform && other) {
-      const refusal = otherPlatformSessionError(other.platform, {
-        wanted: platform,
-        sessionId: other.sessionId,
-        devServerRunning:
-          plan.devServerPort?.state === 'running' && plan.devServerPort.phase === 'serving',
-      });
+    const blocked = await previewEasRefusalAsync(projectRoot, options, lock, plan);
+    if (blocked) {
+      const { refusal, followup } = blocked;
+      const { settings } = readAgentCliSettings(projectRoot);
+      const target = selectRunTarget({ requested: options.runTarget, configured: settings.target });
       const blockedPlan = {
         ...plan,
         steps: [],
         buildLocation: null,
         easBuild: undefined,
         devServerPort: stopped ? plan.devServerPort : undefined,
-        reasons: `Will refuse — ${refusal.message}`.split('\n'),
+        reasons: [
+          ...`Will refuse — ${refusal.message}`.split('\n'),
+          ...(target ? [describeExpoGo(state), ...runTargetReasons(target, state)] : []),
+        ],
       };
-      const followups: FollowUp[] = [];
-      if (followUpsEnabled(options.followups) && refusal.suggestedCommand) {
-        followups.push({
-          id: 'eas-session-platform-mismatch',
-          command: refusal.suggestedCommand,
-          why: 'Ends the existing EAS Simulator session so this worktree can switch platforms.',
-        });
-      }
+      const followups = followUpsEnabled(options.followups) ? [followup] : [];
       emitPlanOnly(blockedPlan, state, options, followups);
       return null;
     }
@@ -220,6 +215,41 @@ async function planOrRunAsync(
 
   // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
   return await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
+}
+
+/** Preview a session conflict only when the detached run could reach the EAS open. */
+async function previewEasRefusalAsync(
+  projectRoot: string,
+  options: DevOptions,
+  lock: DevServerLockInfo | null,
+  plan: StartPlan
+): Promise<{ refusal: CommandError; followup: FollowUp } | null> {
+  const platform = easOpenPlatform(options);
+  const port = plan.devServerPort;
+  if (!platform || (port?.state === 'running' && port.phase !== 'serving')) return null;
+
+  const other = await otherPlatformSessionAsync(projectRoot, platform);
+  if (!other) return null;
+
+  // The detached reopen checks Metro's current tunnel before it can reach the session guard.
+  const missingTunnel = lock != null && !(await currentTunnelUrlAsync(projectRoot, lock.url));
+  const refusal = missingTunnel
+    ? easReopenNoTunnelError(platform)
+    : otherPlatformSessionError(other.platform, {
+        wanted: platform,
+        sessionId: other.sessionId,
+        devServerRunning: lock != null,
+      });
+  return {
+    refusal,
+    followup: {
+      id: missingTunnel ? 'eas-reopen-no-tunnel' : 'eas-session-platform-mismatch',
+      command: refusal.suggestedCommand!,
+      why: missingTunnel
+        ? 'Stops Metro so it can be restarted with a tunnel. The existing session stays running.'
+        : 'Ends the existing EAS Simulator session so this worktree can switch platforms.',
+    },
+  };
 }
 
 async function resolveDevPlanAsync(

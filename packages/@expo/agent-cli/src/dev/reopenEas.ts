@@ -16,7 +16,7 @@ export async function reopenEasAsync(
 ): Promise<{ sessionId: string | null; staleTargetIds: string[] } | null> {
   const platform = easOpenPlatform(options);
   if (!platform) return null;
-  if (!tunnelUrl) throw noTunnelError(platform);
+  if (!tunnelUrl) throw easReopenNoTunnelError(platform);
   const state = await probeProjectStateAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });
@@ -66,7 +66,7 @@ function reopenFailedError(
   return error;
 }
 
-function noTunnelError(platform: 'ios' | 'android'): CommandError {
+export function easReopenNoTunnelError(platform: 'ios' | 'android'): CommandError {
   const error = new CommandError(
     'DEVICE_UNAVAILABLE',
     [
