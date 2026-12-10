@@ -59,11 +59,17 @@ describe('@expo/agent-cli install', () => {
         'followups',
         'impact',
         'installed',
+        'method',
         'packages',
         'projectRoot',
         'skillPackages',
       ]);
-      expect(report).toMatchObject({ packages: ['expo-camera'], installed: true, exitCode: 0 });
+      expect(report).toMatchObject({
+        packages: ['expo-camera'],
+        installed: true,
+        exitCode: 0,
+        method: 'expo',
+      });
       // `--json` is this wrapper's flag now, so the Expo CLI — which rejects it — never sees it.
       expect(readStubExpoInvocations(projectRoot)[0]?.args).toEqual(['install', 'expo-camera']);
     });
