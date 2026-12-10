@@ -6,6 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { PROGRAM_PREFIX } from '../../src/programName';
+import { deviceFlags } from '../../src/runtime/appLoadedText';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync } from '../stubDevServer';
 import {
@@ -194,6 +196,16 @@ it.each(cases)(
       if (code === 'NO_BOUND_DEVICE') {
         expect(error.message).toContain(`The bound ${platform} EAS session is ended.`);
         expect(error.suggestedCommand).toContain(`dev --${platform} --eas`);
+      } else {
+        const flags = deviceFlags({ platform, cloud: true });
+        const navigate = `${PROGRAM_PREFIX} navigate /${flags}`;
+        const printUrl = `${PROGRAM_PREFIX} navigate /${deviceFlags({ platform, cloud: false })} --print-url`;
+        const how = error.message.split('\n').at(-1);
+        expect(how).toContain(`"${navigate}"`);
+        expect(how).toContain(`"${printUrl}"`);
+        expect(how).toContain(`"${PROGRAM_PREFIX} smoke${flags}"`);
+        expect(error.suggestedCommand).toBe(navigate);
+        expect(error.data.platform).toBe(platform);
       }
     } finally {
       await server.close();

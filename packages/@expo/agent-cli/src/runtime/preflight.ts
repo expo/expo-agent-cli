@@ -289,7 +289,7 @@ export async function preflightRuntimeAsync(
     await refuseEndedSessionAsync(targetSelection, classifiedTargets, context.projectRoot);
   }
   if (need === 'debugger-target' && targets.length === 0) {
-    throw noAppConnectedError({ devServerUrl: url, retryMs: retryBudgetMs, cloud, platform });
+    throw noAppInScopeError(url, retryBudgetMs, targetSelection, { cloud, platform });
   }
 
   // Only a command that *requires* a runtime refuses on an empty scope. For `reload` an empty scope
@@ -309,6 +309,21 @@ export async function preflightRuntimeAsync(
   }
   reportScope(targetSelection, classifiedTargets);
   return base;
+}
+
+function noAppInScopeError(
+  devServerUrl: string,
+  retryMs: number,
+  selection: TargetSelection,
+  { cloud, platform }: Pick<RuntimePreflightOptions, 'cloud' | 'platform'>
+): CommandError {
+  const boundToEas = selection.bound && selection.device?.backend === 'cloud';
+  return noAppConnectedError({
+    devServerUrl,
+    retryMs,
+    cloud: cloud || boundToEas,
+    platform: boundToEas ? selection.platform?.value : platform,
+  });
 }
 
 /**
