@@ -15,13 +15,19 @@ type LogError = Extract<RuntimeErrorRecord, { source: 'dev-server-log' }>;
 interface LogWindow {
   json: RuntimeErrorsLogJson;
   errors: LogError[];
+  coversWindow: boolean;
 }
 
 export function markDevServerLog(projectRoot: string | null): number | null {
   return projectRoot == null ? null : (readDetachedLogSync(projectRoot, 0)?.totalLines ?? null);
 }
 
-function logWindow(logFile: string, errors: LogError[], older: number): LogWindow {
+function logWindow(
+  logFile: string,
+  errors: LogError[],
+  older: number,
+  coversWindow: boolean
+): LogWindow {
   return {
     json: {
       read: true,
@@ -32,6 +38,7 @@ function logWindow(logFile: string, errors: LogError[], older: number): LogWindo
       otherPlatformsConnected: [],
     },
     errors,
+    coversWindow,
   };
 }
 
@@ -49,7 +56,7 @@ interface ReadLogOptions {
 async function readMetroWindowAsync(
   projectRoot: string,
   { devServerUrl, app, platform, windowStart, windowEnd }: ReadLogOptions
-): Promise<LogWindow | null> {
+): Promise<{ logFile: string; errors: LogError[]; older: number } | null> {
   const lock = await readDevServerLockAsync(projectRoot);
   if (!lock?.portReported || lock.url !== devServerUrl) return null;
 
@@ -58,7 +65,6 @@ async function readMetroWindowAsync(
     const session = await resolveSession(String(lock.pid));
     if (!session.alive || session.pid !== lock.pid) return null;
 
-    let sawClientLog = false;
     let older = 0;
     const errors: LogError[] = [];
     for await (const event of tap(session.sessionDir, {
@@ -66,18 +72,12 @@ async function readMetroWindowAsync(
       since: new Date(lock.startedAt),
     })) {
       if (event._e !== 'metro:client_log' || event._t > windowEnd) continue;
-      sawClientLog = true;
       if (event.level !== 'error') continue;
       const eventApp = typeof event.app === 'string' && event.app.length > 0 ? event.app : null;
       const eventPlatform =
         typeof event.platform === 'string' && event.platform.length > 0 ? event.platform : null;
-      if (
-        (app && eventApp && eventApp !== app) ||
-        (platform && eventPlatform && eventPlatform !== platform)
-      )
-        continue;
       if (event._t < windowStart) {
-        older++;
+        if (matchesTarget({ app: eventApp, platform: eventPlatform }, { app, platform })) older++;
         continue;
       }
       const text = Array.isArray(event.data) ? event.data.map(stringifyCdpValue).join(' ') : '';
@@ -92,11 +92,25 @@ async function readMetroWindowAsync(
         isError: true,
       });
     }
-    return sawClientLog ? logWindow(session.sessionDir, errors, older) : null;
+    return errors.length || older ? { logFile: session.sessionDir, errors, older } : null;
   } catch {
     // Older servers and callers that redirect 2g may have no readable session.
     return null;
   }
+}
+
+function matchesTarget(
+  source: Pick<LogError, 'app' | 'platform'>,
+  target: Pick<ReadLogOptions, 'app' | 'platform'>
+): boolean {
+  return (
+    (!target.app || !source.app || source.app === target.app) &&
+    (!target.platform || !source.platform || source.platform === target.platform)
+  );
+}
+
+function errorKey(message: string, stack: string): string {
+  return JSON.stringify([message.trim(), stack.replace(/\r\n/g, '\n').trim()]);
 }
 
 export async function readRuntimeErrorLog(options: ReadLogOptions): Promise<LogWindow> {
@@ -105,22 +119,32 @@ export async function readRuntimeErrorLog(options: ReadLogOptions): Promise<LogW
     return {
       json: { ...NO_DEV_SERVER_LOG, reason: 'this command was not run inside a project' },
       errors: [],
+      coversWindow: false,
     };
   }
 
   // Snapshot the text log before any asynchronous read can extend the observation window.
   const read = readDetachedLogSync(projectRoot, Number.MAX_SAFE_INTEGER);
   const structured = await readMetroWindowAsync(projectRoot, options);
-  // Once Metro reports through this channel its text output duplicates the same records,
-  // including errors from another platform that the selected window excludes.
-  if (structured) return structured;
+  const scopedErrors = structured?.errors.filter((error) => matchesTarget(error, options)) ?? [];
 
-  // Older Expo CLI versions can print an error without emitting a client_log event.
   if (read) {
+    // A replay can omit records from this window. Match each terminal copy at most once against
+    // an in-window event, including events excluded from the report because of their source.
+    const copies = new Map<string, number>();
+    for (const error of structured?.errors ?? []) {
+      const key = errorKey(error.message, error.stack ?? '');
+      copies.set(key, (copies.get(key) ?? 0) + 1);
+    }
     const { errors, older } = readDevServerLogErrors(read.lines, options.logMark ?? 0);
-    return logWindow(
-      read.logFile,
-      errors.map((entry) => ({
+    for (const entry of errors) {
+      const key = errorKey(entry.message, entry.details);
+      const remaining = copies.get(key) ?? 0;
+      if (remaining > 0) {
+        copies.set(key, remaining - 1);
+        continue;
+      }
+      scopedErrors.push({
         source: 'dev-server-log',
         app: null,
         platform: null,
@@ -128,9 +152,13 @@ export async function readRuntimeErrorLog(options: ReadLogOptions): Promise<LogW
         message: entry.message,
         stack: entry.details || undefined,
         isError: true,
-      })),
-      older
-    );
+      });
+    }
+    return logWindow(read.logFile, scopedErrors, structured?.older ?? older, true);
+  }
+  if (structured) {
+    // Retained events can prove a failure. Their absence cannot establish a clean window.
+    return logWindow(structured.logFile, scopedErrors, structured.older, false);
   }
   const logFile = detachedLogPath(projectRoot);
   return {
@@ -140,5 +168,6 @@ export async function readRuntimeErrorLog(options: ReadLogOptions): Promise<LogW
       reason: `this project has no detached dev server log (${logFile}), so there was nowhere else to read the app's errors from — start the dev server with "${PROGRAM_PREFIX} dev --ios|--android --detach" to get one`,
     },
     errors: [],
+    coversWindow: false,
   };
 }

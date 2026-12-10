@@ -69,7 +69,7 @@ An empty window means that nothing happened while the CLI watched, not that the 
 
 When the runtime cannot answer, `runtime:errors` looks for `metro:client_log` events in the serving process's 2g session. Each `dev-server-log` error carries the native `app` identifier and bundle `platform` supplied by Metro. If either known value conflicts with the selected target, the command excludes the error from the report, the count of older errors and the gate. Missing values stay `null`. These fields identify an app on a platform and can be shared by multiple devices. The mixed-platform cases in `e2e/__tests__/runtime-error-attribution-test.ts` exercise this contract.
 
-When the structured log is unavailable, the command reads the detached terminal log from a line mark taken before the window. An error with unknown identity still counts. The caveat above the human report explains the ambiguity, and `devServerLog.otherPlatformsConnected` lists the other connected platforms when the run requested a platform. `smoke`'s `errors` phase has no log fallback.
+The command also reads the detached terminal log from a line mark taken before the window. Each matching in-window structured event can account for one terminal error. Unmatched terminal errors count with unknown identity. Retained structured events alone cannot support a clean gate result, because they may omit errors from the window. The caveat above the human report explains the ambiguity, and `devServerLog.otherPlatformsConnected` lists the other connected platforms when the run requested a platform. `smoke`'s `errors` phase has no log fallback.
 
 Beside the preflight's wait, the command waits up to 3 s more when target selection meets a dying target.
 

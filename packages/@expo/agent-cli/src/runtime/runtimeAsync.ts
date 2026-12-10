@@ -263,7 +263,7 @@ export async function runtimeErrorsAsync(
           (collector.target && platformOfTarget(collector.target, deviceInventory).platform) ??
           null,
       })
-    : { json: NO_DEV_SERVER_LOG, errors: [] };
+    : { json: NO_DEV_SERVER_LOG, errors: [], coversWindow: false };
   const log = logRead.json;
   if (log.read) {
     log.otherPlatformsConnected = [
@@ -327,7 +327,7 @@ export async function runtimeErrorsAsync(
   // wrong and nothing was proved right", which is exactly this — and it differs from llp/0010's
   // earlier reading of `runtime:errors` as always-0-unless-caught, which was written before any
   // runtime that cannot answer had been seen (llp/0005-runtime-loop-tools.rfc.md §Android records the change).
-  if (failOnError && blind && !log.read) {
+  if (failOnError && blind && !logRead.coversWindow) {
     Log.error(inconclusiveWindowError(devServerUrl, capability.evidence, log));
     return EXIT_OUTCOME_TIMEOUT;
   }

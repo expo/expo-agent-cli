@@ -18,13 +18,19 @@ function clientLog(
   return { level, mode: 'BRIDGELESS', data: [message], ...source };
 }
 
-it.each(['android', 'ios'] as const)(
-  'gates only on Metro errors in the %s window',
-  async (platform) => {
+it.each([
+  { platform: 'android', scenario: 'mirrored', exitCode: 0 },
+  { platform: 'ios', scenario: 'mirrored', exitCode: 20 },
+  { platform: 'android', scenario: 'historical only', exitCode: 20 },
+  { platform: 'android', scenario: 'partial replay', exitCode: 20 },
+  { platform: 'android', scenario: 'no terminal log', exitCode: 22 },
+] as const)(
+  'gates on Metro errors for $platform ($scenario)',
+  async ({ platform, scenario, exitCode }) => {
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
     const textLog = detachedLogPath(root);
     fs.mkdirSync(path.dirname(textLog), { recursive: true });
-    fs.writeFileSync(textLog, 'Starting Metro Bundler\n');
+    if (scenario !== 'no terminal log') fs.writeFileSync(textLog, 'Starting Metro Bundler\n');
     const otherPlatform = platform === 'ios' ? 'android' : 'ios';
     const target = expoGoRuntimeTarget(platform);
     const otherTarget = expoGoRuntimeTarget(otherPlatform);
@@ -53,17 +59,32 @@ it.each(['android', 'ios'] as const)(
       [require.resolve('2g')],
       { cwd: root, env, execArgv: [] }
     );
-    const server = await startStubDevServerAsync({
-      projectRoot: root,
-      targets: [otherTarget, target],
-      inspectorSocket: 'no-debugger',
-      onBlindLogEnable() {
-        producer.send({ records });
-        fs.appendFileSync(textLog, ' ERROR  another platform\n');
-      },
-    });
+    const closed = once(producer, 'close');
+    let server: Awaited<ReturnType<typeof startStubDevServerAsync>> | undefined;
     let release: (() => void) | undefined;
+    let inWindowFlushed = false;
     try {
+      server = await startStubDevServerAsync({
+        projectRoot: root,
+        targets: [otherTarget, target],
+        inspectorSocket: 'no-debugger',
+        onBlindLogEnable() {
+          if (scenario === 'historical only') {
+            fs.appendFileSync(textLog, ' ERROR  missing from structured log\n');
+            return;
+          }
+          producer.once('message', () => {
+            inWindowFlushed = true;
+          });
+          producer.send({ records });
+          if (scenario !== 'no terminal log') {
+            fs.appendFileSync(textLog, ' ERROR  another platform\n');
+          }
+          if (scenario === 'partial replay') {
+            fs.appendFileSync(textLog, ' ERROR  another platform\n');
+          }
+        },
+      });
       const lock = {
         url: server.url,
         port: server.port,
@@ -93,33 +114,37 @@ it.each(['android', 'ios'] as const)(
         ],
         { reject: false }
       );
+      if (scenario !== 'historical only') expect(inWindowFlushed).toBe(true);
       const errors =
-        platform === 'ios'
-          ? [
-              { source: 'dev-server-log', message: 'own error', ...source },
-              { message: 'known platform', app: null, platform },
-              { message: 'known app', app: source.app, platform: null },
-              { message: 'old Expo', app: null, platform: null },
-              { message: 'old Metro', app: null, platform: null },
-            ]
-          : [];
-      expect(result.exitCode, result.all).toBe(errors.length ? 20 : 0);
+        scenario === 'historical only'
+          ? [{ source: 'dev-server-log', message: 'missing from structured log' }]
+          : scenario === 'partial replay'
+            ? [{ source: 'dev-server-log', message: 'another platform', app: null, platform: null }]
+            : platform === 'ios'
+              ? [
+                  { source: 'dev-server-log', message: 'own error', ...source },
+                  { message: 'known platform', app: null, platform },
+                  { message: 'known app', app: source.app, platform: null },
+                  { message: 'old Expo', app: null, platform: null },
+                  { message: 'old Metro', app: null, platform: null },
+                ]
+              : [];
+      expect(result.exitCode, result.all).toBe(exitCode);
       expect(JSON.parse(result.stdout)).toMatchObject({
         count: errors.length,
         errors,
         devServerLog: {
           read: true,
           count: errors.length,
-          older: 1,
+          ...(scenario === 'historical only' ? {} : { older: 1 }),
           otherPlatformsConnected: [other.platform],
         },
       });
     } finally {
       release?.();
-      const closed = once(producer, 'close');
       producer.kill();
       await closed;
-      await server.close();
+      await server?.close();
     }
   }
 );
