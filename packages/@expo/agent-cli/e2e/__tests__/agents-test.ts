@@ -238,6 +238,51 @@ describe('@expo/agent-cli agents:setup', () => {
     });
   });
 
+  it.each([true, false])(
+    'should protect instructions with legacy duplicate blocks (both closed: %s)',
+    async (bothClosed) => {
+      const localRule = 'Keep fixture data local.';
+      const legacyBlock = [BLOCK_START, 'Use `expo start` here.', BLOCK_END, ''].join('\n');
+      const before =
+        [
+          BLOCK_START,
+          'Older instructions.',
+          ...(bothClosed ? [BLOCK_END] : []),
+          localRule,
+          '',
+        ].join('\r\n') + legacyBlock;
+      await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), before);
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['agents:setup', '--yes', '--no-plugins', '--json'],
+        { reject: false }
+      );
+      const report = JSON.parse(result.stdout);
+      const after = readProjectFile(projectRoot, 'AGENTS.md');
+      if (bothClosed) {
+        expect(result.exitCode, result.all).toBe(0);
+        expect(report.agentsMd.rewrittenLines).toEqual([]);
+        expect(after).toContain(localRule + '\r\n' + legacyBlock);
+      } else {
+        expect(result.exitCode).not.toBe(0);
+        expect(report.errors[0]).toContain('without a matching');
+        expect(after).toBe(before);
+      }
+    }
+  );
+
+  it('should append a block after a fenced CRLF marker example', async () => {
+    const example = ['# Project', '```md', BLOCK_START, '```', ''].join('\r\n');
+    await fs.promises.writeFile(path.join(projectRoot, 'AGENTS.md'), example);
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['agents:setup', '--yes', '--no-plugins', '--json'],
+      { reject: false }
+    );
+    expect(result.exitCode, result.all).toBe(0);
+    expect(readProjectFile(projectRoot, 'AGENTS.md')).toContain(example + '\n' + BLOCK_START);
+  });
+
   it('should append a Claude import while preserving its existing rules', async () => {
     const claudeMd = '# Rules for this project\n';
     await fs.promises.writeFile(path.join(projectRoot, 'CLAUDE.md'), claudeMd);

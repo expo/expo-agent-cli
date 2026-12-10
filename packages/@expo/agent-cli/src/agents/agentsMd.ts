@@ -22,18 +22,28 @@ type BlockRange = { start: number; end: number };
 
 /** Lines are split on LF so a splice can retain the original CRLF bytes. */
 export function findManagedBlock(lines: string[]): BlockRange | null {
-  const start = lines.findIndex((line) => line === BLOCK_START || line === BLOCK_START + '\r');
-  if (start < 0) return null;
-  const end = lines.findIndex(
-    (line, i) => i > start && (line === BLOCK_END || line === BLOCK_END + '\r')
-  );
-  if (end < 0) {
+  const markers: { line: string; index: number }[] = [];
+  let fence: string | null = null;
+  let markersBeforeFence = 0;
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.replace(/\r$/, '');
+    const next = nextFence(line, fence);
+    if (!fence && next) markersBeforeFence = markers.length;
+    // A closed example can contain marker text without owning an instructions block.
+    if (fence && !next) markers.length = markersBeforeFence;
+    fence = next;
+    if (line === BLOCK_START || line === BLOCK_END) markers.push({ line, index });
+  }
+  const openingIndex = markers.findIndex(({ line }) => line === BLOCK_START);
+  if (openingIndex < 0) return null;
+  const closing = markers[openingIndex + 1];
+  if (closing?.line !== BLOCK_END) {
     throw new CommandError(
       'AGENTS_MD_UNCLOSED_BLOCK',
       `${AGENTS_MD_FILE} has a "${BLOCK_START}" marker without a matching "${BLOCK_END}" marker, so the managed block has no end and rewriting it would delete the rest of the file. Add the end marker back, or delete the start marker to let the block be appended again, then run the command again.`
     );
   }
-  return { start, end };
+  return { start: markers[openingIndex]!.index, end: closing.index };
 }
 
 /** Keep the opening marker's newline style and the closing marker's original terminator. */
@@ -56,9 +66,16 @@ export function applyManagedBlock(
   const lines = contents ? contents.split('\n') : [];
   const block = findManagedBlock(lines);
   if (rewriteUserLine) {
-    for (const [index, line] of lines.entries()) {
-      if (!block || index < block.start || index > block.end) {
-        lines[index] = rewriteUserLine(line, index);
+    let offset = 0;
+    let nextBlock = block;
+    for (let index = 0; index < lines.length; index++) {
+      if (nextBlock && index === offset + nextBlock.start) {
+        index = offset + nextBlock.end;
+        // Earlier CLI versions could append a second block to a CRLF file.
+        offset = index + 1;
+        nextBlock = findManagedBlock(lines.slice(offset));
+      } else {
+        lines[index] = rewriteUserLine(lines[index]!, index);
       }
     }
   }
