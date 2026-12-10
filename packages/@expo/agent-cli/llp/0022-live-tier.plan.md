@@ -289,13 +289,12 @@ What the suite still may not assert: `attached` as a requirement. `navigate --cl
 asserts the link was opened. There is no `runtime:eval --cloud` test, because the flag
 does not exist.
 
-The automatic route-reload case waits up to five minutes for two consecutive, non-empty
-debugger-target polls with the same ids. Each poll is retained in a JSON artifact, including
-empty responses and probe errors, and a timeout prints the history as well as the artifact path.
-This extends the previous two-minute budget without replacing automatic reload with a
-forced device relaunch. It is a timeout mitigation, not proof that the intermittent Android
-failure is resolved: a local Android experiment settled in ten seconds, and a permanently
-empty target list will still fail. [observed, 2026-09-16]
+The automatic route-reload case waits up to five minutes for two consecutive Metro
+command-socket reads with the same peer IDs. This gives the previous reload's peer churn
+time to settle before the next broadcast. Two successful empty reads can settle without
+a debugger target or a command-socket peer. A failed read breaks the sequence. Each poll
+is retained in a JSON artifact, and a timeout prints the history and its path. The route
+reload still uses the automatic ladder and must prove its reload and report the requested URL.
 
 Cleanup ends the expensive thing first. The session is stopped unconditionally, with
 `--id` so that only this run's is touched.
