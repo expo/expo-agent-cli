@@ -163,13 +163,19 @@ export function relayedDeviceError(verdict: DetachedChildVerdict | null): Comman
  */
 export function relayedSpawnRefusal(
   verdict: DetachedChildVerdict | null,
-  namedPort: number | null
+  namedPort: number | null,
+  logFile: string
 ): CommandError | null {
-  return verdict?.code === 'DEV_SERVER_RUNNING' ||
-    verdict?.code === 'DEV_LOCK_HELD' ||
-    (namedPort != null &&
-      verdict?.code === 'PORT_IN_USE' &&
-      verdict.exitCode === EXIT_OUTCOME_FAILED)
+  if (
+    namedPort != null &&
+    verdict?.code === 'PORT_IN_USE' &&
+    verdict.exitCode === EXIT_OUTCOME_FAILED
+  ) {
+    const error = rebuiltChildError(verdict, verdict.code);
+    error.message += `\nLog: ${logFile}`;
+    return error;
+  }
+  return verdict?.code === 'DEV_SERVER_RUNNING' || verdict?.code === 'DEV_LOCK_HELD'
     ? rebuiltChildError(verdict, verdict.code)
     : relayedDeviceError(verdict);
 }
