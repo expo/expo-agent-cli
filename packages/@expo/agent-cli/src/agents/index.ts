@@ -58,8 +58,9 @@ export const agentsSetupHelp: CommandHelp = {
     `Plugins/skills install in user home by default. --project requires an Expo app and installs`,
     `skills for Codex instead of its user-wide plugin. Use --yes for non-interactive setup.`,
     `Inside an Expo app, package skill sync, AGENTS.md generation and the docs sync run with either scope.`,
-    `Safe to run again at any time. Everything outside the AGENTS.md block markers is yours and`,
-    `is left untouched. For Claude, setup creates or appends an @AGENTS.md import to CLAUDE.md.`,
+    `Safe to run again at any time. Setup rewrites supported Expo CLI and Expo Doctor command`,
+    `examples outside the AGENTS.md managed block to their @expo/agent-cli equivalents.`,
+    `For Claude, setup creates or appends an @AGENTS.md import to CLAUDE.md.`,
   ],
 };
 
