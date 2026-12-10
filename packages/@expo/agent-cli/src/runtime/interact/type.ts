@@ -102,7 +102,7 @@ export const agentCliRuntimeType: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(runtimeTypeHelp);
+    return printCommandHelp(runtimeTypeHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli runtime:type -h` shows as fast as possible.

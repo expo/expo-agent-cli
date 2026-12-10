@@ -1,3 +1,4 @@
+import { flushEventLogger } from '2g';
 import chalk from 'chalk';
 
 import type { EXIT_OK } from './exitCodes';
@@ -101,10 +102,14 @@ export function clear(): void {
  * Print a message, such as help, and exit 0. A failure throws a `CommandError` instead, so
  * `--json` gets the error envelope.
  */
-export function exit(message: string, code: typeof EXIT_OK): never {
+export async function exit(message: string, code: typeof EXIT_OK): Promise<never> {
   isExiting = true;
   log(message);
-  process.exit(code);
+  try {
+    await flushEventLogger();
+  } finally {
+    process.exit(code);
+  }
 }
 
 // The re-export makes auto importing easier.

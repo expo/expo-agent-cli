@@ -104,7 +104,7 @@ export const agentCliSmoke: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(smokeHelp);
+    return printCommandHelp(smokeHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli smoke -h` shows as fast as possible.

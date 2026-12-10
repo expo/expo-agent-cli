@@ -59,7 +59,7 @@ export const agentCliHelp: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(helpHelp);
+    return printCommandHelp(helpHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli help -h` shows as fast as possible.
@@ -72,8 +72,6 @@ export const agentCliHelp: Command = async (argv) => {
   return (async () => {
     const asked = args._.map(String)[0] ?? null;
 
-    // `Log.exit` never returns, but it is reached through a `require`, which the type checker
-    // cannot use for control-flow narrowing — so each branch says it is done.
     if (asked == null) {
       return Log.exit(listing.formatTopLevelHelp(), EXIT_OK);
     }
@@ -99,7 +97,7 @@ export const agentCliHelp: Command = async (argv) => {
         Log.log(listing.formatGroupHelp(resolution.group));
         const { defaultAction, actions } = registry.commandGroups[resolution.group]!;
         if (!defaultAction) {
-          process.exit(EXIT_OK);
+          return EXIT_OK;
         }
         const exec = await actions[defaultAction]!.load();
         return await exec(['--help']);

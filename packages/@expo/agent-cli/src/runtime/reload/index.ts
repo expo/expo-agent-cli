@@ -109,7 +109,7 @@ export const agentCliReload: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(runtimeReloadHelp);
+    return printCommandHelp(runtimeReloadHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli runtime:reload -h` shows as fast as possible.

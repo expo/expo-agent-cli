@@ -102,7 +102,7 @@ export const agentCliNavigate: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(navigateHelp);
+    return printCommandHelp(navigateHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli navigate -h` shows as fast as possible.

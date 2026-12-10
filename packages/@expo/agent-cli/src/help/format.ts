@@ -118,6 +118,6 @@ function section(title: string, body: string[]): string[] {
  * `reportCmdError`: the exit code of a help request is 0 on all of them, and the block is on stdout on
  * all of them, because a caller asked for it and got it.
  */
-export function printCommandHelp(help: CommandHelp): never {
-  Log.exit(renderCommandHelp(help.command, help), 0);
+export function printCommandHelp(help: CommandHelp): Promise<never> {
+  return Log.exit(renderCommandHelp(help.command, help), 0);
 }

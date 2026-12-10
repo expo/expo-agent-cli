@@ -83,7 +83,7 @@ export const agentCliInspectConfigPlugins: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(inspectConfigPluginsHelp);
+    return printCommandHelp(inspectConfigPluginsHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli inspect:config-plugins -h` shows as fast as

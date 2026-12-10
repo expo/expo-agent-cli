@@ -112,10 +112,8 @@ describe('exit codes', () => {
       pattern: /process\.exit\(/,
       // Help (exit 0), the crash handler, a signal relay, and scripts this CLI writes for a child.
       files: [
-        'cli.ts',
         'dev/runSteps.ts',
         'device/cloudCommand.ts',
-        'help/index.ts',
         'log.ts',
         'telemetry/worker.ts',
         'utils/errors.ts',

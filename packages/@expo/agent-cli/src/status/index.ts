@@ -97,7 +97,7 @@ export const agentCliStatus: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(statusHelp);
+    return printCommandHelp(statusHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli status -h` shows as fast as possible.

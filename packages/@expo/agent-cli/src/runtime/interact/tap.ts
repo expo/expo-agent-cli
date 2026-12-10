@@ -103,7 +103,7 @@ export const agentCliRuntimeTap: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(runtimeTapHelp);
+    return printCommandHelp(runtimeTapHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli runtime:tap -h` shows as fast as possible.

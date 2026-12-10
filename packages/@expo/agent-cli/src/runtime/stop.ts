@@ -84,7 +84,7 @@ export const agentCliRuntimeStop: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(runtimeStopHelp);
+    return printCommandHelp(runtimeStopHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli runtime:stop -h` shows as fast as possible.

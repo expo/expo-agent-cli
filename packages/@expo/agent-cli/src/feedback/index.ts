@@ -86,7 +86,7 @@ export const agentCliFeedback: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(feedbackHelp);
+    return printCommandHelp(feedbackHelp);
   }
   if (args['--version']) {
     Log.log(version);
