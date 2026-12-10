@@ -1287,6 +1287,17 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
       });
       try {
         expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+        const statusUrl = `http://127.0.0.1:${port}/status`;
+        expect(
+          await waitForAsync(
+            () =>
+              fetch(statusUrl).then(
+                (response) => response.ok,
+                () => false
+              ),
+            5000
+          )
+        ).toBe(true);
         const result = await executeAgentCliAsync(
           projectRoot,
           ['dev', `--${platform}`, '--eas', '--plan', '--json'],
