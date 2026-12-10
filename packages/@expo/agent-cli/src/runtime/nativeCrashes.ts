@@ -40,8 +40,6 @@ interface ScanOptions {
   boundAt: string;
   devServerUrl: string;
   since: number;
-  /** A startup failure may predate the collector but still belong to this Metro run. */
-  includeStartup?: boolean;
   /** A JavaScript runtime answered during this command. */
   runtimeAnsweredAt?: number;
 }
@@ -56,7 +54,6 @@ export async function readNativeCrashesAsync({
   boundAt,
   devServerUrl,
   since,
-  includeStartup,
   runtimeAnsweredAt,
 }: ScanOptions): Promise<NativeCrashRead> {
   if (!projectRoot || !deviceId || !appId || devicesDisabled()) return NO_READ;
@@ -82,6 +79,7 @@ export async function readNativeCrashesAsync({
   ) {
     return NO_READ;
   }
+  const includeStartup = runtimeAnsweredAt == null;
   const start = ownServer && includeStartup ? Date.parse(lock.startedAt) : since;
   // A later successful run retires startup crashes from an earlier launch on this binding.
   const appKey = createHash('sha256').update(appId).digest('hex');

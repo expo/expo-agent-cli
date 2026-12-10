@@ -6,8 +6,9 @@ import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { SmokeAppMismatchKind } from '../smoke/contract';
 import { reconnectEasDevCommand } from '../smoke/suggest';
+import { nativeCrashFollowUps } from './runtime';
 import { brokenBundleFollowUps } from './smokeBundle';
-import { staleBuildFollowUps } from './smokeStaleBuild';
+import { localDeviceRestartFollowUp, staleBuildFollowUps } from './smokeStaleBuild';
 import { capFollowUps, type FollowUp } from './types';
 
 export interface SmokeFollowUpInput {
@@ -23,6 +24,7 @@ export interface SmokeFollowUpInput {
   runtimeSupported: boolean | null;
   /** Records with their own stack (llp/0005 §The smoke gate). */
   failing: number;
+  nativeCrash?: boolean;
   screenshotTaken: boolean;
   screenshotPath: string | null;
   route: string | null;
@@ -176,13 +178,9 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   const deviceBack: FollowUp[] =
     !input.deviceReleased || input.serverStopped || input.cloud
       ? []
-      : [
-          {
-            id: 'dev-restart',
-            command: `${PROGRAM_PREFIX} dev:stop && ${start} --local`,
-            why: 'This run released its device while the dev server it found still runs. This restarts the dev server and binds a device again.',
-          },
-        ];
+      : [localDeviceRestartFollowUp(start)];
+
+  if (input.nativeCrash) return nativeCrashFollowUps(`${PROGRAM_PREFIX} smoke${same}`);
 
   const lookAgain =
     input.appsConnected === 0 ||

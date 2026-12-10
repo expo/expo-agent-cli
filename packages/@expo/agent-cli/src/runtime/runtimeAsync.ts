@@ -341,7 +341,6 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
             )),
           devServerUrl,
           since,
-          includeStartup: 'error' in runtime,
           runtimeAnsweredAt: observed.app?.answeredAt,
         })
       : { check: null, records: [] };

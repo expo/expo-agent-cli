@@ -25,3 +25,12 @@ export function staleBuildFollowUps(
     },
   ];
 }
+
+// @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
+export function localDeviceRestartFollowUp(start: string): FollowUp {
+  return {
+    id: 'dev-restart',
+    command: restartCommand(`${start} --local`),
+    why: 'This run released its device while the dev server it found still runs. This restarts the dev server and binds a device again.',
+  };
+}

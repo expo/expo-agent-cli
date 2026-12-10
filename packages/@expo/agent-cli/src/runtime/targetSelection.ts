@@ -79,6 +79,17 @@ export function selectedDeviceOf(device: NavigateDevice | BoundDevice): Selected
       return { backend: 'cloud', deviceId: 'id' in device ? device.id : device.deviceId };
   }
 }
+export function selectedDeviceId(device: SelectedDevice): string | null {
+  switch (device.backend) {
+    case 'local-ios':
+      return device.udid;
+    case 'local-android':
+      return device.serial;
+    case 'cloud':
+      return device.deviceId;
+  }
+}
+
 /** The scope as a report prints it: a public shape, owned by no internal type. */
 export interface ScopeJson {
   platform: NavigatePlatform | null;
@@ -98,12 +109,7 @@ export function scopeJson({ platform, device, bound }: TargetSelection): ScopeJs
         ? null
         : {
             backend: device.backend,
-            id:
-              device.backend === 'local-ios'
-                ? device.udid
-                : device.backend === 'local-android'
-                  ? device.serial
-                  : device.deviceId,
+            id: selectedDeviceId(device),
             name: device.backend === 'local-ios' ? device.name : null,
           },
   };

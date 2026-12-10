@@ -336,35 +336,63 @@ describe('@expo/agent-cli runtime:errors', () => {
   // @ref llp/0005-runtime-loop-tools.rfc.md §Android — a gate given no observation must not exit 0.
   // This is the 20-vs-22 rule at the process boundary: 22 is "nothing was shown to be wrong and
   // nothing was proved right", and it is the answer whenever the window could not observe.
-  it('exits 22, never 0, for a gate that could observe nothing', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    // A runtime with no debugger behind a listed page: the socket is open and every method comes
-    // back -32601, which is what Expo Go for Android does.
-    const stub = await startStubDevServerAsync({
-      targets: [EXPO_GO_TARGET],
-      inspectorSocket: 'no-debugger',
-    });
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        [
-          'runtime:errors',
-          '--dev-server-url',
-          stub.url,
-          '--duration',
-          '400ms',
-          '--fail-on-error',
-          '--json',
+  it.each([false, true])(
+    'reports startup crash evidence, if present (%s), without a readable debugger',
+    async (hasCrash) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      // A runtime with no debugger behind a listed page: the socket is open and every method comes
+      // back -32601, which is what Expo Go for Android does.
+      const appId = 'host.exp.exponent';
+      const stub = await startStubDevServerAsync({
+        targets: [
+          runtimeTarget('android', { appId, deviceName: 'sdk_gphone64_arm64 - 16 - API 36' }),
         ],
-        { reject: false }
-      );
+        inspectorSocket: 'no-debugger',
+      });
+      const adb = await installStubAdbAsync(projectRoot, appId);
+      await androidBindingFixture(projectRoot, EMULATOR_SERIAL);
+      const closeLock = await holdLockForAsync(projectRoot, stub);
+      const time = (Date.now() / 1000).toFixed(3);
+      const crash = [
+        `${time} 101 101 E AndroidRuntime: FATAL EXCEPTION: main`,
+        `${time} 101 101 E AndroidRuntime: Process: ${appId}, PID: 101`,
+        `${time} 101 101 E AndroidRuntime: java.lang.IllegalStateException: startup`,
+      ].join('\n');
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          [
+            'runtime:errors',
+            '--android',
+            '--dev-server-url',
+            stub.url,
+            '--duration',
+            '400ms',
+            '--fail-on-error',
+            '--json',
+          ],
+          {
+            reject: false,
+            env: {
+              ...adb.env,
+              AGENT_CLI_NO_DEVICE: '0',
+              STUB_ADB_CRASH_BUFFER: hasCrash ? crash : '',
+            },
+          }
+        );
 
-      expect(result.exitCode).toBe(22);
-      expect(result.exitCode).not.toBe(0);
-    } finally {
-      await stub.close();
+        expect(result.exitCode, result.all).toBe(hasCrash ? 20 : 22);
+        const report = JSON.parse(result.stdout);
+        expect(report.nativeCrashCheck).toMatchObject({ appId });
+        expect(report.errors).toEqual(
+          hasCrash ? [expect.objectContaining({ source: 'native-crash' })] : []
+        );
+      } finally {
+        closeLock();
+        await stub.close();
+      }
     }
-  });
+  );
 
   it('exits 0 for the same window without the gate flag', async () => {
     const projectRoot = await setupFixtureAsync('go-app');

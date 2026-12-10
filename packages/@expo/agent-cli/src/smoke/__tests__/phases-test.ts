@@ -86,6 +86,35 @@ describe(runSmokePhasesAsync, () => {
     expect(run.observation).toEqual(window);
   });
 
+  it.each([
+    [undefined, 200, 200],
+    [100, 200, 200],
+    [100, undefined, 100],
+  ])(
+    'keeps the latest debugger reply for the same app (%s, %s)',
+    async (probeAt, windowAt, expected) => {
+      const selection = { appId: 'dev.expo.app', scope: READ_EVERY_TARGET };
+      const run = await runSmokePhasesAsync(
+        deps({
+          evaluate: async () => ({
+            ok: probeAt != null,
+            unsupported: false,
+            reason: null,
+            observation: { ...selection, answeredAt: probeAt },
+          }),
+          collectErrors: async () => ({
+            ok: true,
+            records: [],
+            reason: null,
+            observation: { ...selection, answeredAt: windowAt },
+          }),
+        }),
+        options({ reload: false })
+      );
+      expect(run.observation?.answeredAt).toBe(expected);
+    }
+  );
+
   it('keeps the JavaScript failure reason when the native scan also finds a crash', async () => {
     let scanMs = 0;
     const run = await runSmokePhasesAsync(

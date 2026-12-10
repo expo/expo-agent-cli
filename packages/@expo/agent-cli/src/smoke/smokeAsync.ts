@@ -196,7 +196,6 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
         boundAt: selection.boundAt,
         appId: observation?.appId ?? (await ctx.targetAsync()).appId,
         since,
-        includeStartup: observation?.answeredAt == null,
         runtimeAnsweredAt: observation?.answeredAt,
       });
     },

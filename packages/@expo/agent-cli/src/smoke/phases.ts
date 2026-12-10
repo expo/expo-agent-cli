@@ -26,7 +26,8 @@
 
 import type { ReleasedDevice } from '../deviceBinding';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
-import { scopeJson } from '../runtime/targetSelection';
+import type { RuntimeAppObservation } from '../runtime/cdpClient';
+import { selectedDeviceId } from '../runtime/targetSelection';
 import { firstLine } from '../utils/text';
 import type { RegisteredCleanup, SmokeDeps, SmokeRun, SmokeRunContext } from './contract';
 import { stopWithPicture } from './walk/capture';
@@ -188,6 +189,20 @@ async function releaseAsync(
   }
 }
 
+function sameObservedApp(probe: RuntimeAppObservation, window: RuntimeAppObservation): boolean {
+  const left = probe.scope;
+  const right = window.scope;
+  return (
+    probe.appId === window.appId &&
+    left.platform?.value === right.platform?.value &&
+    left.bound === right.bound &&
+    left.boundAt === right.boundAt &&
+    left.device?.backend === right.device?.backend &&
+    (left.device && selectedDeviceId(left.device)) ===
+      (right.device && selectedDeviceId(right.device))
+  );
+}
+
 async function runPhasesAsync(
   deps: SmokeDeps,
   options: SmokeOptions,
@@ -225,13 +240,13 @@ async function runPhasesAsync(
 
   const probe = runtime.observation;
   const window = collected.observation;
-  const sameApp =
-    probe &&
-    window &&
-    probe.appId === window.appId &&
-    probe.scope.boundAt === window.scope.boundAt &&
-    scopeJson(probe.scope).device?.id === scopeJson(window.scope).device?.id;
-  const observation = sameApp ? probe : (window ?? probe);
+  let observation = window ?? probe;
+  if (probe && window && probe.answeredAt != null && sameObservedApp(probe, window)) {
+    observation = {
+      ...window,
+      answeredAt: Math.max(probe.answeredAt, window.answeredAt ?? probe.answeredAt),
+    };
+  }
 
   // The settle already ran before the runtime read on this path.
   return stopWithPicture(walk, outcome, 'project', {
