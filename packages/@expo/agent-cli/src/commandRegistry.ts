@@ -156,7 +156,7 @@ export const topLevelCommands: { [command: string]: TopLevelCommand } = {
   },
   // A capability only this CLI has, so it gets a verb of its own (llp/0006 naming rule).
   smoke: {
-    summary: 'Prove the app boots, on a device',
+    summary: 'Check boot. Save PNG with --screenshot <path>',
     load: () => import('./smoke').then((i) => i.agentCliSmoke),
     help: () => import('./smoke').then((i) => i.smokeHelp),
   },

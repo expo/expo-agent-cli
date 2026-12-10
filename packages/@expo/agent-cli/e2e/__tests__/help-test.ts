@@ -82,7 +82,7 @@ describe('npx @expo/agent-cli --help', () => {
     expect(result.stdout).not.toContain('What to run, in order');
     expect(result.stdout).toContain('New here? npx @expo/agent-cli help workflow');
     expect(result.stdout).toContain('status');
-    expect(result.stdout).toContain('smoke');
+    expect(result.stdout).toMatch(/^\s*smoke[ \t]+[^\n]*--screenshot <path>/m);
   });
 });
 
