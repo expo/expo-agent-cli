@@ -110,13 +110,15 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
   });
 
   it.skipIf(process.platform !== 'darwin')(
-    'clones a real npm install and honors npm settings that change the installed tree',
+    'clones a real npm install only when it can preserve npm behavior',
     async () => {
       const fixture = getTemporaryPath();
       const main = path.join(fixture, 'main');
       const clone = path.join(fixture, 'clone');
       const noBins = path.join(fixture, 'no bin links');
       const externalLink = path.join(fixture, 'external link');
+      const shrinkwrap = path.join(fixture, 'shrinkwrap');
+      const lifecycle = path.join(fixture, 'lifecycle');
       const manifest = { name: 'worktree-app', version: '1.0.0', dependencies: { expo: '54.0.0' } };
       const execAsync = promisify(execFile);
       const git = (...args: string[]) => execFileSync('git', args, { cwd: main, stdio: 'pipe' });
@@ -138,6 +140,7 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
         git('worktree', 'add', '--detach', clone);
         git('worktree', 'add', '--detach', noBins);
         git('worktree', 'add', '--detach', externalLink);
+        git('worktree', 'add', '--detach', shrinkwrap);
 
         const args = ['install', '--json', '--no-agent-skills'];
         const result = await executeAgentCliAsync(clone, args, { env });
@@ -180,6 +183,38 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
           method: 'package-manager',
         });
         expect(fs.existsSync(path.join(noBins, 'node_modules', '.bin', 'expo'))).toBe(false);
+        fs.writeFileSync(config, '');
+
+        await execAsync('npm', ['shrinkwrap'], {
+          cwd: shrinkwrap,
+          env: { ...process.env, ...env },
+        });
+        execFileSync('git', ['restore', 'package-lock.json'], { cwd: shrinkwrap, stdio: 'pipe' });
+        const shrinkwrapInstall = await executeAgentCliAsync(shrinkwrap, args, { env });
+        expect(JSON.parse(shrinkwrapInstall.stdout)).toMatchObject({
+          installed: true,
+          method: 'package-manager',
+        });
+
+        const scripts = {
+          dependencies: `node -e "require('node:fs').writeFileSync('dependencies-ready.txt', 'ready')"`,
+        };
+        fs.writeFileSync(path.join(main, 'package.json'), JSON.stringify({ ...manifest, scripts }));
+        git('add', 'package.json');
+        git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          'commit',
+          '-m',
+          'add hook'
+        );
+        git('worktree', 'add', '--detach', lifecycle);
+        await executeAgentCliAsync(lifecycle, args, { env });
+        expect(fs.readFileSync(path.join(lifecycle, 'dependencies-ready.txt'), 'utf8')).toBe(
+          'ready'
+        );
       } finally {
         fs.rmSync(fixture, { recursive: true, force: true });
       }

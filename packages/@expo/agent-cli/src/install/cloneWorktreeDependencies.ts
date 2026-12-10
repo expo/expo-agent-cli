@@ -8,6 +8,7 @@ import { listDependencyNames, readProjectPackageJsonAsync } from '../project/nod
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 
 const lockfile = 'package-lock.json';
+const shrinkwrap = 'npm-shrinkwrap.json';
 const modules = 'node_modules';
 const installScripts = [
   'preinstall',
@@ -17,6 +18,9 @@ const installScripts = [
   'preprepare',
   'prepare',
   'postprepare',
+  'predependencies',
+  'dependencies',
+  'postdependencies',
 ];
 
 function isInside(parent: string, child: string): boolean {
@@ -246,6 +250,8 @@ export async function tryCloneWorktreeDependenciesAsync(projectRoot: string): Pr
     if (
       lock !== (await fs.readFile(path.join(source, lockfile), 'utf8')) ||
       manifest !== (await fs.readFile(path.join(source, 'package.json'), 'utf8')) ||
+      (await existsAsync(path.join(source, shrinkwrap))) ||
+      (await existsAsync(path.join(cwd, shrinkwrap))) ||
       (await existsAsync(path.join(source, '.npmrc'))) ||
       (await existsAsync(path.join(cwd, '.npmrc'))) ||
       !(await matchesInstalledLockAsync({ lock, installedLock, manifest, source })) ||
