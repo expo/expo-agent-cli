@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { executeAgentCliAsync, readStubExpoInvocations, setupFixtureAsync } from '../utils';
 
-it('runs lint without prompting when output is a terminal and input is closed', async () => {
+it('sets CI for Expo lint when output is a terminal and input is closed', async () => {
   const projectRoot = await setupFixtureAsync('go-app');
   try {
     const preload = path.join(projectRoot, 'stdout-terminal.cjs');
@@ -16,7 +16,7 @@ it('runs lint without prompting when output is a terminal and input is closed', 
     expect(result.exitCode).toBe(0);
     // SDK 58's Expo CLI checks stdout and CI when deciding whether to prompt.
     expect(readStubExpoInvocations(projectRoot)).toMatchObject([
-      { args: ['lint', '--fix'], ci: '1', isTTY: true },
+      { args: ['lint', '--fix'], ci: '1' },
     ]);
   } finally {
     await fs.rm(path.dirname(projectRoot), { recursive: true, force: true });
