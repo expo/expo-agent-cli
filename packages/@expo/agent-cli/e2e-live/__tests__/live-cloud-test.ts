@@ -67,6 +67,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import {
+  connectMessageSocketAsync,
+  peersChanged,
+  type MessageSocketPeers,
+} from '../../src/runtime/messageSocket';
 import { startCloudSessionAsync } from '../cloudSession';
 
 import {
@@ -183,60 +188,44 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
   }
 
   /**
-   * Wait until the cloud app is settled on the dev server: at least one debugger target listed, and
-   * the same set of target ids across two polls five seconds apart.
-   *
-   * The reload ladder's dev-server rung watches the command socket for a drop-and-reconnect, and a
-   * relaunch from the *previous* test that is still landing produces exactly that signature: the
-   * broadcast is declared acted-on for an app that never reloaded, the run never climbs, and the
-   * verification honestly reports 22 three minutes later [observed — 2026-09-06, iOS Expo Go over
-   * the ws-tunnel: `reload --route` right after `reload`, churn `reconnected: 1` from the earlier
-   * relaunch, then no new target for 180s]. The same race, and the same fix, as `live-android`'s
-   * settle before its own second reload.
+   * Wait for the previous reload's command-socket peers to stabilize before broadcasting again.
+   * In-flight peer churn from that reload could otherwise be credited to the next broadcast.
+   * Expo Go can fetch a fresh bundle without registering a debugger or a command-socket peer,
+   * so two successful empty peer reads count as stable and a failed read breaks the sequence.
    */
-  async function waitForCloudAppSettledAsync(label: string): Promise<void> {
-    let previous = '';
+  async function waitForCloudPeersSettledAsync(label: string): Promise<void> {
+    let previous: MessageSocketPeers | null = null;
     const startedAt = Date.now();
     const observations: {
       elapsedMs: number;
-      targets: string[] | null;
+      peers: string[] | null;
       error: string | null;
       stable: boolean;
     }[] = [];
     let artifact = '';
     const settled = await waitForAsync(
       async () => {
-        let ids: string[] | null = null;
+        let peers: MessageSocketPeers | null = null;
         let error: string | null = null;
         try {
-          const listed = await execAsync(
-            'curl',
-            ['-fsS', '-m', '10', `http://127.0.0.1:${port}/json/list`],
-            {
-              timeoutMs: 30_000,
-            }
-          );
-          if (listed.exitCode !== 0) {
-            throw new Error(`curl exited ${listed.exitCode}: ${listed.stderr.trim()}`);
+          const socket = await connectMessageSocketAsync(`http://127.0.0.1:${port}`);
+          try {
+            peers = await socket.getPeersAsync();
+            if (peers == null) error = 'Metro did not answer the command-socket peer query.';
+          } finally {
+            socket.close();
           }
-          const targets: unknown = JSON.parse(listed.stdout);
-          if (
-            !Array.isArray(targets) ||
-            targets.some((target) => typeof target?.id !== 'string' || !target.id)
-          ) {
-            throw new Error(
-              'The debugger target response was not an array of non-empty target ids.'
-            );
-          }
-          ids = targets.map((target) => target.id as string).sort();
         } catch (cause) {
           error = cause instanceof Error ? cause.message : String(cause);
         }
-        const now = ids?.join(',') ?? '';
-        const stable = !!now && now === previous;
-        // A failed or empty poll breaks consecutiveness; it is not a stable app connection.
-        previous = now;
-        observations.push({ elapsedMs: Date.now() - startedAt, targets: ids, error, stable });
+        const stable = peersChanged(previous, peers) === false;
+        previous = peers;
+        observations.push({
+          elapsedMs: Date.now() - startedAt,
+          peers: peers == null ? null : Object.keys(peers).sort(),
+          error,
+          stable,
+        });
         artifact = run.writeArtifact(
           `settle-${label}.json`,
           JSON.stringify(
@@ -255,7 +244,7 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     );
     expect(
       settled,
-      `Cloud app did not settle within ${APP_SETTLE_TIMEOUT_MS}ms. Poll history: ${artifact}\n${JSON.stringify(observations, null, 2)}`
+      `Cloud command-socket peers did not settle within ${APP_SETTLE_TIMEOUT_MS}ms. Poll history: ${artifact}\n${JSON.stringify(observations, null, 2)}`
     ).toBe(true);
   }
 
@@ -754,9 +743,7 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
   // Expo Go only: the route reload needs the `/lab` screen, which the scaffold has and the minimal
   // dev-build app (`apps/eas-example`) does not.
   onExpoGo('runtime:reload --eas --route puts the app on the route it names', async () => {
-    // The reload above may have relaunched the app, and a broadcast into that landing is mistaken
-    // for its own answer — see waitForCloudAppSettledAsync, which this wait exists for.
-    await waitForCloudAppSettledAsync('before-reload-route');
+    await waitForCloudPeersSettledAsync('before-reload-route');
 
     const result = await runLiveEasAsync(
       run,
