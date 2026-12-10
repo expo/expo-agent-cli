@@ -96,7 +96,7 @@ export const agentCliDevStop: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(devStopHelp);
+    return printCommandHelp(devStopHelp);
   }
 
   // Load modules after the help prompt so `dev:stop -h` shows fast.

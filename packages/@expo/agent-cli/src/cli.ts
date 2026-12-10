@@ -138,11 +138,12 @@ if (!isInternalInvocation && !args['--version'] && !args['--help'] && resolution
 
 if (args['--version']) {
   Log.log(version);
-  process.exit(EXIT_OK);
-}
-
-if (resolution == null) {
-  Log.exit(formatTopLevelHelp(), EXIT_OK);
+  void exitAsync(EXIT_OK);
+} else if (resolution == null) {
+  Log.log(formatTopLevelHelp());
+  void exitAsync(EXIT_OK);
+} else {
+  dispatch(resolution);
 }
 
 /**
@@ -160,76 +161,78 @@ function logErrorListing(text: string): void {
   }
 }
 
-// No signal hooks are installed here. `install`, `start` and the `expo` passthrough hand the
-// terminal to the `expo` subprocess and forward the signals to it, in `utils/expoCli.ts`.
-switch (resolution.kind) {
-  // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope
-  // The outermost catch of the CLI, and the only one: a command returns its exit code or throws,
-  // its argument parsing included, and `runCommand` reports and exits. Every command funnels
-  // through this one line, so the envelope is guaranteed rather than per command.
-  case 'command':
-    runCommand(resolution.load().then((exec) => exec(resolution.argv)));
-    break;
+function dispatch(resolution: NonNullable<ReturnType<typeof resolveCommand>>): void {
+  // No signal hooks are installed here. `install`, `start` and the `expo` passthrough hand the
+  // terminal to the `expo` subprocess and forward the signals to it, in `utils/expoCli.ts`.
+  switch (resolution.kind) {
+    // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope
+    // The outermost catch of the CLI, and the only one: a command returns its exit code or throws,
+    // its argument parsing included, and `runCommand` reports and exits. Every command funnels
+    // through this one line, so the envelope is guaranteed rather than per command.
+    case 'command':
+      runCommand(resolution.load().then((exec) => exec(resolution.argv)));
+      break;
 
-  // @ref llp/0010-agent-conventions.rfc.md §Registry rules — the listing, and then the options of
-  // the action the bare name runs. `@expo/agent-cli dev --help` used to print only the two action names,
-  // so a caller checking the help of the command it was about to run never learned that `--plan`
-  // exists — the one flag that makes `@expo/agent-cli dev` safe to run unattended. A group whose bare name
-  // does something has to document what that something takes.
-  case 'group-help': {
-    Log.log(formatGroupHelp(resolution.group));
-    const { defaultAction, actions } = commandGroups[resolution.group]!;
-    if (!defaultAction) {
-      process.exit(EXIT_OK);
+    // @ref llp/0010-agent-conventions.rfc.md §Registry rules — the listing, and then the options of
+    // the action the bare name runs. `@expo/agent-cli dev --help` used to print only the two action names,
+    // so a caller checking the help of the command it was about to run never learned that `--plan`
+    // exists — the one flag that makes `@expo/agent-cli dev` safe to run unattended. A group whose bare name
+    // does something has to document what that something takes.
+    case 'group-help': {
+      const { defaultAction, actions } = commandGroups[resolution.group]!;
+      Log.log(formatGroupHelp(resolution.group));
+      if (!defaultAction) {
+        void exitAsync(EXIT_OK);
+        break;
+      }
+      runCommand(actions[defaultAction]!.load().then((exec) => exec(['--help'])));
+      break;
     }
-    // The action's own `--help` path prints its block and exits 0, so nothing follows this.
-    runCommand(actions[defaultAction]!.load().then((exec) => exec(['--help'])));
-    break;
-  }
 
-  // The listing comes first and the error last: the last line is what a driving agent acts on
-  // (llp/0006 "errors are prompts").
-  case 'unknown-action': {
-    logErrorListing(formatGroupHelp(resolution.group));
-    const error = new CommandError(
-      'UNKNOWN_ACTION',
-      unknownActionMessage(resolution.group, resolution.action)
-    );
-    error.suggestedCommand = `${PROGRAM_PREFIX} ${resolution.group} --help`;
-    runCommand(Promise.reject(error));
-    break;
-  }
+    // The listing comes first and the error last: the last line is what a driving agent acts on
+    // (llp/0006 "errors are prompts").
+    case 'unknown-action': {
+      logErrorListing(formatGroupHelp(resolution.group));
+      const error = new CommandError(
+        'UNKNOWN_ACTION',
+        unknownActionMessage(resolution.group, resolution.action)
+      );
+      error.suggestedCommand = `${PROGRAM_PREFIX} ${resolution.group} --help`;
+      runCommand(Promise.reject(error));
+      break;
+    }
 
-  // Options with no action used to print this listing and exit 0, which reads as success to an
-  // agent that then waits for output that never comes (llp/0010 §Registry rules).
-  case 'flags-without-action': {
-    logErrorListing(formatGroupHelp(resolution.group));
-    const error = new CommandError(
-      'UNKNOWN_ACTION',
-      flagsWithoutActionMessage(resolution.group, resolution.flags)
-    );
-    // For a group named after another CLI's verb this is that CLI's command, with these flags on
-    // it: `@expo/agent-cli build --platform ios` recovers with `npx eas build --platform ios`.
-    error.suggestedCommand = flagsWithoutActionSuggestion(resolution.group, resolution.flags);
-    runCommand(Promise.reject(error));
-    break;
-  }
+    // Options with no action used to print this listing and exit 0, which reads as success to an
+    // agent that then waits for output that never comes (llp/0010 §Registry rules).
+    case 'flags-without-action': {
+      logErrorListing(formatGroupHelp(resolution.group));
+      const error = new CommandError(
+        'UNKNOWN_ACTION',
+        flagsWithoutActionMessage(resolution.group, resolution.flags)
+      );
+      // For a group named after another CLI's verb this is that CLI's command, with these flags on
+      // it: `@expo/agent-cli build --platform ios` recovers with `npx eas build --platform ios`.
+      error.suggestedCommand = flagsWithoutActionSuggestion(resolution.group, resolution.flags);
+      runCommand(Promise.reject(error));
+      break;
+    }
 
-  case 'unknown-command': {
-    const error = new CommandError('UNKNOWN_COMMAND', unknownCommandMessage(resolution.command));
-    // One close name is a recovery to run; several are a choice, and the message lists them.
-    error.suggestedCommand = unknownCommandSuggestion(resolution.command);
-    runCommand(Promise.reject(error));
-    break;
-  }
+    case 'unknown-command': {
+      const error = new CommandError('UNKNOWN_COMMAND', unknownCommandMessage(resolution.command));
+      // One close name is a recovery to run; several are a choice, and the message lists them.
+      error.suggestedCommand = unknownCommandSuggestion(resolution.command);
+      runCommand(Promise.reject(error));
+      break;
+    }
 
-  case 'passthrough':
-    runCommand(
-      import('./passthrough').then((i) =>
-        i.agentCliPassthrough(resolution.command)(resolution.argv)
-      )
-    );
-    break;
+    case 'passthrough':
+      runCommand(
+        import('./passthrough').then((i) =>
+          i.agentCliPassthrough(resolution.command)(resolution.argv)
+        )
+      );
+      break;
+  }
 }
 
 /**

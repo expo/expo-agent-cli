@@ -142,7 +142,7 @@ export const agentCliSkills: Command = async (argv) => {
   if (args['--help']) {
     // The registry hands the action over as the first argument, whichever spelling was used; the
     // bare `skills` runs `sync`, so that is what its help documents.
-    printCommandHelp(SKILLS_HELP[String(args._[0] ?? 'sync')] ?? skillsSyncHelp);
+    return printCommandHelp(SKILLS_HELP[String(args._[0] ?? 'sync')] ?? skillsSyncHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli skills:sync -h` shows as fast as possible.

@@ -1,11 +1,5 @@
 import chalk from 'chalk';
 
-import type { EXIT_OK } from './exitCodes';
-
-// NOTE(@kitten): LogRespectingTerminal in instantiateMetro regressed on fatal errors and
-// logs may be swallowed before exiting. We redirect them to a direct write when we're about to exit
-let isExiting = false;
-
 export function time(label?: string): void {
   console.time(label);
 }
@@ -15,14 +9,6 @@ export function timeEnd(label?: string): void {
 }
 
 export function error(...message: string[]): void {
-  if (isExiting) {
-    // `console.error` may be patched to route through an async stderr queue
-    // (see LogRespectingTerminal in instantiateMetro.ts). On the exit path
-    // that queue has no chance to drain before `process.exit`, so write
-    // synchronously to bypass it.
-    process.stderr.write(message.join(' ') + '\n');
-    return;
-  }
   console.error(...message);
 }
 
@@ -33,10 +19,6 @@ export function exception(e: Error): void {
 }
 
 export function warn(...message: string[]): void {
-  if (isExiting) {
-    process.stderr.write(message.map((value) => chalk.yellow(value)).join(' ') + '\n');
-    return;
-  }
   console.warn(...message.map((value) => chalk.yellow(value)));
 }
 
@@ -64,10 +46,6 @@ export function resetStdoutTracking(): void {
 
 export function log(...message: string[]): void {
   wroteToStdout = true;
-  if (isExiting) {
-    process.stdout.write(message.join(' ') + '\n');
-    return;
-  }
   console.log(...message);
 }
 
@@ -97,16 +75,6 @@ export function clear(): void {
   process.stdout.write(process.platform === 'win32' ? '\x1B[2J\x1B[0f' : '\x1B[2J\x1B[3J\x1B[H');
 }
 
-/**
- * Print a message, such as help, and exit 0. A failure throws a `CommandError` instead, so
- * `--json` gets the error envelope.
- */
-export function exit(message: string, code: typeof EXIT_OK): never {
-  isExiting = true;
-  log(message);
-  process.exit(code);
-}
-
 // The re-export makes auto importing easier.
 export const Log = {
   time,
@@ -118,5 +86,4 @@ export const Log = {
   progress,
   debug,
   clear,
-  exit,
 };

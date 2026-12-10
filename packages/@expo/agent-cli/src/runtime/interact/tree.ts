@@ -94,7 +94,7 @@ export const agentCliRuntimeTree: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(runtimeTreeHelp);
+    return printCommandHelp(runtimeTreeHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli runtime:tree -h` shows as fast as possible.

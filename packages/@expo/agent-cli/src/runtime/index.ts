@@ -149,7 +149,7 @@ export const agentCliRuntime: Command = async (argv) => {
   if (args['--help']) {
     // The registry hands the action over as the first argument, whichever spelling was used, so
     // each action answers with its own block rather than with one that documents both.
-    printCommandHelp(args._[0] === 'errors' ? runtimeErrorsHelp : runtimeEvalHelp);
+    return printCommandHelp(args._[0] === 'errors' ? runtimeErrorsHelp : runtimeEvalHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli runtime:eval -h` shows as fast as possible.

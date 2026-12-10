@@ -76,7 +76,7 @@ export const agentCliPatch: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(patchHelp);
+    return printCommandHelp(patchHelp);
   }
 
   const { CommandError } = require('../utils/errors') as typeof import('../utils/errors');

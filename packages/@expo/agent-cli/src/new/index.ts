@@ -70,7 +70,7 @@ export const agentCliNew: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(newHelp);
+    return printCommandHelp(newHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli new -h` shows as fast as possible.

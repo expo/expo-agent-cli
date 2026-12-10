@@ -90,7 +90,7 @@ export const agentCliInspectBuildLog: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(inspectBuildLogHelp);
+    return printCommandHelp(inspectBuildLogHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli inspect:build-log -h` shows as fast as possible.

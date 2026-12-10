@@ -8,7 +8,34 @@
 // is the rest of the contract: that a help request exits 0, that it is on stdout, that the on-ramp
 // is reachable by all three spellings a caller will try, and that a `--json` run in a pipe carries
 // no escape sequences into the object.
-import { executeAgentCliAsync, readStubExpoInvocations, setupFixtureAsync } from '../utils';
+import path from 'node:path';
+
+import {
+  executeAgentCliAsync,
+  readEvents,
+  readStubExpoInvocations,
+  setupFixtureAsync,
+} from '../utils';
+
+describe('event logging for help and version', () => {
+  it.each([
+    { args: ['--version'] },
+    { args: ['--help'] },
+    { args: ['runtime'] },
+    { args: ['help', 'runtime'] },
+    { args: ['help', 'workflow'] },
+    { args: ['dev', '--help'] },
+  ])('flushes the invocation for $args', async ({ args }) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const eventsFile = path.join(projectRoot, 'events.jsonl');
+    const result = await executeAgentCliAsync(projectRoot, args, {
+      env: { LOG_EVENTS: eventsFile },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(readEvents(eventsFile)).toContainEqual(expect.objectContaining({ _e: 'root:init' }));
+  });
+});
 
 describe('npx @expo/agent-cli --help', () => {
   let projectRoot: string;

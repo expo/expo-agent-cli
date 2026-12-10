@@ -77,7 +77,7 @@ export const agentCliInstall: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(installHelp);
+    return printCommandHelp(installHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli install -h` shows as fast as possible.

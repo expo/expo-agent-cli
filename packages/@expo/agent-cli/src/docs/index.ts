@@ -96,7 +96,7 @@ export const agentCliDocsSync: Command = async (argv) => {
     }
   );
   if (args['--help']) {
-    printCommandHelp(docsSyncHelp);
+    return printCommandHelp(docsSyncHelp);
   }
 
   const { runDocsSyncAsync } = require('./docsAsync') as typeof import('./docsAsync');
@@ -123,7 +123,7 @@ export const agentCliDocsSearch: Command = async (argv) => {
     { argv, command: 'docs:search', positionalArgs: 'own' }
   );
   if (args['--help']) {
-    printCommandHelp(docsSearchHelp);
+    return printCommandHelp(docsSearchHelp);
   }
 
   const { runDocsSearchAsync } = require('./docsAsync') as typeof import('./docsAsync');

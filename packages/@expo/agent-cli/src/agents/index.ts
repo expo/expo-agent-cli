@@ -83,7 +83,7 @@ export const agentCliAgentsSetup: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(agentsSetupHelp);
+    return printCommandHelp(agentsSetupHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli agents:setup -h` shows as fast as possible.

@@ -20,8 +20,8 @@ type OfferEntry = { at: number; marks: string[] };
 
 let offerSubject: string | null = null;
 
-/** Turn offers on for this run. The launcher calls it for the command an agent or person typed. */
-export function setFeedbackOfferSubject(subject: string): void {
+/** Select the command eligible for a feedback offer, or clear it for help output. */
+export function setFeedbackOfferSubject(subject: string | null): void {
   offerSubject = subject;
 }
 

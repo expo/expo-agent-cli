@@ -50,7 +50,7 @@ export const agentCliDoctorCheck: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(doctorCheckHelp);
+    return printCommandHelp(doctorCheckHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli doctor:check -h` shows as fast as possible.

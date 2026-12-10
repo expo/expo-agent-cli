@@ -62,7 +62,7 @@ export const agentCliTypecheck: Command = async (argv) => {
   );
 
   if (args['--help']) {
-    printCommandHelp(typecheckHelp);
+    return printCommandHelp(typecheckHelp);
   }
 
   // Load modules after the help prompt so `npx @expo/agent-cli typecheck -h` shows as fast as possible.
