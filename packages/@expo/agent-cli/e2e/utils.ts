@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import type { EventCapture } from '2g/api';
 
 import { LAST_BUILD_FILE_NAME } from '../src/plan/lastBuild';
 import { pathFromEnv } from '../src/utils/pathLookup';
@@ -433,7 +434,7 @@ export function expoHomeOf(projectRoot: string): string {
 export function spawnAgentCli(
   cwd: string,
   args: string[] = [],
-  { env }: Pick<ExecuteOptions, 'env'> = {}
+  { env, capture }: Pick<ExecuteOptions, 'env'> & { capture?: EventCapture } = {}
 ): ChildProcess {
   // Strip `npm_config_minimum_release_age` inherited from the repo's bunfig.toml,
   // as it blocks recently published packages without the matching exclusion list.
@@ -453,7 +454,14 @@ export function spawnAgentCli(
     }
   }
 
-  return spawn(process.execPath, [bin, ...args], {
+  // An explicit file is needed for detached runs and must win over the test runner's IPC.
+  if (env?.LOG_EVENTS) {
+    delete processEnv.__eventLogIpc;
+    delete processEnv.__eventLogProcessOrigin;
+    delete processEnv.__eventLogDebug;
+  }
+
+  const options: SpawnOptions = {
     cwd,
     // Own process group, so `killAsync` can stop the `expo` subprocess the wrapper spawned too.
     detached: process.platform !== 'win32',
@@ -478,7 +486,10 @@ export function spawnAgentCli(
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  };
+  const child = spawn(process.execPath, [bin, ...args], capture?.spawnOptions(options) ?? options);
+  capture?.attach(child);
+  return child;
 }
 
 /** Collect the output of a child process, with ANSI escape codes removed. */
