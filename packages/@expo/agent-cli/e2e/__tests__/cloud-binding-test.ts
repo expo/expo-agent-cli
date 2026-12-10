@@ -343,6 +343,9 @@ it.each([
     await writeCloudBindingAsync(expoHome, root, { id, platform: active });
     list([{ id, platform: active.toUpperCase() }]);
     await writeCloudSessionFileAsync(root, id);
+    const binding = readBinding(root, active);
+    const dotenvPath = path.join(root, '.env.eas-simulator');
+    const dotenv = fs.readFileSync(dotenvPath, 'utf8');
     const flags = ['dev', `--${wanted}`, '--eas'];
     const eventsFile = path.join(root, 'events.jsonl');
     const result = await executeAgentCliAsync(root, [...flags, '--plan', '--json'], {
@@ -351,6 +354,8 @@ it.each([
     const plan = JSON.parse(result.stdout);
     expect(plan.reasons.join('\n')).toContain(`session ${id} is ${label} session`);
     expect(plan.steps).toEqual([]);
+    expect(plan.devServerPort).toBeUndefined();
+    expect(plan.easBuild).toBeUndefined();
     expect(readEvents(eventsFile).find((event) => event._e === 'cli:start_plan')).toMatchObject({
       mode: 'plan',
       steps: [],
@@ -359,7 +364,13 @@ it.each([
     expect(plan.followups.map((followup: { command: string }) => followup.command)).toEqual([
       'npx @expo/agent-cli dev:stop --eas',
     ]);
-    expect(stubEasArgs(root).map(([verb]) => verb)).not.toContain('simulator');
+    expect(
+      stubEasArgs(root)
+        .map(([verb]) => verb)
+        .filter((verb) => verb?.startsWith('simulator'))
+    ).toEqual(['simulator:list']);
+    expect(readBinding(root, active)).toEqual(binding);
+    expect(fs.readFileSync(dotenvPath, 'utf8')).toBe(dotenv);
   }
 );
 

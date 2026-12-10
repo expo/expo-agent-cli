@@ -145,7 +145,23 @@ async function planOrRunAsync(
         devServerRunning:
           plan.devServerPort?.state === 'running' && plan.devServerPort.phase === 'serving',
       });
-      emitPlanOnly(plan, state, options, refusal);
+      const blockedPlan = {
+        ...plan,
+        steps: [],
+        buildLocation: null,
+        easBuild: undefined,
+        devServerPort: stopped ? plan.devServerPort : undefined,
+        reasons: `Will refuse — ${refusal.message}`.split('\n'),
+      };
+      const followups: FollowUp[] = [];
+      if (followUpsEnabled(options.followups) && refusal.suggestedCommand) {
+        followups.push({
+          id: 'eas-session-platform-mismatch',
+          command: refusal.suggestedCommand,
+          why: 'Ends the existing EAS Simulator session so this worktree can switch platforms.',
+        });
+      }
+      emitPlanOnly(blockedPlan, state, options, followups);
       return null;
     }
 
@@ -259,31 +275,13 @@ function emitPlanOnly(
   plan: StartPlan,
   state: ProjectState,
   options: DevOptions,
-  refusal?: CommandError
-): void {
-  const followups: FollowUp[] = [];
-  if (refusal) {
-    plan = {
-      ...plan,
-      steps: [],
-      buildLocation: null,
-      reasons: `Will refuse — ${refusal.message}`.split('\n'),
-    };
-    if (followUpsEnabled(options.followups) && refusal.suggestedCommand) {
-      followups.push({
-        id: 'eas-session-platform-mismatch',
-        command: refusal.suggestedCommand,
-        why: 'Ends the existing EAS Simulator session so this worktree can switch platforms.',
-      });
-    }
-  } else if (followUpsEnabled(options.followups)) {
-    // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
-    followups.push(
-      ...buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
+  followups = followUpsEnabled(options.followups)
+    ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
+      buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
       })
-    );
-  }
+    : []
+): void {
   emitStartPlan(plan, { mode: 'plan', json: options.json, followups });
   reportFollowUps('dev', followups, { json: options.json });
 }
