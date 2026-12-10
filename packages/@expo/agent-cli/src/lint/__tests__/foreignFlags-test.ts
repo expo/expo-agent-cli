@@ -154,6 +154,7 @@ describe('the flags this CLI writes onto a command line', () => {
     // with `--template blank-typescript` and `--example with-router` both scaffolded and exited 0].
     // The clone rows are macOS osascript flags. A live run with -l JavaScript -e called
     // clonefile and produced a matching destination on APFS.
+    // npm 10 and 11 report effective tree settings via npm config list --json.
     // Verified against published eas-cli 28.0.0: whoami --json returned signed-out at exit 1.
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
@@ -174,6 +175,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--json  src/device/installExpoGo.ts",
           "--json  src/docs/autoSync.ts",
           "--json  src/impact/runtimeVersion.ts",
+          "--json  src/install/cloneWorktreeDependencies.ts",
           "--json  src/install/resolveOptions.ts",
           "--json  src/needsHuman/preflight.ts",
           "--json  src/patch/backends.ts",

@@ -53,6 +53,9 @@ describe('@expo/agent-cli install', () => {
 
       expect(result.exitCode).toBe(0);
       const report = JSON.parse(result.stdout);
+      const help = await executeAgentCliAsync(projectRoot, ['install', '--help']);
+      const helpKeys = help.stdout.match(/^    keys    (.+(?:\n {12}\S[^\n]*)*)/m)?.[1];
+      expect(helpKeys?.split(',').map((key) => key.trim())).toEqual(Object.keys(report));
       expect(Object.keys(report).sort()).toEqual([
         'check',
         'exitCode',

@@ -62,6 +62,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// Ask npm because environment variables and user/global npmrc files also affect the install.
+async function supportsNpmCloneAsync(cwd: string): Promise<boolean> {
+  const result = await spawnCaptureAsync('npm', ['config', 'list', '--json'], {
+    cwd,
+    timeoutMs: 5000,
+  });
+  if (result.exitCode !== 0) return false;
+  const config: unknown = JSON.parse(result.stdout);
+  if (!isRecord(config)) return false;
+
+  const defaults = {
+    'bin-links': true,
+    'dry-run': false,
+    'engine-strict': false,
+    force: false,
+    global: false,
+    'global-style': false,
+    'ignore-scripts': false,
+    include: [],
+    'install-links': false,
+    'install-strategy': 'hoisted',
+    'legacy-bundling': false,
+    'legacy-peer-deps': false,
+    omit: [],
+    'package-lock': true,
+    'package-lock-only': false,
+    'strict-peer-deps': false,
+    workspace: [],
+    workspaces: null,
+  };
+  return (
+    Object.entries(defaults).every(([key, value]) => isDeepStrictEqual(config[key], value)) &&
+    ['cpu', 'os', 'libc'].every((key) => config[key] == null)
+  );
+}
+
 function lockPackages(text: string): Record<string, unknown> | null {
   const lock: unknown = JSON.parse(text);
   return isRecord(lock) && lock.lockfileVersion === 3 && isRecord(lock.packages)
@@ -212,7 +248,8 @@ export async function tryCloneWorktreeDependenciesAsync(projectRoot: string): Pr
       manifest !== (await fs.readFile(path.join(source, 'package.json'), 'utf8')) ||
       (await existsAsync(path.join(source, '.npmrc'))) ||
       (await existsAsync(path.join(cwd, '.npmrc'))) ||
-      !(await matchesInstalledLockAsync({ lock, installedLock, manifest, source }))
+      !(await matchesInstalledLockAsync({ lock, installedLock, manifest, source })) ||
+      !(await supportsNpmCloneAsync(cwd))
     )
       return false;
 

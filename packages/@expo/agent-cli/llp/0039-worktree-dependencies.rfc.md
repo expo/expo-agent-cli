@@ -7,7 +7,8 @@
 A new worktree has no dependencies, even when the main checkout already has them. Bare `install`
 can reuse the main checkout's installed tree when npm's hidden lock describes the same packages as
 the worktree's lockfile. Comparing the two checkout lockfiles alone would miss a main checkout
-whose lockfile changed after its last install.
+whose lockfile changed after its last install. The clone is a snapshot of the installed tree and
+carries in-place edits to its files. The installed lock does not authenticate file contents.
 
 | Contract                                                                                                                                                                                     | Evidence                                           |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |

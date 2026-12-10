@@ -2,9 +2,10 @@
 //
 // A fresh clone has no node_modules, so `expo install` cannot read the SDK. A bare `install` then
 // runs the package manager's own install, and a named package is refused until it has.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import {
   executeAgentCliAsync,
@@ -108,7 +109,66 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
     expect(calls()).toEqual([{ args: ['install'], cwd }]);
   });
 
-  it.each(['match', 'different lockfile', 'stale install', 'missing source', 'missing binaries'])(
+  it.skipIf(process.platform !== 'darwin')(
+    'clones a real npm install and honors npm settings that change the installed tree',
+    async () => {
+      const fixture = getTemporaryPath();
+      const main = path.join(fixture, 'main');
+      const clone = path.join(fixture, 'clone');
+      const noBins = path.join(fixture, 'no bin links');
+      const manifest = { name: 'worktree-app', version: '1.0.0', dependencies: { expo: '54.0.0' } };
+      const execAsync = promisify(execFile);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: main, stdio: 'pipe' });
+      const config = path.join(fixture, 'npmrc');
+      const env = {
+        npm_config_userconfig: config,
+        npm_config_audit: 'false',
+        npm_config_fund: 'false',
+      };
+      fs.mkdirSync(main, { recursive: true });
+
+      try {
+        fs.writeFileSync(config, '');
+        fs.writeFileSync(path.join(main, 'package.json'), JSON.stringify(manifest));
+        await execAsync('npm', ['install'], { cwd: main, env: { ...process.env, ...env } });
+        git('init');
+        git('add', 'package.json', 'package-lock.json');
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
+        git('worktree', 'add', '--detach', clone);
+        git('worktree', 'add', '--detach', noBins);
+
+        const args = ['install', '--json', '--no-agent-skills'];
+        const result = await executeAgentCliAsync(clone, args, { env });
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          installed: true,
+          method: 'worktree-clone',
+        });
+        const executable = path.join(clone, 'node_modules', '.bin', 'expo');
+        expect((await execAsync(executable, ['--version'], { cwd: clone })).stdout.trim()).toBe(
+          manifest.dependencies.expo
+        );
+        const lock = fs.readFileSync(path.join(main, 'package-lock.json'), 'utf8');
+        expect(fs.readFileSync(path.join(clone, 'package-lock.json'), 'utf8')).toBe(lock);
+        const installedManifest = path.join('node_modules', 'expo', 'package.json');
+        const original = fs.readFileSync(path.join(main, installedManifest), 'utf8');
+        fs.appendFileSync(path.join(clone, installedManifest), '\n');
+        expect(fs.readFileSync(path.join(main, installedManifest), 'utf8')).toBe(original);
+
+        fs.writeFileSync(config, 'bin-links=false\n');
+        const fallback = await executeAgentCliAsync(noBins, args, { env });
+        expect(JSON.parse(fallback.stdout)).toMatchObject({
+          installed: true,
+          method: 'package-manager',
+        });
+        expect(fs.existsSync(path.join(noBins, 'node_modules', '.bin', 'expo'))).toBe(false);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+    120_000
+  );
+
+  it.each(['different lockfile', 'stale install', 'missing source', 'missing binaries'])(
     'should select the bootstrap path with a %s in the main checkout',
     async (scenario) => {
       const { projectRoot, parentDir, env, calls } = await setupUninstalledProjectAsync();
@@ -167,7 +227,6 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
           fs.appendFileSync(path.join(worktree, lockfile), '\n');
         }
 
-        const canClone = process.platform === 'darwin' && scenario === 'match';
         const result = await executeAgentCliAsync(
           worktree,
           ['install', '--json', '--no-agent-skills'],
@@ -175,12 +234,10 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
         );
         expect(JSON.parse(result.stdout)).toMatchObject({
           installed: true,
-          method: canClone ? 'worktree-clone' : 'package-manager',
+          method: 'package-manager',
         });
-        expect(calls()).toEqual(
-          canClone ? [] : [{ args: ['install'], cwd: fs.realpathSync.native(worktree) }]
-        );
-        expect(fs.readFileSync(path.join(worktree, lockfile), 'utf8')).toBe(canClone ? lock : '{}');
+        expect(calls()).toEqual([{ args: ['install'], cwd: fs.realpathSync.native(worktree) }]);
+        expect(fs.readFileSync(path.join(worktree, lockfile), 'utf8')).toBe('{}');
         expect(fs.readFileSync(path.join(projectRoot, lockfile), 'utf8')).toBe(lock);
       } finally {
         fs.rmSync(parentDir, { recursive: true, force: true });

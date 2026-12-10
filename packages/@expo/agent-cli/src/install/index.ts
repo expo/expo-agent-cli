@@ -43,6 +43,7 @@ export const installHelp: CommandHelp = {
       'packages',
       'installed',
       'exitCode',
+      'method',
       'impact',
       'skillPackages',
       'check',
@@ -50,6 +51,7 @@ export const installHelp: CommandHelp = {
     ],
   },
   notes: [
+    'Bare install may clone the main checkout’s npm dependencies, including in-place edits.',
     `The expo install flags are forwarded to the project's Expo CLI: --check, --dev, --fix,`,
     `--npm, --pnpm, --yarn, --bun. Run "npx expo install --help" for what they do.`,
     `${PROGRAM_PREFIX} add is this same command, because expo add is expo install.`,
