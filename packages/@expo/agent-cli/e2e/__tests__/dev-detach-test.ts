@@ -655,20 +655,8 @@ describe('@expo/agent-cli dev --detach', () => {
         };
         const logLine = `Log: ${path.join(fs.realpathSync.native(projectRoot), DETACHED_LOG_PATH)} (read it with "npx @expo/agent-cli dev:logs")`;
         try {
-          const child = spawnAgentCli(
-            projectRoot,
-            [
-              'dev',
-              '--ios',
-              '--local',
-              '--no-open',
-              '--detach',
-              '--wait-ready',
-              '--json',
-              ...flags,
-            ],
-            { env }
-          );
+          const argv = ['dev', '--ios', '--local', '--no-open', '--detach', '--wait-ready'];
+          const child = spawnAgentCli(projectRoot, [...argv, '--json', ...flags], { env });
           const output = collectOutput(child);
           expect(await waitForAsync(() => output.stderr.includes(logLine), 4000), output.all).toBe(
             true
