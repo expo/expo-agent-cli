@@ -5,7 +5,7 @@
 import type { DevServerLockInfo } from '../devLock/types';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
-import { readRebuildNeedAsync } from '../plan/rebuildNeed';
+import { readRebuildNeedAsync, rebuildNeed } from '../plan/rebuildNeed';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { StartPlan } from '../project/types';
@@ -35,7 +35,7 @@ export interface UntrackedPortClaim {
 
 export const NO_CLAIM: UntrackedPortClaim = { claimedPort: null, reasons: [] };
 
-/** Pick the dev server port and set it on every step that serves. With a live lock, list no steps. */
+/** Show the steps after a required restart, or pick a port for a plan that can start now. */
 export async function planDevServerPortAsync(
   projectRoot: string,
   lock: DevServerLockInfo | null,
@@ -49,15 +49,23 @@ export async function planDevServerPortAsync(
   let plan: StartPlan = forwardedPlan;
   if (lock) {
     // Only a plan gets here with a live lock; a run stopped on it before the probe.
-    const running = await runningDevServerAsync(projectRoot, lock, {
+    const current = await runningDevServerAsync(projectRoot, lock, {
       readRebuildNeed: () =>
         options.deviceBackend === 'eas'
           ? Promise.resolve('none')
           : readRebuildNeedAsync(projectRoot, options.platform, forwardedPlan, options),
     });
+    // A cloud plan already looked for a finished build of the requested fingerprint.
+    // The local app check cannot tell what an EAS session can run.
+    const running =
+      current.phase === 'serving' &&
+      options.deviceBackend === 'eas' &&
+      (lock.easPlatform == null || lock.easPlatform === options.platform)
+        ? { ...current, rebuild: rebuildNeed(forwardedPlan, null) }
+        : current;
     plan = {
       ...forwardedPlan,
-      steps: [],
+      steps: running.rebuild === 'none' ? [] : forwardedPlan.steps,
       reasons: [...forwardedPlan.reasons, devServerRunningReason(running)],
       devServerPort: {
         port: lock.port,

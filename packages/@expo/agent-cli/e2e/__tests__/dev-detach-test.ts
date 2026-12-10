@@ -809,6 +809,23 @@ describe('@expo/agent-cli dev --detach', () => {
           suggestedCommand: `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --local --json --detach --wait-ready`,
         });
         expect(error.message).not.toContain('smoke --');
+
+        const planned = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--local', '--json', '--plan'],
+          { env }
+        );
+        expect(planned.exitCode, planned.stderr).toBe(0);
+        const plan = JSON.parse(planned.stdout);
+        expect(plan.steps).toContainEqual(
+          expect.objectContaining({ argv: expect.arrayContaining(['expo', `run:${platform}`]) })
+        );
+        expect(plan.followups).toEqual([
+          expect.objectContaining({
+            id: 'dev-server-restart',
+            command: error.suggestedCommand,
+          }),
+        ]);
       }
     } finally {
       await killAsync(server);

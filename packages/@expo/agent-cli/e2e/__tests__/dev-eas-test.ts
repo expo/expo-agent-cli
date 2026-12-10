@@ -1272,24 +1272,43 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     ]);
   });
 
-  it('builds when EAS has a finished build of another fingerprint only', async () => {
-    const projectRoot = await setupAsync('dev-client-fresh-app');
-
-    const result = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--eas', '--plan', '--json'],
-      {
-        env: {
-          STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
-          STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
-        },
+  it.each(['ios', 'android'])(
+    'keeps the %s EAS build steps beside a serving dev server and suggests a restart',
+    async (platform) => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      const port = await freePortAsync();
+      const env = {
+        ...stubExpoEnv(projectRoot),
+        STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
+        STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
+      };
+      const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
+        env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
+      });
+      try {
+        expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--eas', '--plan', '--json'],
+          { env }
+        );
+        expect(result.exitCode, result.stderr).toBe(0);
+        const plan = JSON.parse(result.stdout);
+        expect(plan.steps.map((step: { argv: string[] }) => step.argv)).toContainEqual([
+          'eas',
+          ...easBuildArgs(platform),
+        ]);
+        expect(plan.followups).toEqual([
+          expect.objectContaining({
+            id: 'dev-server-restart',
+            command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --detach --wait-ready`,
+          }),
+        ]);
+      } finally {
+        await killAsync(server);
       }
-    );
-
-    const plan = JSON.parse(result.stdout);
-    expect(plan.easBuild).toBeUndefined();
-    expect(plan.steps.map((step: { argv: string[] }) => step.argv[1])).toContain('build');
-  });
+    }
+  );
 });
 
 // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
