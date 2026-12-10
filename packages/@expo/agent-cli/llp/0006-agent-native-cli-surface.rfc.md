@@ -144,7 +144,7 @@ The rules are data rather than string matching (`src/commandRegistry.ts`). Three
 - The help cannot drift. `helpSections` groups the surface by the job at hand. A unit test pins that every name in all three lists appears in exactly one section. What each of those screens actually says is [[0024-cli-ui]]. The registry carries the data all of it reads: a one-line `summary` and a lazy `help` loader on every entry, and the `workflow` map.
 - Adding a command is one entry. No `switch`, no CLI framework.
 
-Implemented: `start` and `install` add skill sync and follow-ups to `expo start` and `expo install`, and forward every other argument untouched. The plan-first engine is the `dev` verb. The forwarded set runs through `src/passthrough/`, which spawns the project's `expo` CLI with stdio inherited, forwards the exit code, emits one `cli:expo_passthrough` event, and adds nothing else.
+Implemented: `start` and `install` add skill sync and follow-ups to `expo start` and `expo install`, and forward every other argument untouched. The plan-first engine is the `dev` verb. The forwarded set runs through `src/passthrough/`, which spawns the project's `expo` CLI with stdio inherited, forwards the exit code, and emits one `cli:expo_passthrough` event. With terminal output and redirected stdin, `lint` also sets `CI=1` for the Expo CLI so it configures a missing ESLint setup without waiting for input (e2e `lint-test.ts`).
 
 ## Testing
 
