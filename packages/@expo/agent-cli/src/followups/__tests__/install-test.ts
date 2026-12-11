@@ -17,6 +17,17 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
 }
 
 describe(buildInstallFollowUps, () => {
+  it('puts stopping Metro immediately before the native build and caps the result', () => {
+    const input = {
+      reports: [report({ impact: 'native-module', action: 'prebuild-and-build' })],
+      packagesWithSkills: ['expo-sqlite'],
+      metroRunning: true,
+    };
+    const followups = buildInstallFollowUps(input);
+    expect(ids(followups)).toEqual(['dev-stop', 'dev', 'skills-show']);
+    expect(followups[0]?.why).toContain(followups[1]?.command);
+  });
+
   it(`should offer nothing when nothing was classified`, () => {
     expect(buildInstallFollowUps({ reports: [], packagesWithSkills: [] })).toEqual([]);
   });

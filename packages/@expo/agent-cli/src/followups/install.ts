@@ -15,6 +15,8 @@ export interface InstallFollowUpInput {
   reports: InstallImpactReport[];
   /** Packages of this install that ship an agent skill. */
   packagesWithSkills: string[];
+  /** This project has a managed Metro server in its serving phase. */
+  metroRunning?: boolean;
 }
 
 /**
@@ -27,21 +29,33 @@ export interface InstallFollowUpInput {
 export function buildInstallFollowUps({
   reports,
   packagesWithSkills,
+  metroRunning,
 }: InstallFollowUpInput): FollowUp[] {
-  if (!reports.length) {
-    return [];
-  }
-
   const followups: FollowUp[] = [];
   const rebuild = reports.filter((report) => REBUILD_ACTIONS.includes(report.action));
+  const rebuildCommand = rebuild.length ? devCommand(hostPlatform()) : null;
 
-  if (rebuild.length) {
+  if (metroRunning) {
+    followups.push({
+      id: 'dev-stop',
+      command: `${PROGRAM_PREFIX} dev:stop`,
+      why: rebuildCommand
+        ? `Stop Metro so the native build can run, then run "${rebuildCommand}".`
+        : 'If this install changed dependencies, restart Metro before checking the app. Stop it, then repeat the original dev or start command.',
+    });
+  }
+
+  if (!reports.length) {
+    return followups;
+  }
+
+  if (rebuildCommand) {
     followups.push({
       id: 'dev',
-      command: devCommand(hostPlatform()),
+      command: rebuildCommand,
       why: rebuildReason(rebuild),
     });
-  } else {
+  } else if (!metroRunning) {
     // The command named here used to be `runtime:errors`, which reloads nothing — so the sentence
     // said "reloading the app is enough" and then handed over a command that only watches one
     // [observed — friction run 3, F31]. `reload` is the step the sentence describes, and its own
