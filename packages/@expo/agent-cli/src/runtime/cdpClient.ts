@@ -194,6 +194,8 @@ export interface CdpClientOptions {
   signal?: AbortSignal;
   /** Dev server (Metro) URL, without a trailing slash, e.g. `http://127.0.0.1:8081`. */
   metroUrl: string;
+  /** A target already selected in the caller’s scope. Skips target discovery. */
+  selectedTarget?: CdpTarget;
   targetSelector?: CdpTargetSelector;
   createWebSocket?: (url: string) => WebSocket;
   /**
@@ -232,7 +234,9 @@ export class CdpClient {
     return { appId: typeof appId === 'string' ? appId : '', scope: this.options.targetSelection };
   }
 
-  constructor(private readonly options: CdpClientOptions) {}
+  constructor(private readonly options: CdpClientOptions) {
+    this.selectedTarget = options.selectedTarget;
+  }
 
   private async listTargetsAsync(): Promise<CdpTarget[]> {
     const response = await fetch(

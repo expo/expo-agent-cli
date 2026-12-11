@@ -314,11 +314,18 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
     '--wait-ready on iOS %s',
     async (_case, globals, port, error) => {
       const { projectRoot, env } = await setupIosAsync('go-app');
+      const { evaluate } = appRuntime(globals);
       const runtime = await startStubDevServerAsync({
         projectRoot,
         targets: [],
-        inspectorEvaluate: appRuntime(globals).evaluate,
-        inspectorErrors: { android: 'Unrelated Android error', ...(error ? { sim: error } : {}) },
+        inspectorEvaluate: (expression, device) => {
+          const value = evaluate(expression);
+          if (error && device === 'sim' && value === 'bundle:ran') {
+            fs.writeFileSync(path.join(projectRoot, 'stub-expo-target-unlisted'), '');
+          }
+          return value;
+        },
+        inspectorErrors: error ? { sim: error } : { android: 'Unrelated Android error' },
       });
       const target = runtimeTarget('sim', {
         appId: 'host.exp.Exponent',
@@ -338,6 +345,7 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
               ...env,
               ...WAIT_ENV,
               STUB_EXPO_TARGETS: JSON.stringify([other, target]),
+              STUB_EXPO_UNLIST_TARGET_ID: target.id,
               AGENT_CLI_DEV_APP_WAIT_MS: '1500',
             },
             reject: false,

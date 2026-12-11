@@ -87,14 +87,14 @@ async function probeUntilAsync(devServerUrl: string, deadline: number, stillWant
 /**
  * How a wait for a loaded app ended.
  *
- * - `loaded`: the scope holds `targets`, and the runtime did not answer that no bundle ran.
+ * - `loaded`: the scope holds `targets`, and the runtime did not answer that no bundle ran. The selected debugger target is available when selection succeeded.
  * - `not-loaded`: the scope held `targets`, and the runtime answered that no bundle ran.
  * - `not-attached`: the scope held no target at the deadline. `devServerAnswered` is whether any
  *   poll of the wait reached the dev server.
  * - `abandoned`: the caller's `stillWanted` said no first.
  */
 export type LoadedAppWait =
-  | { kind: 'loaded'; targets: number; loaded: true | null }
+  | { kind: 'loaded'; targets: number; loaded: true | null; target: CdpTarget | null }
   | { kind: 'not-loaded'; targets: number }
   | { kind: 'not-attached'; devServerAnswered: boolean }
   | { kind: 'abandoned' };
@@ -127,14 +127,11 @@ export async function waitForLoadedAppAsync(
     stillWanted = () => true,
     staleTargetIds = [],
     requireLoaded = false,
-    onLoadedTarget,
   }: {
     stillWanted?: () => boolean;
     staleTargetIds?: readonly string[];
     /** Keep polling an unreadable runtime until it confirms bundle execution or time runs out. */
     requireLoaded?: boolean;
-    /** Observe the same scoped target that answered the bundle probe. */
-    onLoadedTarget?: (target: CdpTarget | null) => Promise<void>;
   } = {}
 ): Promise<LoadedAppWait> {
   const stale = new Set(staleTargetIds);
@@ -154,11 +151,8 @@ export async function waitForLoadedAppAsync(
       if (loaded === false) {
         seen = { kind: 'not-loaded', targets: read.length };
       } else {
-        seen = { kind: 'loaded', targets: read.length, loaded };
-        if (loaded || !requireLoaded) {
-          await onLoadedTarget?.(target);
-          return seen;
-        }
+        seen = { kind: 'loaded', targets: read.length, loaded, target };
+        if (loaded || !requireLoaded) return seen;
       }
     }
     if (!stillWanted()) return { kind: 'abandoned' };
