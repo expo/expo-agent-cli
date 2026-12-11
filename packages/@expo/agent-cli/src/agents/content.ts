@@ -60,6 +60,7 @@ export function generateAgentsMdBlock({ projectName, packageSkills }: AgentsMdCo
     `- \`${PROGRAM_PREFIX} status --assert js-only\` — a gate on what a change costs: exit 20 when it costs more than the class named, 22 when nothing could be measured, 0 otherwise`,
     `- \`${PROGRAM_PREFIX} dev --<platform>\` — get the app onto that platform's device: it prints the plan, then runs it. The platform flag (--ios, --android, --web) is required; add --plan to print the steps without running them`,
     `- \`${PROGRAM_PREFIX} start\` — \`expo start\` and nothing else: a dev server no planning may touch`,
+    `- If Metro is running when you add a platform-specific file (such as \`*.web.ts\`) or add, edit, or remove Metro config, run \`${PROGRAM_PREFIX} dev:stop\` and repeat the original dev or start command before checking the app.`,
     `- \`${PROGRAM_PREFIX} install <pkg>\` — install a package and report what it changes natively`,
     `- \`${PROGRAM_PREFIX} install --fix\` — fix incompatible package versions using Expo's SDK-compatible version resolution`,
     `- \`${PROGRAM_PREFIX} lint\` — run the project's Expo lint command`,

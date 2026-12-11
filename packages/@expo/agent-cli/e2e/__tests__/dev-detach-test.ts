@@ -746,6 +746,9 @@ describe('@expo/agent-cli dev --detach', () => {
           expect(repeated.exitCode, repeated.all).toBe(20);
           expect(JSON.parse(repeated.stdout).error).toMatchObject({
             code: 'DEV_SERVER_RUNNING',
+            message: expect.stringMatching(
+              /platform-specific file.*Metro config.*dev:stop.*run this command again/
+            ),
             data: { port, pid, phase: 'serving' },
             suggestedCommand: `npx @expo/agent-cli smoke --${repeatPlatform}`,
           });

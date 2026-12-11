@@ -57,7 +57,7 @@ export const RUN_PHASE: Record<
     why: () =>
       `one project has one dev server. A second one could not hold this project's lock, so "${PROGRAM_PREFIX} status" and "${PROGRAM_PREFIX} dev:stop" could not see it.`,
     how: ({ smoke, navigate }) =>
-      `use the running server ("${smoke}" checks its bundle and its app, "${navigate}" opens a route), ${stopAndRetry}`,
+      `if you installed dependencies, added a platform-specific file, or changed the Metro config, stop the server with "${PROGRAM_PREFIX} dev:stop" and run this command again. Otherwise use the running server ("${smoke}" checks its bundle and its app, "${navigate}" opens a route).`,
   },
   starting: {
     state: (at) => `This project's dev server is starting on port ${at.port}${pidOf(at)}`,

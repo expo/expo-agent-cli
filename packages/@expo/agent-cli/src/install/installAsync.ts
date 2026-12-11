@@ -1,3 +1,4 @@
+import { readDevServerLockAsync } from '../devLock';
 import { refreshDocsAfterInstallAsync } from '../docs/autoSync';
 import { buildInstallFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { FollowUp } from '../followups/types';
@@ -188,14 +189,20 @@ async function reportAsync(
 ): Promise<void> {
   // Only when something reads it: the follow-up wording, or the JSON report. Walking the
   // dependency graph for an answer nobody prints is work an install does not owe anyone.
-  const wanted = followUpsEnabled(plan.followups) && impact.length > 0;
+  const wanted = followUpsEnabled(plan.followups);
   const skillPackages =
-    plan.agentSkills && exitCode === 0 && (plan.json || wanted)
+    plan.agentSkills && exitCode === 0 && (plan.json || (wanted && impact.length > 0))
       ? await listSkillPackagesAsync(projectRoot, plan.packages)
       : [];
 
+  const server =
+    wanted && exitCode === 0 && !plan.check ? await readDevServerLockAsync(projectRoot) : null;
   const followups: FollowUp[] = wanted
-    ? buildInstallFollowUps({ reports: impact, packagesWithSkills: skillPackages })
+    ? buildInstallFollowUps({
+        reports: impact,
+        packagesWithSkills: skillPackages,
+        metroRunning: server?.phase === 'serving',
+      })
     : [];
 
   // The project's own manifest, read only when the check failed: a passing check has nothing to

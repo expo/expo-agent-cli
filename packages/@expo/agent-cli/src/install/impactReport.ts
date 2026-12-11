@@ -17,7 +17,8 @@ const IMPACT_LABELS: Record<InstallImpact, string> = {
 /** What has to rerun, in the words of the commands that do it. */
 const ACTION_LABELS: Record<InstallImpactReport['action'], string> = {
   none: 'nothing has to rerun',
-  reload: 'reload the app, the native runtime is unchanged',
+  reload:
+    'reload the app after Metro sees the installed packages (the native runtime is unchanged)',
   'prebuild-and-build': `run "${PROGRAM_PREFIX} prebuild", then build and install the app again`,
   'native-sync': 'run pod install / gradle sync, then build and install the app again',
 };
