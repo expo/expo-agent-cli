@@ -1273,24 +1273,63 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     ]);
   });
 
-  it('builds when EAS has a finished build of another fingerprint only', async () => {
-    const projectRoot = await setupAsync('dev-client-fresh-app');
-
-    const result = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--eas', '--plan', '--json'],
-      {
-        env: {
-          STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
-          STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
-        },
+  it.each(['ios', 'android'])(
+    'keeps the %s EAS build steps beside a serving dev server and suggests a restart',
+    async (platform) => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      const port = await freePortAsync();
+      const env = {
+        ...stubExpoEnv(projectRoot),
+        STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
+        STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
+      };
+      const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
+        env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
+      });
+      try {
+        expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+        const statusUrl = `http://127.0.0.1:${port}/status`;
+        expect(
+          await waitForAsync(
+            () =>
+              fetch(statusUrl).then(
+                (response) => response.ok,
+                () => false
+              ),
+            5000
+          )
+        ).toBe(true);
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--eas', '--plan', '--json', '--port', '19001'],
+          { env }
+        );
+        expect(result.exitCode, result.stderr).toBe(0);
+        const plan = JSON.parse(result.stdout);
+        expect(plan.steps.map((step: { argv: string[] }) => step.argv)).toContainEqual([
+          'eas',
+          ...easBuildArgs(platform),
+        ]);
+        expect(plan.steps.find((step: { id: string }) => step.id === 'start').argv).toEqual([
+          'expo',
+          'start',
+          '--dev-client',
+          '--tunnel',
+          '--port',
+          '19001',
+        ]);
+        expect(plan.devServerPort).toMatchObject({ state: 'running', port });
+        expect(plan.followups).toEqual([
+          expect.objectContaining({
+            id: 'dev-server-restart',
+            command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --port 19001 --detach --wait-ready`,
+          }),
+        ]);
+      } finally {
+        await killAsync(server);
       }
-    );
-
-    const plan = JSON.parse(result.stdout);
-    expect(plan.easBuild).toBeUndefined();
-    expect(plan.steps.map((step: { argv: string[] }) => step.argv[1])).toContain('build');
-  });
+    }
+  );
 });
 
 // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
