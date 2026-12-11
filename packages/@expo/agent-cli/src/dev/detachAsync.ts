@@ -591,13 +591,13 @@ async function neverServedErrorAsync(
   building: DevServerLockInfo | null
 ): Promise<CommandError> {
   const { projectRoot, options, startedAt } = context;
-  // A device refusal in the child ends it before any lock, and reaches the caller unchanged.
   const verdict = child.exit
     ? await waitForChildVerdictAsync(child.logFile)
     : readChildVerdictSync(child.logFile);
-  const relayed = relayedSpawnRefusal(verdict);
+  const relayed = relayedSpawnRefusal(verdict, options.port, child.logFile);
   if (relayed) {
-    child.discardLog();
+    // A port refusal can follow a serving attempt. Keep the subprocess output for diagnosis.
+    if (relayed.code !== 'PORT_IN_USE') child.discardLog();
     return relayed;
   }
   if (building == null) {
@@ -636,7 +636,7 @@ async function followForeignLockAsync(
 ): Promise<DetachedRun> {
   const { options, startedAt } = context;
   const verdict = await waitForChildVerdictAsync(child.logFile, startedAt);
-  const refusal = relayedSpawnRefusal(verdict);
+  const refusal = relayedSpawnRefusal(verdict, options.port, child.logFile);
   // Exit 20 also covers failures such as PORT_IN_USE. Only the child's code identifies a lock refusal.
   if (refusal == null) {
     throw notStartedError(

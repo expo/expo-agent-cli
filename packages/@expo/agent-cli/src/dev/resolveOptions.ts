@@ -4,6 +4,7 @@ import {
   resolvePlatformFlag,
 } from '../plan/platformFlags';
 import type { DeviceBackend, PlanPlatform } from '../plan/types';
+import { rerunDevCommand } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
 import { resolveDeviceBackend } from '../settings/parse';
 import { CONFIG_LOCATION } from '../settings/read';
@@ -148,7 +149,7 @@ export function resolveDevOptions(
   const detach = argv.includes('--detach');
   const waitReady = argv.includes('--wait-ready');
   if (waitReady && !detach) {
-    throw waitReadyWithoutDetach(example);
+    throw waitReadyWithoutDetach(example, argv);
   }
   if (detach && argv.includes('--plan')) {
     throw detachWithPlan(example);
@@ -335,7 +336,8 @@ function opposite(what: string, why: string, how: string, suggestedCommand: stri
 }
 
 /** `--wait-ready` waits for a dev server this run would not have started. */
-function waitReadyWithoutDetach(example: string): CommandError {
+function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandError {
+  const command = rerunDevCommand(example, argv);
   // The smoke example needs a device platform, which `web` is not.
   const smokeExample = example === 'web' ? 'ios' : example;
   const error = new CommandError(
@@ -343,10 +345,10 @@ function waitReadyWithoutDetach(example: string): CommandError {
     [
       `--wait-ready only means something with --detach, and --detach was not passed.`,
       `Why: without --detach this command runs the dev server in the foreground and does not return until it stops, so there is no moment at which it could report that the bundler is ready.`,
-      `How: pass both ("${PROGRAM_PREFIX} dev --${example} --detach --wait-ready"), or check a dev server that is already running with "${PROGRAM_PREFIX} smoke --${smokeExample}".`,
+      `How: pass both ("${command}"), or check a dev server that is already running with "${PROGRAM_PREFIX} smoke --${smokeExample}".`,
     ].join('\n')
   );
-  error.suggestedCommand = `${PROGRAM_PREFIX} dev --${example} --detach --wait-ready`;
+  error.suggestedCommand = `${command}`;
   return error;
 }
 

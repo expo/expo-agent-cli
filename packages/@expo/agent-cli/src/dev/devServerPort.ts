@@ -6,11 +6,11 @@ import type { DevServerLockInfo } from '../devLock/types';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
 import { readRebuildNeedAsync } from '../plan/rebuildNeed';
-import type { PlanPlatform } from '../plan/types';
+import { rerunDevCommand } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
-import { isDevServerStep, withDevServerPort } from './forwardedArgs';
+import { isDevServerStep, withDevServerPort, withPortArg } from './forwardedArgs';
 import { findFreePortAsync, formatPortMove, resolvePlannedPortAsync } from './portCollision';
 import { findPortListenerAsync } from './portListener';
 import type { DevOptions } from './resolveOptions';
@@ -73,7 +73,7 @@ export async function planDevServerPortAsync(
         ? { port: claim.claimedPort, movedFrom: null, bindable: true }
         : await resolvePlannedPortAsync(options.port);
     if (!planned.bindable && options.port != null && options.mode !== 'plan') {
-      throw await portDemandedError(options.port, options.platform);
+      throw await portDemandedError(options.port, options);
     }
     plan = {
       ...withDevServerPort(forwardedPlan, planned.port),
@@ -220,7 +220,7 @@ async function stopForRunAsync(
 /** The failure for a named `--port` that is taken. An outcome (llp/0010 §Exit codes). */
 export async function portDemandedError(
   port: number,
-  platform: PlanPlatform
+  { platform, callerArgv }: Pick<DevOptions, 'platform' | 'callerArgv'>
 ): Promise<CommandError> {
   const [listener, free] = await Promise.all([
     findPortListenerAsync(port),
@@ -230,19 +230,21 @@ export async function portDemandedError(
     ? `pid ${listener.pid}${listener.command ? ` (${listener.command})` : ''}`
     : 'a process this machine would not name';
 
+  const retry =
+    free == null
+      ? null
+      : rerunDevCommand(platform, withPortArg(callerArgv, free), { preserveRunMode: true });
+  const stop = `${PROGRAM_PREFIX} dev:stop --port ${port} --force`;
   const error = new CommandError(
     'PORT_IN_USE',
     [
       `Port ${port} is taken, so no dev server was started on it.`,
       `Why: ${holder} is listening on it, and --port ${port} is a requirement rather than a preference — moving the dev server to another port would leave every URL and every command that names ${port} pointing at nothing.`,
-      `How: free the port with "${PROGRAM_PREFIX} dev:stop --port ${port} --force", which stops it only when it answers as an Expo dev server${listener ? ` and pid ${listener.pid} looks like one` : ''}${free == null ? '' : `, or start on a free port instead with "${PROGRAM_PREFIX} dev --${platform} --port ${free}"`}. Leaving --port out lets this command pick a free port on its own.`,
+      `How: free the port with "${stop}", which stops it only when it answers as an Expo dev server${listener ? ` and pid ${listener.pid} looks like one` : ''}${retry == null ? '' : `, or start on a free port instead with "${retry}"`}. Leaving --port out lets this command pick a free port on its own.`,
     ].join('\n')
   );
   // Never the command that just failed: it would stop in exactly the same place.
-  error.suggestedCommand =
-    free == null
-      ? `${PROGRAM_PREFIX} dev:stop --port ${port} --force`
-      : `${PROGRAM_PREFIX} dev --${platform} --port ${free}`;
+  error.suggestedCommand = retry ?? stop;
   error.exitCode = EXIT_OUTCOME_FAILED;
   return error;
 }

@@ -82,7 +82,7 @@ export class DevServerStepRunner {
 
     const { options } = this;
     if (options.port != null) {
-      throw await portDemandedError(options.port, options.platform);
+      throw await portDemandedError(options.port, options);
     }
     const askedPort = readPortArg(args) ?? defaultMetroPort();
     scope.steps.assertNotInterrupted();

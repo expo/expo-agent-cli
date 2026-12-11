@@ -370,11 +370,9 @@ function devRerun(
     ...savedRequestArgs(request, backend),
     ...(recoveryPort != null ? ['--port', String(recoveryPort)] : []),
   ];
-  const devCommand = rerunDevCommand(
-    platform,
-    devArgs,
-    backend === 'eas' ? undefined : request?.device
-  );
+  const devCommand = rerunDevCommand(platform, devArgs, {
+    device: backend === 'eas' ? undefined : request?.device,
+  });
   return { backend, devArgs, devCommand };
 }
 
