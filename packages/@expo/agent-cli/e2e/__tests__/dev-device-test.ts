@@ -356,6 +356,10 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
         if (error) {
           expect(result.exitCode).toBe(20);
           expect(report.error.code).toBe('DEV_APP_REPORTED_ERRORS');
+          expect(report.error.message).toContain(
+            `--- BEGIN UNTRUSTED APP OUTPUT ---\n${error}\n--- END UNTRUSTED APP OUTPUT ---`
+          );
+          expect(report.error.message).toContain('start a new error observation');
           expect(report.error.suggestedCommand).toBe('npx @expo/agent-cli runtime:errors --ios');
           expect((await fetch(`http://127.0.0.1:${port}/status`)).ok).toBe(true);
           return;

@@ -7,9 +7,13 @@ import { PROGRAM_PREFIX } from '../programName';
 import type { LoadedAppWait } from '../runtime/appLoaded';
 import type { CdpTarget } from '../runtime/cdpClient';
 import { resolveScopeAsync } from '../runtime/resolveTargetSelection';
-import { CdpRuntimeErrorCollector } from '../runtime/runtimeErrorCollector';
+import {
+  CdpRuntimeErrorCollector,
+  type RuntimeErrorRecord,
+} from '../runtime/runtimeErrorCollector';
 import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
-import { EMPTY_DEVICE_INVENTORY, type TargetSelection } from '../runtime/targetSelection';
+import type { TargetSelection } from '../runtime/targetSelection';
+import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
 
 export interface DevAppOpen {
@@ -100,9 +104,9 @@ export async function waitForDevAppAsync(
   const waitedMs = Date.now() - startedAt;
   switch (wait.kind) {
     case 'loaded': {
-      const count = await readStartupErrorCountAsync(lock.url, wait.target, targetSelection);
+      const errors = await readStartupErrorsAsync(wait.target, targetSelection);
       if (!stillWanted()) return { gone: 'exited' };
-      reportStartupErrors(count, lock, opened.platform);
+      reportStartupErrors(errors, lock, opened.platform);
       return { attached: true, loaded: wait.loaded, waitedMs: Date.now() - startedAt };
     }
     case 'abandoned':
@@ -116,19 +120,23 @@ export async function waitForDevAppAsync(
 }
 
 function reportStartupErrors(
-  count: number | null,
+  errors: RuntimeErrorRecord[] | null,
   lock: DevServerLockInfo,
   platform: NativePlatform
 ): void {
-  if (count === 0) return;
   const command = `${PROGRAM_PREFIX} runtime:errors --${platform}`;
-  if (count == null) {
+  if (errors == null) {
     Log.warn(`Could not read runtime errors from the attached app. Try: ${command}`);
     return;
   }
+  const [first] = errors;
+  if (!first) return;
+  const count = errors.length;
+  const message = first.message.length > 1000 ? `${first.message.slice(0, 1000)}…` : first.message;
+  const diagnostic = wrapUntrustedAppOutput(message);
   const error = new CommandError(
     'DEV_APP_REPORTED_ERRORS',
-    `The app attached and reported ${count} runtime error(s). The dev server is still running at ${lock.url}.\nHow: run "${command}" to read the errors.`
+    `The app attached and reported ${count} runtime error(s). The dev server is still running at ${lock.url}.\nFirst observed error:\n${diagnostic}\nHow: run "${command}" to start a new error observation.`
   );
   error.exitCode = EXIT_OUTCOME_FAILED;
   error.suggestedCommand = command;
@@ -136,21 +144,18 @@ function reportStartupErrors(
   throw error;
 }
 
-async function readStartupErrorCountAsync(
-  metroUrl: string,
+async function readStartupErrorsAsync(
   target: CdpTarget | null,
   targetSelection: TargetSelection
-): Promise<number | null> {
+): Promise<RuntimeErrorRecord[] | null> {
   if (target == null) return null;
   const collector = new CdpRuntimeErrorCollector({
-    metroUrl,
     selectedTarget: target,
     targetSelection,
-    deviceInventory: EMPTY_DEVICE_INVENTORY,
   });
   try {
     const errors = await collector.collectAsync();
-    return errors.length > 0 || collector.capability.blind === false ? errors.length : null;
+    return errors.length > 0 || collector.capability.blind === false ? errors : null;
   } catch {
     return null;
   }
