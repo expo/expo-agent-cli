@@ -96,14 +96,26 @@ async function buildFollowUps(
   const devServerFound = run.discovery?.reachable ?? false;
   const cleanup = cleanupLeft(run.environment);
   const portArgs = startPortArgs(options.devServerUrl);
-  const expoGoRecoveryUrl =
+  const observedDevice = run.observation?.scope.device;
+  // Both recovery commands prefer the last live EAS session to a local binding.
+  const expoGoRecovery =
     run.appMismatchKind === 'expo-go-incompatible' &&
     run.cloudRoute !== 'required' &&
     run.projectRootMatched === true &&
     !cleanup.serverStopped &&
     !cleanup.deviceReleased &&
-    (await readInstalledVerdictAsync(projectRoot, options.platform)) === 'up-to-date'
-      ? run.devServerUrl
+    observedDevice != null &&
+    observedDevice.backend !== 'cloud' &&
+    lastDevSession(projectRoot, options.platform) == null &&
+    (await readInstalledVerdictAsync(projectRoot, options.platform, {
+      expectedDeviceId:
+        observedDevice.backend === 'local-ios' ? observedDevice.udid : observedDevice.serial,
+    })) === 'up-to-date' &&
+    lastDevSession(projectRoot, options.platform) == null
+      ? {
+          devServerUrl: run.discovery?.source === 'flag' ? run.devServerUrl : null,
+          routeCheck: options.routeCheck,
+        }
       : undefined;
   return buildSmokeFollowUps({
     outcome: run.outcome,
@@ -127,7 +139,7 @@ async function buildFollowUps(
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
-    expoGoRecoveryUrl,
+    expoGoRecovery,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
     ...cleanup,
@@ -162,6 +174,9 @@ function explainNextStep(
   culprit: SmokeRun['phases'][number] | undefined,
   options: SmokeOptions
 ): string {
+  if (run.appMismatchKind === 'expo-go-incompatible' && run.cloudRoute !== 'required') {
+    return `Open the project in its development build, then run this gate again. If you need to create the build, run "${PROGRAM_PREFIX} dev --${options.platform}".`;
+  }
   if (run.outcome === 'failed') {
     return `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`;
   }
@@ -180,9 +195,6 @@ function explainNextStep(
   if (run.appMismatchKind === 'expo-go-version') {
     // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
     return `${notAFailure} The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.`;
-  }
-  if (run.appMismatchKind === 'expo-go-incompatible' && run.cloudRoute !== 'required') {
-    return 'Open the project in its development build, then run this gate again.';
   }
   if (run.appMismatch != null) {
     // @ref llp/0009 §the no-useless-re-run rule.

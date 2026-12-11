@@ -36,8 +36,8 @@ export interface SmokeFollowUpInput {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
-  /** Server to reopen when a current local build is installed. */
-  expoGoRecoveryUrl?: string;
+  /** Navigation options when a current build is installed on the selected local device. */
+  expoGoRecovery?: { devServerUrl: string | null; routeCheck: boolean };
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */

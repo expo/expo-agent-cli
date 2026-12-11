@@ -225,7 +225,7 @@ describe(buildSmokeFollowUps, () => {
       {
         ...mismatch('expo-go-incompatible'),
         ...failed,
-        expoGoRecoveryUrl: 'http://127.0.0.1:8083',
+        expoGoRecovery: { devServerUrl: 'http://127.0.0.1:8083', routeCheck: true },
         route: '/explore',
         port: '8083',
       },
@@ -239,7 +239,7 @@ describe(buildSmokeFollowUps, () => {
       {
         ...mismatch('expo-go-incompatible'),
         platform: 'android',
-        expoGoRecoveryUrl: 'http://127.0.0.1:8083',
+        expoGoRecovery: { devServerUrl: 'http://127.0.0.1:8083', routeCheck: true },
         screenshotTaken: false,
         screenshotPath: null,
       },

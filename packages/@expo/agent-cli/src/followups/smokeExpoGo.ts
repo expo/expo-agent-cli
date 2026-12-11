@@ -9,18 +9,22 @@ import { capFollowUps, type FollowUp } from './types';
 export function incompatibleExpoGoFollowUps(
   input: Pick<
     SmokeFollowUpInput,
-    'platform' | 'route' | 'cloud' | 'expoGoRecoveryUrl' | 'screenshotPath'
+    'platform' | 'route' | 'cloud' | 'expoGoRecovery' | 'screenshotPath'
   >
 ): FollowUp[] {
   const onCloud = input.cloud ? ' --eas' : '';
-  const url = input.expoGoRecoveryUrl;
+  const recovery = input.expoGoRecovery;
+  const server = recovery?.devServerUrl
+    ? ` --dev-server-url ${quoteArgument(recovery.devServerUrl)}`
+    : '';
+  const routeCheck = recovery?.routeCheck === false ? ' --no-route-check' : '';
   const platform = `--${input.platform}`;
   return capFollowUps([
-    ...(url
+    ...(recovery
       ? [
           {
             id: 'switch-to-development-build',
-            command: `${PROGRAM_PREFIX} runtime:stop ${platform} --app-id ${EXPO_GO_APP_ID[input.platform]} --dev-server-url ${quoteArgument(url)} && ${PROGRAM_PREFIX} navigate ${quoteArgument(input.route ?? '/')} ${platform} --dev-server-url ${quoteArgument(url)}`,
+            command: `${PROGRAM_PREFIX} runtime:stop ${platform} --app-id ${EXPO_GO_APP_ID[input.platform]}${server} && ${PROGRAM_PREFIX} navigate ${quoteArgument(input.route ?? '/')} ${platform}${server}${routeCheck}`,
             why: 'A current development build is installed. Stop Expo Go on this device and open the project in that build, then rerun smoke.',
           },
         ]
