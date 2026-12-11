@@ -1,0 +1,161 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  executeAgentCliAsync,
+  expoHomeOf,
+  readLastBuildFile,
+  readStubExpoInvocations,
+  setupFixtureAsync,
+  stubExpoEnv,
+  spawnAgentCli,
+  collectOutput,
+  waitForAsync,
+  waitForExitAsync,
+} from '../utils';
+import { installEnvFingerprintStubAsync } from './statusFixtures';
+import {
+  androidBindingFixture,
+  BOOTED_SIMULATOR,
+  EMULATOR_SERIAL,
+  installStubAdbAsync,
+  installStubXcrunAsync,
+  SECOND_SIMULATOR,
+  stubEmulatorStatePath,
+} from './installedAppStubs';
+
+const HASH = 'af'.repeat(20);
+const APP_ID = 'dev.e2e.shared';
+
+async function setupAsync(
+  platform: 'ios' | 'android',
+  { home, peer = false }: { home?: string; peer?: boolean } = {}
+) {
+  const root = await setupFixtureAsync('dev-client-app');
+  await installEnvFingerprintStubAsync(root);
+  const simulator = peer ? SECOND_SIMULATOR : BOOTED_SIMULATOR;
+  const xcrun = await installStubXcrunAsync(root, {
+    simulators: platform === 'ios' ? [simulator] : [],
+  });
+  const adb = await installStubAdbAsync(root, APP_ID, { bound: false, attached: !peer });
+  const serial = peer ? 'emulator-5556' : EMULATOR_SERIAL;
+  if (platform === 'android') {
+    await fs.writeFile(stubEmulatorStatePath(root), `${serial}\n`);
+    await androidBindingFixture(root, serial);
+  }
+  const expoHome = home ?? expoHomeOf(root);
+  const ownBindings = path.join(expoHomeOf(root), 'agent-cli', 'bindings');
+  if (home) {
+    await fs.cp(ownBindings, path.join(home, 'agent-cli', 'bindings'), { recursive: true });
+  }
+  const env = {
+    ...stubExpoEnv(root),
+    ...adb.env,
+    __UNSAFE_EXPO_HOME_DIRECTORY: expoHome,
+    AGENT_CLI_NO_DEVICE: '0',
+    STUB_FINGERPRINT_HASH: HASH,
+  };
+  return {
+    root,
+    env,
+    calls: platform === 'ios' ? xcrun.calls : adb.calls,
+    id: platform === 'ios' ? simulator.udid : serial,
+  };
+}
+
+const platforms =
+  process.platform === 'darwin' ? (['ios', 'android'] as const) : (['android'] as const);
+
+it.each(platforms)(
+  'reuses one %s build across projects and follows it after a timeout',
+  async (platform) => {
+    const owner = await setupAsync(platform);
+    const peer = await setupAsync(platform, { home: expoHomeOf(owner.root), peer: true });
+    const asset = path.join(owner.root, platform === 'ios' ? 'My App.app' : 'My App.apk');
+    if (platform === 'ios') await fs.mkdir(asset);
+    await fs.writeFile(platform === 'ios' ? path.join(asset, 'executable') : asset, 'artifact');
+    const args = ['dev', `--${platform}`, '--local', '--no-open', '--json'];
+    const gate = path.join(owner.root, '.build-finished');
+    const build = executeAgentCliAsync(owner.root, args, {
+      env: {
+        ...owner.env,
+        STUB_EXPO_BUILD_GATE: gate,
+        STUB_EXPO_BUILD_ARTIFACT: asset,
+      },
+    });
+    try {
+      expect(
+        await waitForAsync(
+          () =>
+            readStubExpoInvocations(owner.root).some(({ args }) => args[0] === `run:${platform}`),
+          30_000
+        )
+      ).toBe(true);
+      const timeout = await executeAgentCliAsync(peer.root, args, {
+        env: { ...peer.env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '1' },
+        reject: false,
+      });
+      expect(timeout.exitCode).toBe(22);
+      expect(timeout.stderr).toContain('Waiting for another worktree');
+
+      const retry = spawnAgentCli(peer.root, args, { env: peer.env });
+      const output = collectOutput(retry);
+      const result = waitForExitAsync(retry, output);
+      try {
+        expect(
+          await waitForAsync(() => output.stderr.includes('Waiting for another worktree'), 30_000)
+        ).toBe(true);
+      } finally {
+        await fs.writeFile(gate, '');
+      }
+      const reuse = await result;
+      expect(reuse.exitCode).toBe(0);
+      const steps = JSON.parse(reuse.stdout).steps;
+      expect(steps.map(({ id }: { id: string }) => id)).toEqual(['install-stored-build', 'start']);
+      expect(readStubExpoInvocations(peer.root).map(({ args }) => args[0])).not.toContain(
+        `run:${platform}`
+      );
+      expect(peer.calls()).toContainEqual(steps[0].argv.slice(1));
+      expect(steps[0].argv).toContain(peer.id);
+      expect(readLastBuildFile(peer.root)).toMatchObject({ [platform]: { hash: HASH } });
+
+      const observer = await setupAsync(platform, { home: expoHomeOf(owner.root), peer: true });
+      const preview = await executeAgentCliAsync(observer.root, [...args, '--plan'], {
+        env: observer.env,
+      });
+      expect(JSON.parse(preview.stdout).steps[0].id).toBe('install-stored-build');
+      const status = await executeAgentCliAsync(observer.root, ['status', '--json'], {
+        env: observer.env,
+      });
+      expect(JSON.parse(status.stdout).freshness.localBuilds).toMatchObject({
+        bytes: 8,
+        platforms: expect.arrayContaining([{ platform, state: 'stored' }]),
+      });
+      const servingEnv = { ...observer.env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '120000' };
+      await executeAgentCliAsync(observer.root, ['dev', '--web', '--detach', '--json'], {
+        env: servingEnv,
+      });
+      try {
+        const refusal = await executeAgentCliAsync(observer.root, args, {
+          env: servingEnv,
+          reject: false,
+        });
+        expect(refusal.exitCode).toBe(20);
+        expect(JSON.parse(refusal.stdout).error.message).toContain(
+          'a stored local development build matches'
+        );
+        const runningPreview = await executeAgentCliAsync(observer.root, [...args, '--plan'], {
+          env: servingEnv,
+        });
+        expect(JSON.parse(runningPreview.stdout).followups[0].why).toContain(
+          'installs the stored development build'
+        );
+      } finally {
+        await executeAgentCliAsync(observer.root, ['dev:stop', '--json'], { env: servingEnv });
+      }
+    } finally {
+      await fs.writeFile(gate, '');
+      await build;
+    }
+  }
+);

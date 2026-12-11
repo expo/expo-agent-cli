@@ -255,6 +255,8 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
 
 const MUST_STOP = 'The plan builds, and the running dev server must stop first.';
 const REBUILD_WHY: Partial<Record<RebuildNeed, (platform: NativePlatform) => string>> = {
+  stored: (platform) =>
+    `A stored ${platform} development build matches. The dev server must stop before dev installs it.`,
   proven: (platform) =>
     `The ${platform} app on the device was built before a native change. ${MUST_STOP}`,
   likely: (platform) =>

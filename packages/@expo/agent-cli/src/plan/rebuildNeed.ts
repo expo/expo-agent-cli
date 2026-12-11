@@ -3,22 +3,23 @@
 import { devicesDisabled } from '../deviceBinding';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
 import { checkInstalledAppAsync, type CheckStatus } from '../installedApp/installedAppAsync';
-import type { StartPlan } from '../project/types';
+import type { PlanStep, StartPlan } from '../project/types';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import type { NativePlatform, PlanPlatform, RebuildNeed } from './types';
 
 const INSTALLED_READ_TIMEOUT_MS = 15_000;
 
+type RebuildPlan = Pick<StartPlan, 'buildLocation'> & { steps?: Pick<PlanStep, 'id'>[] };
+
 /**
  * The installed check can only veto the plan: the build record is behind the app while the run that
  * built it serves. A bare `dev` refuses an EAS route that nobody chose, so that plan is no need.
  */
-export function rebuildNeed(
-  plan: Pick<StartPlan, 'buildLocation'> | null,
-  installed: CheckStatus | null
-): RebuildNeed {
+export function rebuildNeed(plan: RebuildPlan | null, installed: CheckStatus | null): RebuildNeed {
   const location = plan?.buildLocation;
-  if (location == null || installed === 'up-to-date') return 'none';
+  if (installed === 'up-to-date') return 'none';
+  if (plan?.steps?.some(({ id }) => id === 'install-stored-build')) return 'stored';
+  if (location == null) return 'none';
   if (location.runsOn === 'eas' && location.selection?.implicit) return 'none';
   return installed === 'rebuild-required' ? 'proven' : 'likely';
 }
@@ -54,7 +55,7 @@ export async function readInstalledVerdictAsync(
 export async function readRebuildNeedAsync(
   projectRoot: string,
   platform: PlanPlatform,
-  plan: Pick<StartPlan, 'buildLocation'> | null,
+  plan: RebuildPlan | null,
   options: { fingerprintCache?: boolean } = {}
 ): Promise<RebuildNeed> {
   if (platform === 'web' || rebuildNeed(plan, null) === 'none') return 'none';

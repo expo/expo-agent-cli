@@ -14,6 +14,7 @@ import {
   OPEN_PLATFORM_GRACE_MS,
   readChildVerdictSync,
   relayedDeviceError,
+  relayedSharedBuildOutcome,
   relayedSpawnRefusal,
   resolveDetachFailure,
   waitFailureAsync,
@@ -41,6 +42,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
+import { SHARED_BUILD_WAIT_LINE, sharedBuildTimeoutError } from '../localBuilds/lock';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
@@ -242,7 +244,11 @@ async function followRunningAsync(
       detachedLogPath(projectRoot),
       Date.parse(lock.startedAt)
     );
-    throw relayedDeviceError(verdict) ?? buildEndedError(lock, verdict?.exitCode ?? null);
+    throw (
+      relayedSharedBuildOutcome(verdict) ??
+      relayedDeviceError(verdict) ??
+      buildEndedError(lock, verdict?.exitCode ?? null)
+    );
   }
   return await reuseRunningAsync({ ...context, readyBy: wait.readyBy }, wait.lock);
 }
@@ -253,6 +259,12 @@ async function reportBuildingRunAsync(
   alreadyRunning: boolean
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
+  if (options.waitReady && logNamesRun(projectRoot, lock.pid)) {
+    const log = readDetachedLogSync(projectRoot, WHOLE_LOG);
+    if (log?.lines.includes(SHARED_BUILD_WAIT_LINE)) {
+      throw sharedBuildTimeoutError();
+    }
+  }
   return reportDetached(projectRoot, options, {
     lock,
     alreadyRunning,
@@ -595,7 +607,7 @@ async function neverServedErrorAsync(
   const verdict = child.exit
     ? await waitForChildVerdictAsync(child.logFile)
     : readChildVerdictSync(child.logFile);
-  const relayed = relayedSpawnRefusal(verdict);
+  const relayed = relayedSharedBuildOutcome(verdict) ?? relayedSpawnRefusal(verdict);
   if (relayed) {
     child.discardLog();
     return relayed;
@@ -826,9 +838,6 @@ async function checkSpawnedHealthAsync(
 
 const CHILD_WAIT_POLL_MS = 250;
 
-/** A child with more lines than this is past its start: it did not wait, or it waits no more. */
-const CHILD_START_LINES = 3;
-
 /**
  * Say on this run's stderr that the child waits beside a run that plans. Only the child's own log
  * says so, and the wait can last half of this run's budget.
@@ -836,11 +845,20 @@ const CHILD_START_LINES = 3;
  * @returns the stop of the watch.
  */
 function relayChildWait(logFile: string): () => void {
+  let relayedPlanning = false;
   const timer = setInterval(() => {
     const log = readLogFileSync(logFile, WHOLE_LOG);
-    const waits = log?.lines.includes(WAITS_BESIDE_PLANNING_RUN) === true;
-    if (waits) Log.progress(WAITS_BESIDE_PLANNING_RUN);
-    if (waits || (log != null && log.totalLines >= CHILD_START_LINES)) clearInterval(timer);
+    const lines = log?.lines ?? [];
+    if (!relayedPlanning && lines.includes(WAITS_BESIDE_PLANNING_RUN)) {
+      Log.progress(WAITS_BESIDE_PLANNING_RUN);
+      relayedPlanning = true;
+    }
+    if (lines.includes(SHARED_BUILD_WAIT_LINE)) {
+      Log.progress(SHARED_BUILD_WAIT_LINE);
+      clearInterval(timer);
+    } else if (lines.some((line) => line.includes('Smart start plan'))) {
+      clearInterval(timer);
+    }
   }, CHILD_WAIT_POLL_MS);
   timer.unref();
   return () => clearInterval(timer);

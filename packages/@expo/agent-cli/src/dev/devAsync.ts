@@ -16,6 +16,7 @@ import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
 import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import { previewLocalBuildAsync } from '../localBuilds/plan';
 import { Log } from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
@@ -119,7 +120,11 @@ async function planOrRunAsync(
     dropped,
   } = await resolveDevPlanAsync(projectRoot, state, options, acquireDevice);
 
-  let plan = await planDevServerPortAsync(projectRoot, lock, forwardedPlan, options, orphan.claim);
+  const draft =
+    lock && options.mode === 'plan' && boundPlatform(options)
+      ? await previewLocalBuildAsync(forwardedPlan, state, options)
+      : forwardedPlan;
+  let plan = await planDevServerPortAsync(projectRoot, lock, draft, options, orphan.claim);
   warnDroppedExpoArgs(plan, dropped);
 
   // A draft that builds is bound here, not in the resolver: after the port check above and the
@@ -137,6 +142,7 @@ async function planOrRunAsync(
       if (bindsHere) {
         acquired = await acquireDevice(plan);
       }
+      if (boundPlatform(options)) plan = await previewLocalBuildAsync(plan, state, options);
       plan = await withPlannedDevice(projectRoot, plan, acquired, options);
     }
     emitPlanOnly(plan, state, options);
@@ -160,18 +166,6 @@ async function planOrRunAsync(
     plan = withDevice(plan, deviceIdOf(acquired.device));
   }
 
-  // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope
-  // Not printed in `--json` mode: stdout holds only the one object the run prints at its end.
-  emitStartPlan(plan, {
-    mode: 'smart',
-    print: options.json ? 'none' : 'text',
-    followups: [],
-  });
-
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Where a build runs
-  // Before the first step, and on stderr in `--json` mode too: the build would fail minutes in.
-  warnUnbuildable(plan);
-
   if (plan.devServerPort?.movedFrom != null) {
     warnPortMove(
       { busy: plan.devServerPort.movedFrom, to: plan.devServerPort.port, when: 'plan' },
@@ -179,14 +173,30 @@ async function planOrRunAsync(
     );
   }
 
-  // In `--json` mode the follow-ups come after the run, with the port the dev server took. A
-  // terminal cannot wait: the bundler output scrolls them away.
-  if (!options.json) {
-    reportFollowUps('dev', await resolveRunFollowUpsAsync(projectRoot, plan, options, PLANNED), {});
-  }
-
-  // @ref llp/0008-guardrails.rfc.md §The plan is announced, not negotiated
-  return await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
+  // The shared-build lookup can change the plan while this run waits for its fingerprint.
+  return await executeDevPlanAsync(
+    projectRoot,
+    plan,
+    state,
+    options,
+    acquired,
+    runLock,
+    async (actual) => {
+      emitStartPlan(actual, {
+        mode: 'smart',
+        print: options.json ? 'none' : 'text',
+        followups: [],
+      });
+      warnUnbuildable(actual);
+      if (!options.json) {
+        reportFollowUps(
+          'dev',
+          await resolveRunFollowUpsAsync(projectRoot, actual, options, PLANNED),
+          {}
+        );
+      }
+    }
+  );
 }
 
 async function resolveDevPlanAsync(

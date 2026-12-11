@@ -211,6 +211,15 @@ export interface FreshnessStatus {
   /** Why the fingerprint is unavailable. */
   error?: string;
   platforms: PlatformFreshness[];
+  /** Machine-wide development artifacts and the local option for each platform. */
+  localBuilds?: {
+    bytes: number;
+    limitBytes: number;
+    platforms: {
+      platform: NativePlatform;
+      state: 'recorded' | 'unknown' | 'stored' | 'build-needed';
+    }[];
+  };
   /**
    * What the impact headline is measured against.
    *

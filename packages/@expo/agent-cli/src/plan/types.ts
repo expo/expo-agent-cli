@@ -194,7 +194,8 @@ export interface PlanEasBuild {
 /**
  * Whether the app on the device must be built again. `proven`: the installed app carries another
  * fingerprint. `likely`: the plan builds, and the device could not say what it has.
+ * `stored`: the plan can install a stored copy instead of compiling.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
  */
-export type RebuildNeed = 'none' | 'likely' | 'proven';
+export type RebuildNeed = 'none' | 'likely' | 'proven' | 'stored';

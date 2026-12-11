@@ -13,6 +13,7 @@ import type { BundlerReadyResult } from '../runtime/waitReady';
 import { CommandError } from '../utils/errors';
 import {
   isRelayedDeviceCode,
+  isSharedBuildOutcome,
   parseDetachedChildVerdict,
   VERDICT_LOG_LINES,
   type DetachedChildVerdict,
@@ -153,6 +154,14 @@ export async function waitForChildVerdictAsync(
  */
 export function relayedDeviceError(verdict: DetachedChildVerdict | null): CommandError | null {
   return verdict != null && isRelayedDeviceCode(verdict.code)
+    ? rebuiltChildError(verdict, verdict.code)
+    : null;
+}
+
+export function relayedSharedBuildOutcome(
+  verdict: DetachedChildVerdict | null
+): CommandError | null {
+  return verdict && isSharedBuildOutcome(verdict.code) && verdict.exitCode === EXIT_OUTCOME_TIMEOUT
     ? rebuiltChildError(verdict, verdict.code)
     : null;
 }
