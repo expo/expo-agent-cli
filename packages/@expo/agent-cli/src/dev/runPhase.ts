@@ -105,9 +105,24 @@ export function rebuildRow(devCommand: string): RunPhase & { command: string; re
   };
 }
 
+function storedBuildRow(devCommand: string): RunPhase & { command: string; restarts: true } {
+  const command = restartCommand(devCommand);
+  return {
+    ...RUN_PHASE.serving,
+    restarts: true,
+    command,
+    does: 'This stops the dev server, then installs the stored development build and starts a dev server for it.',
+    why: () =>
+      'a stored local development build matches the native fingerprint. The dev server must stop before dev installs it.',
+    how: () =>
+      `run "${command}". It stops the dev server and installs the stored development build.`,
+  };
+}
+
 export function runningRow(
   { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
   devCommand: string
 ): RunPhase & { restarts?: true } {
-  return phase === 'serving' && rebuild !== 'none' ? rebuildRow(devCommand) : RUN_PHASE[phase];
+  if (phase !== 'serving' || rebuild === 'none') return RUN_PHASE[phase];
+  return rebuild === 'stored' ? storedBuildRow(devCommand) : rebuildRow(devCommand);
 }

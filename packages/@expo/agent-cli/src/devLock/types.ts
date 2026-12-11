@@ -46,6 +46,8 @@ export interface DevServerLockInfo {
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the phase table.
    */
   phase: DevServerLockPhase;
+  /** Present while this build is waiting to acquire a peer's local artifact lock. */
+  sharedBuildWaiting?: true;
 }
 
 /**

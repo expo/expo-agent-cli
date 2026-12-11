@@ -126,6 +126,11 @@ export function isRelayedDeviceCode(code: string | null): code is string {
   return code != null && (code === 'NO_BOUND_DEVICE' || code.startsWith('DEVICE_'));
 }
 
+/** Local build outcomes use the same detached error envelope as the foreground command. */
+export function isSharedBuildOutcome(code: string | null): code is string {
+  return code === 'SHARED_BUILD_TIMEOUT' || code === 'SHARED_BUILD_FINGERPRINT_CHANGED';
+}
+
 /**
  * One numbered row of the plan table `formatStartPlan` prints: `  2. expo run:android  ~minutes`.
  * The columns are padded, so one space is inside an argument and two or more end the command.

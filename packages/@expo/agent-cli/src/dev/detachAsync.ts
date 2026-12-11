@@ -14,6 +14,7 @@ import {
   OPEN_PLATFORM_GRACE_MS,
   readChildVerdictSync,
   relayedDeviceError,
+  relayedSharedBuildOutcome,
   relayedSpawnRefusal,
   resolveDetachFailure,
   waitFailureAsync,
@@ -41,6 +42,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
+import { SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
@@ -226,6 +228,9 @@ async function followRunningAsync(
     startedAt,
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
+    onSharedBuildWait: context.printLogPath
+      ? () => Log.progress(SHARED_BUILD_WAIT_LINE)
+      : undefined,
     // A run that took the lock after this one is another run, with its own flags. A busy-port
     // retry can move this run off the port the follower named.
     follows: {
@@ -242,7 +247,11 @@ async function followRunningAsync(
       detachedLogPath(projectRoot),
       Date.parse(lock.startedAt)
     );
-    throw relayedDeviceError(verdict) ?? buildEndedError(lock, verdict?.exitCode ?? null);
+    throw (
+      relayedSharedBuildOutcome(verdict) ??
+      relayedDeviceError(verdict) ??
+      buildEndedError(lock, verdict?.exitCode ?? null)
+    );
   }
   return await reuseRunningAsync({ ...context, readyBy: wait.readyBy }, wait.lock);
 }
@@ -491,9 +500,15 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     startedAt,
     readyBy,
     hasExited,
+    onSharedBuildWait: printLogPath ? () => Log.progress(SHARED_BUILD_WAIT_LINE) : undefined,
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
-  }).finally(stopRelay);
+  })
+    .catch((error: unknown) => {
+      child.releaseLog();
+      throw error;
+    })
+    .finally(stopRelay);
   // A build moved the deadline of the waits after it.
   const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {
@@ -595,7 +610,7 @@ async function neverServedErrorAsync(
   const verdict = child.exit
     ? await waitForChildVerdictAsync(child.logFile)
     : readChildVerdictSync(child.logFile);
-  const relayed = relayedSpawnRefusal(verdict);
+  const relayed = relayedSharedBuildOutcome(verdict) ?? relayedSpawnRefusal(verdict);
   if (relayed) {
     child.discardLog();
     return relayed;
@@ -826,9 +841,6 @@ async function checkSpawnedHealthAsync(
 
 const CHILD_WAIT_POLL_MS = 250;
 
-/** A child with more lines than this is past its start: it did not wait, or it waits no more. */
-const CHILD_START_LINES = 3;
-
 /**
  * Say on this run's stderr that the child waits beside a run that plans. Only the child's own log
  * says so, and the wait can last half of this run's budget.
@@ -836,11 +848,17 @@ const CHILD_START_LINES = 3;
  * @returns the stop of the watch.
  */
 function relayChildWait(logFile: string): () => void {
+  let relayedPlanning = false;
   const timer = setInterval(() => {
     const log = readLogFileSync(logFile, WHOLE_LOG);
-    const waits = log?.lines.includes(WAITS_BESIDE_PLANNING_RUN) === true;
-    if (waits) Log.progress(WAITS_BESIDE_PLANNING_RUN);
-    if (waits || (log != null && log.totalLines >= CHILD_START_LINES)) clearInterval(timer);
+    const lines = log?.lines ?? [];
+    if (!relayedPlanning && lines.includes(WAITS_BESIDE_PLANNING_RUN)) {
+      Log.progress(WAITS_BESIDE_PLANNING_RUN);
+      relayedPlanning = true;
+    }
+    if (lines.some((line) => line.includes('Smart start plan'))) {
+      clearInterval(timer);
+    }
   }, CHILD_WAIT_POLL_MS);
   timer.unref();
   return () => clearInterval(timer);

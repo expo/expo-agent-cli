@@ -7,6 +7,8 @@
 // - STUB_EXPO_DELAY_MS: milliseconds to stay alive before exiting (default 0), for `start`
 // - STUB_EXPO_BUILD_DELAY_MS: how long `run:*` builds before it prints the install markers: then
 //   `run:* --no-bundler` exits, and `run:*` with STUB_EXPO_LISTEN serves (default 0)
+// - STUB_EXPO_BUILD_GATE: hold the build until this file exists
+// - STUB_EXPO_BUILD_ARTIFACT: the local .app or .apk path that a successful run installs
 // - STUB_EXPO_LOG: file the invocation is appended to (default `<cwd>/stub-expo-invocations.jsonl`)
 // - STUB_EXPO_DEV_SERVER_PORT: port to report as a `metro:instantiate` event, the way the real CLI
 //   does. Unset means no port is reported, which is what the dev-server lock has to fall back from.
@@ -190,21 +192,31 @@ if (process.env.STUB_EXPO_STDOUT) {
 // server, so it does not stay alive for STUB_EXPO_DELAY_MS the way `start` does. A failed build
 // (STUB_EXPO_EXIT_CODE) installs nothing.
 if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-bundler')) {
-  setTimeout(
-    () => {
-      const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
-      if (exitCode !== 0) return exit();
-      process.stdout.write(
-        [
-          args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
-          `\u203a Installing on ${device}`,
-          `\u203a Opening on ${device} (com.example.stub)`,
-        ].join('\n') + '\n'
-      );
-      exit();
-    },
-    Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
-  );
+  if (process.env.STUB_EXPO_TTY_FAIL) {
+    const tty = [process.stdin, process.stdout, process.stderr].map((stream) => !!stream.isTTY);
+    process.stdout.write('native terminal: ' + tty.join(',') + '\n› Installing /tmp/app.apk\n');
+    process.exit(1);
+  }
+  const gate = process.env.STUB_EXPO_BUILD_GATE;
+  function finishBuild() {
+    if (gate && !fs.existsSync(gate)) {
+      setTimeout(finishBuild, 50);
+      return;
+    }
+    const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
+    if (exitCode !== 0) return exit();
+    process.stdout.write(
+      [
+        args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
+        process.env.STUB_EXPO_BUILD_ARTIFACT
+          ? `\u203a Installing ${process.env.STUB_EXPO_BUILD_ARTIFACT}`
+          : `\u203a Installing on ${device}`,
+        `\u203a Opening on ${device} (com.example.stub)`,
+      ].join('\n') + '\n'
+    );
+    exit();
+  }
+  setTimeout(finishBuild, Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0));
   // This invocation ends with that timer: nothing below may serve or exit first.
   return;
 }

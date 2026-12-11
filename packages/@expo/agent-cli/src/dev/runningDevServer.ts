@@ -12,6 +12,8 @@ import {
 import { isHeld } from '../devLock/runState';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
+import { previewLocalBuildAsync } from '../localBuilds/plan';
+import { devicesDisabled, hostBindsPlatform } from '../deviceBinding';
 import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
@@ -101,7 +103,11 @@ export async function devServerRunningStopAsync(
         state,
         devPlanRequest(projectRoot, options)
       );
-      return readRebuildNeedAsync(projectRoot, options.platform, plan, options);
+      const localPlan =
+        !devicesDisabled() && hostBindsPlatform(options.platform)
+          ? await previewLocalBuildAsync(plan, state, options)
+          : plan;
+      return readRebuildNeedAsync(projectRoot, options.platform, localPlan, options);
     },
   });
   const smokePlatform =
@@ -116,7 +122,11 @@ export async function devServerRunningStopAsync(
 export function devServerRunningReason({ lock, phase, rebuild }: RunningDevServer): string {
   const row = RUN_PHASE[phase];
   return `${row.state(lock)}; the run stops instead of starting a second ${row.second}.${
-    rebuild === 'none' ? '' : ' The plan must build, and no build runs beside that dev server.'
+    rebuild === 'none'
+      ? ''
+      : rebuild === 'stored'
+        ? ' The dev server must stop before dev installs the stored development build.'
+        : ' The plan must build, and no build runs beside that dev server.'
   }`;
 }
 

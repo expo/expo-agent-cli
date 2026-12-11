@@ -3,6 +3,14 @@ import { outputTail } from '../deploy/parseOutput';
 import { deviceIdOf, type AcquireResult } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import type { RunLock } from '../devLock';
+import { sharedBuildKey, resolveLocalBuildPlan } from '../localBuilds/plan';
+import {
+  confirmSharedBuildFingerprintAsync,
+  openSharedBuildAsync,
+  pruneSharedBuilds,
+  saveSharedBuildAsync,
+} from '../localBuilds/run';
+import type { LocalBuildKey } from '../localBuilds/store';
 import { Log } from '../log';
 import { classifySubprocessFailure } from '../needsHuman/detect';
 import { needsHumanErrorFrom } from '../needsHuman/error';
@@ -25,7 +33,7 @@ import { ensureSimulatorProfileSync } from '../utils/easJson';
 import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
-import type { SubprocessOutput } from '../utils/subprocess';
+import { spawnSubprocessAsync, type SubprocessOutput } from '../utils/subprocess';
 import {
   looksLikeWrapperCrash,
   wrapperCrashDetail,
@@ -84,10 +92,12 @@ export async function executeDevPlanAsync(
   state: ProjectState,
   options: DevOptions,
   acquired: AcquireResult | null,
-  lock: RunLock
+  lock: RunLock,
+  announce: (plan: StartPlan) => Promise<void>
 ): Promise<ExecutedDevPlan> {
   // The Expo CLI's interactive Metro menu needs inherited terminal stdio.
   const output: SubprocessOutput = options.json ? 'capture' : isInteractive() ? 'inherit' : 'tee';
+  let ran = plan;
   const server = new DevServerStepRunner(projectRoot, plan, options, acquired, output);
   const outcome = await withRunAsync(
     projectRoot,
@@ -95,19 +105,82 @@ export async function executeDevPlanAsync(
     options,
     server.easPlatform,
     lock,
-    (steps) =>
-      runPlanStepsAsync(projectRoot, plan, state, options, output, server, {
-        lock,
-        steps,
-        acquired,
-      })
+    async (steps) => {
+      const device = acquired?.device;
+      const key =
+        device && device.backend !== 'cloud' ? sharedBuildKey(state, plan, options) : null;
+      const shared = key
+        ? await steps.stepAsync((signal) =>
+            withLeaseExtendedAsync(projectRoot, () =>
+              openSharedBuildAsync(key, signal, (waiting) =>
+                lock.apply({
+                  type: 'shared-build-wait',
+                  waiting,
+                })
+              )
+            )
+          )
+        : null;
+      let released = false;
+      const release = () => {
+        if (!shared || released) return;
+        released = true;
+        shared.release();
+        pruneSharedBuilds();
+      };
+      try {
+        if (key && device && device.backend !== 'cloud') {
+          ran = resolveLocalBuildPlan(plan, device.platform, shared?.artifact ?? null, device);
+          const artifact = shared?.artifact;
+          if (artifact) {
+            await steps.stepAsync(() =>
+              confirmSharedBuildFingerprintAsync(projectRoot, state.fingerprint.hash)
+            );
+            steps.assertNotInterrupted();
+            await announce(ran);
+            const cached = await runPlanStepsAsync(
+              projectRoot,
+              ran,
+              state,
+              options,
+              output,
+              server,
+              {
+                lock,
+                steps,
+                acquired,
+                releaseStoredBuild: release,
+              }
+            );
+            if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
+              return cached;
+            }
+            Log.warn('The stored development build could not be installed. Building locally.');
+            ran = resolveLocalBuildPlan(plan, device.platform, null, device);
+          }
+        }
+        await announce(ran);
+        // The native CLI owns all three terminal streams in an interactive run. There is no
+        // cross-platform artifact path without captured build output.
+        if (output === 'inherit') release();
+        const storeBuild = shared && key && output !== 'inherit' ? { key, release } : undefined;
+        return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
+          lock,
+          steps,
+          acquired,
+          storeBuild,
+        });
+      } finally {
+        release();
+      }
+    }
   );
   if (outcome.status === 'failed') {
     const { failure } = outcome;
     throw planStepFailedError(failure, output, failure.exitCode, options.platform);
   }
   return {
-    plan: planAsRun(plan, outcome.serving),
+    plan: planAsRun(ran, outcome.serving),
     devServer: outcome.serving?.result ?? null,
   };
 }
@@ -119,7 +192,13 @@ async function runPlanStepsAsync(
   options: DevOptions,
   output: SubprocessOutput,
   server: DevServerStepRunner,
-  scope: { lock: RunLock; steps: RunSteps; acquired: AcquireResult | null }
+  scope: {
+    lock: RunLock;
+    steps: RunSteps;
+    acquired: AcquireResult | null;
+    storeBuild?: { key: LocalBuildKey; release(): void };
+    releaseStoredBuild?: () => void;
+  }
 ): Promise<
   { status: 'completed'; serving: ServingStep | null } | { status: 'failed'; failure: StepFailure }
 > {
@@ -145,9 +224,23 @@ async function runPlanStepsAsync(
       result = attempt.result;
     } else {
       result = await scope.steps.stepAsync((signal) =>
-        withLeaseExtendedAsync(projectRoot, () =>
-          runStepAsync(projectRoot, step, args, output, signal)
-        )
+        withLeaseExtendedAsync(projectRoot, async () => {
+          const platform = resolveBuildPlatform(step);
+          const store = platform && step.argv.includes('--no-bundler') ? scope.storeBuild : null;
+          const outcome = await runStepAsync(projectRoot, step, args, output, signal);
+          if (store && platform && outcome.exitCode === 0 && !signal.aborted) {
+            await saveSharedBuildAsync(
+              projectRoot,
+              platform,
+              state.fingerprint.hash,
+              store.key,
+              `${outcome.stdout}
+${outcome.stderr}`
+            );
+          }
+          store?.release();
+          return outcome;
+        })
       );
       scope.steps.assertNotInterrupted();
     }
@@ -164,6 +257,11 @@ async function runPlanStepsAsync(
       options.platform
     );
     if (failure) return { status: 'failed', failure };
+    if (step.id === 'install-stored-build') {
+      const platform = scope.acquired?.device.platform;
+      if (platform) recordFingerprint(projectRoot, platform, state);
+      scope.releaseStoredBuild?.();
+    }
     recordBuildOf(projectRoot, step, state);
     await stopLaunchedAppAsync(projectRoot, step, scope.acquired);
     if (step.id === 'eas-build') {
@@ -212,7 +310,7 @@ function settleStepFailure(
     buildRecorded: recordBuildReachedDevice(projectRoot, step, state, run),
     binPath: run.binPath ?? null,
   };
-  assertNotNeedsHuman(failure, platform);
+  if (step.id !== 'install-stored-build') assertNotNeedsHuman(failure, platform);
   return failure;
 }
 
@@ -262,6 +360,16 @@ async function runStepAsync(
   output: SubprocessOutput,
   signal: AbortSignal
 ): Promise<StepResult> {
+  if (step.id === 'install-stored-build') {
+    const binPath = step.argv[0]!;
+    const result = await spawnSubprocessAsync(binPath, args, {
+      cwd: projectRoot,
+      output: 'capture',
+      signal,
+      timeoutMs: 120_000,
+    });
+    return { ...result, exitCode: result.exitCode ?? 1, binPath };
+  }
   if (step.argv[0] === 'eas') {
     return await runEasStepAsync(projectRoot, args, output, signal);
   }
@@ -467,7 +575,15 @@ function resolveEasBuildPlatform(step: PlanStep): NativePlatform {
 // @ref llp/0011-impact-and-freshness.rfc.md §The record has to hold the sources
 function recordBuildOf(projectRoot: string, step: PlanStep, state: ProjectState): void {
   const platform = resolveBuildPlatform(step);
-  if (platform && state.fingerprint.hash) {
+  if (platform) recordFingerprint(projectRoot, platform, state);
+}
+
+function recordFingerprint(
+  projectRoot: string,
+  platform: NativePlatform,
+  state: ProjectState
+): void {
+  if (state.fingerprint.hash) {
     recordLastBuildFingerprint(projectRoot, platform, {
       hash: state.fingerprint.hash,
       sources: state.fingerprint.sources ?? null,
@@ -524,7 +640,7 @@ function recordBuildReachedDevice(
 const RUNNABLE_CLIS = ['expo', 'eas'];
 
 function assertRunnableStep(step: PlanStep): void {
-  if (!RUNNABLE_CLIS.includes(step.argv[0]!)) {
+  if (step.id !== 'install-stored-build' && !RUNNABLE_CLIS.includes(step.argv[0]!)) {
     throw new CommandError(
       'UNSUPPORTED_PLAN_STEP',
       `Cannot run the plan step "${step.id}": it invokes "${step.argv[0]}", and this version of ${PROGRAM_NAME} only runs the ${RUNNABLE_CLIS.map((cli) => `"${cli}"`).join(' and ')} CLIs. Update ${PROGRAM_NAME}, or run the step yourself with "npx ${step.argv.join(' ')}".`

@@ -116,11 +116,17 @@ export function withPortArg(args: readonly string[], port: number): string[] {
 export function withDevice(plan: StartPlan, deviceId: string): StartPlan {
   return {
     ...plan,
-    steps: plan.steps.map((step) =>
-      step.id === 'run' || step.id === 'install'
+    steps: plan.steps.map((step) => {
+      if (step.id === 'install-stored-build') {
+        return {
+          ...step,
+          argv: step.argv.map((arg) => (arg === '<bound-device>' ? deviceId : arg)),
+        };
+      }
+      return step.id === 'run' || step.id === 'install'
         ? { ...step, argv: [...withoutDeviceArgs(step.argv), '--device', deviceId] }
-        : step
-    ),
+        : step;
+    }),
   };
 }
 
