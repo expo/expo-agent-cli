@@ -6,10 +6,12 @@ import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
+import { EXPO_GO_APP_IDS } from '../navigate/target';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { readInstalledVerdictAsync } from '../plan/rebuildNeed';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
+import { readConfiguredAppId } from '../runtime/appId';
 import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
 import { describeSkippedApps, scopeJson } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
@@ -97,9 +99,14 @@ async function buildFollowUps(
   const cleanup = cleanupLeft(run.environment);
   const portArgs = startPortArgs(options.devServerUrl);
   const observedDevice = run.observation?.scope.device;
+  const appId =
+    run.appMismatchKind === 'expo-go-incompatible'
+      ? readConfiguredAppId(projectRoot, options.platform)
+      : null;
   // Both recovery commands prefer the last live EAS session to a local binding.
   const expoGoRecovery =
-    run.appMismatchKind === 'expo-go-incompatible' &&
+    appId != null &&
+    !EXPO_GO_APP_IDS.includes(appId) &&
     run.cloudRoute !== 'required' &&
     run.projectRootMatched === true &&
     !cleanup.serverStopped &&
@@ -108,11 +115,13 @@ async function buildFollowUps(
     observedDevice.backend !== 'cloud' &&
     lastDevSession(projectRoot, options.platform) == null &&
     (await readInstalledVerdictAsync(projectRoot, options.platform, {
+      appId,
       expectedDeviceId:
         observedDevice.backend === 'local-ios' ? observedDevice.udid : observedDevice.serial,
     })) === 'up-to-date' &&
     lastDevSession(projectRoot, options.platform) == null
       ? {
+          appId,
           devServerUrl: run.discovery?.source === 'flag' ? run.devServerUrl : null,
           routeCheck: options.routeCheck,
         }

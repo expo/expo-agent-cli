@@ -37,7 +37,7 @@ export interface SmokeFollowUpInput {
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
   /** Navigation options when a current build is installed on the selected local device. */
-  expoGoRecovery?: { devServerUrl: string | null; routeCheck: boolean };
+  expoGoRecovery?: { appId: string; devServerUrl: string | null; routeCheck: boolean };
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */

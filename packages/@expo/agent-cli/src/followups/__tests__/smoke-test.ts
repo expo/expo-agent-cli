@@ -225,12 +225,16 @@ describe(buildSmokeFollowUps, () => {
       {
         ...mismatch('expo-go-incompatible'),
         ...failed,
-        expoGoRecovery: { devServerUrl: 'http://127.0.0.1:8083', routeCheck: true },
+        expoGoRecovery: {
+          appId: 'com.example.dev',
+          devServerUrl: 'http://127.0.0.1:8083',
+          routeCheck: true,
+        },
         route: '/explore',
         port: '8083',
       },
       [
-        'runtime:stop --ios --app-id host.exp.Exponent --dev-server-url http://127.0.0.1:8083 && navigate /explore --ios --dev-server-url http://127.0.0.1:8083',
+        'runtime:stop --ios --app-id host.exp.Exponent --dev-server-url http://127.0.0.1:8083 && navigate /explore --ios --app-id com.example.dev --dev-server-url http://127.0.0.1:8083',
         shot,
       ],
     ],
@@ -239,12 +243,16 @@ describe(buildSmokeFollowUps, () => {
       {
         ...mismatch('expo-go-incompatible'),
         platform: 'android',
-        expoGoRecovery: { devServerUrl: 'http://127.0.0.1:8083', routeCheck: true },
+        expoGoRecovery: {
+          appId: 'com.example.dev',
+          devServerUrl: 'http://127.0.0.1:8083',
+          routeCheck: true,
+        },
         screenshotTaken: false,
         screenshotPath: null,
       },
       [
-        'runtime:stop --android --app-id host.exp.exponent --dev-server-url http://127.0.0.1:8083 && navigate / --android --dev-server-url http://127.0.0.1:8083',
+        'runtime:stop --android --app-id host.exp.exponent --dev-server-url http://127.0.0.1:8083 && navigate / --android --app-id com.example.dev --dev-server-url http://127.0.0.1:8083',
       ],
     ],
     [

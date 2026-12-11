@@ -28,9 +28,10 @@ export async function readInstalledVerdictAsync(
   projectRoot: string,
   platform: NativePlatform,
   {
+    appId = null,
     fingerprintCache,
     expectedDeviceId,
-  }: { fingerprintCache?: boolean; expectedDeviceId?: string } = {}
+  }: { appId?: string | null; fingerprintCache?: boolean; expectedDeviceId?: string } = {}
 ): Promise<CheckStatus | null> {
   if (devicesDisabled()) return null;
   try {
@@ -41,7 +42,7 @@ export async function readInstalledVerdictAsync(
         checkInstalledAppAsync(projectRoot, {
           platforms: [platform],
           device: null,
-          appId: null,
+          appId,
           fingerprintCache,
           // No phone is asked without a named device, so this budget is never spent.
           timeoutMs: DEFAULT_RESPONSE_TIMEOUT_MS,

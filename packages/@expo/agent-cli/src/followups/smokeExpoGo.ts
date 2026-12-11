@@ -1,10 +1,18 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Two mismatches, two next actions
 
+import { isFullUrlRoute } from '../navigate/deepLink';
 import { PROGRAM_PREFIX } from '../programName';
 import { EXPO_GO_APP_ID } from '../runtime/appId';
 import { quoteArgument } from '../utils/consent';
 import type { SmokeFollowUpInput } from './smoke';
 import { capFollowUps, type FollowUp } from './types';
+
+function developmentBuildRoute(route: string): string {
+  if (!isFullUrlRoute(route)) return route;
+  // Expo Go URLs carry a project route after /--/. Other URLs name their own scheme.
+  const expoGoRoute = /^exps?:\/\/[^/?#]+\/--(\/[^?#]*)?([?#].*)?$/i.exec(route.trim());
+  return expoGoRoute ? `${expoGoRoute[1] ?? '/'}${expoGoRoute[2] ?? ''}` : '/';
+}
 
 export function incompatibleExpoGoFollowUps(
   input: Pick<
@@ -24,7 +32,7 @@ export function incompatibleExpoGoFollowUps(
       ? [
           {
             id: 'switch-to-development-build',
-            command: `${PROGRAM_PREFIX} runtime:stop ${platform} --app-id ${EXPO_GO_APP_ID[input.platform]}${server} && ${PROGRAM_PREFIX} navigate ${quoteArgument(input.route ?? '/')} ${platform}${server}${routeCheck}`,
+            command: `${PROGRAM_PREFIX} runtime:stop ${platform} --app-id ${EXPO_GO_APP_ID[input.platform]}${server} && ${PROGRAM_PREFIX} navigate ${quoteArgument(developmentBuildRoute(input.route ?? '/'))} ${platform} --app-id ${quoteArgument(recovery.appId)}${server}${routeCheck}`,
             why: 'A current development build is installed. Stop Expo Go on this device and open the project in that build, then rerun smoke.',
           },
         ]
