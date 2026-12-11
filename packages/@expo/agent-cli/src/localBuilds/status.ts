@@ -2,7 +2,8 @@ import type { FreshnessStatus } from '../status/types';
 import { buildKey, findBuildAsync, readStore } from './store';
 
 export async function readLocalBuildStatusAsync(
-  freshness: FreshnessStatus
+  freshness: FreshnessStatus,
+  findBuild: typeof findBuildAsync
 ): Promise<NonNullable<FreshnessStatus['localBuilds']>> {
   const { bytes, limitBytes } = readStore();
   const platforms = await Promise.all(
@@ -16,7 +17,7 @@ export async function readLocalBuildStatusAsync(
           ? 'recorded'
           : !key
             ? 'unknown'
-            : (await findBuildAsync(key))
+            : (await findBuild(key))
               ? 'stored'
               : 'build-needed';
       return { platform, state };

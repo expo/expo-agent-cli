@@ -6,7 +6,6 @@ import type { RunLock } from '../devLock';
 import { sharedBuildKey, resolveLocalBuildPlan } from '../localBuilds/plan';
 import {
   confirmSharedBuildFingerprintAsync,
-  installSharedBuildAsync,
   openSharedBuildAsync,
   pruneSharedBuilds,
   saveSharedBuildAsync,
@@ -34,7 +33,7 @@ import { ensureSimulatorProfileSync } from '../utils/easJson';
 import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
-import type { SubprocessOutput } from '../utils/subprocess';
+import { spawnSubprocessAsync, type SubprocessOutput } from '../utils/subprocess';
 import {
   looksLikeWrapperCrash,
   wrapperCrashDetail,
@@ -132,29 +131,24 @@ export async function executeDevPlanAsync(
             );
             steps.assertNotInterrupted();
             await announce(ran);
-            planEvent('start_plan_step', {
-              id: 'install-stored-build',
-              argv: ran.steps[0]!.argv,
-              index: 1,
-              total: ran.steps.length,
-            });
-            const installed = await steps.stepAsync(() =>
-              installSharedBuildAsync(device, artifact)
-            );
-            planEvent('start_plan_step_exit', {
-              id: 'install-stored-build',
-              code: installed ? 0 : 1,
-            });
-            steps.assertNotInterrupted();
-            if (installed) {
-              recordFingerprint(projectRoot, device.platform, state);
-              release();
-              return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
+            const cached = await runPlanStepsAsync(
+              projectRoot,
+              ran,
+              state,
+              options,
+              output,
+              server,
+              {
                 lock,
                 steps,
                 acquired,
-              });
+                releaseStoredBuild: release,
+              }
+            );
+            if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
+              return cached;
             }
+            Log.warn('The stored development build could not be installed. Building locally.');
             ran = resolveLocalBuildPlan(plan, device.platform, null, device);
           }
         }
@@ -193,6 +187,7 @@ async function runPlanStepsAsync(
     steps: RunSteps;
     acquired: AcquireResult | null;
     storeBuild?: { key: LocalBuildKey; release(): void };
+    releaseStoredBuild?: () => void;
   }
 ): Promise<
   { status: 'completed'; serving: ServingStep | null } | { status: 'failed'; failure: StepFailure }
@@ -201,7 +196,6 @@ async function runPlanStepsAsync(
   let easBuildId = plan.easBuild?.id ?? null;
   let serving: ServingStep | null = null;
   for (const [index, step] of plan.steps.entries()) {
-    if (step.id === 'install-stored-build') continue;
     assertRunnableStep(step);
     let args = step.argv.slice(1);
     planEvent('start_plan_step', {
@@ -259,6 +253,11 @@ ${outcome.stderr}`
       options.platform
     );
     if (failure) return { status: 'failed', failure };
+    if (step.id === 'install-stored-build') {
+      const platform = scope.acquired?.device.platform;
+      if (platform) recordFingerprint(projectRoot, platform, state);
+      scope.releaseStoredBuild?.();
+    }
     recordBuildOf(projectRoot, step, state);
     await stopLaunchedAppAsync(projectRoot, step, scope.acquired);
     if (step.id === 'eas-build') {
@@ -307,7 +306,7 @@ function settleStepFailure(
     buildRecorded: recordBuildReachedDevice(projectRoot, step, state, run),
     binPath: run.binPath ?? null,
   };
-  assertNotNeedsHuman(failure, platform);
+  if (step.id !== 'install-stored-build') assertNotNeedsHuman(failure, platform);
   return failure;
 }
 
@@ -357,6 +356,16 @@ async function runStepAsync(
   output: SubprocessOutput,
   signal: AbortSignal
 ): Promise<StepResult> {
+  if (step.id === 'install-stored-build') {
+    const binPath = step.argv[0]!;
+    const result = await spawnSubprocessAsync(binPath, args, {
+      cwd: projectRoot,
+      output: 'capture',
+      signal,
+      timeoutMs: 120_000,
+    });
+    return { ...result, exitCode: result.exitCode ?? 1, binPath };
+  }
   if (step.argv[0] === 'eas') {
     return await runEasStepAsync(projectRoot, args, output, signal);
   }
@@ -627,7 +636,7 @@ function recordBuildReachedDevice(
 const RUNNABLE_CLIS = ['expo', 'eas'];
 
 function assertRunnableStep(step: PlanStep): void {
-  if (!RUNNABLE_CLIS.includes(step.argv[0]!)) {
+  if (step.id !== 'install-stored-build' && !RUNNABLE_CLIS.includes(step.argv[0]!)) {
     throw new CommandError(
       'UNSUPPORTED_PLAN_STEP',
       `Cannot run the plan step "${step.id}": it invokes "${step.argv[0]}", and this version of ${PROGRAM_NAME} only runs the ${RUNNABLE_CLIS.map((cli) => `"${cli}"`).join(' and ')} CLIs. Update ${PROGRAM_NAME}, or run the step yourself with "npx ${step.argv.join(' ')}".`

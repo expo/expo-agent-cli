@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { acquireBuildLockAsync, tryBuildLock } from '../lock';
-import { buildKey, findBuildAsync, pruneBuildStore, publishBuildAsync, readStore } from '../store';
+import {
+  buildKey,
+  buildStoreDirectory,
+  findBuildAsync,
+  pruneBuildStore,
+  publishBuildAsync,
+  readStore,
+} from '../store';
 
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
@@ -75,4 +82,23 @@ it('expires entries and prunes them after their last reader releases the lock', 
   }
   pruneBuildStore(tryBuildLock);
   expect(readStore().bytes).toBe(0);
+});
+
+it('accounts for and removes an abandoned publication without touching an active one', async () => {
+  const key = buildKey('android', 'c'.repeat(40))!;
+  const release = await acquireBuildLockAsync(key, { timeoutMs: 1000 });
+  const partial = path.join(buildStoreDirectory(), `${key}.partial`);
+  try {
+    await mkdir(partial);
+    await writeFile(path.join(partial, 'development.apk'), 'copy');
+    pruneBuildStore(tryBuildLock);
+    expect(readStore().bytes).toBe(4);
+  } finally {
+    release();
+  }
+  pruneBuildStore(tryBuildLock);
+  expect(readStore().bytes).toBe(0);
+  await expect(readFile(path.join(partial, 'development.apk'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
 });

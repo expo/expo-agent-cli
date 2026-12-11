@@ -10,7 +10,7 @@ import { buildStoreDirectory, type LocalBuildKey } from './store';
 export type ReleaseBuildLock = () => void;
 
 function removeMarker(lock: string, marker: string): void {
-  fs.rmSync(path.join(lock, marker), { force: true });
+  if (marker) fs.rmSync(path.join(lock, marker), { force: true });
   try {
     fs.rmdirSync(lock);
   } catch (error) {
@@ -30,11 +30,7 @@ export function tryBuildLock(key: LocalBuildKey): ReleaseBuildLock | null {
   const marker = `${process.pid}-${path.basename(staged)}`;
   try {
     fs.writeFileSync(path.join(staged, marker), '');
-    try {
-      fs.renameSync(staged, lock);
-    } catch (error) {
-      if (!hasCode(error, 'ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES')) throw error;
-      removeDeadOwner(lock);
+    if (!renameLock(staged, lock) && (!removeDeadOwner(lock) || !renameLock(staged, lock))) {
       return null;
     }
   } finally {
@@ -43,14 +39,34 @@ export function tryBuildLock(key: LocalBuildKey): ReleaseBuildLock | null {
   return () => removeMarker(lock, marker);
 }
 
-function removeDeadOwner(lock: string): void {
+function renameLock(staged: string, lock: string): boolean {
   try {
-    for (const owner of fs.readdirSync(lock)) {
-      const pid = Number(/^(\d+)-\.lock-/.exec(owner)?.[1]);
-      if (pid > 0 && !isProcessRunning(pid)) removeMarker(lock, owner);
+    fs.renameSync(staged, lock);
+    return true;
+  } catch (error) {
+    if (!hasCode(error, 'ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES')) throw error;
+    return false;
+  }
+}
+
+function removeDeadOwner(lock: string): boolean {
+  try {
+    const owners = fs.readdirSync(lock);
+    if (owners.length === 0) {
+      removeMarker(lock, '');
+      return true;
     }
+    for (const owner of owners) {
+      const pid = Number(/^(\d+)-\.lock-/.exec(owner)?.[1]);
+      if (pid > 0 && !isProcessRunning(pid)) {
+        removeMarker(lock, owner);
+        return true;
+      }
+    }
+    return false;
   } catch (error) {
     if (!hasCode(error, 'ENOENT')) throw error;
+    return true;
   }
 }
 

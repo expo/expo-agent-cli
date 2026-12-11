@@ -217,6 +217,16 @@ function followsRunning(
   return true;
 }
 
+function sharedBuildDeadlineError(
+  projectRoot: string,
+  lock: DevServerLockInfo
+): CommandError | null {
+  const lines = readDetachedLogSync(projectRoot, WHOLE_LOG)?.lines ?? [];
+  if (parseDetachedChildPid(lines) !== lock.pid) return null;
+  if (lines.some((line) => line.startsWith('Smart start plan'))) return null;
+  return lines.includes(SHARED_BUILD_WAIT_LINE) ? sharedBuildTimeoutError() : null;
+}
+
 /** Follow a running dev server's lock that {@link followsRunning} accepted. */
 async function followRunningAsync(
   context: DetachContext,
@@ -224,10 +234,14 @@ async function followRunningAsync(
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
   if (lock.phase !== 'building') return await reuseRunningAsync(context, lock);
+  if (context.printLogPath && sharedBuildDeadlineError(projectRoot, lock)) {
+    Log.progress(SHARED_BUILD_WAIT_LINE);
+  }
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
+    buildTimeoutError: (current) => sharedBuildDeadlineError(projectRoot, current),
     // A run that took the lock after this one is another run, with its own flags. A busy-port
     // retry can move this run off the port the follower named.
     follows: {
@@ -259,12 +273,6 @@ async function reportBuildingRunAsync(
   alreadyRunning: boolean
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print, smokePlatform } = context;
-  if (options.waitReady && logNamesRun(projectRoot, lock.pid)) {
-    const log = readDetachedLogSync(projectRoot, WHOLE_LOG);
-    if (log?.lines.includes(SHARED_BUILD_WAIT_LINE)) {
-      throw sharedBuildTimeoutError();
-    }
-  }
   return reportDetached(projectRoot, options, {
     lock,
     alreadyRunning,
@@ -503,9 +511,15 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     startedAt,
     readyBy,
     hasExited,
+    buildTimeoutError: (current) => sharedBuildDeadlineError(projectRoot, current),
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
-  }).finally(stopRelay);
+  })
+    .catch((error: unknown) => {
+      child.releaseLog();
+      throw error;
+    })
+    .finally(stopRelay);
   // A build moved the deadline of the waits after it.
   const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {

@@ -1,6 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { PORT_WATCH_TIMEOUT_MS } from '../devLock/port';
+import type { CommandError } from '../utils/errors';
 import { env } from '../utils/env';
 import { isProcessAlive } from './processLiveness';
 import type { DevOptions } from './resolveOptions';
@@ -106,7 +107,14 @@ export async function waitForDetachedStartupAsync(
     readyBy,
     hasExited,
     follows = null,
-  }: { startedAt: number; readyBy: number; hasExited: () => boolean; follows?: Follows | null }
+    buildTimeoutError,
+  }: {
+    startedAt: number;
+    readyBy: number;
+    hasExited: () => boolean;
+    follows?: Follows | null;
+    buildTimeoutError?: (lock: DevServerLockInfo) => CommandError | null;
+  }
 ): Promise<
   { readyBy: number } & (
     | {
@@ -135,7 +143,10 @@ export async function waitForDetachedStartupAsync(
   }
   if (options.waitReady) {
     const rerunFollows = options.deviceBackend === 'eas' || followsBuild(options, lock);
-    throw stillBuildingOnLockError(lock, options, Date.now() - startedAt, rerunFollows);
+    throw (
+      buildTimeoutError?.(lock) ??
+      stillBuildingOnLockError(lock, options, Date.now() - startedAt, rerunFollows)
+    );
   }
   return { kind: 'building', lock, readyBy: wait.readyBy };
 }

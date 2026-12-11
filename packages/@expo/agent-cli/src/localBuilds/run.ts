@@ -1,13 +1,10 @@
-import { runAdbAsync } from '../device/adb';
-import type { BoundDevice } from '../deviceBinding/types';
 import { Log } from '../log';
 import { clearFingerprintMemo, generateFingerprintAsync } from '../project/fingerprint';
 import { env } from '../utils/env';
 import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { CommandError } from '../utils/errors';
-import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { acquireBuildLockAsync, SHARED_BUILD_WAIT_LINE, tryBuildLock } from './lock';
-import { installedBuildPath, storedAndroidInstallArgs } from './plan';
+import { installedBuildPath } from './plan';
 import { findBuildAsync, pruneBuildStore, publishBuildAsync, type LocalBuildKey } from './store';
 
 export async function openSharedBuildAsync(key: LocalBuildKey, signal: AbortSignal) {
@@ -46,22 +43,6 @@ export async function confirmSharedBuildFingerprintAsync(
   );
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
   throw error;
-}
-
-export async function installSharedBuildAsync(
-  device: Exclude<BoundDevice, { backend: 'cloud' }>,
-  artifact: string
-): Promise<boolean> {
-  const timeoutMs = 120_000;
-  const result =
-    device.backend === 'local-ios'
-      ? await spawnCaptureAsync('xcrun', ['simctl', 'install', device.udid, artifact], {
-          timeoutMs,
-        })
-      : await runAdbAsync(storedAndroidInstallArgs(device.serial, artifact), { timeoutMs });
-  if (result.exitCode === 0) return true;
-  Log.warn('The stored development build could not be installed. Building locally.');
-  return false;
 }
 
 export async function saveSharedBuildAsync(
