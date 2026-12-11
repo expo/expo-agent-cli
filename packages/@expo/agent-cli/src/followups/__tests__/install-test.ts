@@ -1,4 +1,6 @@
+import { restartCommand } from '../../dev/runPhase';
 import type { InstallImpactReport } from '../../project/types';
+import { devCommand, hostPlatform } from '../../smoke/suggest';
 import { buildInstallFollowUps } from '../install';
 
 function ids(followups: { id: string }[]): string[] {
@@ -17,15 +19,15 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
 }
 
 describe(buildInstallFollowUps, () => {
-  it('puts stopping Metro immediately before the native build and caps the result', () => {
+  it('combines stopping Metro and building while preserving the other follow-ups', () => {
     const input = {
       reports: [report({ impact: 'native-module', action: 'prebuild-and-build' })],
       packagesWithSkills: ['expo-sqlite'],
       metroRunning: true,
     };
     const followups = buildInstallFollowUps(input);
-    expect(ids(followups)).toEqual(['dev-stop', 'dev', 'skills-show']);
-    expect(followups[0]?.why).toContain(followups[1]?.command);
+    expect(ids(followups)).toEqual(['dev', 'skills-show', 'typecheck']);
+    expect(followups[0]?.command).toBe(restartCommand(devCommand(hostPlatform())));
   });
 
   it(`should offer nothing when nothing was classified`, () => {

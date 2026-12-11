@@ -2,6 +2,7 @@
 // A mismatch the command detected is attached as the correction, instead of failing later on a
 // device.
 
+import { restartCommand } from '../dev/runPhase';
 import { PROGRAM_PREFIX } from '../programName';
 import { devCommand, hostPlatform } from '../smoke/suggest';
 import type { InstallImpactReport } from '../project/types';
@@ -33,15 +34,12 @@ export function buildInstallFollowUps({
 }: InstallFollowUpInput): FollowUp[] {
   const followups: FollowUp[] = [];
   const rebuild = reports.filter((report) => REBUILD_ACTIONS.includes(report.action));
-  const rebuildCommand = rebuild.length ? devCommand(hostPlatform()) : null;
 
-  if (metroRunning) {
+  if (metroRunning && !rebuild.length) {
     followups.push({
       id: 'dev-stop',
       command: `${PROGRAM_PREFIX} dev:stop`,
-      why: rebuildCommand
-        ? `Stop Metro so the native build can run, then run "${rebuildCommand}".`
-        : 'If this install changed dependencies, restart Metro before checking the app. Stop it, then repeat the original dev or start command.',
+      why: 'If this install changed dependencies, restart Metro before checking the app. Stop it, then repeat the original dev or start command.',
     });
   }
 
@@ -49,10 +47,11 @@ export function buildInstallFollowUps({
     return followups;
   }
 
-  if (rebuildCommand) {
+  if (rebuild.length) {
+    const command = devCommand(hostPlatform());
     followups.push({
       id: 'dev',
-      command: rebuildCommand,
+      command: metroRunning ? restartCommand(command) : command,
       why: rebuildReason(rebuild),
     });
   } else if (!metroRunning) {
