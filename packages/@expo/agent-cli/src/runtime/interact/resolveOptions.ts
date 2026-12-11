@@ -260,8 +260,7 @@ export function resolveTapOptions(argv: string[]): RuntimeTapOptions {
 /**
  * Resolve the arguments of `@expo/agent-cli runtime:type`.
  *
- * The text is the positional and the testID is a flag, which is the shape llp/0018-interaction-commands.rfc.md recommended: the
- * subject of the command is the text, and an input is where it goes.
+ * The testID can be passed as a flag or as the first of two positional arguments.
  *
  * @throws {CommandError} `BAD_ARGS` for missing text, a missing `--testID`, or unquoted text.
  */
@@ -283,28 +282,34 @@ export function resolveTypeOptions(argv: string[]): RuntimeTypeOptions {
     missingText.suggestedCommand = `${PROGRAM_PREFIX} runtime:tree`;
     throw missingText;
   }
-  if (positional.length > 1) {
+  const explicitTestID = args['--testID'];
+  const positionalTestID = explicitTestID == null && positional.length === 2;
+  if (positional.length > 1 && !positionalTestID) {
+    const usage =
+      explicitTestID == null
+        ? `${PROGRAM_PREFIX} runtime:type <testID> "<text>"`
+        : `${PROGRAM_PREFIX} runtime:type "${positional.join(' ')}" --testID <id>`;
     throw new CommandError(
       'BAD_ARGS',
-      `Expected one string of text, but got ${positional.length} arguments (${positional.join(' ')}). Quote the text so the shell passes it as one argument: ${PROGRAM_PREFIX} runtime:type "${positional.join(' ')}" --testID <id>`
+      `Expected one string of text. Quote the text so the shell passes it as one argument: ${usage}`
     );
   }
-  const testID = args['--testID'] == null ? null : String(args['--testID']);
+  const testID = positionalTestID ? positional[0] : explicitTestID;
   if (testID == null) {
     throw new CommandError(
       'BAD_ARGS',
       [
         `Missing --testID. "${PROGRAM_NAME} runtime:type" needs to know which input the text goes into.`,
-        `Why: the text is the argument, so the input cannot be one too — and typing into whichever input the walk met first would be a guess about the app.`,
-        `How: ${PROGRAM_PREFIX} runtime:type ${JSON.stringify(positional[0])} --testID <id>. Run "${PROGRAM_PREFIX} runtime:tree" for the testIDs the screen is carrying.`,
+        `Why: typing into whichever input the walk met first would be a guess about the app.`,
+        `How: ${PROGRAM_PREFIX} runtime:type ${JSON.stringify(positional[0])} --testID <id>, or ${PROGRAM_PREFIX} runtime:type <testID> "<text>". Run "${PROGRAM_PREFIX} runtime:tree" for the testIDs the screen is carrying.`,
       ].join('\n')
     );
   }
 
   return {
     ...resolveShared(args, 'runtime:type'),
-    text: positional[0]!,
-    testID,
+    text: positional[positionalTestID ? 1 : 0]!,
+    testID: String(testID),
     index: resolveIndex(args),
     allScreens: !!args['--all-screens'],
     force: !!args['--force'],

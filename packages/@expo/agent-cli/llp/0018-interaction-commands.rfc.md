@@ -21,7 +21,11 @@ The eight rules in §Must not lose are the contract. They came from a live spike
 @expo/agent-cli runtime:tree [--all] [--all-screens] [--testID <id>] [--max-nodes <n>] [--json]
 @expo/agent-cli runtime:tap <testID> [--index <n>] [--all-screens] [--verify] [--force] [--json]
 @expo/agent-cli runtime:type <text> --testID <id> [--submit] [--index <n>] [--force] [--all-screens] [--json]
+@expo/agent-cli runtime:type <testID> <text> [--submit] [--index <n>] [--force] [--all-screens] [--json]
 ```
+
+Pass text as one shell argument in either form, including `""` to clear the input.
+`resolveOptions-test.ts` checks both forms and the guidance for unquoted text.
 
 Every string in the output comes from the app, so all of it is fenced under
 [[0008-guardrails]].

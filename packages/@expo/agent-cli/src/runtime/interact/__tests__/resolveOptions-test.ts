@@ -130,9 +130,15 @@ describe(resolveTapOptions, () => {
 });
 
 describe(resolveTypeOptions, () => {
-  it(`reads the text as its positional and the testID as a flag`, () => {
-    expect(resolveTypeOptions(['hello world', '--testID', 'note-input'])).toEqual({
-      text: 'hello world',
+  it.each([
+    { argv: ['Oat milk', '--testID', 'note-input'], text: 'Oat milk' },
+    { argv: ['Oat milk', '--test-id', 'note-input'], text: 'Oat milk' },
+    { argv: ['note-input', 'Oat milk'], text: 'Oat milk' },
+    { argv: ['note-input', ''], text: '' },
+    { argv: ['', '--testID', 'note-input'], text: '' },
+  ])(`reads the input and text from $argv`, ({ argv, text }) => {
+    expect(resolveTypeOptions(argv)).toEqual({
+      text,
       testID: 'note-input',
       index: null,
       allScreens: false,
@@ -149,10 +155,6 @@ describe(resolveTypeOptions, () => {
 
   it(`takes --submit`, () => {
     expect(resolveTypeOptions(['hello', '--testID', 'note-input', '--submit']).submit).toBe(true);
-  });
-
-  it(`takes the empty string, which is how an input is cleared`, () => {
-    expect(resolveTypeOptions(['', '--testID', 'note-input']).text).toBe('');
   });
 
   it(`refuses a run with no --testID, naming the flag`, () => {
@@ -177,8 +179,11 @@ describe(resolveTypeOptions, () => {
     expect(caught?.suggestedCommand).toBe('npx @expo/agent-cli runtime:tree');
   });
 
-  it(`refuses two positionals, which is unquoted text`, () => {
-    expect(() => resolveTypeOptions(['hello', 'world', '--testID', 'x'])).toThrow(/Quote/);
+  it.each([
+    { argv: ['hello', 'world', '--testID', 'x'], hint: /Quote the text/ },
+    { argv: ['note-input', 'Oat', 'milk'], hint: /runtime:type <testID> "<text>"/ },
+  ])(`asks for quoted text when given extra arguments in $argv`, ({ argv, hint }) => {
+    expect(() => resolveTypeOptions(argv)).toThrow(hint);
   });
 });
 
