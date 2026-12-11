@@ -216,6 +216,9 @@ describe('@expo/agent-cli agents:setup', () => {
 
     expect(result.exitCode).toBe(0);
     expect(readProjectFile(projectRoot, 'AGENTS.md')).toContain(BLOCK_START);
+    expect(readProjectFile(projectRoot, 'AGENTS.md')).toMatch(
+      /platform-specific file.*Metro config.*dev:stop/
+    );
     expect(fs.existsSync(path.join(projectRoot, '.claude', 'skills', 'usage'))).toBe(false);
   });
 

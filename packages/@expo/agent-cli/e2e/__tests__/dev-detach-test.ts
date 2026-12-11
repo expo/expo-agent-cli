@@ -73,6 +73,39 @@ function holdLockAsync(projectRoot: string, port: number, fields: Record<string,
 }
 
 describe('@expo/agent-cli dev --detach', () => {
+  it('gives Metro restart guidance for installs and bundler inputs while serving', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const port = await freePortAsync();
+    const env = servingEnv(projectRoot);
+    const dev = ['dev', '--web', '--detach', '--port', String(port), '--json'];
+    const install = ['install', '--json', '--no-agent-skills'];
+    const followUps = async (args: string[]) =>
+      JSON.parse(
+        (await executeAgentCliAsync(projectRoot, args, { env: stubExpoEnv(projectRoot) })).stdout
+      ).followups;
+    const restart = expect.objectContaining({ command: 'npx @expo/agent-cli dev:stop' });
+
+    try {
+      expect(await followUps(install)).not.toContainEqual(restart);
+      await executeAgentCliAsync(projectRoot, dev, { env });
+      const repeated = await executeAgentCliAsync(projectRoot, dev, { env, reject: false });
+      expect(JSON.parse(repeated.stdout).error.message).toMatch(
+        /platform-specific file.*Metro config/
+      );
+      expect(await followUps(install)).toContainEqual(restart);
+      const named = await executeAgentCliAsync(
+        projectRoot,
+        ['install', 'fake-js-lib', '--no-agent-skills'],
+        { env: stubExpoEnv(projectRoot) }
+      );
+      expect(named.stdout).toContain('reload the app after Metro sees the installed packages');
+      expect(await followUps([...install, '--check'])).not.toContainEqual(restart);
+      expect(await followUps([...install, '--no-followups'])).not.toContainEqual(restart);
+    } finally {
+      await cleanUpDetachedAsync(projectRoot);
+    }
+  });
+
   it('retains the Android request for status after stopping its server', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const port = await freePortAsync();

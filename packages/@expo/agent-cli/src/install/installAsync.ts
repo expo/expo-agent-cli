@@ -1,7 +1,14 @@
+import { readDevServerLockAsync } from '../devLock';
 import { refreshDocsAfterInstallAsync } from '../docs/autoSync';
-import { buildInstallFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import {
+  buildInstallFollowUps,
+  capFollowUps,
+  followUpsEnabled,
+  reportFollowUps,
+} from '../followups';
 import type { FollowUp } from '../followups/types';
 import * as Log from '../log';
+import { PROGRAM_PREFIX } from '../programName';
 import { dependenciesNotInstalledError, missingDependenciesSync } from '../project/expoApp';
 import type { InstallImpactReport } from '../project/types';
 import {
@@ -188,15 +195,28 @@ async function reportAsync(
 ): Promise<void> {
   // Only when something reads it: the follow-up wording, or the JSON report. Walking the
   // dependency graph for an answer nobody prints is work an install does not owe anyone.
-  const wanted = followUpsEnabled(plan.followups) && impact.length > 0;
+  const wanted = followUpsEnabled(plan.followups);
   const skillPackages =
-    plan.agentSkills && exitCode === 0 && (plan.json || wanted)
+    plan.agentSkills && exitCode === 0 && (plan.json || (wanted && impact.length > 0))
       ? await listSkillPackagesAsync(projectRoot, plan.packages)
       : [];
 
-  const followups: FollowUp[] = wanted
+  let followups: FollowUp[] = wanted
     ? buildInstallFollowUps({ reports: impact, packagesWithSkills: skillPackages })
     : [];
+  if (wanted && exitCode === 0 && !plan.check) {
+    const server = await readDevServerLockAsync(projectRoot);
+    if (server?.phase === 'serving') {
+      followups = capFollowUps([
+        {
+          id: 'dev-stop',
+          command: `${PROGRAM_PREFIX} dev:stop`,
+          why: 'If this install changed dependencies, restart Metro before following the app’s install impact or checking the app. Stop it, then repeat the original dev or start command.',
+        },
+        ...followups.filter((followup) => followup.id !== 'reload-app'),
+      ]);
+    }
+  }
 
   // The project's own manifest, read only when the check failed: a passing check has nothing to
   // clarify, and the Expo CLI's report already says what a failing version check found.
