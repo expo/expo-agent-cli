@@ -5,7 +5,8 @@ import { setTimeout } from 'node:timers/promises';
 import { isProcessRunning } from '../dev/processLiveness';
 import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { CommandError } from '../utils/errors';
-import { buildStoreDirectory, type LocalBuildKey } from './store';
+import { getAgentCliHomeDirectory } from '../utils/expoHome';
+import type { LocalBuildKey } from './store';
 
 export type ReleaseBuildLock = () => void;
 
@@ -22,10 +23,22 @@ function hasCode(error: unknown, ...codes: string[]): boolean {
   return error instanceof Error && 'code' in error && codes.some((code) => error.code === code);
 }
 
+export function buildStoreDirectory(): string {
+  return path.join(getAgentCliHomeDirectory(), 'local-builds-v1');
+}
+
 export function tryBuildLock(key: LocalBuildKey): ReleaseBuildLock | null {
+  return tryStoreLock(`${key}.lock`);
+}
+
+export function tryBuildPruneLock(): ReleaseBuildLock | null {
+  return tryStoreLock('.prune.lock');
+}
+
+function tryStoreLock(name: string): ReleaseBuildLock | null {
   const root = buildStoreDirectory();
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-  const lock = path.join(root, `${key}.lock`);
+  const lock = path.join(root, name);
   const staged = fs.mkdtempSync(path.join(root, '.lock-'));
   const marker = `${process.pid}-${path.basename(staged)}`;
   try {

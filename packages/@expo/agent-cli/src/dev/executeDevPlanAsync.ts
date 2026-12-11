@@ -111,7 +111,14 @@ export async function executeDevPlanAsync(
         device && device.backend !== 'cloud' ? sharedBuildKey(state, plan, options) : null;
       const shared = key
         ? await steps.stepAsync((signal) =>
-            withLeaseExtendedAsync(projectRoot, () => openSharedBuildAsync(key, signal))
+            withLeaseExtendedAsync(projectRoot, () =>
+              openSharedBuildAsync(key, signal, (waiting) =>
+                lock.apply({
+                  type: 'shared-build-wait',
+                  waiting,
+                })
+              )
+            )
           )
         : null;
       let released = false;
@@ -153,7 +160,10 @@ export async function executeDevPlanAsync(
           }
         }
         await announce(ran);
-        const storeBuild = shared && key ? { key, release } : undefined;
+        // The native CLI owns all three terminal streams in an interactive run. There is no
+        // cross-platform artifact path without captured build output.
+        if (output === 'inherit') release();
+        const storeBuild = shared && key && output !== 'inherit' ? { key, release } : undefined;
         return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
           lock,
           steps,
@@ -217,13 +227,7 @@ async function runPlanStepsAsync(
         withLeaseExtendedAsync(projectRoot, async () => {
           const platform = resolveBuildPlatform(step);
           const store = platform && step.argv.includes('--no-bundler') ? scope.storeBuild : null;
-          const outcome = await runStepAsync(
-            projectRoot,
-            step,
-            args,
-            store && output === 'inherit' ? 'tee' : output,
-            signal
-          );
+          const outcome = await runStepAsync(projectRoot, step, args, output, signal);
           if (store && platform && outcome.exitCode === 0 && !signal.aborted) {
             await saveSharedBuildAsync(
               projectRoot,

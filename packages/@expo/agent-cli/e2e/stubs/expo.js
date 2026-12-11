@@ -192,6 +192,11 @@ if (process.env.STUB_EXPO_STDOUT) {
 // server, so it does not stay alive for STUB_EXPO_DELAY_MS the way `start` does. A failed build
 // (STUB_EXPO_EXIT_CODE) installs nothing.
 if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-bundler')) {
+  if (process.env.STUB_EXPO_TTY_FAIL) {
+    const tty = [process.stdin, process.stdout, process.stderr].map((stream) => !!stream.isTTY);
+    process.stdout.write('native terminal: ' + tty.join(',') + '\n› Installing /tmp/app.apk\n');
+    process.exit(1);
+  }
   const gate = process.env.STUB_EXPO_BUILD_GATE;
   function finishBuild() {
     if (gate && !fs.existsSync(gate)) {

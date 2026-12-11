@@ -20,3 +20,7 @@ When a dev server already serves this worktree, the restart guidance says whethe
 The last-build record still describes what this worktree ran. The store describes what the machine can install. `dev --plan` previews that choice without populating the store and `status` reports the local option and the store size. The lookup is local to the machine. Release builds and the EAS route have separate lifecycles.
 
 The store tests check publication, expiry and integrity. The shared-local-build CLI test checks one build across roots, the waiter’s timeout and retry, and the restart guidance on both platforms.
+
+An interactive local build owns the terminal. It can reuse a stored artifact. Publication requires a successful build whose artifact path the CLI can observe, so an interactive cache miss uses the native toolchain without publishing.
+
+During a detached wait, the worktree lock says whether the child is still waiting for a peer. Once the child has the shared lock, a deadline describes the current build preparation.

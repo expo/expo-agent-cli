@@ -42,7 +42,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
-import { SHARED_BUILD_WAIT_LINE, sharedBuildTimeoutError } from '../localBuilds/lock';
+import { SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
@@ -217,16 +217,6 @@ function followsRunning(
   return true;
 }
 
-function sharedBuildDeadlineError(
-  projectRoot: string,
-  lock: DevServerLockInfo
-): CommandError | null {
-  const lines = readDetachedLogSync(projectRoot, WHOLE_LOG)?.lines ?? [];
-  if (parseDetachedChildPid(lines) !== lock.pid) return null;
-  if (lines.some((line) => line.startsWith('Smart start plan'))) return null;
-  return lines.includes(SHARED_BUILD_WAIT_LINE) ? sharedBuildTimeoutError() : null;
-}
-
 /** Follow a running dev server's lock that {@link followsRunning} accepted. */
 async function followRunningAsync(
   context: DetachContext,
@@ -234,14 +224,13 @@ async function followRunningAsync(
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt } = context;
   if (lock.phase !== 'building') return await reuseRunningAsync(context, lock);
-  if (context.printLogPath && sharedBuildDeadlineError(projectRoot, lock)) {
-    Log.progress(SHARED_BUILD_WAIT_LINE);
-  }
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
-    buildTimeoutError: (current) => sharedBuildDeadlineError(projectRoot, current),
+    onSharedBuildWait: context.printLogPath
+      ? () => Log.progress(SHARED_BUILD_WAIT_LINE)
+      : undefined,
     // A run that took the lock after this one is another run, with its own flags. A busy-port
     // retry can move this run off the port the follower named.
     follows: {
@@ -511,7 +500,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     startedAt,
     readyBy,
     hasExited,
-    buildTimeoutError: (current) => sharedBuildDeadlineError(projectRoot, current),
+    onSharedBuildWait: printLogPath ? () => Log.progress(SHARED_BUILD_WAIT_LINE) : undefined,
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
   })
@@ -867,10 +856,7 @@ function relayChildWait(logFile: string): () => void {
       Log.progress(WAITS_BESIDE_PLANNING_RUN);
       relayedPlanning = true;
     }
-    if (lines.includes(SHARED_BUILD_WAIT_LINE)) {
-      Log.progress(SHARED_BUILD_WAIT_LINE);
-      clearInterval(timer);
-    } else if (lines.some((line) => line.includes('Smart start plan'))) {
+    if (lines.some((line) => line.includes('Smart start plan'))) {
       clearInterval(timer);
     }
   }, CHILD_WAIT_POLL_MS);

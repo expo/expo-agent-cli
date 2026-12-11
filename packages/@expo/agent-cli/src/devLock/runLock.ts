@@ -183,6 +183,7 @@ function lockInfo(
     localOpenPlatform,
     easOpenFinished: state.easOpen === 'returned',
     phase: state.phase,
+    ...(state.phase === 'building' && state.sharedBuildWaiting ? { sharedBuildWaiting: true } : {}),
   };
 }
 

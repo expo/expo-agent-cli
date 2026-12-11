@@ -415,7 +415,10 @@ const hash =
   process.env.STUB_FINGERPRINT_HASH ||
   ${JSON.stringify(FIXTURE_FINGERPRINT_HASH)};
 const sources = JSON.parse(process.env.STUB_FP_SOURCES || '[]');
-process.stdout.write(JSON.stringify({ hash, sources }) + '\\n');
+const reply = () => process.stdout.write(JSON.stringify({ hash, sources }) + '\\n');
+const delayIfExists = process.env.STUB_FP_DELAY_IF_EXISTS;
+if (delayIfExists && fs.existsSync(delayIfExists)) setTimeout(reply, Number(process.env.STUB_FP_DELAY_MS));
+else reply();
 `;
   const binDir = path.join(projectRoot, '.stub-bin');
   await fs.promises.mkdir(binDir, { recursive: true });

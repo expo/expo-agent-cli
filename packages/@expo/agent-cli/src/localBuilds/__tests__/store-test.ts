@@ -102,3 +102,35 @@ it('accounts for and removes an abandoned publication without touching an active
     code: 'ENOENT',
   });
 });
+
+it('evicts only to quota when another pruner starts during eviction', async () => {
+  const keys = ['d', 'e', 'f'].map((digit) => buildKey('android', digit.repeat(40))!);
+  const source = path.join(home, 'sample.apk');
+  await writeFile(source, 'native build');
+  const bytes = 2 * 1024 ** 3;
+  for (const [index, key] of keys.entries()) {
+    const release = await acquireBuildLockAsync(key, { timeoutMs: 1000 });
+    try {
+      await publishBuildAsync(key, source);
+      const directory = path.join(buildStoreDirectory(), key);
+      const manifest = path.join(directory, 'integrity.json');
+      const data = JSON.parse(await readFile(manifest, 'utf8'));
+      await writeFile(manifest, JSON.stringify({ ...data, bytes }));
+      const time = new Date(Date.now() - (keys.length - index) * 1000);
+      await utimes(directory, time, time);
+    } finally {
+      release();
+    }
+  }
+
+  pruneBuildStore((key) => {
+    const release = tryBuildLock(key);
+    if (key === keys[0] && release) pruneBuildStore(tryBuildLock);
+    return release;
+  });
+  expect(
+    readStore()
+      .entries.map(({ key }) => key)
+      .sort()
+  ).toEqual(keys.slice(1));
+});

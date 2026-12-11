@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { NativePlatform } from '../plan/types';
-import { getAgentCliHomeDirectory } from '../utils/expoHome';
+import { buildStoreDirectory, tryBuildPruneLock } from './lock';
+
+export { buildStoreDirectory } from './lock';
 
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_BYTES = 5 * 1024 ** 3;
@@ -19,10 +21,6 @@ function isBuildKey(value: string): value is LocalBuildKey {
 export function buildKey(platform: NativePlatform, hash: string | null): LocalBuildKey | null {
   const key = `${platform}-${hash}`;
   return isBuildKey(key) ? key : null;
-}
-
-export function buildStoreDirectory(): string {
-  return path.join(getAgentCliHomeDirectory(), 'local-builds-v1');
 }
 
 function artifactName(key: LocalBuildKey): string {
@@ -154,6 +152,18 @@ export async function publishBuildAsync(key: LocalBuildKey, source: string): Pro
 
 /** Run after releasing the published entry. Active installs and builds hold the same locks. */
 export function pruneBuildStore(tryLock: (key: LocalBuildKey) => (() => void) | null): void {
+  // One size snapshot drives one eviction loop. Per-entry locks still protect active builds and
+  // installs. A pruner never holds an entry lock while asking for the store-wide lock.
+  const unlock = tryBuildPruneLock();
+  if (!unlock) return;
+  try {
+    pruneUnlocked(tryLock);
+  } finally {
+    unlock();
+  }
+}
+
+function pruneUnlocked(tryLock: (key: LocalBuildKey) => (() => void) | null): void {
   for (const key of partialKeys(storeNames())) {
     const release = tryLock(key);
     if (!release) continue;

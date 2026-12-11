@@ -178,6 +178,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     easPlatform,
     localOpenPlatform,
     easOpenFinished,
+    sharedBuildWaiting,
     phase,
   } = parsed as Record<string, unknown>;
   if (
@@ -204,5 +205,6 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
       localOpenPlatform === 'ios' || localOpenPlatform === 'android' ? localOpenPlatform : null,
     easOpenFinished: easOpenFinished === true,
     phase: phase === 'building' || phase === 'finishing' ? phase : 'serving',
+    ...(phase === 'building' && sharedBuildWaiting === true ? { sharedBuildWaiting } : {}),
   };
 }
