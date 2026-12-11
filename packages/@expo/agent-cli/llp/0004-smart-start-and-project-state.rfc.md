@@ -151,19 +151,20 @@ A usable dev server is one that runs and does not answer for another project. A 
 
 Every command that needs the dev server finds it by one ladder. Every step probes; none trusts. The result names its step as `source`.
 
-| #   | Step                                           | `source`  | Proves                                                       |
-| --- | ---------------------------------------------- | --------- | ------------------------------------------------------------ |
-| 0   | An explicit `--dev-server-url` or `--port`     | `flag`    | the caller named it; nothing else is tried                   |
-| 1   | The project's dev-server lock                  | `lock`    | an `@expo/agent-cli` wrapper is alive, and its URL answered  |
-| 2   | The port `.expo/dev/logs/start.log` last named | `log`     | this project started a server there once, and it answers now |
-| 3   | 8081                                           | `default` | Metro's default answered                                     |
-| 4   | 8082-8085, in parallel                         | `scan`    | a Metro answered; not that it is this project's              |
+| #   | Step                                       | `source`  | Proves                                                      |
+| --- | ------------------------------------------ | --------- | ----------------------------------------------------------- |
+| 0   | An explicit `--dev-server-url` or `--port` | `flag`    | the caller named the only URL to try                        |
+| 1   | The project's dev-server lock              | `lock`    | an `@expo/agent-cli` wrapper is alive, and its URL answered |
+| 2   | 8081                                       | `default` | Metro's default answered                                    |
+| 3   | 8082-8085, in parallel                     | `scan`    | a Metro answered                                            |
 
-- Steps 1 to 4 read the project root that `/status` names, by the rule in §A busy port. A server of another project is skipped; a lock whose port another project answers is a miss, and the ladder goes on.
+`@expo/cli` 58 reports Metro's port via `2g` to the process that started it. It no longer writes `.expo/dev/logs/start.log`.
+
+- Steps 1 to 3 read the project root that `/status` names, by the rule in §A busy port. A server of another project is skipped; a lock whose port another project answers is a miss, and the ladder goes on.
 - A `/status` that does not answer within 3 s proves nothing and is not accepted; a socket error gets one retry.
 - The lock proves a live server of this project, so the probe of its URL gets the same 3 s. The port steps probe with 800 ms by default.
 - The scan prefers a server with listed debugger targets, then port order. A server with no targets is still a running server.
-- No step is skipped for speed: an `expo start` run by hand holds no lock, and a cleaned `.expo` names no port. `default` is also the source when nothing answered, because the error still needs a URL.
+- No step is skipped for speed: an `expo start` run by hand holds no lock. `default` is also the source when nothing answered, because the error still needs a URL.
 - An explicit URL gets no timeout of its own, because a tunnel may be slow; the caller's signal stops it.
 - Every probe timer is cleared, so a finished command exits at once.
 
@@ -246,7 +247,7 @@ Rejected: a take at the start that answers `building` with a guessed port. A `--
 
 **Which port the lock names.** With `--port` in the arguments, the lock names that port at the spawn: `dev` passes `--port` on every serving step, and the Expo CLI binds it or exits. With none, it names the port the dev server reports, else 8081. The report is Metro's `metro:instantiate` event in this process's `2g` event log (its session, or its `LOG_EVENTS` file); a later report updates the lock and sets `portReported`. A log this process cannot read back (a file descriptor, or a `2g` parent over IPC) gives no report, and the lock keeps its port after the watch's 20 s. A port whose `/status` names another project root is never published (`cli:dev_lock_skipped`, reason `foreign-port`), and a `dev` run releases a `building` lock in that case.
 
-The lock proves the wrapper is alive; only an HTTP probe of its URL proves the dev server is. A dev server started with `expo start` directly holds no lock, so discovery still needs the log and the scan (§Discovery ladder).
+The lock proves the wrapper is alive; only an HTTP probe of its URL proves the dev server is. A dev server started with `expo start` directly holds no lock, so automatic discovery probes 8081 through 8085 (§Discovery ladder).
 
 ## Daemonization
 

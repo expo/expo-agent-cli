@@ -494,24 +494,6 @@ describe(devAsync, () => {
             port: { port: 8081, source: 'reported' },
           }),
       ],
-      // The port watch stops before a long build reaches Metro, so only the log says the port bound.
-      [
-        'a run:* step whose dev server logged its port after the spawn',
-        mockStaleDevClientState,
-        async () => {
-          vol.fromJSON({
-            '/project/.expo/dev/logs/start.log': JSON.stringify({
-              _e: 'metro:instantiate',
-              _t: Date.now(),
-              port: 8081,
-            }),
-          });
-          return devServerRun({
-            stdout: 'Error: listen EADDRINUSE: address already in use :::8081',
-            port: { port: 8081, source: 'arg' as const },
-          });
-        },
-      ],
     ])(`should not retry %s`, async (_case, arrange, run) => {
       arrange();
       vi.mocked(runDevServerAsync).mockImplementation(run);
