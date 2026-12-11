@@ -1,7 +1,9 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  bin,
   executeAgentCliAsync,
   expoHomeOf,
   freePortAsync,
@@ -207,3 +209,77 @@ it.each(platforms)(
     }
   }
 );
+
+it.skipIf(process.platform !== 'darwin')(
+  'keeps the terminal and native failure on an interactive miss',
+  async () => {
+    const { root, env } = await setupAsync('android');
+    const child = spawn(
+      '/usr/bin/script',
+      ['-q', '/dev/null', process.execPath, bin, 'dev', '--android', '--local', '--no-open'],
+      {
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, ...env, CI: '0', STUB_EXPO_TTY_FAIL: '1' },
+      }
+    );
+    const result = await waitForExitAsync(child, collectOutput(child));
+    expect(result.stdout).toContain('native terminal: true,true,true');
+    expect(readStubExpoInvocations(root).map(({ args }) => args[0])).not.toContain('start');
+    expect(result.exitCode).toBe(1);
+  }
+);
+
+it('reports normal build preparation after a detached waiter acquires the shared lock', async () => {
+  const owner = await setupAsync('android');
+  const peer = await setupAsync('android', { home: expoHomeOf(owner.root), peer: true });
+  const asset = path.join(owner.root, 'build.apk');
+  await fs.writeFile(asset, 'artifact');
+  const gate = path.join(owner.root, '.finish-build');
+  const published = path.join(
+    expoHomeOf(owner.root),
+    'agent-cli',
+    'local-builds-v1',
+    `android-${HASH}`
+  );
+  const args = ['dev', '--android', '--local', '--no-open', '--json'];
+  const build = executeAgentCliAsync(owner.root, args, {
+    env: { ...owner.env, STUB_EXPO_BUILD_GATE: gate, STUB_EXPO_BUILD_ARTIFACT: asset },
+  });
+  try {
+    expect(
+      await waitForAsync(
+        () => readStubExpoInvocations(owner.root).some(({ args }) => args[0] === 'run:android'),
+        15000
+      )
+    ).toBe(true);
+  } catch (error) {
+    await fs.writeFile(gate, '');
+    await build;
+    throw error;
+  }
+  const child = spawnAgentCli(peer.root, [...args, '--detach', '--wait-ready'], {
+    env: {
+      ...peer.env,
+      AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '4000',
+      STUB_FP_DELAY_IF_EXISTS: published,
+      STUB_FP_DELAY_MS: '8000',
+    },
+  });
+  const output = collectOutput(child);
+  const ended = waitForExitAsync(child, output);
+  try {
+    expect(
+      await waitForAsync(() => output.stderr.includes('Waiting for another worktree'), 15000)
+    ).toBe(true);
+    await fs.writeFile(gate, '');
+    const result = await ended;
+    expect(result.exitCode).toBe(22);
+    expect(JSON.parse(result.stdout).error.code).toBe('DEV_DETACH_STILL_BUILDING');
+  } finally {
+    await fs.writeFile(gate, '');
+    await build;
+    await executeAgentCliAsync(peer.root, ['dev:stop', '--json'], { env: peer.env, reject: false });
+    await ended;
+  }
+});

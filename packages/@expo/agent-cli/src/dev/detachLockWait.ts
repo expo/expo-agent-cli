@@ -1,7 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { PORT_WATCH_TIMEOUT_MS } from '../devLock/port';
-import type { CommandError } from '../utils/errors';
+import { sharedBuildTimeoutError } from '../localBuilds/lock';
 import { env } from '../utils/env';
 import { isProcessAlive } from './processLiveness';
 import type { DevOptions } from './resolveOptions';
@@ -28,6 +28,7 @@ async function waitForLockAsync(
     hasExited,
     acceptBuilding,
     follows,
+    onSharedBuildWait,
   }: {
     readyBy: number;
     timeoutMs: number;
@@ -35,17 +36,23 @@ async function waitForLockAsync(
     hasExited: () => boolean;
     acceptBuilding: boolean;
     follows: Follows | null;
+    onSharedBuildWait?: () => void;
   }
 ): Promise<{ lock: DevServerLockInfo | null; readyBy: number }> {
   let buildBy: number | null = null;
   let readyBy = initialReadyBy;
   // A run that ends in its build lets go of its lock; its last `building` answer says it built.
   let building: DevServerLockInfo | null = null;
+  let reportedSharedWait = false;
   for (;;) {
     const lock = await readDevServerLockAsync(projectRoot);
     if (lock && follows && !isFollowed(lock, follows)) return { lock, readyBy };
     if (lock?.phase === 'building') {
       building = lock;
+      if (lock.sharedBuildWaiting && !reportedSharedWait) {
+        onSharedBuildWait?.();
+        reportedSharedWait = true;
+      }
       buildBy ??= Date.now() + buildTimeoutMs;
       readyBy = Date.now() + timeoutMs;
     }
@@ -107,13 +114,13 @@ export async function waitForDetachedStartupAsync(
     readyBy,
     hasExited,
     follows = null,
-    buildTimeoutError,
+    onSharedBuildWait,
   }: {
     startedAt: number;
     readyBy: number;
     hasExited: () => boolean;
     follows?: Follows | null;
-    buildTimeoutError?: (lock: DevServerLockInfo) => CommandError | null;
+    onSharedBuildWait?: () => void;
   }
 ): Promise<
   { readyBy: number } & (
@@ -131,6 +138,7 @@ export async function waitForDetachedStartupAsync(
     hasExited,
     acceptBuilding: !options.waitReady,
     follows,
+    onSharedBuildWait,
   });
   const { lock } = wait;
   if (!lock) return { kind: 'unobserved', readyBy: wait.readyBy };
@@ -143,10 +151,9 @@ export async function waitForDetachedStartupAsync(
   }
   if (options.waitReady) {
     const rerunFollows = options.deviceBackend === 'eas' || followsBuild(options, lock);
-    throw (
-      buildTimeoutError?.(lock) ??
-      stillBuildingOnLockError(lock, options, Date.now() - startedAt, rerunFollows)
-    );
+    throw lock.sharedBuildWaiting
+      ? sharedBuildTimeoutError()
+      : stillBuildingOnLockError(lock, options, Date.now() - startedAt, rerunFollows);
   }
   return { kind: 'building', lock, readyBy: wait.readyBy };
 }

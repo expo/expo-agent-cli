@@ -7,13 +7,26 @@ import { acquireBuildLockAsync, SHARED_BUILD_WAIT_LINE, tryBuildLock } from './l
 import { installedBuildPath } from './plan';
 import { findBuildAsync, pruneBuildStore, publishBuildAsync, type LocalBuildKey } from './store';
 
-export async function openSharedBuildAsync(key: LocalBuildKey, signal: AbortSignal) {
+export async function openSharedBuildAsync(
+  key: LocalBuildKey,
+  signal: AbortSignal,
+  onWait: (waiting: boolean) => void
+) {
+  let waiting = false;
   try {
     const release = await acquireBuildLockAsync(key, {
       timeoutMs: env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS,
       signal,
-      waiting: () => Log.progress(SHARED_BUILD_WAIT_LINE),
+      waiting: () => {
+        waiting = true;
+        onWait(true);
+        Log.progress(SHARED_BUILD_WAIT_LINE);
+      },
     });
+    if (waiting) {
+      onWait(false);
+      waiting = false;
+    }
     try {
       const artifact = await findBuildAsync(key);
       signal.throwIfAborted();
@@ -25,6 +38,7 @@ export async function openSharedBuildAsync(key: LocalBuildKey, signal: AbortSign
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof CommandError) throw error;
+    if (waiting) onWait(false);
     Log.warn('The shared local development build store is unavailable. Building locally.');
     return null;
   }
