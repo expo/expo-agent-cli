@@ -3,6 +3,7 @@
 // only question is which of two things said it, and what sentence the plan prints for that.
 
 import { PROGRAM_NAME } from '../programName';
+import type { ProjectState } from '../project/types';
 import type { RunTarget } from '../settings/types';
 
 /** What asked for a run target. */
@@ -50,4 +51,51 @@ function whyOf(target: RunTarget, source: RunTargetSource): string {
   return source === 'flag'
     ? `${flag} asked for ${app}.`
     : `The ${PROGRAM_NAME} config asks for ${app}.`;
+}
+
+/** What a run-target preference did to this plan, or nothing when nobody expressed one. */
+export function runTargetReasons(
+  runTarget: { target: string; why: string } | null,
+  state: ProjectState
+): string[] {
+  if (!runTarget) {
+    return [];
+  }
+  if (runTarget.target === 'dev-build') {
+    return [
+      state.expoGo.compatible
+        ? `${runTarget.why} Expo Go could run this project, and the plan builds one anyway.`
+        : `${runTarget.why} Expo Go could not have run this project in any case.`,
+    ];
+  }
+  // `expo-go` asked for, which this CLI can honour and cannot enforce.
+  return [
+    state.expoGo.compatible
+      ? `${runTarget.why} Expo Go can run this project, so that is what the plan uses.`
+      : `${runTarget.why} Expo Go cannot run this project, so the plan is a development build regardless — the reasons are above.`,
+  ];
+}
+
+export function describeExpoGo(state: ProjectState): string {
+  if (state.expoGo.compatible) {
+    return 'Expo Go can run this project.';
+  }
+  const details = state.expoGo.reasons.map((reason) => reason.detail).filter(Boolean);
+  if (!details.length) {
+    return 'Expo Go cannot run this project.';
+  }
+  // Probe details are sentences of their own, which may already end in a period.
+  const joined = details.join('; ');
+  return `Expo Go cannot run this project: ${joined.endsWith('.') ? joined : `${joined}.`}`;
+}
+
+/** The kind of native app this project targets, independent of how it gets built or opened. */
+export function selectNativePlanTarget(
+  state: ProjectState,
+  preference: RunTargetChoice | null
+): 'bare' | 'dev-client' | 'expo-go' {
+  if (state.nativeDirs.ios || state.nativeDirs.android) return 'bare';
+  return state.usesDevClient || !state.expoGo.compatible || preference?.target === 'dev-build'
+    ? 'dev-client'
+    : 'expo-go';
 }
