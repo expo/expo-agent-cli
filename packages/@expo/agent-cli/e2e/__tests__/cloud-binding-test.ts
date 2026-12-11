@@ -291,6 +291,59 @@ it('reopens an ended session using the matching EAS build when the native projec
   );
   expect(args.some((a) => a[0] === 'build')).toBe(false);
 });
+it.each(['ios', 'android'] as const)(
+  'requires a new %s build before reopening an EAS session after a native change',
+  async (platform) => {
+    const root = await project('dev-client-fresh-app');
+    const configPath = path.join(root, 'app.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    config.expo.scheme = 'myapp';
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    await writeCloudBindingAsync(expoHome, root, { id: 'existing', platform });
+    await writeCloudSessionFileAsync(root, 'existing');
+    list([{ id: 'existing', platform: platform.toUpperCase() }]);
+    const env = {
+      ...envFor(root, platform),
+      STUB_EXPO_DEV_SERVER_PORT: platform === 'ios' ? '8780' : '8781',
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '90000',
+      STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example',
+      STUB_EAS_BUILDS: JSON.stringify([
+        {
+          id: 'matching-build',
+          platform: platform.toUpperCase(),
+          status: 'FINISHED',
+          fingerprintHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567',
+          buildProfile: 'development-simulator',
+        },
+      ]),
+    };
+    const args = ['dev', `--${platform}`, '--eas', '--detach', '--json', '--no-fingerprint-cache'];
+    const started = await executeAgentCliAsync(root, [...args, '--wait-ready'], {
+      env,
+      reject: false,
+    });
+    expect(started.exitCode, started.stderr).toBe(0);
+    const fresh = await executeAgentCliAsync(root, args, { env, reject: false });
+    expect(fresh.exitCode, fresh.stderr).toBe(0);
+    expect(JSON.parse(fresh.stdout)).toMatchObject({
+      alreadyRunning: true,
+      pid: JSON.parse(started.stdout).pid,
+      eas: { sessionId: 'existing' },
+    });
+
+    const stale = await executeAgentCliAsync(root, args, {
+      env: { ...env, STUB_FINGERPRINT_HASH: '1'.repeat(40) },
+      reject: false,
+    });
+    expect(stale.exitCode, stale.stdout).toBe(20);
+    expect(JSON.parse(stale.stdout).error).toMatchObject({
+      code: 'DEV_SERVER_RUNNING',
+      suggestedCommand: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${args.join(' ')}`,
+    });
+  }
+);
+
 it('an expired binding only permits a fresh dotenv session', async () => {
   const root = await project();
   await writeCloudBindingAsync(expoHome, root, { id: 'A' });
