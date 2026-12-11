@@ -34,9 +34,18 @@ const OPEN_PLATFORM_POLL_MS = 100;
 
 export async function isOwnBundlerAnsweringAsync(
   projectRoot: string,
-  url: string
-): Promise<boolean> {
-  const probe = await probeBundlerAsync(url, { projectRoot });
+  url: string,
+  remainingMs?: number
+): Promise<boolean | null> {
+  if (remainingMs === 0) return null;
+  const startedAt = Date.now();
+  const probe = await probeBundlerAsync(url, {
+    projectRoot,
+    timeoutMs: remainingMs == null ? undefined : Math.min(2000, remainingMs),
+  });
+  if (!probe.answering && remainingMs != null && Date.now() - startedAt >= remainingMs) {
+    return null;
+  }
   return probe.answering && probe.projectRootMatched !== false;
 }
 
@@ -94,6 +103,7 @@ export async function watchOpenPlatformGraceAsync(
     hasExited,
     budgetMs,
     watchStatus,
+    capStatusProbe,
   }: {
     /** The log the child writes its verdict in. */
     logFile: string;
@@ -101,6 +111,7 @@ export async function watchOpenPlatformGraceAsync(
     budgetMs: number;
     /** Only probe status when the run already established readiness. */
     watchStatus: boolean;
+    capStatusProbe?: boolean;
   }
 ): Promise<{ failure: DetachFailureKind | null; verdict: DetachedChildVerdict | null }> {
   const deadline = Date.now() + budgetMs;
@@ -113,7 +124,13 @@ export async function watchOpenPlatformGraceAsync(
     await new Promise((resolve) =>
       setTimeout(resolve, Math.min(OPEN_PLATFORM_POLL_MS, deadline - Date.now()))
     );
-    const statusAnswering = watchStatus ? await isOwnBundlerAnsweringAsync(projectRoot, url) : null;
+    const statusAnswering = watchStatus
+      ? await isOwnBundlerAnsweringAsync(
+          projectRoot,
+          url,
+          capStatusProbe ? Math.max(0, deadline - Date.now()) : undefined
+        )
+      : null;
     const verdict = readChildVerdictSync(logFile);
     state = observeGrace(state, {
       exited: hasExited(),
@@ -358,7 +375,7 @@ export function stillBuildingOnLockError(
     'DEV_DETACH_STILL_BUILDING',
     [
       `This project's dev run (pid ${lock.pid}) is still building after ${Math.round(waitedMs / 1000)} s, so its dev server is not up yet.`,
-      `Why: its plan builds before it serves, and its lock says that it builds. The run keeps going and starts the dev server on ${lock.url} when the build ends. AGENT_CLI_DETACH_BUILD_TIMEOUT_MS sets how long --wait-ready waits for a build.`,
+      `Why: its plan builds before it serves, and its lock says that it builds. The run keeps going and starts the dev server on ${lock.url} when the build ends. ${options.sharedDetachDeadline ? 'Pass a longer --timeout to extend the wait.' : 'AGENT_CLI_DETACH_BUILD_TIMEOUT_MS sets how long --wait-ready waits for a build.'}`,
       how,
     ].join('\n')
   );

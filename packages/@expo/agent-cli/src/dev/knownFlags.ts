@@ -25,6 +25,7 @@ export const DEV_OWN_FLAGS: readonly string[] = [
   '--json',
   '--detach',
   '--wait-ready',
+  '--timeout',
   '--help',
   '-h',
 ];

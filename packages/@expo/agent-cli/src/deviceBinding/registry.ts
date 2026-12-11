@@ -99,9 +99,16 @@ export function removeBindingFile(file: string): void {
  */
 export async function withRegistryLockAsync<T>(
   work: () => Promise<T>,
-  { waitMs, tools }: { waitMs: number; tools: Pick<DeviceTools, 'isPidAlive'> }
+  {
+    waitMs,
+    tools,
+    directory = registryDirectory(),
+  }: {
+    waitMs: number;
+    tools: Pick<DeviceTools, 'isPidAlive'>;
+    directory?: string;
+  }
 ): Promise<T> {
-  const directory = registryDirectory();
   fs.mkdirSync(directory, { recursive: true });
   const lock = path.join(directory, LOCK_NAME);
   const marker = `pid-${process.pid}-${randomBytes(4).toString('hex')}`;

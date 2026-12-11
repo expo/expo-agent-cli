@@ -183,7 +183,7 @@ export async function resolveDevServerReachAsync(
     : fromLog;
 }
 
-const MANIFEST_TIMEOUT_MS = 2500;
+export const MANIFEST_TIMEOUT_MS = 2500;
 
 /**
  * Never throws: null when the dev server is starting, gone, or not an Expo dev server.
