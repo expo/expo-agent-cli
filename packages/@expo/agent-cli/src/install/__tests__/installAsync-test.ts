@@ -224,6 +224,7 @@ describe(installAsync, () => {
         packages: ['expo-sqlite'],
         installed: true,
         exitCode: 0,
+        method: 'expo',
         impact: [report()],
         skillPackages: ['@expo/ui'],
         check: null,

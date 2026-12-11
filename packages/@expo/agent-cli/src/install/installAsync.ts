@@ -17,8 +17,7 @@ import type { InstallPlan } from './resolveOptions';
 import type { InstallReport } from './types';
 
 /** What an `expo install` subprocess left: its code, and the `--check` report when there is one. */
-interface InstallRun {
-  exitCode: number;
+interface InstallRun extends Pick<InstallReport, 'method' | 'exitCode'> {
   checkPayload: unknown;
   checkOutput: string | null;
 }
@@ -41,9 +40,9 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   if (missing.length && plan.expoArgs.length > 0) {
     throw dependenciesNotInstalledError(missing, 'nothing was installed or checked');
   }
-  const { exitCode, checkPayload, checkOutput } = missing.length
+  const { exitCode, method, checkPayload, checkOutput } = missing.length
     ? {
-        exitCode: await runBareInstallAsync(projectRoot, plan.json),
+        ...(await runBareInstallAsync(projectRoot, plan.json)),
         checkPayload: null,
         checkOutput: null,
       }
@@ -53,6 +52,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     // that asked for JSON still gets one object, the way a successful run does.
     await reportAsync(projectRoot, plan, {
       exitCode,
+      method,
       impact: [],
       checkPayload,
       checkOutput,
@@ -82,7 +82,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     await refreshDocsAfterInstallAsync(projectRoot);
   }
 
-  await reportAsync(projectRoot, plan, { exitCode, impact, checkPayload, checkOutput });
+  await reportAsync(projectRoot, plan, { exitCode, method, impact, checkPayload, checkOutput });
   return exitCode;
 }
 
@@ -100,6 +100,7 @@ async function runInstallAsync(projectRoot: string, plan: InstallPlan): Promise<
   if (!plan.json) {
     return {
       exitCode: await runExpoAsync(projectRoot, args),
+      method: 'expo',
       checkPayload: null,
       checkOutput: null,
     };
@@ -120,6 +121,7 @@ async function runInstallAsync(projectRoot: string, plan: InstallPlan): Promise<
   }
   return {
     exitCode,
+    method: 'expo',
     checkPayload,
     checkOutput: plan.check && checkPayload == null ? printed || null : null,
   };
@@ -172,11 +174,13 @@ async function reportAsync(
   plan: InstallPlan,
   {
     exitCode,
+    method,
     impact,
     checkPayload,
     checkOutput,
   }: {
     exitCode: number;
+    method: InstallReport['method'];
     impact: InstallImpactReport[];
     checkPayload: unknown;
     checkOutput: string | null;
@@ -211,6 +215,7 @@ async function reportAsync(
       packages: plan.packages,
       installed: exitCode === 0 && !plan.check,
       exitCode,
+      method,
       impact,
       skillPackages,
       check,
