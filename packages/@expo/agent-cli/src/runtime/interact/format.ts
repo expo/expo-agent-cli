@@ -16,6 +16,7 @@ import { smokeCommand, statedSmokePlatform } from '../../smoke/suggest';
 import type { BundleCheckJson } from '../bundleCheck';
 import { describeManifestFailure } from '../manifestFailure';
 import { wrapUntrustedAppOutput } from '../untrusted';
+import { DEFAULT_MAX_VERIFY_CHANGES } from './resolveOptions';
 import type {
   RuntimeTapJson,
   RuntimeTreeJson,
@@ -276,7 +277,7 @@ function candidateBlock(report: RuntimeTapJson | RuntimeTypeJson): string {
 function verifyLines(verify: TapVerifyJson): string[] {
   if (!verify.changed) {
     return [
-      `Verified after ${verify.waitedMs}ms: nothing in the interactive projection changed. The handler ran; whatever it did is not visible in the component tree — it may have been a network call, a navigation this walk cannot see, or nothing at all.`,
+      `Verified after ${verify.waitedMs}ms: nothing in the component tree changed. The handler ran; whatever it did is not visible in the component tree — it may have been a network call, a navigation this walk cannot see, or nothing at all.`,
     ];
   }
   const lines = [`Verified after ${verify.waitedMs}ms, and the screen changed:`];
@@ -290,6 +291,9 @@ function verifyLines(verify: TapVerifyJson): string[] {
     lines.push(
       `  ~ ${change.key}: ${JSON.stringify(change.before)} -> ${JSON.stringify(change.after)}`
     );
+  }
+  if (verify.omittedChanges > 0) {
+    lines.push(`  ${verify.omittedChanges} more change(s) omitted from the report.`);
   }
   return lines;
 }
@@ -515,26 +519,33 @@ export function explainBundleRefusal(
   };
 }
 
-/**
- * What changed between the walk before a tap and the walk after it.
- *
- * Nodes are keyed by their testID, or by their component name when they have none, plus their
- * position among nodes with the same key — so two list rows with one testID are two nodes rather
- * than one node whose text changed twice.
- */
+/** Bound the change details in JSON even when a single row contains a long string. */
+const MAX_VERIFY_DETAIL_BYTES = 8 * 1024;
+
+/** Compare the full walks, then select which changes to show. */
 export function diffSnapshots(
   before: TreeNodeJson[],
   after: TreeNodeJson[],
-  waitedMs: number
+  waitedMs: number,
+  maxChanges = DEFAULT_MAX_VERIFY_CHANGES
 ): TapVerifyJson {
-  const keyed = (nodes: TreeNodeJson[]): Map<string, TreeNodeJson> => {
+  const keyed = (nodes: TreeNodeJson[]) => {
     const seen = new Map<string, number>();
-    const out = new Map<string, TreeNodeJson>();
+    const out = new Map<string, { node: TreeNodeJson; label: string }>();
     for (const node of nodes) {
-      const base = node.testID ?? `@${node.component}`;
+      // Untagged text can move as rows mount and unmount. Count occurrences of each text on
+      // its screen instead of pairing it with whatever is now at the same position.
+      const base =
+        node.testID == null
+          ? JSON.stringify(['untagged', node.component, node.screen, node.text])
+          : JSON.stringify(['testID', node.testID]);
       const ordinal = seen.get(base) ?? 0;
       seen.set(base, ordinal + 1);
-      out.set(ordinal === 0 ? base : `${base}#${ordinal}`, node);
+      const label = node.testID ?? `@${node.component}`;
+      out.set(JSON.stringify([base, ordinal]), {
+        node,
+        label: ordinal === 0 ? label : `${label}#${ordinal}`,
+      });
     }
     return out;
   };
@@ -543,27 +554,52 @@ export function diffSnapshots(
   const second = keyed(after);
   const added: TreeNodeJson[] = [];
   const removed: TreeNodeJson[] = [];
-  const changedText: { key: string; before: string | null; after: string | null }[] = [];
+  const changedText: TapVerifyJson['changedText'] = [];
 
-  for (const [key, node] of second) {
-    const was = first.get(key);
+  for (const [key, { node, label }] of second) {
+    const was = first.get(key)?.node;
     if (!was) {
       added.push(node);
     } else if (was.text !== node.text) {
-      changedText.push({ key, before: was.text, after: node.text });
+      changedText.push({ key: label, before: was.text, after: node.text });
     }
   }
-  for (const [key, node] of first) {
+  for (const [key, { node }] of first) {
     if (!second.has(key)) {
       removed.push(node);
     }
   }
 
+  const total = added.length + removed.length + changedText.length;
+  let shownCount = 0;
+  let bytesLeft = MAX_VERIFY_DETAIL_BYTES;
+  const sample = <T>(changes: T[]): T[] => {
+    const shown: T[] = [];
+    for (const change of changes) {
+      if (shownCount >= maxChanges) break;
+      // The report nests each entry six spaces in, followed by a comma and newline.
+      const encoded = JSON.stringify(change, null, 2);
+      const bytes = Buffer.byteLength(encoded) + 6 * encoded.split('\n').length + 2;
+      if (bytes > bytesLeft) continue;
+      shown.push(change);
+      shownCount++;
+      bytesLeft -= bytes;
+    }
+    return shown;
+  };
+
+  // Show explicit text updates first, then the smaller of the two lists so that bulk additions
+  // or removals don't bury a small change of the other kind.
+  const textSample = sample(changedText);
+  const [smaller, larger] = added.length <= removed.length ? [added, removed] : [removed, added];
+  const smallerSample = sample(smaller);
+  const largerSample = sample(larger);
   return {
     waitedMs,
-    changed: added.length > 0 || removed.length > 0 || changedText.length > 0,
-    added,
-    removed,
-    changedText,
+    changed: total > 0,
+    omittedChanges: total - shownCount,
+    added: smaller === added ? smallerSample : largerSample,
+    removed: smaller === removed ? smallerSample : largerSample,
+    changedText: textSample,
   };
 }

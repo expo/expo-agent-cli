@@ -19,6 +19,7 @@ import { resolveDevicePlatform } from '../devicePlatform';
  * that hits it says `truncated: true` rather than quietly reporting part of a screen.
  */
 export const DEFAULT_MAX_NODES = 200;
+export const DEFAULT_MAX_VERIFY_CHANGES = 20;
 
 /** What all three commands share: which app to talk to, and how to report. */
 interface InteractSharedOptions {
@@ -26,7 +27,7 @@ interface InteractSharedOptions {
   devServerUrl: string | null;
   /** The platform whose app to drive, or undefined for whichever app is connected. */
   platform?: NavigatePlatform;
-  /** How many nodes a tree or a verify snapshot carries before it truncates. */
+  /** How many nodes to list in a tree or changes to show in a tap verification. */
   maxNodes: number;
   json: boolean;
   /**
@@ -179,14 +180,15 @@ function rejectNegativeCounts(argv: string[]): void {
 /** The dev server, the platform and the node cap, which every one of the three reads the same. */
 function resolveShared(
   args: { readonly [flag: string]: unknown },
-  command: string
+  command: string,
+  defaultMaxNodes = DEFAULT_MAX_NODES
 ): InteractSharedOptions {
   return {
     devServerUrl: resolveDevServerTarget(args['--dev-server-url'], args['--port'], command),
     platform: resolveDevicePlatform(args, command, {
       bothHint: `pass one, or leave both out to drive whichever app is connected.`,
     }),
-    maxNodes: resolveCount(args['--max-nodes'], '--max-nodes', DEFAULT_MAX_NODES, { min: 1 })!,
+    maxNodes: resolveCount(args['--max-nodes'], '--max-nodes', defaultMaxNodes, { min: 1 })!,
     json: !!args['--json'],
     bundleCheck: !args['--no-bundle-check'],
     followups: !args['--no-followups'],
@@ -248,7 +250,7 @@ export function resolveTapOptions(argv: string[]): RuntimeTapOptions {
   }
 
   return {
-    ...resolveShared(args, 'runtime:tap'),
+    ...resolveShared(args, 'runtime:tap', DEFAULT_MAX_VERIFY_CHANGES),
     testID: positional[0]!,
     index: resolveIndex(args),
     allScreens: !!args['--all-screens'],
