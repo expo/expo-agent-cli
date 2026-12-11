@@ -7,6 +7,7 @@ import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
+import { readInstalledVerdictAsync } from '../plan/rebuildNeed';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
 import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
@@ -69,7 +70,7 @@ export async function smokeAsync(
   });
 
   const followups = followUpsEnabled(options.followups)
-    ? buildFollowUps(projectRoot, run, options, argv)
+    ? await buildFollowUps(projectRoot, run, options, argv)
     : [];
 
   if (options.json) {
@@ -85,9 +86,25 @@ export async function smokeAsync(
   return smokeExitCode(run.outcome);
 }
 
-function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOptions, argv: string[]) {
+async function buildFollowUps(
+  projectRoot: string,
+  run: SmokeRun,
+  options: SmokeOptions,
+  argv: string[]
+) {
   const request = readLastDevRequest(projectRoot);
   const devServerFound = run.discovery?.reachable ?? false;
+  const cleanup = cleanupLeft(run.environment);
+  const portArgs = startPortArgs(options.devServerUrl);
+  const expoGoRecoveryUrl =
+    run.appMismatchKind === 'expo-go-incompatible' &&
+    run.cloudRoute !== 'required' &&
+    run.projectRootMatched === true &&
+    !cleanup.serverStopped &&
+    !cleanup.deviceReleased &&
+    (await readInstalledVerdictAsync(projectRoot, options.platform)) === 'up-to-date'
+      ? run.devServerUrl
+      : undefined;
   return buildSmokeFollowUps({
     outcome: run.outcome,
     devServerFound,
@@ -110,10 +127,11 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
+    expoGoRecoveryUrl,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
-    ...cleanupLeft(run.environment),
-    port: startPortArgs(options.devServerUrl)[1] ?? null,
+    ...cleanup,
+    port: portArgs[1] ?? null,
     savedDevArgs: savedRequestArgs(request?.platform === options.platform ? request : null),
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
@@ -162,6 +180,9 @@ function explainNextStep(
   if (run.appMismatchKind === 'expo-go-version') {
     // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
     return `${notAFailure} The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.`;
+  }
+  if (run.appMismatchKind === 'expo-go-incompatible' && run.cloudRoute !== 'required') {
+    return 'Open the project in its development build, then run this gate again.';
   }
   if (run.appMismatch != null) {
     // @ref llp/0009 §the no-useless-re-run rule.

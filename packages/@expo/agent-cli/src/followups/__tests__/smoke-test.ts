@@ -221,6 +221,33 @@ describe(buildSmokeFollowUps, () => {
       ['dev --ios', 'status', shot],
     ],
     [
+      'Expo Go reconnected after a current development build was installed',
+      {
+        ...mismatch('expo-go-incompatible'),
+        ...failed,
+        expoGoRecoveryUrl: 'http://127.0.0.1:8083',
+        route: '/explore',
+        port: '8083',
+      },
+      [
+        'runtime:stop --ios --app-id host.exp.Exponent --dev-server-url http://127.0.0.1:8083 && navigate /explore --ios --dev-server-url http://127.0.0.1:8083',
+        shot,
+      ],
+    ],
+    [
+      'Expo Go reconnected on Android without a requested route or screenshot',
+      {
+        ...mismatch('expo-go-incompatible'),
+        platform: 'android',
+        expoGoRecoveryUrl: 'http://127.0.0.1:8083',
+        screenshotTaken: false,
+        screenshotPath: null,
+      },
+      [
+        'runtime:stop --android --app-id host.exp.exponent --dev-server-url http://127.0.0.1:8083 && navigate / --android --dev-server-url http://127.0.0.1:8083',
+      ],
+    ],
+    [
       'a project Expo Go cannot run, on Android on EAS',
       { ...mismatch('expo-go-incompatible'), platform: 'android', cloud: true },
       ['dev --android --eas', 'status', shot],
