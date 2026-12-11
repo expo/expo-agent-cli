@@ -70,17 +70,50 @@ function readEntry(key: LocalBuildKey): StoredBuild | null {
   }
 }
 
-export function readStore() {
-  let names: string[];
+function storeNames(): string[] {
   try {
-    names = fs.readdirSync(buildStoreDirectory());
+    return fs.readdirSync(buildStoreDirectory());
   } catch {
-    names = [];
+    return [];
   }
+}
+
+function partialKeys(names: string[]): LocalBuildKey[] {
+  return names
+    .filter((name) => name.endsWith('.partial'))
+    .map((name) => name.slice(0, -'.partial'.length))
+    .filter(isBuildKey);
+}
+
+function partialDirectory(key: LocalBuildKey): string {
+  return path.join(buildStoreDirectory(), `${key}.partial`);
+}
+
+function sizeOnDisk(file: string): number {
+  try {
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory()) {
+      return fs
+        .readdirSync(file)
+        .reduce((sum, child) => sum + sizeOnDisk(path.join(file, child)), 0);
+    }
+    return stat.isFile() ? stat.size : 0;
+  } catch {
+    // Publication may have finished while status was reading its staging copy.
+    return 0;
+  }
+}
+
+export function readStore() {
+  const names = storeNames();
   const entries = names.filter(isBuildKey).flatMap((key) => readEntry(key) ?? []);
+  const partialBytes = partialKeys(names).reduce(
+    (sum, key) => sum + sizeOnDisk(partialDirectory(key)),
+    0
+  );
   return {
     entries,
-    bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
+    bytes: entries.reduce((sum, entry) => sum + entry.bytes, partialBytes),
     limitBytes: MAX_BYTES,
   };
 }
@@ -103,7 +136,7 @@ export async function findBuildAsync(key: LocalBuildKey): Promise<string | null>
 /** Publish a complete copy while holding the fingerprint's lock. */
 export async function publishBuildAsync(key: LocalBuildKey, source: string): Promise<void> {
   const directory = path.join(buildStoreDirectory(), key);
-  const temporary = `${directory}.partial`;
+  const temporary = partialDirectory(key);
   await fs.promises.rm(temporary, { recursive: true, force: true });
   await fs.promises.mkdir(temporary, { mode: 0o700 });
   try {
@@ -121,6 +154,15 @@ export async function publishBuildAsync(key: LocalBuildKey, source: string): Pro
 
 /** Run after releasing the published entry. Active installs and builds hold the same locks. */
 export function pruneBuildStore(tryLock: (key: LocalBuildKey) => (() => void) | null): void {
+  for (const key of partialKeys(storeNames())) {
+    const release = tryLock(key);
+    if (!release) continue;
+    try {
+      fs.rmSync(partialDirectory(key), { recursive: true, force: true });
+    } finally {
+      release();
+    }
+  }
   const store = readStore();
   let bytes = store.bytes;
   for (const entry of store.entries.sort((a, b) => a.createdAt - b.createdAt)) {

@@ -45,6 +45,17 @@ export const SECOND_SIMULATOR = {
 export const PHONE_NAME = "Ada's iPhone";
 export const PHONE_UDID = '00001110-001111110110101A';
 
+// Opt into a device installer that is still running when dev:stop signals its owning run.
+const interruptibleInstall = `
+  if (process.env.STUB_INSTALL_SIGNAL_FILE) {
+    const file = process.env.STUB_INSTALL_SIGNAL_FILE;
+    process.on('SIGTERM', () => { fs.writeFileSync(file, 'stopped'); process.exit(0); });
+    fs.writeFileSync(file, 'started');
+    setTimeout(() => process.exit(1), 11000);
+    return;
+  }
+`;
+
 export type StubCalls = () => string[][];
 
 /**
@@ -256,6 +267,7 @@ export async function installStubAdbAsync(
       `  process.exit(0);`,
       `}`,
       `if (args[2] === 'install' && args[3] === '-r') {`,
+      interruptibleInstall,
       `  process.exit(serials.includes(args[1]) && fs.existsSync(args.at(-1)) ? 0 : 1);`,
       `}`,
       `if (args.includes('getprop')) { process.stdout.write('1\\n'); process.exit(0); }`,
@@ -452,6 +464,7 @@ export async function installStubXcrunAsync(
       `  process.exit(0);`,
       `}`,
       `if (args[0] === 'simctl' && args[1] === 'install') {`,
+      interruptibleInstall,
       `  const sim = find(args[2]);`,
       `  if (!sim || sim.state !== 'Booted' || !fs.existsSync(args[3])) process.exit(1);`,
       `  sim.expoGoInstalled = true;`,

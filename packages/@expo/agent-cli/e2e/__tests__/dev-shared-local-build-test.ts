@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   executeAgentCliAsync,
   expoHomeOf,
+  freePortAsync,
   readLastBuildFile,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -98,6 +99,25 @@ it.each(platforms)(
       expect(timeout.exitCode).toBe(22);
       expect(timeout.stderr).toContain('Waiting for another worktree');
 
+      try {
+        const detached = await executeAgentCliAsync(
+          peer.root,
+          [...args, '--detach', '--wait-ready'],
+          {
+            env: { ...peer.env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '800' },
+            reject: false,
+          }
+        );
+        expect(detached.exitCode).toBe(22);
+        expect(JSON.parse(detached.stdout).error.code).toBe('SHARED_BUILD_TIMEOUT');
+        expect(detached.stderr).toContain('Waiting for another worktree');
+      } finally {
+        await executeAgentCliAsync(peer.root, ['dev:stop', '--json'], {
+          env: peer.env,
+          reject: false,
+        });
+      }
+
       const retry = spawnAgentCli(peer.root, args, { env: peer.env });
       const output = collectOutput(retry);
       const result = waitForExitAsync(retry, output);
@@ -132,9 +152,13 @@ it.each(platforms)(
         platforms: expect.arrayContaining([{ platform, state: 'stored' }]),
       });
       const servingEnv = { ...observer.env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '120000' };
-      await executeAgentCliAsync(observer.root, ['dev', '--web', '--detach', '--json'], {
-        env: servingEnv,
-      });
+      const port = await freePortAsync();
+      await executeAgentCliAsync(
+        observer.root,
+        ['dev', '--web', '--port', String(port), '--detach', '--json'],
+        { env: servingEnv }
+      );
+
       try {
         const refusal = await executeAgentCliAsync(observer.root, args, {
           env: servingEnv,
@@ -152,6 +176,30 @@ it.each(platforms)(
         );
       } finally {
         await executeAgentCliAsync(observer.root, ['dev:stop', '--json'], { env: servingEnv });
+      }
+
+      if (process.platform !== 'win32') {
+        const signalFile = path.join(observer.root, '.install-signal');
+        const installing = spawnAgentCli(observer.root, args, {
+          env: { ...observer.env, STUB_INSTALL_SIGNAL_FILE: signalFile },
+        });
+        const ended = waitForExitAsync(installing, collectOutput(installing));
+        try {
+          expect(
+            await waitForAsync(
+              async () => (await fs.readFile(signalFile, 'utf8').catch(() => '')) === 'started',
+              10000
+            )
+          ).toBe(true);
+        } finally {
+          await executeAgentCliAsync(observer.root, ['dev:stop', '--json'], {
+            env: observer.env,
+            reject: false,
+          });
+          await ended;
+        }
+        expect(await fs.readFile(signalFile, 'utf8')).toBe('stopped');
+        expect(readLastBuildFile(observer.root)).toBeNull();
       }
     } finally {
       await fs.writeFile(gate, '');

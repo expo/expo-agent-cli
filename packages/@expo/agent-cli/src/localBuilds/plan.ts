@@ -104,11 +104,12 @@ export function resolveLocalBuildPlan(
 export async function previewLocalBuildAsync(
   plan: StartPlan,
   state: ProjectState,
-  options: Pick<DevOptions, 'platform' | 'deviceBackend' | 'buildBackend'>
+  options: Pick<DevOptions, 'platform' | 'deviceBackend' | 'buildBackend'>,
+  findBuild = findBuildAsync
 ): Promise<StartPlan> {
   const { platform } = options;
   const key = sharedBuildKey(state, plan, options);
   return key && (platform === 'ios' || platform === 'android')
-    ? resolveLocalBuildPlan(plan, platform, await findBuildAsync(key))
+    ? resolveLocalBuildPlan(plan, platform, await findBuild(key))
     : plan;
 }
