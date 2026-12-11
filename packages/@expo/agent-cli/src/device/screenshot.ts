@@ -97,7 +97,7 @@ export interface ScreenshotResult {
   reason: string | null;
   platform: ScreenshotPlatform | null;
   deviceId: string | null;
-  /** The device command, for taking the same picture by hand. Null when none was run. */
+  /** The device command for diagnostics. Null when none was selected. */
   command: string | null;
   /** Size of the file on disk, or null when nothing was written. */
   bytes: number | null;
@@ -217,9 +217,10 @@ export async function captureScreenshotAsync({
     };
   }
   if (run.exitCode !== 0) {
+    const operation = cloud ? 'EAS Simulator screenshot capture' : `"${command.display}"`;
     return {
       ...base,
-      reason: `"${command.display}" exited ${run.exitCode ?? 'on a signal'}${
+      reason: `${operation} exited ${run.exitCode ?? 'on a signal'}${
         run.stderr.trim() ? `: ${failureLine(run.stderr)}` : ''
       }`,
     };

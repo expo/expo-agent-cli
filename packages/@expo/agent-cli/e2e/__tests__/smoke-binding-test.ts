@@ -3,9 +3,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { installStubEasAsync, writeCloudBindingAsync } from '../stubEas';
-import { runtimeTarget } from '../runtimeTargetFixtures';
+import {
+  installStubEasAsync,
+  writeCloudBindingAsync,
+  writeCloudSessionFileAsync,
+} from '../stubEas';
+import { expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
+import { PROGRAM_PREFIX } from '../../src/programName';
+import { quoteArgument } from '../../src/utils/consent';
 import {
   executeAgentCliAsync,
   expoHomeOf,
@@ -23,7 +29,59 @@ import {
   installStubXcrunAsync,
   killBoundEmulatorsAsync,
 } from './installedAppStubs';
-import { attachArgs, devClientFixtureAsync, writeAgentCliConfigAsync } from './smokeFixtures';
+import {
+  attachArgs,
+  devClientFixtureAsync,
+  runSmokeAsync,
+  writeAgentCliConfigAsync,
+} from './smokeFixtures';
+
+it.each(['ios', 'android'] as const)(
+  'smoke suggests a supported retry after a failed EAS screenshot on %s',
+  async (platform) => {
+    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+    await installStubEasAsync(root);
+    await writeCloudSessionFileAsync(root, 'sess-e2e');
+    await writeCloudBindingAsync(expoHomeOf(root), root, { id: 'sess-e2e', platform });
+
+    const { report, result, stub } = await runSmokeAsync(
+      root,
+      [
+        '--eas',
+        `--${platform}`,
+        '--no-start',
+        '--no-reload',
+        '--window',
+        '100ms',
+        '--timeout',
+        '6s',
+        '--json',
+      ],
+      {
+        manifestOrigin: 'https://stub-tunnel.example',
+        targets: [expoGoRuntimeTarget(platform)],
+        inspectorEvaluate: () => 1,
+        env: {
+          STUB_SIM_PLATFORM: platform.toUpperCase(),
+          STUB_SIM_SCREENSHOT_EXIT: '1',
+        },
+      }
+    );
+
+    expect(report.screenshot, result.all).toMatchObject({
+      ok: false,
+      deviceId: 'sess-e2e',
+      reason: expect.stringContaining('Remote daemon is unavailable'),
+    });
+    expect(report.followups).toContainEqual(
+      expect.objectContaining({
+        id: 'retry-screenshot',
+        command: `${PROGRAM_PREFIX} smoke --${platform} --eas --no-start --no-reload --dev-server-url ${quoteArgument(stub.url)}`,
+      })
+    );
+    expect(report.screenshot.reason).not.toContain('simulator:exec');
+  }
+);
 
 it.each([
   { platform: 'ios', serverRunning: false },
