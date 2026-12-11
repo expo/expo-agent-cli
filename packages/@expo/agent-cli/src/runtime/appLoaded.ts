@@ -30,19 +30,26 @@ export async function readAppLoadedAsync(
   targets: readonly CdpTarget[],
   deadline?: number
 ): Promise<AppLoaded> {
+  return (await probeAppLoadedAsync(targets, deadline)).loaded;
+}
+
+async function probeAppLoadedAsync(
+  targets: readonly CdpTarget[],
+  deadline?: number
+): Promise<{ target: CdpTarget | null; loaded: AppLoaded }> {
+  let target: CdpTarget | null = null;
   try {
-    const target = await createDefaultTargetSelector()([...targets]);
-    if (target == null) return null;
+    target = await createDefaultTargetSelector()([...targets]);
+    if (target == null) return { target, loaded: null };
     const left = deadline == null ? Infinity : deadline - Date.now();
-    return appLoadedFromAnswer(
-      await evaluateJsFromCdpAsync(
-        target.webSocketDebuggerUrl,
-        APP_LOADED_EXPRESSION,
-        Math.min(APP_LOADED_PROBE_MS, Math.max(APP_LOADED_PROBE_FLOOR_MS, left))
-      )
+    const answer = await evaluateJsFromCdpAsync(
+      target.webSocketDebuggerUrl,
+      APP_LOADED_EXPRESSION,
+      Math.min(APP_LOADED_PROBE_MS, Math.max(APP_LOADED_PROBE_FLOOR_MS, left))
     );
+    return { target, loaded: appLoadedFromAnswer(answer) };
   } catch {
-    return null;
+    return { target, loaded: null };
   }
 }
 
@@ -80,14 +87,14 @@ async function probeUntilAsync(devServerUrl: string, deadline: number, stillWant
 /**
  * How a wait for a loaded app ended.
  *
- * - `loaded`: the scope holds `targets`, and the runtime did not answer that no bundle ran.
+ * - `loaded`: the scope holds `targets`, and the runtime did not answer that no bundle ran. The selected debugger target is available when selection succeeded.
  * - `not-loaded`: the scope held `targets`, and the runtime answered that no bundle ran.
  * - `not-attached`: the scope held no target at the deadline. `devServerAnswered` is whether any
  *   poll of the wait reached the dev server.
  * - `abandoned`: the caller's `stillWanted` said no first.
  */
 export type LoadedAppWait =
-  | { kind: 'loaded'; targets: number; loaded: true | null }
+  | { kind: 'loaded'; targets: number; loaded: true | null; target: CdpTarget | null }
   | { kind: 'not-loaded'; targets: number }
   | { kind: 'not-attached'; devServerAnswered: boolean }
   | { kind: 'abandoned' };
@@ -140,11 +147,11 @@ export async function waitForLoadedAppAsync(
     const read =
       Date.now() < staleUntil ? scoped.filter((target) => !stale.has(target.id)) : scoped;
     if (read.length > 0) {
-      const loaded = await readAppLoadedAsync(read, deadline);
+      const { loaded, target } = await probeAppLoadedAsync(read, deadline);
       if (loaded === false) {
         seen = { kind: 'not-loaded', targets: read.length };
       } else {
-        seen = { kind: 'loaded', targets: read.length, loaded };
+        seen = { kind: 'loaded', targets: read.length, loaded, target };
         if (loaded || !requireLoaded) return seen;
       }
     }

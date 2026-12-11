@@ -120,6 +120,8 @@ export type StubDevServerOptions = {
    * {@link NO_ANSWER} sends no reply at all.
    */
   inspectorEvaluate?: (expression: string, device: string) => unknown;
+  /** Error messages replayed on Runtime.enable, keyed by inspector device. */
+  inspectorErrors?: Record<string, string>;
   /**
    * Clients `getpeers` reports before any reload. Defaults to one that looks like an iOS app.
    *
@@ -266,6 +268,7 @@ export async function startStubDevServerAsync({
   bundleLogPath = null,
   targetsAppearWithFile = null,
   inspectorEvaluate,
+  inspectorErrors = {},
 }: StubDevServerOptions = {}): Promise<StubDevServer> {
   let port = 0;
   const bundlePlatforms: string[] = [];
@@ -494,6 +497,24 @@ export async function startStubDevServerAsync({
           return;
         }
         const reply = (result: object) => socket.send(JSON.stringify({ id: message.id, result }));
+        if (message.method === 'Runtime.enable') {
+          reply({});
+          const error = inspectorErrors[device];
+          if (error) {
+            socket.send(
+              JSON.stringify({
+                method: 'Runtime.consoleAPICalled',
+                params: {
+                  type: 'error',
+                  args: [{ type: 'string', value: error }],
+                  executionContextId: 1,
+                  timestamp: Date.now(),
+                },
+              })
+            );
+          }
+          return;
+        }
         if (message.method === 'Page.reload') {
           pageReloads.push(device);
           if (pageReload === 'replaces-context') {

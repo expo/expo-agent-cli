@@ -189,23 +189,10 @@ export interface RuntimeAppObservation {
   answeredAt?: number;
 }
 
-export interface CdpClientOptions {
+interface CdpConnectionOptions {
   /** Cancels discovery (including its response body) and closes the owned session. */
   signal?: AbortSignal;
-  /** Dev server (Metro) URL, without a trailing slash, e.g. `http://127.0.0.1:8081`. */
-  metroUrl: string;
-  targetSelector?: CdpTargetSelector;
   createWebSocket?: (url: string) => WebSocket;
-  /**
-   * How long to keep looking when no listed target can be talked to, in milliseconds.
-   *
-   * Zero — the default — reports the first answer. A command that runs straight after a reload
-   * passes a few seconds instead, because the target the dev server lists during the reconnect
-   * window is the runtime being replaced: it is listed, and a connection to it fails, so the
-   * selector skips it and answers `null`. That is the `No target found.` friction run 4 recorded
-   * as F39, and re-reading the list is what resolves it.
-   */
-  targetRetryMs?: number;
   /**
    * Talk only to an app this scope reads.
    *
@@ -216,27 +203,56 @@ export interface CdpClientOptions {
    * "which platform is this run about" stay two separate questions.
    */
   targetSelection: TargetSelection;
+}
+
+interface CdpDiscoveryOptions {
+  selectedTarget?: never;
+  /** Dev server (Metro) URL, without a trailing slash, e.g. `http://127.0.0.1:8081`. */
+  metroUrl: string;
+  targetSelector?: CdpTargetSelector;
+  /**
+   * How long to keep looking when no listed target can be talked to, in milliseconds.
+   *
+   * Zero — the default — reports the first answer. A command that runs straight after a reload
+   * passes a few seconds instead, because the target the dev server lists during the reconnect
+   * window is the runtime being replaced: it is listed, and a connection to it fails, so the
+   * selector skips it and answers `null`. That is the `No target found.` friction run 4 recorded
+   * as F39, and re-reading the list is what resolves it.
+   */
+  targetRetryMs?: number;
   /** What this machine's device tools reported, for placing targets in {@link targetSelection}. */
   deviceInventory: DeviceInventory;
 }
 
-/** How often the target list is re-read while {@link CdpClientOptions.targetRetryMs} runs. */
+interface CdpPinnedOptions {
+  /** A target already selected in the caller's scope. */
+  selectedTarget: CdpTarget;
+  metroUrl?: never;
+  targetSelector?: never;
+  targetRetryMs?: never;
+  deviceInventory?: never;
+}
+
+export type CdpClientOptions = CdpConnectionOptions & (CdpDiscoveryOptions | CdpPinnedOptions);
+
+/** How often the target list is re-read while {@link CdpDiscoveryOptions.targetRetryMs} runs. */
 const TARGET_RETRY_POLL_MS = 250;
 
 export class CdpClient {
-  private selectedTarget?: CdpTarget;
-
-  get selectedApp(): RuntimeAppObservation | undefined {
-    if (!this.selectedTarget) return undefined;
-    const { appId } = this.selectedTarget;
-    return { appId: typeof appId === 'string' ? appId : '', scope: this.options.targetSelection };
-  }
+  private discoveredTarget?: CdpTarget;
 
   constructor(private readonly options: CdpClientOptions) {}
 
-  private async listTargetsAsync(): Promise<CdpTarget[]> {
+  get selectedApp(): RuntimeAppObservation | undefined {
+    const target = this.options.selectedTarget ?? this.discoveredTarget;
+    if (!target) return undefined;
+    const { appId } = target;
+    return { appId: typeof appId === 'string' ? appId : '', scope: this.options.targetSelection };
+  }
+
+  private async listTargetsAsync(metroUrl: string): Promise<CdpTarget[]> {
     const response = await fetch(
-      `${this.options.metroUrl}/json/list`,
+      `${metroUrl}/json/list`,
       this.options.signal ? { signal: this.options.signal } : undefined
     );
     this.options.signal?.throwIfAborted();
@@ -253,30 +269,30 @@ export class CdpClient {
   }
 
   private async resolveWebSocketDebuggerUrlAsync(): Promise<string> {
-    this.options.signal?.throwIfAborted();
-    if (this.selectedTarget) {
-      return this.selectedTarget.webSocketDebuggerUrl;
-    }
+    const options = this.options;
+    options.signal?.throwIfAborted();
+    if (options.selectedTarget) return options.selectedTarget.webSocketDebuggerUrl;
+    if (this.discoveredTarget) return this.discoveredTarget.webSocketDebuggerUrl;
 
     // The default selector probes each target over its own connection, so it gets the same socket
     // factory as the client: a caller that injected one gets it honored everywhere.
     const selector =
-      this.options.targetSelector ??
-      createDefaultTargetSelector({ createWebSocket: this.options.createWebSocket });
+      options.targetSelector ??
+      createDefaultTargetSelector({ createWebSocket: options.createWebSocket });
 
     // Re-read the list rather than re-run the selector over the same array: what changes during a
     // reconnect is which targets the dev server lists, not what this can make of a given one.
-    const deadline = Date.now() + (this.options.targetRetryMs ?? 0);
+    const deadline = Date.now() + (options.targetRetryMs ?? 0);
     let target: CdpTarget | null = null;
     let classifiedTargets: ClassifiedTargets;
     for (;;) {
       classifiedTargets = classifyTargets(
-        await this.listTargetsAsync(),
-        this.options.targetSelection,
-        this.options.deviceInventory
+        await this.listTargetsAsync(options.metroUrl),
+        options.targetSelection,
+        options.deviceInventory
       );
       target = await selector(classifiedTargets.read);
-      this.options.signal?.throwIfAborted();
+      options.signal?.throwIfAborted();
       if (target || Date.now() >= deadline) {
         break;
       }
@@ -287,8 +303,8 @@ export class CdpClient {
       // An empty list is the preflight's "no app is connected", whatever the scope.
       if (read.length + otherPlatform.length + undetermined.length + skipped.length === 0) {
         throw noAppConnectedError({
-          devServerUrl: this.options.metroUrl,
-          platform: this.options.targetSelection.platform?.value,
+          devServerUrl: options.metroUrl,
+          platform: options.targetSelection.platform?.value,
         });
       }
       // Two different failures, and only one of them is "the app is not there". A scoped run that
@@ -296,20 +312,20 @@ export class CdpClient {
       // has to say so, or the reader debugs a healthy app (F51, llp/0005 §Target owner).
       if (
         classifiedTargets.read.length === 0 &&
-        (this.options.targetSelection.platform != null ||
+        (options.targetSelection.platform != null ||
           classifiedTargets.skipped.length > 0 ||
           classifiedTargets.undetermined.length > 0)
       ) {
         throw emptyScopeError(
-          this.options.metroUrl,
-          this.options.targetSelection,
+          options.metroUrl,
+          options.targetSelection,
           classifiedTargets,
-          this.options.deviceInventory
+          options.deviceInventory
         );
       }
       throw new Error('No target found.');
     }
-    this.selectedTarget = target;
+    this.discoveredTarget = target;
     return target.webSocketDebuggerUrl;
   }
 
@@ -327,7 +343,7 @@ export class CdpClient {
   }
 
   getWebSocketDebuggerUrl(): string {
-    return this.selectedTarget?.webSocketDebuggerUrl ?? '';
+    return (this.options.selectedTarget ?? this.discoveredTarget)?.webSocketDebuggerUrl ?? '';
   }
 
   /**

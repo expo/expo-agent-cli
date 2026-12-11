@@ -389,7 +389,12 @@ function listen(port) {
         opened = false;
       }
       const targets = (process.env.STUB_EXPO_TARGETS || '[]').replaceAll('{opens}', String(opens));
-      response.end(opened ? targets : '[]');
+      const unlisted = process.env.STUB_EXPO_UNLIST_TARGET_ID;
+      const listed =
+        unlisted && fs.existsSync(path.join(cwd, 'stub-expo-target-unlisted'))
+          ? JSON.stringify(JSON.parse(targets).filter(({ id }) => id !== unlisted))
+          : targets;
+      response.end(opened ? listed : '[]');
       return;
     }
     // The Expo Updates manifest, which is the only thing that knows this project's entry bundle

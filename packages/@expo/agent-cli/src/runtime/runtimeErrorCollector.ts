@@ -101,13 +101,13 @@ export interface RuntimeErrorRecord {
   location?: string;
 }
 
-export interface CdpRuntimeErrorCollectorConfig extends CdpClientOptions {
+export type CdpRuntimeErrorCollectorConfig = CdpClientOptions & {
   /** How long to listen for errors before resolving, in milliseconds (default: 2000). */
   durationMs?: number;
 
   /** How long to wait for the debugger connection to open, in milliseconds (default: 2000). */
   timeoutMs?: number;
-}
+};
 
 interface CdpMessage {
   id?: number;
@@ -183,7 +183,7 @@ export class CdpRuntimeErrorCollector {
 
   get metadata(): Record<string, unknown> {
     return {
-      metroUrl: this.config.metroUrl,
+      ...(this.config.metroUrl === undefined ? {} : { metroUrl: this.config.metroUrl }),
       webSocketDebuggerUrl: this.client?.getWebSocketDebuggerUrl() ?? '',
     };
   }

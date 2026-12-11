@@ -1083,6 +1083,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
       );
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toMatch(/App\s+attached · load unknown · \d+ms/);
+      expect(result.stderr).toMatch(/Try: npx @expo\/agent-cli runtime:errors --ios\r?\n/);
     } finally {
       await cleanUpAsync(projectRoot);
     }
