@@ -2,6 +2,7 @@
 import { devDetachAsync } from '../dev/detachAsync';
 import { signalAndWaitAsync } from '../dev/processStop';
 import { resolveDevOptions } from '../dev/resolveOptions';
+import { readDevServerLockAsync } from '../devLock';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import * as Log from '../log';
 import { checkRoute, routeNotFoundError } from '../navigate/routeCheck';
@@ -53,17 +54,25 @@ export function resolveWebSmokeOptions(args: ReturnType<typeof parseSmokeArgs>) 
     checkRoute: args['--route'] != null && !args['--no-route-check'],
     bootstrap,
     json: !!args['--json'],
-    windowMs: resolveDuration(args['--window'], '--window', DEFAULT_SMOKE_WINDOW_MS, {
-      allowZero: false,
-    }),
-    timeoutMs: resolveDuration(
+    windowMs: resolveWebDuration(args['--window'], '--window', DEFAULT_SMOKE_WINDOW_MS),
+    timeoutMs: resolveWebDuration(
       args['--timeout'],
       '--timeout',
-      bootstrap ? DEFAULT_SMOKE_START_TIMEOUT_MS : DEFAULT_SMOKE_TIMEOUT_MS,
-      { allowZero: false }
+      bootstrap ? DEFAULT_SMOKE_START_TIMEOUT_MS : DEFAULT_SMOKE_TIMEOUT_MS
     ),
     devServerUrl: resolveDevServerTarget(args['--dev-server-url'], args['--port'], 'smoke'),
   };
+}
+
+function resolveWebDuration(value: unknown, flag: string, fallback: number): number {
+  const ms = Math.ceil(resolveDuration(value, flag, fallback, { allowZero: false }));
+  if (ms > 2147483647) {
+    throw new CommandError(
+      'BAD_ARGS',
+      `${flag} must be at most 2147483647 milliseconds for web smoke.`
+    );
+  }
+  return ms;
 }
 
 export async function smokeWebAsync(
@@ -76,6 +85,7 @@ export async function smokeWebAsync(
   const interrupt = () => controller.abort(new Error('Web smoke was interrupted.'));
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
+  const deadline = Date.now() + options.timeoutMs;
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = AbortSignal.any([controller.signal, timeout]);
   const portArgs = startPortArgs(options.devServerUrl);
@@ -93,16 +103,16 @@ export async function smokeWebAsync(
     if (found.reachable) {
       devServerUrl = found.devServerUrl;
     } else if (options.bootstrap && (options.devServerUrl == null || portArgs.length > 0)) {
-      const run = await startWebServerAsync(projectRoot, portArgs, options.timeoutMs, (spawned) => {
+      const run = await startWebServerAsync(projectRoot, portArgs, deadline, signal, (spawned) => {
         pid = spawned;
       });
       started = run.run === 'started';
-      const serving = await discoverDevServerAsync(options.devServerUrl ?? undefined, {
-        projectRoot,
-        signal,
-      });
-      if (!serving.reachable) throw new Error('The dev server started but did not answer.');
-      devServerUrl = serving.devServerUrl;
+      if (portArgs.length && new URL(run.url).port !== portArgs[1]) {
+        throw new Error(
+          `The dev server resolved to ${run.url}, outside the requested port ${portArgs[1]}.`
+        );
+      }
+      devServerUrl = run.url;
     } else {
       throw new Error(
         `No Expo dev server answered at ${found.devServerUrl}. Run "${PROGRAM_PREFIX} dev --web --detach" or pass the running server's URL.`
@@ -116,16 +126,8 @@ export async function smokeWebAsync(
     errors = [error instanceof Error ? error.message : String(error)];
   } finally {
     if (pid != null) {
-      const stopped = await signalAndWaitAsync(
-        pid,
-        devServerUrl ? Number(new URL(devServerUrl).port) : 0,
-        {
-          signal: 'SIGTERM',
-          timeoutMs: 10000,
-        },
-        Date.now()
-      );
-      if (!stopped.stopped) errors.push(stopped.detail ?? `Could not stop dev process ${pid}.`);
+      const cleanupError = await stopOwnedServerAsync(projectRoot, pid);
+      if (cleanupError) errors.push(cleanupError);
     }
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
@@ -147,6 +149,9 @@ export async function smokeWebAsync(
       ? JSON.stringify(report, null, 2)
       : [
           `Web smoke ${outcome}: ${devServerUrl ?? ''}${options.route}`,
+          ...(page?.scripts === 0 && !errors.length
+            ? ['  HTML loaded. No script requests were observed.']
+            : []),
           ...(errors.length ? [wrapUntrustedAppOutput(errors.join('\n'))] : []),
         ].join('\n')
   );
@@ -160,7 +165,8 @@ export async function smokeWebAsync(
 async function startWebServerAsync(
   projectRoot: string,
   portArgs: string[],
-  timeoutMs: number,
+  deadline: number,
+  signal: AbortSignal,
   onSpawn: (pid: number) => void
 ) {
   const options = resolveDevOptions([
@@ -170,12 +176,14 @@ async function startWebServerAsync(
     '--no-followups',
     ...portArgs,
   ]);
-  options.detachTimeoutMs = Math.min(options.detachTimeoutMs, timeoutMs);
+  signal.throwIfAborted();
+  options.detachTimeoutMs = Math.min(options.detachTimeoutMs, Math.max(1, deadline - Date.now()));
   return await devDetachAsync(projectRoot, options, {
     print: false,
     reuseRunning: true,
     preserveEasRequest: true,
     headlessWeb: true,
+    signal,
     onSpawn,
   });
 }
@@ -190,4 +198,16 @@ async function assertWebRouteAsync(
   const result = checkRoute({ route, table, enabled: true, isFullUrl: false });
   if (result.ok === false)
     throw routeNotFoundError(route, table, { command: 'smoke', platform: 'web' });
+}
+
+async function stopOwnedServerAsync(projectRoot: string, pid: number): Promise<string | null> {
+  const lock = await readDevServerLockAsync(projectRoot);
+  const port = lock?.pid === pid ? lock.port : null;
+  const stopped = await signalAndWaitAsync(
+    pid,
+    port,
+    { signal: 'SIGTERM', timeoutMs: 10000 },
+    Date.now()
+  );
+  return stopped.stopped ? null : (stopped.detail ?? `Could not stop dev process ${pid}.`);
 }

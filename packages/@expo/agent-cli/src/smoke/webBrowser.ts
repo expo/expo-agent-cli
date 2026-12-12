@@ -7,8 +7,7 @@ import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 
-import { CdpClient } from '../runtime/cdpClient';
-import { READ_EVERY_TARGET } from '../runtime/targetSelection';
+import { openCdpSession } from '../runtime/cdpSession';
 import { CommandError } from '../utils/errors';
 import { killProcessTree, USE_PROCESS_GROUP } from '../utils/processGroup';
 
@@ -140,7 +139,7 @@ function observePage(origin: string) {
         if (
           status >= 400 &&
           (params.type === 'Script' ||
-            (url.startsWith(`${origin}/`) && /\\.wasm(?:[?#]|$)/.test(url)))
+            (url.startsWith(`${origin}/`) && new URL(url).pathname.endsWith('.wasm')))
         ) {
           add(`HTTP ${status} ${url}`);
         }
@@ -151,23 +150,10 @@ function observePage(origin: string) {
 
 async function inspectPageAsync(socket: string, url: URL, windowMs: number, signal: AbortSignal) {
   const observed = observePage(url.origin);
-  const cdp = new CdpClient({
-    selectedTarget: {
-      id: '',
-      type: 'page',
-      title: '',
-      description: '',
-      appId: '',
-      deviceName: '',
-      devtoolsFrontendUrl: '',
-      webSocketDebuggerUrl: socket,
-    },
-    targetSelection: READ_EVERY_TARGET,
-    createWebSocket: (address) => new WebSocket(address),
+  const session = openCdpSession(new WebSocket(socket), socket, {
     signal,
     onEvent: observed.onEvent,
   });
-  const session = await cdp.openSessionAsync();
   try {
     await Promise.all(
       ['Page.enable', 'Network.enable', 'Runtime.enable', 'Inspector.enable'].map((method) =>

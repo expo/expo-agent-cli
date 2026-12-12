@@ -1,4 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { PORT_WATCH_TIMEOUT_MS } from '../devLock/port';
 import { env } from '../utils/env';
@@ -27,6 +29,7 @@ async function waitForLockAsync(
     hasExited,
     acceptBuilding,
     follows,
+    signal,
   }: {
     readyBy: number;
     timeoutMs: number;
@@ -34,6 +37,7 @@ async function waitForLockAsync(
     hasExited: () => boolean;
     acceptBuilding: boolean;
     follows: Follows | null;
+    signal?: AbortSignal;
   }
 ): Promise<{ lock: DevServerLockInfo | null; readyBy: number }> {
   let buildBy: number | null = null;
@@ -41,7 +45,9 @@ async function waitForLockAsync(
   // A run that ends in its build lets go of its lock; its last `building` answer says it built.
   let building: DevServerLockInfo | null = null;
   for (;;) {
+    signal?.throwIfAborted();
     const lock = await readDevServerLockAsync(projectRoot);
+    signal?.throwIfAborted();
     if (lock && follows && !isFollowed(lock, follows)) return { lock, readyBy };
     if (lock?.phase === 'building') {
       building = lock;
@@ -63,7 +69,8 @@ async function waitForLockAsync(
     if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
       return { lock, readyBy };
     }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
+    if (signal) await delay(LOCK_POLL_INTERVAL_MS, undefined, { signal });
+    else await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
   }
 }
 
@@ -106,7 +113,14 @@ export async function waitForDetachedStartupAsync(
     readyBy,
     hasExited,
     follows = null,
-  }: { startedAt: number; readyBy: number; hasExited: () => boolean; follows?: Follows | null }
+    signal,
+  }: {
+    startedAt: number;
+    readyBy: number;
+    hasExited: () => boolean;
+    follows?: Follows | null;
+    signal?: AbortSignal;
+  }
 ): Promise<
   { readyBy: number } & (
     | {
@@ -123,6 +137,7 @@ export async function waitForDetachedStartupAsync(
     hasExited,
     acceptBuilding: !options.waitReady,
     follows,
+    signal,
   });
   const { lock } = wait;
   if (!lock) return { kind: 'unobserved', readyBy: wait.readyBy };

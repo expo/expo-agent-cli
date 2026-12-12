@@ -121,6 +121,8 @@ export interface DevDetachOptions {
   preserveEasRequest?: boolean;
   /** Disable Expo CLI’s automatic browser open for a headless check. */
   headlessWeb?: boolean;
+  /** Cancel a caller-owned startup wait. The caller still owns its spawned child. */
+  signal?: AbortSignal;
   /**
    * Called with the child's pid right after the spawn, so a caller that stops what it started
    * learns the pid even when the start then throws.
@@ -147,6 +149,7 @@ interface DetachContext {
   preserveEasRequest: boolean;
   smokePlatform: NativePlatform;
   headlessWeb: boolean;
+  signal?: AbortSignal;
   onSpawn: ((pid: number) => void) | null;
 }
 
@@ -166,9 +169,11 @@ export async function devDetachAsync(
     reuseRunning = false,
     preserveEasRequest = false,
     headlessWeb = false,
+    signal,
     onSpawn = null,
   }: DevDetachOptions = {}
 ): Promise<DetachedRun> {
+  signal?.throwIfAborted();
   const startedAt = Date.now();
   const onRunning: OnRunning = reuseRunning
     ? 'reuse'
@@ -195,8 +200,10 @@ export async function devDetachAsync(
     onRunning,
     preserveEasRequest,
     headlessWeb,
+    signal,
     onSpawn,
   };
+  signal?.throwIfAborted();
   if (!running) return await startDetachedAsync(context);
   if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
     printDetachedLogPath(projectRoot);
@@ -230,6 +237,7 @@ async function followRunningAsync(
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy: context.readyBy,
+    signal: context.signal,
     hasExited: () => !isProcessAlive(lock.pid),
     // A run that took the lock after this one is another run, with its own flags. A busy-port
     // retry can move this run off the port the follower named.
@@ -288,9 +296,11 @@ async function reuseRunningAsync(
   const checked = options.waitReady
     ? await waitForDetachedReadyAsync(projectRoot, running, {
         timeoutMs: remainingMs(context),
+        signal: context.signal,
         hasExited,
       })
     : null;
+  context.signal?.throwIfAborted();
   if (checked?.lock.phase === 'finishing') {
     throw lostDevServerError(checked.lock, detachedLogPath(projectRoot));
   }
@@ -493,6 +503,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   // The session bound before the spawn, expired or not, is the one the child reuses and renews.
   const keptSessionId = easPlatform ? knownSessionIdSync(projectRoot, easPlatform) : null;
 
+  beforeLock.signal?.throwIfAborted();
   const child = spawnDetachedChild(beforeLock);
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { hasExited } = child;
@@ -501,6 +512,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy,
+    signal: beforeLock.signal,
     hasExited,
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
@@ -749,8 +761,9 @@ async function checkSpawnedReadinessAsync(
     timeoutMs: remainingMs(context),
     hasExited: childIsGone,
     // Abort readiness when the child exits, even before a PID probe notices.
-    signal: child.signal,
+    signal: context.signal ? AbortSignal.any([child.signal, context.signal]) : child.signal,
   });
+  context.signal?.throwIfAborted();
   lock = checked.lock;
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
   // Metro exited and the child still binds its session: there is no dev server to call not ready.

@@ -214,7 +214,12 @@ it.skipIf(process.platform === 'win32')(
 
 it('a start that followed another run and spawned nothing signals nothing at cleanup', async () => {
   const kill = vi.spyOn(process, 'kill');
-  vi.mocked(devDetachAsync).mockResolvedValueOnce({ code: 0, run: 'followed', pid: process.pid });
+  vi.mocked(devDetachAsync).mockResolvedValueOnce({
+    code: 0,
+    run: 'followed',
+    pid: process.pid,
+    url: 'http://127.0.0.1:8081',
+  });
   vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
   const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
   expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: false });

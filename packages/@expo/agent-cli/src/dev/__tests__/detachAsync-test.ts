@@ -344,7 +344,12 @@ describe('reusing a running server', () => {
       fs.unlinkSync(logFile);
     }
 
-    expect(await settle(reuse(waitReady))).toEqual({ code: 0, run: 'followed', pid: 4242 });
+    expect(await settle(reuse(waitReady))).toEqual({
+      code: 0,
+      run: 'followed',
+      pid: 4242,
+      url: serving.url,
+    });
     expect(cliEvent).toHaveBeenCalledWith(
       'dev_detach',
       expect.objectContaining({ alreadyRunning: true, pid: 4242, ready: waitReady ? true : null })

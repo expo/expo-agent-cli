@@ -39,11 +39,29 @@ web.each([
     exitCode: 20,
     error: 'storage worker failed',
   },
+  {
+    name: 'static HTML without scripts',
+    documentStatus: 200,
+    bundleStatus: 200,
+    script: null,
+    exitCode: 0,
+    error: null,
+  },
+  {
+    name: 'Wasm request failure',
+    documentStatus: 200,
+    bundleStatus: 200,
+    script: 'fetch("/driver.wasm?v=1").catch(() => {})',
+    exitCode: 20,
+    error: 'HTTP 404',
+  },
 ])('checks a $name in a real browser', async (scenario) => {
   const projectRoot = await setupFixtureAsync('go-app');
   const server = createServer((request, response) => {
     if (request.url === '/json/list') {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end('[]');
+    } else if (request.url?.startsWith('/driver.wasm?')) {
+      response.writeHead(404).end();
     } else if (request.url === '/entry.bundle') {
       response
         .writeHead(scenario.bundleStatus, { 'Content-Type': 'application/javascript' })
@@ -51,7 +69,11 @@ web.each([
     } else {
       response
         .writeHead(scenario.documentStatus, { 'Content-Type': 'text/html' })
-        .end('<!doctype html><script src="/entry.bundle"></script>');
+        .end(
+          scenario.script == null
+            ? '<!doctype html><p>Static page</p>'
+            : '<!doctype html><script src="/entry.bundle"></script>'
+        );
     }
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -80,7 +102,7 @@ web.each([
       page: { status: scenario.documentStatus },
     });
     if (scenario.error) expect(report.errors.join('\n')).toContain(scenario.error);
-    else expect(report.page.scripts).toBe(1);
+    else expect(report.page.scripts).toBe(scenario.script == null ? 0 : 1);
   } finally {
     server.close();
     server.closeAllConnections();
@@ -101,3 +123,20 @@ it('rejects a typo in a known Router route before starting the browser', async (
     suggestedCommand: 'npx @expo/agent-cli smoke --web --route /explore',
   });
 });
+
+it.each(['--window', '--timeout'])(
+  'rejects a web %s that would overflow the timer',
+  async (flag) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['smoke', '--web', flag, '2147483648', '--json'],
+      { reject: false }
+    );
+    expect(result.exitCode, result.all).toBe(1);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'BAD_ARGS',
+      message: expect.stringContaining(flag),
+    });
+  }
+);

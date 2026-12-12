@@ -22,7 +22,7 @@ export interface SignalOutcome {
 /** Signal `pid` and wait for it to go. */
 export async function signalAndWaitAsync(
   pid: number,
-  port: number,
+  port: number | null,
   options: Pick<DevStopOptions, 'signal' | 'timeoutMs'>,
   startedAt: number
 ): Promise<SignalOutcome> {
@@ -35,7 +35,7 @@ export async function signalAndWaitAsync(
       reason: 'still-running',
       detail: `${options.signal} could not be sent to ${pid}${sent.error ? `: ${sent.error}` : ''}`,
       processStillRunning: true,
-      portStillAnswering: !(await isPortFreeAsync(port)),
+      portStillAnswering: port != null && !(await isPortFreeAsync(port)),
       waitedMs: Date.now() - startedAt,
     };
   }
@@ -90,17 +90,17 @@ export async function signalProcessAsync(
 
 async function waitForProcessGoneAsync(
   pid: number,
-  port: number,
+  port: number | null,
   timeoutMs: number
 ): Promise<{ processGone: boolean; portFree: boolean }> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const processGone = !isProcessAlive(pid);
     if (processGone) {
-      return { processGone, portFree: await isPortFreeAsync(port) };
+      return { processGone, portFree: port == null || (await isPortFreeAsync(port)) };
     }
     if (Date.now() + POLL_INTERVAL_MS >= deadline) {
-      return { processGone, portFree: await isPortFreeAsync(port) };
+      return { processGone, portFree: port == null || (await isPortFreeAsync(port)) };
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
