@@ -61,7 +61,7 @@ describe('@expo/agent-cli smoke', () => {
       'stops exactly what it started',
       'It builds the development build',
       'never passes',
-      'before it opened is not in it',
+      'before its window are not in it',
     ]) {
       expect(result.all).toContain(text);
     }

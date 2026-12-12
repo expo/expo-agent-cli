@@ -79,17 +79,12 @@ describe(resolveSmokeOptions, () => {
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
-  // @ref llp/0010-agent-conventions.rfc.md §Exit codes. Web registers no debugger target.
+  // @ref llp/0010-agent-conventions.rfc.md §Exit codes.
   it.each([
     [
       [],
       'Missing platform. Usage: npx @expo/agent-cli smoke --ios|--android, for example: npx @expo/agent-cli smoke --ios',
       'npx @expo/agent-cli smoke --ios',
-    ],
-    [
-      ['--platform', 'web'],
-      expect.stringContaining('cannot be smoke-tested'),
-      'npx @expo/agent-cli typecheck',
     ],
   ])(`refuses %j and names the command to run instead`, (argv, message, suggestedCommand) => {
     expect(thrown(argv)).toMatchObject({ code: 'BAD_ARGS', message, suggestedCommand });

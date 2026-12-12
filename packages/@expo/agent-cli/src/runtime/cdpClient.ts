@@ -193,6 +193,7 @@ interface CdpConnectionOptions {
   /** Cancels discovery (including its response body) and closes the owned session. */
   signal?: AbortSignal;
   createWebSocket?: (url: string) => WebSocket;
+  onEvent?: (method: string, params: unknown) => void;
   /**
    * Talk only to an app this scope reads.
    *
@@ -397,13 +398,16 @@ export class CdpClient {
 
     ws.on('message', (data) => {
       debugEvent('cdp_message', { url, message: data.toString() });
-      let message: { id?: number; result?: unknown; error?: { message?: string; code?: number } };
+      let message: CdpMessage;
       try {
         message = JSON.parse(data.toString());
       } catch (error) {
         failAll(error as Error);
         ws.close();
         return;
+      }
+      if (typeof message.method === 'string') {
+        this.options.onEvent?.(message.method, message.params);
       }
       const handlers = message.id == null ? undefined : pending.get(message.id);
       if (!handlers) {
@@ -480,6 +484,14 @@ export class CdpClient {
       session.close();
     }
   }
+}
+
+interface CdpMessage {
+  id?: number;
+  method?: string;
+  params?: unknown;
+  result?: unknown;
+  error?: { message?: string; code?: number };
 }
 
 /** One debugger connection, with the request/response bookkeeping done. */

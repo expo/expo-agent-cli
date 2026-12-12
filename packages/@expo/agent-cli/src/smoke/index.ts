@@ -7,11 +7,11 @@ import { SMOKE_ALWAYS_PHASE_IDS, SMOKE_CONDITIONAL_PHASE_IDS } from './types';
 
 export const smokeHelp: CommandHelp = {
   command: 'smoke',
-  usage: `${PROGRAM_PREFIX} smoke --ios|--android`,
+  usage: `${PROGRAM_PREFIX} smoke --ios|--android|--web`,
   options: [
     `--route <route>            Open this route before the error window`,
-    `--ios, --android           Platform to drive. Required: nothing here is guessed from the host`,
-    `--platform <ios|android>   The same, spelled the way --json reports it`,
+    `--ios, --android, --web    Platform to drive. Required: nothing here is guessed from the host`,
+    `--platform <ios|android|web> The same, spelled the way --json reports it`,
     `--eas                      Drive this project's EAS Simulator session; start one when none is up`,
     `--start                    Start what is missing. The default; this only says it out loud`,
     `--no-start                 Read what is already running, and fail when nothing is`,
@@ -81,9 +81,10 @@ export const smokeHelp: CommandHelp = {
     `This run stops exactly what it started, and brings its own environment: it starts a dev`,
     `server and boots a device when there is none. A cold start it caused is not --timeout's.`,
     `It builds the development build when the project has none, and says so before it waits.`,
-    `A runtime with no debugger never passes: Expo Go for Android reports an empty window — 22.`,
-    `The window is a window: an error thrown before it opened is not in it. --window buys more.`,
-    `web is not a platform here — a browser registers no debugger target. Use typecheck instead.`,
+    `A native runtime with no debugger never passes (22). Errors from before its window are not in it.`,
+    `--web checks the route's HTML, bundle requests and startup errors in headless Chrome or Chromium.`,
+    `Set EXPO_AGENT_CLI_CHROME to the browser executable if it is outside the standard locations.`,
+    `Web JSON includes ok, outcome, platform, devServerUrl, route, started, page, errors and untrusted.`,
     DURATION_HELP_NOTE,
   ],
 };
@@ -111,12 +112,20 @@ export const agentCliSmoke: Command = async (argv) => {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =
     require('../project/expoApp') as typeof import('../project/expoApp');
-  const { resolveSmokeOptions, withConfiguredDevice } =
+  const { parseSmokeArgs, resolveSmokeOptions, withConfiguredDevice } =
     require('./resolveOptions') as typeof import('./resolveOptions');
   const { readAgentCliSettings } = require('../settings') as typeof import('../settings');
 
   return (async () => {
-    const resolved = resolveSmokeOptions(argv ?? []);
+    const smokeArgs = parseSmokeArgs(argv ?? []);
+    if (smokeArgs['--web'] || smokeArgs['--platform'] === 'web') {
+      const { resolveWebSmokeOptions, smokeWebAsync } = await import('./web');
+      const options = resolveWebSmokeOptions(smokeArgs);
+      const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
+      assertDependenciesInstalledSync(projectRoot);
+      return await smokeWebAsync(projectRoot, options);
+    }
+    const resolved = resolveSmokeOptions(argv ?? [], smokeArgs);
     const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
     assertDependenciesInstalledSync(projectRoot);
     const options = withConfiguredDevice(resolved, readAgentCliSettings(projectRoot).settings);

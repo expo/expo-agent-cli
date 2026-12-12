@@ -57,6 +57,7 @@ const SMOKE_ARGS = {
   '--route': String,
   '--platform': String,
   '--ios': Boolean,
+  '--web': Boolean,
   '--android': Boolean,
   '--eas': Boolean,
   // The default, still accepted because people write it.
@@ -91,9 +92,11 @@ export function withConfiguredDevice(
   };
 }
 
-export function resolveSmokeOptions(argv: string[]): SmokeOptions {
-  const args = parseArgsOrThrow(SMOKE_ARGS, argv, 'smoke');
+export function parseSmokeArgs(argv: string[]) {
+  return parseArgsOrThrow(SMOKE_ARGS, argv, 'smoke');
+}
 
+export function resolveSmokeOptions(argv: string[], args = parseSmokeArgs(argv)): SmokeOptions {
   // @ref llp/0010-agent-conventions.rfc.md §Registry rules. A bare word is a caller who meant --route.
   // The platform is read leniently so the hint is a command line that works.
   if (args._.length > 0) {
@@ -177,11 +180,6 @@ function namedPlatform(args: { [flag: string]: unknown }): string | null {
   return named === 'ios' || named === 'android' ? named : null;
 }
 
-/**
- * @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
- * Web is refused: a browser registers no debugger target, so a pass would be only a bundle check
- * (llp/0010 §An empty target list is inconclusive).
- */
 function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['platform'] {
   const named = args['--platform'] == null ? null : String(args['--platform']);
   const flagged = args['--ios'] ? 'ios' : args['--android'] ? 'android' : null;
@@ -191,19 +189,6 @@ function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['
       'BAD_ARGS',
       `--ios and --android name two devices, and this command drives one. Run it twice, once per platform.`
     );
-  }
-
-  if (named === 'web') {
-    const error = new CommandError(
-      'BAD_ARGS',
-      [
-        `--platform web cannot be smoke-tested, so nothing ran.`,
-        `Why: every phase of this command after the bundle check reads the running app through the dev server's debugger, and that list holds React Native runtimes only — a browser running the web bundle never registers one, whether or not the page is open. A pass here would mean "the web bundle compiles" while the word "smoke" promises that the app runs.`,
-        `How: run "${PROGRAM_PREFIX} typecheck", which is the part of this that web can answer without a device — it proves this project's own compiler is happy with it. For a runtime gate, run this command with --ios or --android.`,
-      ].join('\n')
-    );
-    error.suggestedCommand = `${PROGRAM_PREFIX} typecheck`;
-    throw error;
   }
 
   if (named != null && named !== 'ios' && named !== 'android') {

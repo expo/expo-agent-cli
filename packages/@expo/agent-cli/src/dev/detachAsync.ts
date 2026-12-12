@@ -119,6 +119,8 @@ export interface DevDetachOptions {
   reuseRunning?: boolean;
   /** Keep a last dev request that still has an EAS session binding. */
   preserveEasRequest?: boolean;
+  /** Disable Expo CLI’s automatic browser open for a headless check. */
+  headlessWeb?: boolean;
   /**
    * Called with the child's pid right after the spawn, so a caller that stops what it started
    * learns the pid even when the start then throws.
@@ -144,6 +146,7 @@ interface DetachContext {
   onRunning: OnRunning;
   preserveEasRequest: boolean;
   smokePlatform: NativePlatform;
+  headlessWeb: boolean;
   onSpawn: ((pid: number) => void) | null;
 }
 
@@ -162,6 +165,7 @@ export async function devDetachAsync(
     printLogPath = print,
     reuseRunning = false,
     preserveEasRequest = false,
+    headlessWeb = false,
     onSpawn = null,
   }: DevDetachOptions = {}
 ): Promise<DetachedRun> {
@@ -190,6 +194,7 @@ export async function devDetachAsync(
     printLogPath,
     onRunning,
     preserveEasRequest,
+    headlessWeb,
     onSpawn,
   };
   if (!running) return await startDetachedAsync(context);
@@ -406,7 +411,12 @@ async function sessionForExistingRunAsync(
   };
 }
 
-function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: DetachContext) {
+function spawnDetachedChild({
+  projectRoot,
+  options,
+  preserveEasRequest,
+  headlessWeb,
+}: DetachContext) {
   const { logFile, fd, env: logEnv } = openDetachedLogSync(projectRoot);
   const { command, args } = buildDetachSpawn(resolveBinPath(), options.detachArgv);
 
@@ -428,6 +438,7 @@ function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: Detach
       // can raise (`smoke`, for a build).
       AGENT_CLI_DETACH_TIMEOUT_MS: String(options.detachTimeoutMs),
       ...logEnv,
+      ...(headlessWeb ? { BROWSER: 'none' } : {}),
     },
   });
   fs.closeSync(fd);
