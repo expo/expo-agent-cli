@@ -94,18 +94,14 @@ describe(resolveGitStateAsync, () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
-  it(`should skip a project created inside an existing repository`, async () => {
-    const mock = mockGit([{ stdout: 'true\n', exitCode: 0 }]);
+  it(`should skip initialization if the parent ignore check fails`, async () => {
+    mockGit([{ stdout: 'true\n', exitCode: 0 }, { exitCode: 128 }]);
 
     await expect(
       resolveGitStateAsync(projectRoot, { git: true, createdProjectDirectory: true })
     ).resolves.toEqual({
       initialized: false,
       detail: 'skipped (inside an existing git repository)',
-    });
-    expect(mock).toHaveBeenCalledTimes(1);
-    expect(mock).toHaveBeenCalledWith('git', ['rev-parse', '--is-inside-work-tree'], {
-      cwd: projectRoot,
     });
   });
 

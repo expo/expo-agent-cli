@@ -43,6 +43,8 @@ The diagnosis is the EAS CLI's own `EAS project not configured` sentence. That s
 
 `@expo/agent-cli new <dir> [--name] [--template <template> | --example <example>] [--no-install] [--no-git] [--json]` runs `create-expo --yes` as a subprocess, does a git init when appropriate, and offers follow-ups into the new project. Zero-TTY is asserted in e2e.
 
+Inside another repository, `new` initializes its own repository only when Git reports that the project directory is ignored. A visible directory uses the enclosing repository, and `--no-git` disables initialization. The `new` e2e Git initialization cases verify the reported result and the repository Git resolves from the project.
+
 `--template` (`-t`) and `--example` (`-e`) forward their values unchanged to `create-expo`. Both require an explicit, non-empty value to preserve headless creation, and cannot be combined. Template and example availability is resolved by the scaffolder. [observed, 2026-09-16]
 
 After successful scaffolding, `new` writes the same project-root `AGENTS.md` instructions as `agents:setup`, including migration of all wrapped and registered passthrough Expo command examples and `expo-doctor`, as described in [[0006-agent-native-cli-surface]] §Shared instruction files. This also runs with `--no-install`, where unavailable installed-package facts remain unknown. It does not run agent installers or interactive setup. [confirmed, Kudo, 2026-09-08; expanded command migration, 2026-09-09]

@@ -148,6 +148,8 @@ describe('the flags this CLI writes onto a command line', () => {
     //
     // `-q  src/project/nativeCode.ts` is `git check-ignore -q`, which tells a gitignored prebuild
     // directory from one that was `git add -f`'d. Git, not an Expo CLI.
+    // `git check-ignore --quiet -- .` in src/new/git.ts was run with Git 2.52 outside this repo.
+    // It exited 0 from an ignored app directory and 1 from a visible sibling.
     //
     // `--template` and `--example` in `src/new/createExpo.ts` were verified outside this repo
     // [observed — live, 2026-09-16: `npx --yes create-expo@latest <dir> --yes --no-install`
@@ -159,6 +161,7 @@ describe('the flags this CLI writes onto a command line', () => {
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
+          "--  src/new/git.ts",
           "--cached  src/patch/patchPackage.ts",
           "--check  src/patch/patchPackage.ts",
           "--detach  src/smoke/deps/startArgs.ts",
@@ -198,6 +201,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--preset  src/project/fingerprint.ts",
           "--pretty  src/typecheck/checkAsync.ts",
           "--project  src/deploy/launchCli.ts",
+          "--quiet  src/new/git.ts",
           "--sdk  src/docs/autoSync.ts",
           "--template  src/new/createExpo.ts",
           "--type  src/config/introspectAsync.ts",

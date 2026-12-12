@@ -20,8 +20,7 @@ export interface GitState {
  *
  * `create-expo` runs `git init` itself, so the normal path is to find the repository already there
  * and report it. The rest of the branches exist for the cases where it did not: an older
- * `create-expo`, a project created inside another repository (a nested repository is almost never
- * what was meant), and a machine with no git at all.
+ * `create-expo`, a project created inside another repository, and a machine with no git at all.
  *
  * @param createdProjectDirectory whether *this command* created the project directory. It is what
  * makes `--no-git` safe: see {@link removeCreateExpoRepositoryAsync}.
@@ -47,7 +46,12 @@ export async function resolveGitStateAsync(
   // The command answers with a word, and exits 128 outside a repository. Both have to agree
   // before a repository is assumed, or a broken git would silently skip the init.
   if (inside.exitCode === 0 && inside.stdout.trim() === 'true') {
-    return { initialized: false, detail: 'skipped (inside an existing git repository)' };
+    const ignored = await spawnCaptureAsync('git', ['check-ignore', '--quiet', '--', '.'], {
+      cwd: projectRoot,
+    });
+    if (ignored.exitCode !== 0) {
+      return { initialized: false, detail: 'skipped (inside an existing git repository)' };
+    }
   }
 
   const init = await spawnCaptureAsync('git', ['init'], { cwd: projectRoot });
