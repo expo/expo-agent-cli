@@ -247,7 +247,7 @@ describe('@expo/agent-cli inspect:build-log --file', () => {
     });
   });
 
-  it('reads a positional file relative to the caller and suggests a re-run that works', async () => {
+  it('reads a positional file relative to the caller', async () => {
     const projectRoot = await setupEasProjectAsync();
     const logName = 'gradle-kotlin-compile-error.log';
     const logPath = path.join(await fs.promises.realpath(projectRoot), logName);
@@ -259,8 +259,18 @@ describe('@expo/agent-cli inspect:build-log --file', () => {
     ]);
 
     expect(result.exitCode).toBe(0);
-    const first: ExplainReport = JSON.parse(result.stdout);
-    expect(first.source).toMatchObject({ kind: 'file', path: logPath });
+    const report: ExplainReport = JSON.parse(result.stdout);
+    expect(report.source).toMatchObject({ kind: 'file', path: logPath });
+  });
+
+  it('suggests a re-run that actually runs', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const logPath = fixture('gradle-kotlin-compile-error.log');
+
+    const first: ExplainReport = JSON.parse(
+      (await executeAgentCliAsync(projectRoot, ['inspect:build-log', '--file', logPath, '--json']))
+        .stdout
+    );
     const rerun = first.followups.find((followup) => followup.id === 'explain-all')!;
 
     // A follow-up is the next thing to *run* (llp/0009), so the suggested command is executed
