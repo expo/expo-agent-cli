@@ -14,7 +14,7 @@ describeLive('live-web-smoke', gate)('web smoke against real Metro', () => {
   const run = new LiveRun('live-web-smoke');
   const app = path.resolve(__dirname, '../../../../../apps/eas-example');
 
-  it('starts on the requested port and leaves it free after the check', async () => {
+  it('keeps the requested origin and leaves the port free after the check', async () => {
     run.prepare();
     const port = await findFreePortAsync();
     expect(
@@ -23,14 +23,28 @@ describeLive('live-web-smoke', gate)('web smoke against real Metro', () => {
     ).toBeNull();
 
     try {
-      const flags = ['--web', '--port', String(port), '--json'];
+      const httpsUrl = `https://localhost:${port}`;
+      const https = await runLiveAsync(
+        run,
+        app,
+        ['smoke', '--web', '--dev-server-url', httpsUrl, '--timeout', '15s', '--json'],
+        { label: 'unavailable-https' }
+      );
+      expectExit(https, 20);
+      expect(parseJson(https)).toMatchObject({
+        started: false,
+        errors: [expect.stringContaining(httpsUrl)],
+      });
+
+      const httpUrl = `http://localhost:${port}`;
+      const flags = ['--web', '--dev-server-url', httpUrl, '--json'];
       const smoke = await runLiveAsync(run, app, ['smoke', ...flags], { label: 'cold-smoke' });
       expectExit(smoke, 0);
       const report = parseJson(smoke);
       expect(report).toMatchObject({
         started: true,
-        devServerUrl: `http://127.0.0.1:${port}`,
-        page: { status: 200 },
+        devServerUrl: httpUrl,
+        page: { status: 200, url: `${httpUrl}/` },
       });
       expect(report.page.scripts).toBeGreaterThan(0);
       const subsequent = await runLiveAsync(run, app, ['smoke', ...flags, '--no-start'], {

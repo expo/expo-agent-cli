@@ -22,7 +22,9 @@ export async function smokeWebAsync(projectRoot: string, options: WebSmokeOption
   const deadline = Date.now() + options.timeoutMs;
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = AbortSignal.any([controller.signal, timeout]);
-  const portArgs = startPortArgs(options.devServerUrl);
+  const explicitUrl = options.devServerUrl;
+  const portArgs =
+    explicitUrl && new URL(explicitUrl).protocol === 'http:' ? startPortArgs(explicitUrl) : [];
   const child: { stopAsync?: () => Promise<boolean> } = {};
   let started = false;
   let devServerUrl: string | null = null;
@@ -56,7 +58,7 @@ export async function smokeWebAsync(projectRoot: string, options: WebSmokeOption
           `The dev server resolved to ${run.url}, outside the requested port ${portArgs[1]}.`
         );
       }
-      devServerUrl = run.url;
+      devServerUrl = explicitUrl ?? run.url;
     } else {
       throw new Error(
         `No Expo dev server answered at ${found.devServerUrl}. Run "${PROGRAM_PREFIX} dev --web --detach" or pass the running server's URL.`

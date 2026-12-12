@@ -86,12 +86,13 @@ export function openCdpSession(
     pending.clear();
   };
 
-  const opened = new Promise<void>((resolve, reject) => {
-    ws.on('open', () => resolve());
+  // Socket failures settle the handshake and are carried by closedWith, even before a request.
+  const opened = new Promise<void>((resolve) => {
+    ws.on('open', resolve);
     ws.on('error', (error) => {
       debugEvent('cdp_socket_error', { url, error: error.message });
       failAll(error);
-      reject(error);
+      resolve();
     });
     ws.on('close', () => {
       signal?.removeEventListener('abort', abort);
@@ -99,7 +100,7 @@ export function openCdpSession(
         'The debugger connection closed before the app answered the request.'
       );
       failAll(error);
-      reject(error);
+      resolve();
     });
   });
 
