@@ -61,7 +61,7 @@ describe('@expo/agent-cli smoke', () => {
       'stops exactly what it started',
       'It builds the development build',
       'never passes',
-      'before it opened is not in it',
+      'before its window are not in it',
     ]) {
       expect(result.all).toContain(text);
     }
@@ -639,7 +639,6 @@ describe('@expo/agent-cli smoke', () => {
   it.each([
     { args: ['--ios', '--bogus'], suggested: 'npx @expo/agent-cli smoke --help' },
     { args: [], suggested: 'npx @expo/agent-cli smoke --ios' },
-    { args: ['--platform', 'web'], suggested: 'npx @expo/agent-cli typecheck' },
   ])(
     'exits 1 with BAD_ARGS for $args and names the command to run',
     async ({ args, suggested }) => {

@@ -2,7 +2,7 @@
 
 import { stripVTControlCharacters } from 'node:util';
 import { buildSmokeProgress } from '../progress';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import * as Log from '../../log';
 
 function said(

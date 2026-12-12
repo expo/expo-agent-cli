@@ -1,5 +1,8 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Stopping the app
 
+import type { ChildProcess } from 'node:child_process';
+
+import { killProcessTree } from '../utils/processGroup';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { windowsTaskkillCommand } from '../utils/windowsShim';
 import { isProcessAlive } from './processLiveness';
@@ -117,4 +120,28 @@ export async function isPortFreeAsync(port: number): Promise<boolean> {
     // A listener that does not answer in time is still a listener.
     return !(error instanceof Error && error.name === 'TimeoutError');
   }
+}
+
+/** Stop the spawned child while its process handle is live, then wait for its exit. */
+export async function stopDetachedChildAsync(
+  child: ChildProcess,
+  gone: AbortSignal
+): Promise<boolean> {
+  if (gone.aborted || child.exitCode != null || child.signalCode != null) return true;
+  return await new Promise<boolean>((resolve) => {
+    const finished = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      gone.removeEventListener('abort', finished);
+      resolve(false);
+    }, 10000);
+    gone.addEventListener('abort', finished, { once: true });
+    if (process.platform === 'win32') {
+      killProcessTree(child, 'SIGTERM');
+    } else {
+      child.kill('SIGTERM');
+    }
+  });
 }

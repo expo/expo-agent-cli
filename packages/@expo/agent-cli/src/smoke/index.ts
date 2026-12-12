@@ -7,22 +7,22 @@ import { SMOKE_ALWAYS_PHASE_IDS, SMOKE_CONDITIONAL_PHASE_IDS } from './types';
 
 export const smokeHelp: CommandHelp = {
   command: 'smoke',
-  usage: `${PROGRAM_PREFIX} smoke --ios|--android`,
+  usage: `${PROGRAM_PREFIX} smoke --ios|--android|--web`,
   options: [
     `--route <route>            Open this route before the error window`,
-    `--ios, --android           Platform to drive. Required: nothing here is guessed from the host`,
-    `--platform <ios|android>   The same, spelled the way --json reports it`,
-    `--eas                      Drive this project's EAS Simulator session; start one when none is up`,
+    `--ios, --android, --web    Platform to drive. Required: nothing here is guessed from the host`,
+    `--platform <ios|android|web> The same, spelled the way --json reports it`,
+    `--eas                      Native only. Drive this project's EAS Simulator session`,
     `--start                    Start what is missing. The default; this only says it out loud`,
     `--no-start                 Read what is already running, and fail when nothing is`,
     `--window ${DURATION_METAVAR}        How long to watch for errors (default: 3s)`,
-    `--timeout ${DURATION_METAVAR}       Budget for the phases that read the app (default: 3m, 1m with --no-start)`,
-    `--screenshot <path>        Where to write the picture (default: under .expo/agent-cli/)`,
+    `--timeout ${DURATION_METAVAR}       Time budget (default: 3m, 1m with --no-start)`,
+    `--screenshot <path>        Native only. Where to write the picture (default: under .expo/agent-cli/)`,
     `--no-screenshot            Take no picture`,
     `--dev-server-url <url>     Dev server to use (default: the project's own, then 8081)`,
     `--port <number>            Dev server on this port, short for --dev-server-url`,
     `--no-route-check           Open --route without checking it against the project's routes`,
-    `--no-reload                Read the running app where it is, not on the code on disk`,
+    `--no-reload                Native only. Check the running app without reloading it`,
     `--json                     Print the result as JSON`,
     `--no-followups             Skip the "Suggested next:" section of suggested follow-up commands`,
     `-h, --help                 Usage info`,
@@ -78,12 +78,13 @@ export const smokeHelp: CommandHelp = {
     `and ${SMOKE_CONDITIONAL_PHASE_IDS.join(', ')} when this run did them.`,
     `0 passed · 20 failed · 22 inconclusive · 1 the command itself was wrong.`,
     `A running app is reloaded onto the code on disk (unproved: 22). A wrong Expo Go is replaced.`,
-    `This run stops exactly what it started, and brings its own environment: it starts a dev`,
-    `server and boots a device when there is none. A cold start it caused is not --timeout's.`,
+    `Smoke starts what it needs and stops what it started. Native cold startup has a separate budget.`,
     `It builds the development build when the project has none, and says so before it waits.`,
-    `A runtime with no debugger never passes: Expo Go for Android reports an empty window — 22.`,
-    `The window is a window: an error thrown before it opened is not in it. --window buys more.`,
-    `web is not a platform here — a browser registers no debugger target. Use typecheck instead.`,
+    `A native runtime with no debugger never passes (22). Errors from before its window are not in it.`,
+    `--web checks the route's HTML, bundle requests and startup errors in headless Chrome or Chromium.`,
+    `The web --timeout covers server discovery, cold startup, and the browser check.`,
+    `Set EXPO_AGENT_CLI_CHROME to the browser executable if it is outside the standard locations.`,
+    `Web JSON includes ok, outcome, platform, devServerUrl, route, started, page, errors and untrusted.`,
     DURATION_HELP_NOTE,
   ],
 };
@@ -119,6 +120,10 @@ export const agentCliSmoke: Command = async (argv) => {
     const resolved = resolveSmokeOptions(argv ?? []);
     const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
     assertDependenciesInstalledSync(projectRoot);
+    if (resolved.platform === 'web') {
+      const { smokeWebAsync } = await import('./web');
+      return await smokeWebAsync(projectRoot, resolved);
+    }
     const options = withConfiguredDevice(resolved, readAgentCliSettings(projectRoot).settings);
 
     const { smokeAsync } = require('./smokeAsync') as typeof import('./smokeAsync');

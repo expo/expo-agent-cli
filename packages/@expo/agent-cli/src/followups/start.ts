@@ -316,11 +316,14 @@ export function buildStartPlanFollowUps(
   /** The run's device is on EAS, by `--eas` or the config, so the gate reads the session. */
   { eas = false }: { eas?: boolean } = {}
 ): FollowUp[] {
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a plan that stops on this
-  // project's running dev server has no steps, so the one follow-up is the one the run's error
-  // suggests: the server when it answers, `status` until it does, never the command that would
-  // stop in the same place. The smoke example needs a device platform, which `--web` is not: a web
-  // caller gets the project's default by the rule the run's error uses.
+  const portPlan = plan.devServerPort;
+  if (
+    requestedPlatform === 'web' &&
+    portPlan?.state === 'running' &&
+    portPlan.phase === 'serving'
+  ) {
+    return runningWebFollowUps(portPlan.port);
+  }
   if (plan.devServerPort?.state === 'running') {
     const { port } = plan.devServerPort;
     const smokePlatform =
@@ -391,6 +394,9 @@ export function buildStartPlanFollowUps(
         : 'Runs the plan above, emitting it again first so nothing runs unannounced.',
     });
 
+  const webAddress = requestedPlatform === 'web' ? plannedWebAddress(portPlan) : null;
+  if (webAddress) followups.push(webAddress);
+
   if (BUILDING_RULES.includes(plan.rule)) {
     followups.push({
       id: 'build-freshness',
@@ -413,6 +419,30 @@ export function buildStartPlanFollowUps(
         followups.findIndex((first) => first.command === followup.command) === index
     )
   );
+}
+
+function runningWebFollowUps(port: number): FollowUp[] {
+  return [
+    {
+      id: 'web-url',
+      command: `http://localhost:${port}`,
+      why: 'Open the running web app in a browser.',
+    },
+    {
+      id: 'dev-server-running',
+      command: `${PROGRAM_PREFIX} smoke --web --no-start --port ${port}`,
+      why: 'Checks the web bundle, route response and browser startup on this port.',
+    },
+  ];
+}
+
+function plannedWebAddress(port: StartPlan['devServerPort']): FollowUp | null {
+  if (!port || port.state === 'running' || (port.state === 'named' && port.taken)) return null;
+  return {
+    id: 'web-url',
+    command: `http://localhost:${port.port}`,
+    why: 'Planned web address. The dev run reports the actual address after it starts.',
+  };
 }
 
 /**

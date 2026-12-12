@@ -78,6 +78,8 @@ export interface DetachedRun {
   code: OutcomeExitCode;
   /** `started`: this call's own child serves. `followed`: a run that already held the lock. */
   run: 'started' | 'followed';
+  /** Final origin reported by the serving lock. */
+  url: string;
   /** The pid that holds this project's lock. */
   pid: number;
 }
@@ -163,7 +165,7 @@ export function reportDetached(
     }
     reportFollowUps('dev', report.followups, { json: options.json });
   }
-  return { code: 0, run: alreadyRunning ? 'followed' : 'started', pid: lock.pid };
+  return { code: 0, run: alreadyRunning ? 'followed' : 'started', pid: lock.pid, url: lock.url };
 }
 
 /**

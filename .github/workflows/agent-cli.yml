@@ -63,6 +63,15 @@ jobs:
       - name: 🧪 Test @expo/agent-cli
         run: bun run test
         working-directory: packages/@expo/agent-cli
+      - name: 🌐 Web smoke in headless Chrome
+        if: needs.stack.outputs.full != 'false'
+        env:
+          AGENT_CLI_LIVE_WEB: '1'
+        run: |
+          google-chrome --version
+          bun run test:e2e -- smoke-web-test
+          bun run test:live live-web-smoke-test
+        working-directory: packages/@expo/agent-cli
       - name: 🧪 Eval adapter tests
         run: bun run test:eval-harness
         working-directory: packages/@expo/agent-cli
