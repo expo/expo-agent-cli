@@ -8,6 +8,7 @@ const web = process.env.AGENT_CLI_LIVE_WEB === '1' ? it : it.skip;
 web.each([
   {
     name: 'healthy',
+    platformArgs: ['--platform', 'web'],
     documentStatus: 200,
     bundleStatus: 200,
     script: 'document.title = "Loaded"',
@@ -61,7 +62,7 @@ web.each([
       projectRoot,
       [
         'smoke',
-        '--web',
+        ...(scenario.platformArgs ?? ['--web']),
         '--no-start',
         '--port',
         String(address.port),
