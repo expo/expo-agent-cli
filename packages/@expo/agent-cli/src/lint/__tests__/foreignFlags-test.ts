@@ -148,8 +148,8 @@ describe('the flags this CLI writes onto a command line', () => {
     //
     // `-q  src/project/nativeCode.ts` is `git check-ignore -q`, which tells a gitignored prebuild
     // directory from one that was `git add -f`'d. Git, not an Expo CLI.
-    // `git check-ignore --quiet -- .` in src/new/git.ts was run with Git 2.52 outside this repo.
-    // It exited 0 from an ignored app directory and 1 from a visible sibling.
+    // `git check-ignore --quiet -- <absolute directory>` in src/new/git.ts was run with Git 2.52.
+    // It exited 0 for an ignored directory and 1 for a directory with only its contents ignored.
     //
     // `--template` and `--example` in `src/new/createExpo.ts` were verified outside this repo
     // [observed — live, 2026-09-16: `npx --yes create-expo@latest <dir> --yes --no-install`

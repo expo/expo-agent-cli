@@ -46,7 +46,9 @@ export async function resolveGitStateAsync(
   // The command answers with a word, and exits 128 outside a repository. Both have to agree
   // before a repository is assumed, or a broken git would silently skip the init.
   if (inside.exitCode === 0 && inside.stdout.trim() === 'true') {
-    const ignored = await spawnCaptureAsync('git', ['check-ignore', '--quiet', '--', '.'], {
+    // Git treats "." as a path with a trailing slash, which can match rules for the contents.
+    const directory = await fs.promises.realpath(projectRoot).catch(() => projectRoot);
+    const ignored = await spawnCaptureAsync('git', ['check-ignore', '--quiet', '--', directory], {
       cwd: projectRoot,
     });
     if (ignored.exitCode !== 0) {

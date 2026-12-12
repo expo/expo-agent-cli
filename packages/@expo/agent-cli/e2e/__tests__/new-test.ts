@@ -392,13 +392,17 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
   it.each([
     { target: 'scratch/my-app', flags: [], initialized: true },
     { target: 'visible-app', flags: [], initialized: false },
+    { target: 'partial/my-app', flags: [], initialized: false },
     { target: 'scratch/my-app', flags: ['--no-git'], initialized: false },
   ])(
     'should report gitInitialized=$initialized for $target with $flags',
     async ({ target, flags, initialized }) => {
       const workDir = await setupWorkDirAsync();
       execFileSync('git', ['init'], { cwd: workDir });
-      fs.writeFileSync(path.join(workDir, '.gitignore'), '/scratch/*\n');
+      fs.writeFileSync(
+        path.join(workDir, '.gitignore'),
+        '/scratch/*\n/partial/my-app/*\n!/partial/my-app/package.json\n'
+      );
 
       const result = await executeAgentCliAsync(workDir, ['new', target, ...flags, '--json']);
       const report: NewProjectReport = JSON.parse(result.stdout);
