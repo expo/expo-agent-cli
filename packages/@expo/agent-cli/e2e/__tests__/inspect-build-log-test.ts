@@ -247,14 +247,20 @@ describe('@expo/agent-cli inspect:build-log --file', () => {
     });
   });
 
-  it('suggests a re-run that actually runs', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const logPath = fixture('gradle-kotlin-compile-error.log');
+  it('reads a positional file relative to the caller and suggests a re-run that works', async () => {
+    const projectRoot = await setupEasProjectAsync();
+    const logName = 'gradle-kotlin-compile-error.log';
+    const logPath = path.join(await fs.promises.realpath(projectRoot), logName);
+    await fs.promises.copyFile(fixture(logName), logPath);
+    const result = await executeAgentCliAsync(projectRoot, [
+      'inspect:build-log',
+      logName,
+      '--json',
+    ]);
 
-    const first: ExplainReport = JSON.parse(
-      (await executeAgentCliAsync(projectRoot, ['inspect:build-log', '--file', logPath, '--json']))
-        .stdout
-    );
+    expect(result.exitCode).toBe(0);
+    const first: ExplainReport = JSON.parse(result.stdout);
+    expect(first.source).toMatchObject({ kind: 'file', path: logPath });
     const rerun = first.followups.find((followup) => followup.id === 'explain-all')!;
 
     // A follow-up is the next thing to *run* (llp/0009), so the suggested command is executed
@@ -262,10 +268,10 @@ describe('@expo/agent-cli inspect:build-log --file', () => {
     // and fail with BAD_ARGS, and a substring assertion would not notice.
     expect(rerun.command).toContain(logPath);
     const args = rerun.command.replace(/^npx @expo\/agent-cli /, '').split(' ');
-    const result = await executeAgentCliAsync(projectRoot, [...args, '--json']);
+    const rerunResult = await executeAgentCliAsync(projectRoot, [...args, '--json']);
 
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout).otherFailures.length).toBeGreaterThan(0);
+    expect(rerunResult.exitCode).toBe(0);
+    expect(JSON.parse(rerunResult.stdout).otherFailures.length).toBeGreaterThan(0);
   });
 
   // A pod install that printed eight `[!]` warnings, and an EAS Android build whose `expo doctor`
