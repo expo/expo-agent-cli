@@ -79,26 +79,74 @@ async function pageSocketAsync(origin: string, signal: AbortSignal): Promise<str
   throw new Error('Headless Chrome did not expose a page.');
 }
 
+function isId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0;
+}
+
+function trackRequests(origin: string, add: (error: string) => void) {
+  const pending = new Map<string, { url: string; script: boolean; success: boolean }>();
+  let scripts = 0;
+  return {
+    get scripts() {
+      return scripts;
+    },
+    onEvent(method: string, params: Record<string, unknown>) {
+      const { requestId } = params;
+      if (!isId(requestId)) return;
+      if (method === 'Network.requestWillBeSent') {
+        const { url } = object(params.request);
+        if (typeof url === 'string' && (params.type === 'Script' || url.startsWith(`${origin}/`))) {
+          pending.set(requestId, { url, script: params.type === 'Script', success: false });
+        }
+      }
+      if (method === 'Network.responseReceived') {
+        const { status, url } = object(params.response);
+        if (typeof status !== 'number' || typeof url !== 'string') return;
+        const script = params.type === 'Script';
+        if (script) pending.set(requestId, { url, script, success: status >= 200 && status < 400 });
+        if (
+          status >= 400 &&
+          (script || (url.startsWith(`${origin}/`) && new URL(url).pathname.endsWith('.wasm')))
+        ) {
+          add(`HTTP ${status} ${url}`);
+        }
+      }
+      if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+        const request = pending.get(requestId);
+        pending.delete(requestId);
+        if (!request) return;
+        if (method === 'Network.loadingFinished' && request.script && request.success) scripts++;
+        if (method === 'Network.loadingFailed' && (!params.canceled || request.script)) {
+          add(`${String(params.errorText)} ${request.url}`);
+        }
+      }
+    },
+  };
+}
+
 function observePage(origin: string) {
   const errors = new Set<string>();
-  const loaded = new Set<unknown>();
-  const documents = new Map<unknown, { status: number; url: string; mimeType: unknown }>();
-  const requests = new Map<unknown, string>();
-  let scripts = 0;
+  const loaded = new Set<string>();
+  const documents = new Map<string, { status: number; url: string; mimeType: unknown }>();
   const add = (error: string) => {
     if (errors.size < 20) errors.add(error.slice(0, 2000));
   };
+  const requests = trackRequests(origin, add);
   return {
     add,
     errors,
     loaded,
     documents,
     get scripts() {
-      return scripts;
+      return requests.scripts;
     },
     onEvent(method: string, value: unknown) {
       const params = object(value);
-      if (method === 'Page.lifecycleEvent' && params.name === 'load') loaded.add(params.loaderId);
+      requests.onEvent(method, params);
+      const { loaderId } = params;
+      if (method === 'Page.lifecycleEvent' && params.name === 'load' && isId(loaderId)) {
+        loaded.add(loaderId);
+      }
       if (method === 'Inspector.targetCrashed') add('The browser page crashed.');
       if (method === 'Runtime.exceptionThrown') {
         const details = object(params.exceptionDetails);
@@ -122,26 +170,15 @@ function observePage(origin: string) {
             .join(' ')
         );
       }
-      if (method === 'Network.requestWillBeSent') {
-        const url = object(params.request).url;
-        if (typeof url === 'string' && url.startsWith(`${origin}/`))
-          requests.set(params.requestId, url);
-      }
-      if (method === 'Network.loadingFailed') {
-        const url = requests.get(params.requestId);
-        if (url && !params.canceled) add(`${String(params.errorText)} ${url}`);
-      }
-      if (method === 'Network.responseReceived') {
+      if (
+        method === 'Network.responseReceived' &&
+        params.type === 'Document' &&
+        isId(loaderId) &&
+        isId(params.requestId)
+      ) {
         const { status, url, mimeType } = object(params.response);
-        if (typeof status !== 'number' || typeof url !== 'string') return;
-        if (params.type === 'Document') documents.set(params.loaderId, { status, url, mimeType });
-        if (params.type === 'Script' && status < 400) scripts++;
-        if (
-          status >= 400 &&
-          (params.type === 'Script' ||
-            (url.startsWith(`${origin}/`) && new URL(url).pathname.endsWith('.wasm')))
-        ) {
-          add(`HTTP ${status} ${url}`);
+        if (typeof status === 'number' && typeof url === 'string') {
+          documents.set(loaderId, { status, url, mimeType });
         }
       }
     },
@@ -165,11 +202,14 @@ async function inspectPageAsync(socket: string, url: URL, windowMs: number, sign
       await session.sendAsync('Page.navigate', { url: url.href }, 2147483647)
     );
     if (navigation.errorText) observed.add(String(navigation.errorText));
-    while (!observed.errors.size && !observed.loaded.has(navigation.loaderId)) {
+    const loaderId = navigation.loaderId;
+    if (!isId(loaderId) && !observed.errors.size)
+      observed.add('The browser did not identify a document navigation.');
+    while (isId(loaderId) && !observed.errors.size && !observed.loaded.has(loaderId)) {
       if (session.closed) throw new Error('The browser disconnected during navigation.');
       await delay(50, undefined, { signal });
     }
-    const document = observed.documents.get(navigation.loaderId);
+    const document = isId(loaderId) ? observed.documents.get(loaderId) : undefined;
     if (!document) observed.add('The browser did not receive a page response.');
     else if (document.status >= 400) observed.add(`HTTP ${document.status} ${document.url}`);
     else if (document.mimeType !== 'text/html')

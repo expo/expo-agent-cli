@@ -112,22 +112,18 @@ export const agentCliSmoke: Command = async (argv) => {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =
     require('../project/expoApp') as typeof import('../project/expoApp');
-  const { parseSmokeArgs, resolveSmokeOptions, withConfiguredDevice } =
+  const { resolveSmokeOptions, withConfiguredDevice } =
     require('./resolveOptions') as typeof import('./resolveOptions');
   const { readAgentCliSettings } = require('../settings') as typeof import('../settings');
 
   return (async () => {
-    const smokeArgs = parseSmokeArgs(argv ?? []);
-    if (smokeArgs['--web'] || smokeArgs['--platform'] === 'web') {
-      const { resolveWebSmokeOptions, smokeWebAsync } = await import('./web');
-      const options = resolveWebSmokeOptions(smokeArgs);
-      const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
-      assertDependenciesInstalledSync(projectRoot);
-      return await smokeWebAsync(projectRoot, options);
-    }
-    const resolved = resolveSmokeOptions(argv ?? [], smokeArgs);
+    const resolved = resolveSmokeOptions(argv ?? []);
     const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
     assertDependenciesInstalledSync(projectRoot);
+    if (resolved.platform === 'web') {
+      const { smokeWebAsync } = await import('./web');
+      return await smokeWebAsync(projectRoot, resolved);
+    }
     const options = withConfiguredDevice(resolved, readAgentCliSettings(projectRoot).settings);
 
     const { smokeAsync } = require('./smokeAsync') as typeof import('./smokeAsync');

@@ -24,33 +24,31 @@ export function coldWaitMs(defaultMs: number): number {
   return Number.isFinite(named) && named > 0 ? named : defaultMs;
 }
 
-export interface SmokeOptions {
+interface SharedSmokeOptions {
   route: string | null;
+  bootstrap: boolean;
+  windowMs: number;
+  timeoutMs: number;
+  devServerUrl: string | null;
+  routeCheck: boolean;
+  json: boolean;
+  followups: boolean;
+}
+
+export interface WebSmokeOptions extends SharedSmokeOptions {
+  platform: 'web';
+  route: string;
+}
+
+export interface SmokeOptions extends SharedSmokeOptions {
   platform: 'ios' | 'android';
-  /**
-   * Resolved like `navigate`, because the route phase is `navigate`. A different rule would
-   * screenshot another device than the one the route opened.
-   * @see llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
-   */
   readonly cloud: CloudPreference;
   /** Read only when the run starts its own dev server (llp/0015 §The device backend). */
   configuredEas: boolean;
-  /** @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment */
-  bootstrap: boolean;
-  windowMs: number;
-  /** Budget for the phases that read the app; the bootstrap phases have their own. */
-  timeoutMs: number;
   screenshotPath: string | null;
   screenshot: boolean;
-  devServerUrl: string | null;
-  routeCheck: boolean;
-  /**
-   * @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
-   * `--no-reload` keeps a hand-navigated screen, which a reload would send back to the initial route.
-   */
+  /** Keep a hand-navigated screen when --no-reload is set. */
   reload: boolean;
-  json: boolean;
-  followups: boolean;
 }
 
 const SMOKE_ARGS = {
@@ -92,11 +90,12 @@ export function withConfiguredDevice(
   };
 }
 
-export function parseSmokeArgs(argv: string[]) {
+function parseOptions(argv: string[]) {
   return parseArgsOrThrow(SMOKE_ARGS, argv, 'smoke');
 }
 
-export function resolveSmokeOptions(argv: string[], args = parseSmokeArgs(argv)): SmokeOptions {
+export function resolveSmokeOptions(argv: string[]): SmokeOptions | WebSmokeOptions {
+  const args = parseOptions(argv);
   // @ref llp/0010-agent-conventions.rfc.md §Registry rules. A bare word is a caller who meant --route.
   // The platform is read leniently so the hint is a command line that works.
   if (args._.length > 0) {
@@ -143,14 +142,10 @@ export function resolveSmokeOptions(argv: string[], args = parseSmokeArgs(argv))
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
   const bootstrap = !args['--no-start'];
-  return {
-    route: args['--route'] ? String(args['--route']) : null,
-    platform,
-    cloud: args['--eas'] ? 'required' : 'fallback',
-    configuredEas: false,
+  const common: SharedSmokeOptions = {
+    route: args['--route'] ?? null,
     bootstrap,
     windowMs: resolveDuration(args['--window'], '--window', DEFAULT_SMOKE_WINDOW_MS, {
-      // An empty zero-length window would read as evidence.
       allowZero: false,
     }),
     timeoutMs: resolveDuration(
@@ -159,14 +154,59 @@ export function resolveSmokeOptions(argv: string[], args = parseSmokeArgs(argv))
       bootstrap ? DEFAULT_SMOKE_START_TIMEOUT_MS : DEFAULT_SMOKE_TIMEOUT_MS,
       { allowZero: false }
     ),
-    screenshotPath: args['--screenshot'] ? String(args['--screenshot']) : null,
-    screenshot: !args['--no-screenshot'],
     devServerUrl: resolveDevServerTarget(args['--dev-server-url'], args['--port'], 'smoke'),
     routeCheck: !args['--no-route-check'],
-    reload: !args['--no-reload'],
     json: !!args['--json'],
     followups: !args['--no-followups'],
   };
+
+  if (platform === 'web') return webOptions(args, common);
+
+  return {
+    ...common,
+    route: common.route || null,
+    platform,
+    cloud: args['--eas'] ? 'required' : 'fallback',
+    configuredEas: false,
+    screenshotPath: args['--screenshot'] || null,
+    screenshot: !args['--no-screenshot'],
+    reload: !args['--no-reload'],
+  };
+}
+
+function webOptions(
+  args: ReturnType<typeof parseOptions>,
+  common: SharedSmokeOptions
+): WebSmokeOptions {
+  for (const flag of ['--eas', '--screenshot', '--reload', '--no-reload'] as const) {
+    if (args[flag] != null && args[flag] !== false) {
+      throw new CommandError('BAD_ARGS', `${flag} is only supported for native smoke checks.`);
+    }
+  }
+  const route = common.route ?? '/';
+  // URL normalization may otherwise turn two slashes separated by a control character into an origin.
+  const unsafe = Array.from(route).some((char) => char.charCodeAt(0) <= 32 || char === '\\');
+  if (!route.startsWith('/') || route.startsWith('//') || unsafe) {
+    throw new CommandError('BAD_ARGS', 'Pass a project-relative route beginning with /.');
+  }
+  return {
+    ...common,
+    platform: 'web',
+    route,
+    routeCheck: common.route != null && common.routeCheck,
+    windowMs: webTimerMs(common.windowMs, '--window'),
+    timeoutMs: webTimerMs(common.timeoutMs, '--timeout'),
+  };
+}
+
+function webTimerMs(ms: number, flag: string): number {
+  if (ms > 2147483647) {
+    throw new CommandError(
+      'BAD_ARGS',
+      `${flag} must be at most 2147483647 milliseconds for web smoke.`
+    );
+  }
+  return Math.ceil(ms);
 }
 
 function namedPlatform(args: { [flag: string]: unknown }): string | null {
@@ -176,13 +216,18 @@ function namedPlatform(args: { [flag: string]: unknown }): string | null {
   if (args['--android']) {
     return 'android';
   }
+  if (args['--web']) return 'web';
   const named = args['--platform'] == null ? null : String(args['--platform']);
-  return named === 'ios' || named === 'android' ? named : null;
+  return named === 'ios' || named === 'android' || named === 'web' ? named : null;
 }
 
-function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['platform'] {
+function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['platform'] | 'web' {
   const named = args['--platform'] == null ? null : String(args['--platform']);
-  const flagged = args['--ios'] ? 'ios' : args['--android'] ? 'android' : null;
+  const flags = (['ios', 'android', 'web'] as const).filter((platform) => args[`--${platform}`]);
+  const [flagged] = flags;
+  if (flags.includes('web') && flags.length > 1) {
+    throw new CommandError('BAD_ARGS', 'Smoke checks one platform at a time.');
+  }
 
   if (args['--ios'] && args['--android']) {
     throw new CommandError(
@@ -191,10 +236,10 @@ function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['
     );
   }
 
-  if (named != null && named !== 'ios' && named !== 'android') {
+  if (named != null && named !== 'ios' && named !== 'android' && named !== 'web') {
     throw new CommandError(
       'BAD_ARGS',
-      `--platform ${named} is not a platform this command can drive. Pass ios or android — the two with a device tool and a debuggable runtime.`
+      `--platform ${named} is not a platform this command can drive. Pass ios, android or web.`
     );
   }
 
@@ -207,7 +252,8 @@ function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
   // The host does not say which device the caller means.
-  if (named == null && flagged == null) {
+  const platform = named ?? flagged;
+  if (platform == null) {
     const error = new CommandError(
       'BAD_ARGS',
       `Missing platform. Usage: ${PROGRAM_PREFIX} smoke --ios|--android, for example: ${PROGRAM_PREFIX} smoke --ios`
@@ -216,5 +262,5 @@ function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['
     throw error;
   }
 
-  return (named ?? flagged) as SmokeOptions['platform'];
+  return platform;
 }

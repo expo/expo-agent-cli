@@ -9,6 +9,7 @@ import {
 } from '../resolveOptions';
 import { START_DEV_SERVER_ARGV, startPortArgs } from '../deps/startArgs';
 import { parseAgentCliSettings } from '../../settings/parse';
+import { resolveNativeSmokeOptions } from './nativeOptions';
 
 function thrown(argv: string[]): any {
   try {
@@ -133,6 +134,23 @@ it.each([
   ['the run named --eas', ['--ios', '--eas'], { deviceBackend: 'eas' }, { configuredEas: false }],
 ])(`reads the configured device backend when %s`, (_, argv, config, expected) => {
   expect(
-    withConfiguredDevice(resolveSmokeOptions(argv), parseAgentCliSettings(config, 'config'))
+    withConfiguredDevice(resolveNativeSmokeOptions(argv), parseAgentCliSettings(config, 'config'))
   ).toMatchObject(expected);
 });
+
+it.each(['--ios', '--android', '--web'])(
+  'resolves shared flags the same way for %s',
+  (platform) => {
+    const argv = [platform, '--no-start', '--port', '8471', '--window', '500ms', '--json'];
+    expect(resolveSmokeOptions(argv)).toMatchObject({
+      platform: platform.slice(2),
+      bootstrap: false,
+      devServerUrl: 'http://127.0.0.1:8471',
+      windowMs: 500,
+      json: true,
+    });
+    expect(() => resolveSmokeOptions([...argv, '--start'])).toThrow(
+      '--start and --no-start ask for opposite things'
+    );
+  }
+);

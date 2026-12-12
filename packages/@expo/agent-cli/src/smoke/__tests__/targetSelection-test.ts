@@ -5,7 +5,7 @@ import type { AddressInfo } from 'net';
 import { fakeTools, seedIosBinding } from '../../deviceBinding/__tests__/fakeTools';
 import type { CdpTarget } from '../../runtime/cdpClient';
 import { spawnCaptureAsync } from '../../utils/spawnCapture';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import { buildSmokeDeps } from '../smokeAsync';
 import { buildSmokeTargetSelection } from '../targetSelection';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';

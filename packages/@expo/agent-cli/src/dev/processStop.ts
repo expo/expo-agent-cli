@@ -1,5 +1,8 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Stopping the app
 
+import type { ChildProcess } from 'node:child_process';
+
+import { killProcessTree } from '../utils/processGroup';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { windowsTaskkillCommand } from '../utils/windowsShim';
 import { isProcessAlive } from './processLiveness';
@@ -22,7 +25,7 @@ export interface SignalOutcome {
 /** Signal `pid` and wait for it to go. */
 export async function signalAndWaitAsync(
   pid: number,
-  port: number | null,
+  port: number,
   options: Pick<DevStopOptions, 'signal' | 'timeoutMs'>,
   startedAt: number
 ): Promise<SignalOutcome> {
@@ -35,7 +38,7 @@ export async function signalAndWaitAsync(
       reason: 'still-running',
       detail: `${options.signal} could not be sent to ${pid}${sent.error ? `: ${sent.error}` : ''}`,
       processStillRunning: true,
-      portStillAnswering: port != null && !(await isPortFreeAsync(port)),
+      portStillAnswering: !(await isPortFreeAsync(port)),
       waitedMs: Date.now() - startedAt,
     };
   }
@@ -90,17 +93,17 @@ export async function signalProcessAsync(
 
 async function waitForProcessGoneAsync(
   pid: number,
-  port: number | null,
+  port: number,
   timeoutMs: number
 ): Promise<{ processGone: boolean; portFree: boolean }> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const processGone = !isProcessAlive(pid);
     if (processGone) {
-      return { processGone, portFree: port == null || (await isPortFreeAsync(port)) };
+      return { processGone, portFree: await isPortFreeAsync(port) };
     }
     if (Date.now() + POLL_INTERVAL_MS >= deadline) {
-      return { processGone, portFree: port == null || (await isPortFreeAsync(port)) };
+      return { processGone, portFree: await isPortFreeAsync(port) };
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
@@ -117,4 +120,28 @@ export async function isPortFreeAsync(port: number): Promise<boolean> {
     // A listener that does not answer in time is still a listener.
     return !(error instanceof Error && error.name === 'TimeoutError');
   }
+}
+
+/** Stop the spawned child while its process handle is live, then wait for its exit. */
+export async function stopDetachedChildAsync(
+  child: ChildProcess,
+  gone: AbortSignal
+): Promise<boolean> {
+  if (gone.aborted || child.exitCode != null || child.signalCode != null) return true;
+  return await new Promise<boolean>((resolve) => {
+    const finished = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      gone.removeEventListener('abort', finished);
+      resolve(false);
+    }, 10000);
+    gone.addEventListener('abort', finished, { once: true });
+    if (process.platform === 'win32') {
+      killProcessTree(child, 'SIGTERM');
+    } else {
+      child.kill('SIGTERM');
+    }
+  });
 }

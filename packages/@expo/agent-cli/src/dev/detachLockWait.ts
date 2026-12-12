@@ -66,11 +66,15 @@ async function waitForLockAsync(
       return { lock: lock ?? building, readyBy };
     }
     const deadline = lock?.phase === 'building' && buildBy != null ? buildBy : readyBy;
-    if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
-      return { lock, readyBy };
+    const remaining = deadline - Date.now();
+    if (signal) {
+      if (remaining <= 0)
+        throw new DOMException('Timed out waiting for the dev server to start.', 'TimeoutError');
+      await delay(Math.min(remaining, LOCK_POLL_INTERVAL_MS), undefined, { signal });
+    } else {
+      if (remaining <= LOCK_POLL_INTERVAL_MS) return { lock, readyBy };
+      await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
     }
-    if (signal) await delay(LOCK_POLL_INTERVAL_MS, undefined, { signal });
-    else await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
   }
 }
 

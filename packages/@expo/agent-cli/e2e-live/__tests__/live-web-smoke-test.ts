@@ -26,11 +26,13 @@ describeLive('live-web-smoke', gate)('web smoke against real Metro', () => {
       const flags = ['--web', '--port', String(port), '--json'];
       const smoke = await runLiveAsync(run, app, ['smoke', ...flags], { label: 'cold-smoke' });
       expectExit(smoke, 0);
-      expect(parseJson(smoke)).toMatchObject({
+      const report = parseJson(smoke);
+      expect(report).toMatchObject({
         started: true,
         devServerUrl: `http://127.0.0.1:${port}`,
-        page: { status: 200, scripts: expect.any(Number) },
+        page: { status: 200 },
       });
+      expect(report.page.scripts).toBeGreaterThan(0);
       const subsequent = await runLiveAsync(run, app, ['smoke', ...flags, '--no-start'], {
         label: 'check-cleanup',
       });
@@ -39,6 +41,7 @@ describeLive('live-web-smoke', gate)('web smoke against real Metro', () => {
         expect.stringContaining('No Expo dev server answered')
       );
       expect(await readDevServerLockAsync(app)).toBeNull();
+      expect(await findFreePortAsync(port, 1)).toBe(port);
     } finally {
       const lock = await readDevServerLockAsync(app);
       if (lock?.port === port) {

@@ -70,6 +70,7 @@ import {
   type DetachedLogRead,
 } from './logFile';
 import { isProcessAlive } from './processLiveness';
+import { stopDetachedChildAsync } from './processStop';
 import { PRESERVE_EAS_REQUEST_ENV, recordLastDevRequest } from './lastRequest';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { waitForDetachedReadyAsync } from './waitForDetachedReady';
@@ -103,6 +104,8 @@ export function buildDetachSpawn(
   };
 }
 
+type OnSpawn = (pid: number, stopAsync: () => Promise<boolean>) => void;
+
 export interface DevDetachOptions {
   /**
    * False for a caller that is part of another command's answer, such as `smoke`: a second report
@@ -125,9 +128,9 @@ export interface DevDetachOptions {
   signal?: AbortSignal;
   /**
    * Called with the child's pid right after the spawn, so a caller that stops what it started
-   * learns the pid even when the start then throws.
+   * gets its PID and a lifecycle-bound stop even when startup throws.
    */
-  onSpawn?: ((pid: number) => void) | null;
+  onSpawn?: OnSpawn | null;
 }
 
 /**
@@ -150,7 +153,7 @@ interface DetachContext {
   smokePlatform: NativePlatform;
   headlessWeb: boolean;
   signal?: AbortSignal;
-  onSpawn: ((pid: number) => void) | null;
+  onSpawn: OnSpawn | null;
 }
 
 type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
@@ -477,6 +480,7 @@ function spawnDetachedChild({
     pid: child.pid ?? null,
     signal: childGone.signal,
     hasExited: () => state.status === 'exited',
+    stopAsync: () => stopDetachedChildAsync(child, childGone.signal),
     get exit(): ChildExit | null {
       return state.status === 'exited' ? state.exit : null;
     },
@@ -505,7 +509,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
 
   beforeLock.signal?.throwIfAborted();
   const child = spawnDetachedChild(beforeLock);
-  if (child.pid != null) beforeLock.onSpawn?.(child.pid);
+  if (child.pid != null) beforeLock.onSpawn?.(child.pid, child.stopAsync);
   const { hasExited } = child;
   if (printLogPath) printDetachedLogPath(projectRoot);
   const stopRelay = printLogPath ? relayChildWait(child.logFile) : () => {};

@@ -32,6 +32,24 @@ web.each([
     error: 'HTTP 500',
   },
   {
+    name: 'truncated cross-origin script',
+    documentStatus: 200,
+    bundleStatus: 200,
+    script: '',
+    truncated: true,
+    exitCode: 20,
+    error: 'net::ERR_CONTENT_LENGTH_MISMATCH',
+  },
+  {
+    name: 'slow explicit Metro endpoint',
+    documentStatus: 200,
+    bundleStatus: 200,
+    script: 'document.title = "Loaded"',
+    discoveryDelayMs: 3500,
+    exitCode: 0,
+    error: null,
+  },
+  {
     name: 'runtime failure',
     documentStatus: 200,
     bundleStatus: 200,
@@ -57,9 +75,22 @@ web.each([
   },
 ])('checks a $name in a real browser', async (scenario) => {
   const projectRoot = await setupFixtureAsync('go-app');
+  const scripts = createServer((_request, response) => {
+    response
+      .writeHead(200, {
+        'Content-Type': 'application/javascript',
+        'Content-Length': 1024,
+        Connection: 'close',
+      })
+      .end('document.title = "Partial"');
+  });
+  const scriptPort = scenario.truncated ? await listenAsync(scripts) : null;
   const server = createServer((request, response) => {
     if (request.url === '/json/list') {
-      response.writeHead(200, { 'Content-Type': 'application/json' }).end('[]');
+      setTimeout(
+        () => response.writeHead(200, { 'Content-Type': 'application/json' }).end('[]'),
+        scenario.discoveryDelayMs ?? 0
+      );
     } else if (request.url?.startsWith('/driver.wasm?')) {
       response.writeHead(404).end();
     } else if (request.url === '/entry.bundle') {
@@ -72,14 +103,14 @@ web.each([
         .end(
           scenario.script == null
             ? '<!doctype html><p>Static page</p>'
-            : '<!doctype html><script src="/entry.bundle"></script>'
+            : scriptPort != null
+              ? `<!doctype html><script src="http://127.0.0.1:${scriptPort}/entry.bundle"></script>`
+              : '<!doctype html><script src="/entry.bundle"></script>'
         );
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = await listenAsync(server);
   try {
-    const address = server.address();
-    if (address == null || typeof address === 'string') throw new Error('Expected a TCP port');
     const result = await executeAgentCliAsync(
       projectRoot,
       [
@@ -87,7 +118,9 @@ web.each([
         ...(scenario.platformArgs ?? ['--web']),
         '--no-start',
         '--port',
-        String(address.port),
+        String(port),
+        '--timeout',
+        '15s',
         '--window',
         '100ms',
         '--json',
@@ -102,10 +135,15 @@ web.each([
       page: { status: scenario.documentStatus },
     });
     if (scenario.error) expect(report.errors.join('\n')).toContain(scenario.error);
-    else expect(report.page.scripts).toBe(scenario.script == null ? 0 : 1);
+    if (scenario.truncated) expect(report.page.scripts).toBe(0);
+    if (!scenario.error) expect(report.page.scripts).toBe(scenario.script == null ? 0 : 1);
   } finally {
     server.close();
     server.closeAllConnections();
+    if (scriptPort != null) {
+      scripts.close();
+      scripts.closeAllConnections();
+    }
   }
 });
 
@@ -140,3 +178,10 @@ it.each(['--window', '--timeout'])(
     });
   }
 );
+
+async function listenAsync(server: ReturnType<typeof createServer>): Promise<number> {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address == null || typeof address === 'string') throw new Error('Expected a TCP port');
+  return address.port;
+}
