@@ -6,6 +6,7 @@
 // Expo CLI (see `e2e/fixtures/README.md`) — no network, no template download, and every
 // invocation recorded. Its source lives here rather than in `e2e/fixtures`, because it belongs to
 // no fixture project.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -144,23 +145,6 @@ function readStubInvocations(workDir: string): StubInvocation[] {
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line));
-}
-
-/**
- * Whether a directory sits inside a git repository.
- *
- * The temporary directory usually does not, but `EXPO_E2E_TEMP_DIR` can put it anywhere, and
- * `@expo/agent-cli new` deliberately does not nest a repository inside another one.
- */
-function isInsideGitRepo(dir: string): boolean {
-  for (let current = dir; ; current = path.dirname(current)) {
-    if (fs.existsSync(path.join(current, '.git'))) {
-      return true;
-    }
-    if (path.dirname(current) === current) {
-      return false;
-    }
-  }
 }
 
 describe('@expo/agent-cli new', () => {
@@ -405,20 +389,33 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     expect(result.stdout).toContain('initialized by create-expo');
   });
 
-  it(`should initialize a repository when the scaffolder left none`, async () => {
-    const workDir = await setupWorkDirAsync();
+  it.each([
+    { target: 'scratch/my-app', flags: [], initialized: true },
+    { target: 'visible-app', flags: [], initialized: false },
+    { target: 'partial/my-app', flags: [], initialized: false },
+    { target: 'scratch/my-app', flags: ['--no-git'], initialized: false },
+  ])(
+    'should report gitInitialized=$initialized for $target with $flags',
+    async ({ target, flags, initialized }) => {
+      const workDir = await setupWorkDirAsync();
+      execFileSync('git', ['init'], { cwd: workDir });
+      fs.writeFileSync(
+        path.join(workDir, '.gitignore'),
+        '/scratch/*\n/partial/my-app/*\n!/partial/my-app/package.json\n'
+      );
 
-    const result = await executeAgentCliAsync(workDir, ['new', 'my-app', '--json']);
-    const report: NewProjectReport = JSON.parse(result.stdout);
+      const result = await executeAgentCliAsync(workDir, ['new', target, ...flags, '--json']);
+      const report: NewProjectReport = JSON.parse(result.stdout);
+      expect(report.gitInitialized).toBe(initialized);
 
-    if (isInsideGitRepo(workDir)) {
-      // A project created inside another repository must not become a nested one.
-      expect(report.gitInitialized).toBe(false);
-    } else {
-      expect(report.gitInitialized).toBe(true);
-      expect(fs.existsSync(path.join(workDir, 'my-app', '.git'))).toBe(true);
+      const projectRoot = path.join(workDir, target);
+      const gitRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+        cwd: projectRoot,
+        encoding: 'utf8',
+      }).trim();
+      expect(fs.realpathSync(gitRoot)).toBe(initialized ? projectRoot : workDir);
     }
-  });
+  );
 
   it(`should forward every flag of a headless creation`, async () => {
     const workDir = await setupWorkDirAsync();
