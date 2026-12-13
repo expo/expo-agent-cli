@@ -1,6 +1,6 @@
 // @ref llp/0012-build-explain.rfc.md §What ships
-// Argument resolution for `@expo/agent-cli inspect:build-log`. Pure: argv in, options out, `CommandError` for
-// anything a caller can get wrong, so every combination is unit-testable without a log.
+// Argument resolution for `@expo/agent-cli inspect:build-log`. A positional argument
+// names a local file when one exists, otherwise it names an EAS build.
 
 import path from 'node:path';
 
@@ -8,6 +8,7 @@ import { buildLogPath } from '../../dev/logFile';
 import type { NativePlatform } from '../../plan/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import { parseArgsOrThrow } from '../../utils/args';
+import { fileExistsSync } from '../../utils/dir';
 import { CommandError } from '../../utils/errors';
 import { DEFAULT_CONTEXT_AFTER, DEFAULT_CONTEXT_BEFORE } from './extract';
 
@@ -45,9 +46,9 @@ const EXPLAIN_ARGS = {
 };
 
 export interface ResolveExplainContext {
-  /** Whether stdin is a terminal. Injected so the resolver stays pure and testable. */
+  /** Whether stdin is a terminal. Injected so tests can cover both stdin modes. */
   stdinIsTTY: boolean;
-  /** Where a relative `--file` is resolved from. */
+  /** Where relative log paths are resolved from. */
   cwd: string;
   /** The project whose build log `--last` reads. Asked only then: other sources need no project. */
   projectRoot: () => string;
@@ -56,7 +57,7 @@ export interface ResolveExplainContext {
 /**
  * Resolve the arguments of `@expo/agent-cli inspect:build-log`.
  *
- * @throws {CommandError} `BAD_ARGS` for two input sources, two build ids, `--last` with no
+ * @throws {CommandError} `BAD_ARGS` for two input sources, multiple positional arguments, `--last` with no
  *   platform, both platform flags, the retired `--platform`, an unusable `--context`, or no input
  *   source at all on a terminal.
  */
@@ -65,14 +66,14 @@ export function resolveExplainOptions(
   { stdinIsTTY, cwd, projectRoot }: ResolveExplainContext
 ): ExplainOptions {
   const args = parseArgsOrThrow(EXPLAIN_ARGS, argv, 'inspect:build-log');
-  const buildId = resolveBuildId(args._.map(String));
+  const positional = resolvePositionalSource(args._.map(String), cwd);
   const file = args['--file'];
   const stdin = !!args['--stdin'];
   const last = !!args['--last'];
   const named = [
     file ? `--file ${file}` : null,
     stdin ? '--stdin' : null,
-    buildId ? `the build id ${buildId}` : null,
+    positional?.kind === 'eas' ? `the build id ${positional.buildId}` : positional?.path,
     last ? '--last' : null,
   ].filter((name): name is string => name != null);
   if (named.length > 1) {
@@ -92,12 +93,12 @@ export function resolveExplainOptions(
     android: !!args['--android'],
     retired: args['--platform'],
   });
-  // A build id or --last wins over the stdin that is implied when stdin is not a terminal.
-  const source: ExplainSourceOption = buildId
-    ? { kind: 'eas', buildId }
-    : last
+  // An explicit source wins over the stdin that a pipe implies.
+  const source =
+    positional ??
+    (last
       ? resolveLastSource(platform, projectRoot)
-      : resolveSource({ file, stdin, stdinIsTTY, cwd });
+      : resolveSource({ file, stdin, stdinIsTTY, cwd }));
   const context = resolveContext(args['--context']);
 
   return {
@@ -111,14 +112,29 @@ export function resolveExplainOptions(
   };
 }
 
-function resolveBuildId(positional: string[]): string | null {
+function resolvePositionalSource(
+  positional: string[],
+  cwd: string
+): Extract<ExplainSourceOption, { kind: 'file' | 'eas' }> | null {
   if (positional.length > 1) {
     throw new CommandError(
       'BAD_ARGS',
-      `${positional.length} arguments were passed, and inspect:build-log reads one EAS build id. Run "${PROGRAM_PREFIX} inspect:build-log ${positional[0]}".`
+      `${positional.length} arguments were passed, and inspect:build-log reads one log path or EAS build id. Run "${PROGRAM_PREFIX} inspect:build-log ${positional[0]}".`
     );
   }
-  return positional[0]?.trim() || null;
+  const input = positional[0];
+  if (input === undefined) return null;
+
+  const logPath = path.resolve(cwd, input);
+  try {
+    if (fileExistsSync(logPath)) {
+      return { kind: 'file', path: logPath };
+    }
+  } catch {
+    // If the path cannot be statted, keep the EAS build ID fallback.
+  }
+  const buildId = input.trim();
+  return buildId ? { kind: 'eas', buildId } : null;
 }
 
 function resolveLastSource(

@@ -80,7 +80,7 @@ describe('--last', () => {
   });
 });
 
-describe('the build id', () => {
+describe('the positional source', () => {
   it('reads an EAS build, over the stdin a pipe implies', () => {
     expect(resolveExplainOptions(['build-1'], PIPED).source).toEqual({
       kind: 'eas',
@@ -88,11 +88,11 @@ describe('the build id', () => {
     });
   });
 
-  it('refuses a second one', () => {
+  it('refuses a second positional argument', () => {
     expect(() => resolveExplainOptions(['build-1', 'build-2'], PIPED)).toThrow(
       expect.objectContaining({
         code: 'BAD_ARGS',
-        message: expect.stringContaining('one EAS build id'),
+        message: expect.stringContaining('one log path or EAS build id'),
       })
     );
   });

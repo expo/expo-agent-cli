@@ -19,9 +19,9 @@ import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 
 export const inspectBuildLogHelp: CommandHelp = {
   command: 'inspect:build-log',
-  usage: `${PROGRAM_PREFIX} inspect:build-log --file <path> | --stdin | <build-id> | --ios|--android --last`,
+  usage: `${PROGRAM_PREFIX} inspect:build-log [--file] <path> | --stdin | <build-id> | --ios|--android --last`,
   options: [
-    `--file <path>          Read the log from this file`,
+    `--file <path>          Read the log from this file. For an existing file, --file is optional`,
     `--stdin                Read the log from stdin. Implied when stdin is not a terminal`,
     `--last                 Read the log of the last local native build ${PROGRAM_NAME} dev ran here.\n` +
       `                       Needs --ios or --android`,
@@ -35,8 +35,8 @@ export const inspectBuildLogHelp: CommandHelp = {
   ],
   examples: [
     {
-      run: `${PROGRAM_PREFIX} inspect:build-log --file ~/Downloads/xcodebuild.log`,
-      gets: 'the failing phase, the line it failed on, and the lines around it',
+      run: `${PROGRAM_PREFIX} inspect:build-log .expo/dev/logs/dev-detached.log`,
+      gets: 'the usual log file from dev --detach',
     },
     {
       run: `${PROGRAM_PREFIX} inspect:build-log <build-id>`,

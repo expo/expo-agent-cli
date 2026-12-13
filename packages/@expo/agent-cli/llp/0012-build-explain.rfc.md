@@ -20,7 +20,7 @@ Two properties are the whole design:
 
 ## What ships
 
-Four input sources ship: `--file <path>`, `--stdin`, an EAS build id (`inspect:build-log <build-id>`), and `--ios --last` / `--android --last`. A report is about one log, so two sources at once are `BAD_ARGS`. A build id or `--last` wins over the stdin that a pipe implies, because that is what the caller typed.
+Four input sources ship: `[--file] <path>`, `--stdin`, an EAS build id (`inspect:build-log <build-id>`), and `--ios --last` / `--android --last`. A report is about one log, so two sources at once are `BAD_ARGS`. An explicit source wins over the stdin that a pipe implies. A positional argument that names an existing file is read as `--file` (e2e `inspect-build-log-test` §reads a positional file).
 
 `--last` reads the log of the last local native build step `@expo/agent-cli dev` ran for the platform, so an agent explains a failed build without capturing it. The rules:
 
