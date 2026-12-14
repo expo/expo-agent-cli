@@ -80,14 +80,14 @@ export function generateAgentsMdBlock({ projectName, packageSkills }: AgentsMdCo
     `- \`${PROGRAM_PREFIX} runtime:type <text> --testID <id>\` — type into an input`,
     `- \`${PROGRAM_PREFIX} skills:list\` — the agent skills the installed packages ship`,
     `- \`${PROGRAM_PREFIX} new <dir>\` / \`${PROGRAM_PREFIX} deploy\` — create a project headlessly / deploy web and native`,
-    `- \`${PROGRAM_PREFIX} smoke --<platform>\` — the whole gate in one command: the dev server bundles, the app is up, and nothing threw. The platform flag (--ios, --android) is required`,
+    `- \`${PROGRAM_PREFIX} smoke --<platform>\` — the whole gate in one command: the dev server bundles, the app is up, and nothing threw. It also saves a screenshot of the app and prints its path; open it to check what the screen shows. The platform flag (--ios, --android) is required`,
     '',
     // @ref llp/0030-local-docs.rfc.md §How an agent finds the files — no absolute path: this file
     // is committed, and home directories differ per machine.
     '## Expo docs',
     '',
     'The full Expo docs for this project’s SDK can be local Markdown files.',
-    `- \`${PROGRAM_PREFIX} docs:sync\` downloads them and prints two directories: all docs, and this SDK’s API reference. Grep those directories.`,
+    `- \`${PROGRAM_PREFIX} docs:sync\` downloads them and prints two directories: the docs root, with the guides that do not depend on the SDK version, and this SDK’s API reference. Grep those directories. The docs root also holds the API references of other synced SDKs under \`versions/\`; skip those.`,
     `- \`${PROGRAM_PREFIX} docs:search <query>\` returns ranked pages with file paths and line numbers.`,
     'Links in the docs point to `https://docs.expo.dev/<path>.md`. To read one locally, open `<path>.md` in the docs directory that `docs:sync` printed.',
     'Prefer the local docs over web fetches of docs.expo.dev.',
