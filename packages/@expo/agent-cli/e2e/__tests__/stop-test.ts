@@ -32,7 +32,8 @@ const EXPO_GO_TARGET = {
 
 /**
  * A process that stays alive and records the signal it was sent, behind a lock that names it on
- * port 59999, where nothing listens.
+ * port 59999, where nothing listens. The lock closes when the process exits, as a real dev
+ * server's lock does.
  */
 async function holdRecorderLockAsync(projectRoot: string) {
   const logPath = path.join(projectRoot, '.signal.log');
@@ -52,17 +53,23 @@ async function holdRecorderLockAsync(projectRoot: string) {
   );
   const child = spawn(process.execPath, [scriptPath], { stdio: 'ignore' });
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const releaseLock = await holdDevLockAsync(projectRoot, {
+  const closeLock = await holdDevLockAsync(projectRoot, {
     url: 'http://127.0.0.1:59999',
     port: 59999,
     pid: child.pid!,
     startedAt: new Date().toISOString(),
     projectRoot,
   });
+  let lockClosed = false;
+  const releaseLock = () => {
+    if (lockClosed) return;
+    lockClosed = true;
+    closeLock();
+  };
+  child.once('exit', releaseLock);
   return {
     pid: child.pid!,
     signalled: () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : null),
-    releaseLock,
     stop: () => {
       releaseLock();
       child.kill('SIGKILL');
@@ -76,8 +83,7 @@ describe('@expo/agent-cli dev:stop', () => {
     const recorder = await holdRecorderLockAsync(projectRoot);
 
     try {
-      // The wait ends when the lock stops answering, so release it once the signal has landed.
-      setTimeout(() => recorder.releaseLock(), 500);
+      // The wait ends when the lock stops answering, and the lock closes when the recorder exits.
       const result = await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
         env: stubExpoEnv(projectRoot),
       });
