@@ -91,9 +91,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
   const devServerFound = run.discovery?.reachable ?? false;
   const cleanup = cleanupLeft(run.environment);
   const canRetryScreenshot =
-    run.deviceBackend === 'cloud' &&
-    !run.screenshot.ok &&
-    run.screenshot.command != null &&
+    run.screenshot.retryable &&
     devServerFound &&
     run.projectRootMatched !== false &&
     !cleanup.serverStopped &&
@@ -128,9 +126,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
   });
-  return canRetryScreenshot
-    ? appendScreenshotRetry(followups, options.platform, run.devServerUrl)
-    : followups;
+  return canRetryScreenshot ? appendScreenshotRetry(followups, options) : followups;
 }
 
 // Built from the first phase that was not `ok`: the rest followed from it.

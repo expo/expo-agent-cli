@@ -103,6 +103,9 @@ export interface ScreenshotResult {
   bytes: number | null;
 }
 
+/** Only a failed capture can be retried. A refused session needs its own recovery steps. */
+export type ScreenshotCapture = ScreenshotResult & { retryable?: true };
+
 /** The first eight bytes of every PNG file. */
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -163,7 +166,7 @@ export async function captureScreenshotAsync({
   // Resolved here when the caller has none, so this never spawns a bare `adb` on a machine whose
   // SDK is where the SDK normally is (F49). Never for the cloud backend, which has no `adb`.
   adb = platform === 'android' && backend !== 'cloud' ? resolveAdb() : undefined,
-}: CaptureScreenshotParams): Promise<ScreenshotResult> {
+}: CaptureScreenshotParams): Promise<ScreenshotCapture> {
   const cloud = backend === 'cloud';
   const command = cloud
     ? cloudScreenshotCommand(filePath)
@@ -186,11 +189,12 @@ export async function captureScreenshotAsync({
     };
   }
 
+  const failed: ScreenshotCapture = cloud ? { ...base, retryable: true } : base;
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
   } catch (error: unknown) {
     return {
-      ...base,
+      ...failed,
       reason: `the directory for ${filePath} could not be created (${messageOf(error)})`,
     };
   }
@@ -209,7 +213,7 @@ export async function captureScreenshotAsync({
   }
   if (run.spawnError) {
     return {
-      ...base,
+      ...failed,
       reason:
         platform === 'android' && adb
           ? `"${command.bin}" could not be run (${run.spawnError}), so nothing captured the screen — set ANDROID_HOME to the Android SDK root, or put its platform-tools on PATH`
@@ -219,7 +223,7 @@ export async function captureScreenshotAsync({
   if (run.exitCode !== 0) {
     const operation = cloud ? 'EAS Simulator screenshot capture' : `"${command.display}"`;
     return {
-      ...base,
+      ...failed,
       reason: `${operation} exited ${run.exitCode ?? 'on a signal'}${
         run.stderr.trim() ? `: ${failureLine(run.stderr)}` : ''
       }`,
@@ -230,11 +234,14 @@ export async function captureScreenshotAsync({
   try {
     bytes = fs.statSync(filePath).size;
   } catch {
-    return { ...base, reason: `${command.bin} reported success and wrote no file at ${filePath}` };
+    return {
+      ...failed,
+      reason: `${command.bin} reported success and wrote no file at ${filePath}`,
+    };
   }
   if (!looksLikePng(filePath)) {
     return {
-      ...base,
+      ...failed,
       bytes,
       reason: `${filePath} is ${bytes} bytes and is not a PNG, so the device tool answered with something other than a picture`,
     };

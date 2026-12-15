@@ -26,6 +26,7 @@ export function smokeResultToJson(
   options: SmokeOptions,
   followups: FollowUp[]
 ): SmokeResultJson {
+  const { retryable: _retryable, ...screenshot } = run.screenshot;
   const failing = run.errors.filter(isFailingRecord).length;
   const readErrors = run.windowMs != null || run.errors.length > 0;
   const untrusted = ['errors.records'];
@@ -70,7 +71,7 @@ export function smokeResultToJson(
       logs: readErrors ? run.errors.length - failing : null,
       records: run.errors,
     },
-    screenshot: run.screenshot,
+    screenshot,
     durationMs: run.durationMs,
     untrusted,
     followups,

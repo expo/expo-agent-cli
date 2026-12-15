@@ -5,16 +5,18 @@ import path from 'node:path';
 
 import {
   installStubEasAsync,
+  readStubEasInvocations,
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
 import { expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import { PROGRAM_PREFIX } from '../../src/programName';
-import { quoteArgument } from '../../src/utils/consent';
 import {
   executeAgentCliAsync,
   expoHomeOf,
+  holdLockForAsync,
+  stubExpoEnv,
   installStubFingerprintAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -29,57 +31,102 @@ import {
   installStubXcrunAsync,
   killBoundEmulatorsAsync,
 } from './installedAppStubs';
-import {
-  attachArgs,
-  devClientFixtureAsync,
-  runSmokeAsync,
-  writeAgentCliConfigAsync,
-} from './smokeFixtures';
+import { attachArgs, devClientFixtureAsync, writeAgentCliConfigAsync } from './smokeFixtures';
 
-it.each(['ios', 'android'] as const)(
-  'smoke suggests a supported retry after a failed EAS screenshot on %s',
-  async (platform) => {
+it.each([
+  { platform: 'ios', refused: true, linked: true },
+  { platform: 'ios', refused: false, linked: true },
+  { platform: 'android', refused: false, linked: true },
+  { platform: 'ios', refused: false, linked: false },
+] as const)(
+  'EAS screenshot on $platform refused=$refused linked=$linked',
+  async ({ platform, refused, linked }) => {
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
-    await installStubEasAsync(root);
+    await installStubEasAsync(root, { linked });
+    await installStubXcrunAsync(root, { simulators: [] });
     await writeCloudSessionFileAsync(root, 'sess-e2e');
     await writeCloudBindingAsync(expoHomeOf(root), root, { id: 'sess-e2e', platform });
-
-    const { report, result, stub } = await runSmokeAsync(
-      root,
-      [
-        '--eas',
-        `--${platform}`,
-        '--no-start',
-        '--no-reload',
-        '--window',
-        '100ms',
-        '--timeout',
-        '6s',
-        '--json',
-      ],
-      {
-        manifestOrigin: 'https://stub-tunnel.example',
-        targets: [expoGoRuntimeTarget(platform)],
-        inspectorEvaluate: () => 1,
-        env: {
-          STUB_SIM_PLATFORM: platform.toUpperCase(),
-          STUB_SIM_SCREENSHOT_EXIT: '1',
-        },
-      }
-    );
-
-    expect(report.screenshot, result.all).toMatchObject({
-      ok: false,
-      deviceId: 'sess-e2e',
-      reason: expect.stringContaining('Remote daemon is unavailable'),
+    let disconnected = false;
+    const stub = await startStubDevServerAsync({
+      projectRoot: root,
+      manifestOrigin: 'https://stub-tunnel.example',
+      targets: () =>
+        disconnected && !fs.existsSync(path.join(root, 'stub-eas-app-opened'))
+          ? []
+          : [expoGoRuntimeTarget(platform)],
+      inspectorEvaluate: () => 1,
     });
-    expect(report.followups).toContainEqual(
-      expect.objectContaining({
-        id: 'retry-screenshot',
-        command: `${PROGRAM_PREFIX} smoke --${platform} --eas --no-start --no-reload --dev-server-url ${quoteArgument(stub.url)}`,
-      })
-    );
-    expect(report.screenshot.reason).not.toContain('simulator:exec');
+    const release = await holdLockForAsync(root, stub);
+    try {
+      const env = {
+        ...stubExpoEnv(root),
+        STUB_SIM_PLATFORM: platform.toUpperCase(),
+        ...(refused ? { STUB_SIM_EXEC_SESSION_ID: 'sess-other' } : {}),
+      };
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'smoke',
+          `--${platform}`,
+          ...(linked ? ['--eas'] : []),
+          ...(platform === 'android' ? ['--dev-server-url', stub.url] : []),
+          '--no-start',
+          '--no-reload',
+          '--window',
+          '100ms',
+          '--timeout',
+          '6s',
+          '--json',
+        ],
+        { env: { ...env, STUB_SIM_SCREENSHOT_EXIT: '1' }, reject: false }
+      );
+      const report = JSON.parse(result.stdout);
+      expect(report.screenshot, result.all).toMatchObject({
+        ok: false,
+        deviceId: 'sess-e2e',
+        command: expect.stringContaining('simulator:exec'),
+        reason: expect.stringContaining(refused ? 'sess-other' : 'Remote daemon is unavailable'),
+      });
+      if (!refused) expect(report.screenshot.reason).not.toContain('simulator:exec');
+      const retry = report.followups.find(({ id }: { id: string }) => id === 'retry-screenshot');
+      expect(report.screenshot).not.toHaveProperty('retryable');
+      if (refused) {
+        expect(retry).toBeUndefined();
+        expect(readStubEasInvocations(root).some(({ args }) => args[0] === '__controller')).toBe(
+          false
+        );
+        return;
+      }
+      disconnected = linked && platform === 'ios';
+      const server = platform === 'android' ? ` --dev-server-url ${stub.url}` : '';
+      expect(retry?.command).toBe(
+        `${PROGRAM_PREFIX} smoke --${platform}${linked ? ' --eas' : ''} --no-start --no-reload${server}`
+      );
+      const args = retry.command.slice(PROGRAM_PREFIX.length + 1).split(' ');
+      const replay = await executeAgentCliAsync(root, [...args, '--json'], { env, reject: false });
+      const again = JSON.parse(replay.stdout);
+      expect(again.screenshot, replay.all).toMatchObject({ ok: true, deviceId: 'sess-e2e' });
+      expect(again.screenshot.path).not.toBe(report.screenshot.path);
+      expect(fs.readFileSync(again.screenshot.path).subarray(0, 8).toString('hex')).toBe(
+        '89504e470d0a1a0a'
+      );
+      expect(
+        readStubEasInvocations(root)
+          .filter(({ args }) => args[0] === '__controller' && args.includes('screenshot'))
+          .map((x) => x.executedSessionId)
+      ).toEqual(['sess-e2e', 'sess-e2e']);
+      if (disconnected) {
+        expect(
+          readStubEasInvocations(root)
+            .find(({ args }) => args[0] === '__controller' && args.includes('open'))
+            ?.args.join(' '),
+          replay.all
+        ).toContain('stub-tunnel.example');
+      }
+    } finally {
+      release();
+      await stub.close();
+    }
   }
 );
 
