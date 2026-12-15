@@ -163,6 +163,27 @@ describe(resolveDuration, () => {
     }
   });
 
+  // `Number('')` is 0, `Number('1e3')` is 1000 and `Number('0x10')` is 16, so a bare number that was
+  // not written as a plain decimal used to become a duration instead of an error.
+  it(`rejects a bare number that is not a plain decimal`, () => {
+    for (const value of ['', '   ', '1e3', '0x10', '0b10', '0o10', '+100']) {
+      for (const allowZero of [false, true]) {
+        expect(() => resolveDuration(value, '--timeout', 5000, { allowZero })).toThrow(
+          expect.objectContaining({
+            code: 'BAD_ARGS',
+            message: expect.stringContaining(`got ${value}`),
+          })
+        );
+      }
+    }
+  });
+
+  it(`reads a bare decimal as milliseconds`, () => {
+    expect(resolveDuration('0', '--duration', 2000, { allowZero: true })).toBe(0);
+    expect(resolveDuration('500', '--timeout', 5000, { allowZero: false })).toBe(500);
+    expect(resolveDuration(' 1.5 ', '--timeout', 5000, { allowZero: false })).toBe(1.5);
+  });
+
   it(`names the units it accepts in the error`, () => {
     expect(() => resolveDuration('nope', '--timeout', 5000, { allowZero: false })).toThrow(/30m/);
   });
