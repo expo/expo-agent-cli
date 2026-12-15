@@ -12,6 +12,7 @@ import {
   installStubEasAsync,
   readStubEasInvocations,
   stubEasArgs,
+  stubEasCommands,
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
@@ -332,6 +333,8 @@ it.each(['ios', 'android'] as const)(
       eas: { sessionId: 'existing' },
     });
 
+    const binding = readBinding(root, platform);
+    const beforeStale = stubEasCommands(root).length;
     const stale = await executeAgentCliAsync(root, args, {
       env: { ...env, STUB_FINGERPRINT_HASH: '1'.repeat(40) },
       reject: false,
@@ -341,6 +344,16 @@ it.each(['ios', 'android'] as const)(
       code: 'DEV_SERVER_RUNNING',
       suggestedCommand: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${args.join(' ')}`,
     });
+    expect(readBinding(root, platform)).toEqual(binding);
+    expect(
+      stubEasCommands(root)
+        .slice(beforeStale)
+        .filter((command) =>
+          ['build', 'simulator', 'simulator:start', 'simulator:stop', 'simulator:exec'].includes(
+            command
+          )
+        )
+    ).toEqual([]);
   }
 );
 
