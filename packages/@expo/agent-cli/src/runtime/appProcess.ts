@@ -164,18 +164,17 @@ export async function stopAppOnDeviceAsync(params: StopAppParams): Promise<StopA
  * those establishes nothing, and a stop whose report says nothing about `wasRunning` is honest where
  * one that guesses `true` is not.
  */
-async function probeAndroidProcessAsync(
+export async function probeAndroidProcessAsync(
   bin: string,
   deviceId: string,
-  appId: string
+  appId: string,
+  timeoutMs?: number
 ): Promise<boolean | null> {
-  const { stdout, stderr, exitCode, spawnError } = await spawnCaptureAsync(bin, [
-    '-s',
-    deviceId,
-    'shell',
-    'pidof',
-    quoteForDeviceShell(appId),
-  ]);
+  const { stdout, stderr, exitCode, spawnError } = await spawnCaptureAsync(
+    bin,
+    ['-s', deviceId, 'shell', 'pidof', quoteForDeviceShell(appId)],
+    { timeoutMs }
+  );
   if (spawnError) {
     return null;
   }

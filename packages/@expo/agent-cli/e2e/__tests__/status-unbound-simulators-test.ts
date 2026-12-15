@@ -179,6 +179,21 @@ describe.skipIf(process.platform !== 'darwin')(
         }
       }
 
+      it('does not label the session app local when an idle simulator shares its name', async () => {
+        await installStubXcrunAsync(projectRoot, {
+          simulators: [BOOTED_SIMULATOR],
+          bind: false,
+          runningAppIds: [],
+        });
+        await writeCloudBindingAsync(expoHomeOf(projectRoot), fs.realpathSync(projectRoot), {
+          id: 'sess-1',
+          platform: 'ios',
+        });
+        const { line } = await statusLineAsync([liveTarget('session', SIMULATOR_NAME)]);
+        expect(line).toContain('1 app connected');
+        expect(line).not.toContain('local simulator');
+      });
+
       it.each([
         { name: 'an iOS session', platform: 'ios' as const, app: 'iPhone 17' },
         {

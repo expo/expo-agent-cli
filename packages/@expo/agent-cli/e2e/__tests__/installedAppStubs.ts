@@ -455,6 +455,13 @@ export async function installStubXcrunAsync(
       `  save();`,
       `  process.exit(0);`,
       `}`,
+      `if (args[1] === 'spawn' && args[3] === 'launchctl' && args[4] === 'list') {`,
+      `  const ids = ${JSON.stringify(runningAppIds ?? null)};`,
+      `  if (!ids || find(args[2])?.state !== 'Booted') process.exit(1);`,
+      `  console.log('PID\\tStatus\\tLabel');`,
+      `  for (const id of ids) console.log('123\\t0\\tUIKitApplication:' + id + '[2ce8][rb-legacy]');`,
+      `  process.exit(0);`,
+      `}`,
       // The real `simctl spawn` answers 148 for an unknown device and 149 for one that is not booted.
       // Only the two writes the product sends, for the app it opens, are accepted: the scheme
       // approval and the dev menu onboarding flag. Any other write is unexpected (exit 2).

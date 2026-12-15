@@ -7,6 +7,8 @@ import type { BindingSummary } from '../deviceBinding/summary';
 import type { CdpTarget } from '../runtime/cdpClient';
 import {
   classifyTargets,
+  deviceInventoryForSelectionAsync,
+  EMPTY_DEVICE_INVENTORY,
   readDeviceInventoryAsync,
   READ_EVERY_TARGET,
   skippedAppsOf,
@@ -111,9 +113,12 @@ export async function readConnectedAppsAsync(
   if (liveTargets.length === 0 || devicesDisabled() || !hostBindsPlatform('ios')) {
     return null;
   }
-  const inventory = {
-    ...(await readDeviceInventoryAsync(timeoutMs)),
-    iosBindings: liveIosBindings(projectRoot),
-  };
-  return classifyConnectedApps(liveTargets, inventory, await bindingRead.catch(() => []));
+  const bindings = await bindingRead.catch(() => []);
+  const iosBindings = liveIosBindings(projectRoot);
+  const scope = scopeOf({ ...EMPTY_DEVICE_INVENTORY, iosBindings }, bindings);
+  const inventory =
+    scope.device?.backend === 'cloud'
+      ? await deviceInventoryForSelectionAsync(liveTargets, scope, projectRoot, null, timeoutMs)
+      : { ...(await readDeviceInventoryAsync(timeoutMs)), iosBindings };
+  return classifyConnectedApps(liveTargets, inventory, bindings);
 }

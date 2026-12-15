@@ -14,6 +14,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import {
+  installStubEasAsync,
+  writeCloudBindingAsync,
+  writeCloudSessionFileAsync,
+} from '../stubEas';
 import { digestOf } from '../../src/devLock/address';
 import { hostPlatform } from '../../src/smoke/suggest';
 import { canonicalizeExistingPath } from '../../src/utils/dir';
@@ -21,6 +26,7 @@ import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
   expoHomeOf,
+  holdDevLockAsync,
   installStubBinAsync,
   setupFixtureAsync,
   stubExpoEnv,
@@ -28,6 +34,8 @@ import {
 import { startStubDevServerAsync, type StubDevServer } from '../stubDevServer';
 import {
   appStartedMarkerPath,
+  BOOTED_SIMULATOR,
+  installStubAdbAsync,
   installStubXcrunAsync as installStatefulXcrunAsync,
 } from './installedAppStubs';
 
@@ -74,6 +82,113 @@ async function runAsync(argv: string[], devServerUrl: string) {
     { reject: false, env: stubExpoEnv(projectRoot) }
   );
 }
+
+describe.each(['ios', 'android'] as const)(
+  'an unbound local device named like the %s EAS session',
+  (platform) => {
+    let root: string;
+    let env: Record<string, string>;
+    let server: StubDevServer;
+    const evaluated: string[] = [];
+    const target = expoGoRuntimeTarget(platform);
+    let release: () => void;
+    beforeAll(async () => {
+      root = fs.realpathSync(await setupFixtureAsync('go-app'));
+      await installStubEasAsync(root);
+      await writeCloudSessionFileAsync(root, 'sess-e2e');
+      await writeCloudBindingAsync(expoHomeOf(root), root, { platform, id: 'sess-e2e' });
+      await installStatefulXcrunAsync(root, {
+        simulators: [BOOTED_SIMULATOR],
+        bind: false,
+        runningAppIds: [],
+      });
+      const adb = await installStubAdbAsync(root, target.appId, { bound: false });
+      env = { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_SIM_PLATFORM: platform.toUpperCase() };
+      server = await startStubDevServerAsync({
+        projectRoot: root,
+        targets: [target],
+        manifestOrigin: 'https://stub-tunnel.example',
+        inspectorEvaluate: (_expression, device) => {
+          evaluated.push(device);
+          return 1;
+        },
+      });
+      release = await holdDevLockAsync(root, {
+        url: server.url,
+        port: server.port,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        projectRoot: root,
+      });
+    });
+    afterAll(async () => {
+      release();
+      await server.close();
+    });
+
+    it.each(NEEDS_AN_APP)('%s reaches the session runtime', async (_name, argv) => {
+      evaluated.length = 0;
+      const result = await executeAgentCliAsync(
+        root,
+        [...argv, '--dev-server-url', server.url, '--json'],
+        { env, reject: false }
+      );
+      expect(evaluated, result.all).toContain(platform);
+    });
+
+    it.each([
+      { command: 'runtime:stop', args: [], expected: { connectedAppIds: [target.appId] } },
+      { command: 'navigate', args: ['/', '--attach-timeout', '2s'], expected: { attached: true } },
+      {
+        command: 'runtime:reload',
+        args: ['--method', 'dev-server', '--timeout', '3s'],
+        expected: { verifiedBy: 'message-socket-peers' },
+      },
+      {
+        command: 'smoke',
+        args: ['--no-start', '--no-screenshot', '--window', '100ms', '--no-followups'],
+        expected: { reload: { verifiedBy: 'message-socket-peers' } },
+      },
+    ])('$command reads the session app', async ({ command, args, expected }) => {
+      const result = await executeAgentCliAsync(
+        root,
+        [command, ...args, '--eas', `--${platform}`, '--json'],
+        { env, reject: false }
+      );
+      expect(JSON.parse(result.stdout), result.all).toMatchObject(expected);
+    });
+
+    it.each(['running', 'bound'])(
+      'skips a matching local app when the process is running or the device is bound (%s)',
+      async (state) => {
+        const bound = state === 'bound';
+        await installStatefulXcrunAsync(root, {
+          simulators: [BOOTED_SIMULATOR],
+          bind: bound,
+          runningAppIds: bound ? [] : [target.appId],
+        });
+        await installStubAdbAsync(root, target.appId, { bound });
+        const result = await executeAgentCliAsync(
+          root,
+          [
+            'runtime:reload',
+            '--method',
+            'dev-server',
+            '--eas',
+            `--${platform}`,
+            '--timeout',
+            '2s',
+            '--json',
+          ],
+          { env: { ...env, STUB_ADB_PIDOF: bound ? '' : '123' }, reject: false }
+        );
+        expect(JSON.parse(result.stdout).skippedApps, result.all).toEqual([
+          { deviceName: target.deviceName, group: 'other-device' },
+        ]);
+      }
+    );
+  }
+);
 
 describe('no dev server is running', () => {
   it.each(NEEDS_AN_APP)(`%s exits 1 with NO_DEV_SERVER and the ladder out`, async (_name, argv) => {
