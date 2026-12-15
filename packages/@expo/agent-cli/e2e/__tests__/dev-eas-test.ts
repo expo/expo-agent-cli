@@ -1277,9 +1277,14 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     expect(easInvocationArgs(projectRoot)).toContainEqual(fingerprintLookupArgs('ios', hash));
   });
 
-  it.each(['ios', 'android'])(
-    'keeps the %s EAS build steps beside a serving dev server and suggests a restart',
-    async (platform) => {
+  it.each([
+    ['ios', true],
+    ['android', true],
+    ['ios', false],
+    ['android', false],
+  ] as const)(
+    'keeps the %s EAS build steps beside a serving dev server and suggests a restart (open: %s)',
+    async (platform, open) => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
       const port = await freePortAsync();
       const env = {
@@ -1305,7 +1310,16 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
         ).toBe(true);
         const result = await executeAgentCliAsync(
           projectRoot,
-          ['dev', `--${platform}`, '--eas', '--plan', '--json', '--port', '19001'],
+          [
+            'dev',
+            `--${platform}`,
+            '--eas',
+            ...(open ? [] : ['--no-open']),
+            '--plan',
+            '--json',
+            '--port',
+            '19001',
+          ],
           { env }
         );
         expect(result.exitCode, result.stderr).toBe(0);
@@ -1317,7 +1331,8 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           'eas',
           ...easBuildArgs(platform),
         ]);
-        expect(plan.steps.find((step: { id: string }) => step.id === 'start').argv).toEqual([
+        const start = plan.steps.find((step: { id: string }) => step.id === 'start');
+        expect(start.argv).toEqual([
           'expo',
           'start',
           '--dev-client',
@@ -1325,11 +1340,16 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           '--port',
           '19001',
         ]);
+        if (!open) {
+          expect(start.reason).toContain('--no-open');
+          expect(start.reason).not.toContain('the app is opened');
+          expect(plan.reasons.join(' ')).not.toContain('The app runs on an EAS Simulator session');
+        }
         expect(plan.devServerPort).toMatchObject({ state: 'running', port });
         expect(plan.followups).toEqual([
           expect.objectContaining({
             id: 'dev-server-restart',
-            command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --port 19001 --detach --wait-ready`,
+            command: `npx @expo/agent-cli dev:stop${open ? ' --eas' : ''} && npx @expo/agent-cli dev --${platform} --eas${open ? '' : ' --no-open'} --json --port 19001 --detach --wait-ready`,
           }),
         ]);
       } finally {

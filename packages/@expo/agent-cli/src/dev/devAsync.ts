@@ -243,6 +243,7 @@ function emitPlanOnly(plan: StartPlan, state: ProjectState, options: DevOptions)
     ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
       buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
+        open: options.open,
       })
     : [];
   emitStartPlan(plan, { mode: 'plan', json: options.json, followups });

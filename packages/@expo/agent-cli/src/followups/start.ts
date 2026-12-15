@@ -314,7 +314,7 @@ export function buildStartPlanFollowUps(
   /** The caller's `dev` arguments, which the command that runs the plan repeats. */
   callerArgv: readonly string[] = [],
   /** The run's device is on EAS, by `--eas` or the config, so the gate reads the session. */
-  { eas = false }: { eas?: boolean } = {}
+  { eas = false, open = true }: { eas?: boolean; open?: boolean } = {}
 ): FollowUp[] {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a plan that stops on this
   // project's running dev server shows a rebuild after a restart. Otherwise the follow-up
@@ -330,7 +330,7 @@ export function buildStartPlanFollowUps(
     const row = runningRow(
       plan.devServerPort,
       rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv),
-      eas
+      eas && open
     );
     return [
       {
