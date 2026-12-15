@@ -19,40 +19,29 @@ describe(generateAgentsMdBlock, () => {
     expect(block).toContain('(node_modules/expo-sqlite/skills/usage/SKILL.md)');
   });
 
-  it('should list every command of the cheat sheet', () => {
+  it('should list the everyday workflow and point to help for the rest', () => {
     const block = generateAgentsMdBlock({
       projectName: 'my-app',
-      packageSkills: [
-        {
-          packageName: 'expo-sqlite',
-          name: 'usage',
-          path: 'node_modules/expo-sqlite/skills/usage/SKILL.md',
-        },
-      ],
+      packageSkills: [],
     });
 
     for (const command of [
-      '@expo/agent-cli status',
-      '@expo/agent-cli status --json',
-      "`npx @expo/agent-cli dev --<platform>` — get the app onto that platform's device",
-      '`npx @expo/agent-cli smoke --<platform>` — the whole gate in one command',
-      'add --plan to print the steps without running them',
-      '`npx @expo/agent-cli start` — `expo start` and nothing else',
-      '@expo/agent-cli install',
-      '@expo/agent-cli install --fix',
-      '@expo/agent-cli lint',
-      '@expo/agent-cli doctor',
+      '`npx @expo/agent-cli status`',
+      '`npx @expo/agent-cli install <pkg>`',
+      '`install --fix`',
+      '`npx @expo/agent-cli dev --ios` or `npx @expo/agent-cli dev --android`',
+      'Add `--plan`',
+      '`npx @expo/agent-cli smoke --ios` or `npx @expo/agent-cli smoke --android`',
+      '`npx @expo/agent-cli docs:search <query>`',
       'in place of the equivalent commands elsewhere in this file',
       'Use `bunx` instead of `npx` when `bun.lock` is present',
-      '@expo/agent-cli typecheck',
-      '@expo/agent-cli runtime:eval',
-      '@expo/agent-cli runtime:errors',
-      '@expo/agent-cli navigate',
-      '@expo/agent-cli skills:list',
       '`npx @expo/agent-cli help workflow`',
+      '`npx @expo/agent-cli help <command>`',
     ]) {
       expect(block).toContain(command);
     }
+    expect(block).not.toContain('runtime:eval');
+    expect(block).not.toMatch(/exit 20/);
   });
 
   it('should point at the local docs after the commands, without a machine path', () => {
@@ -77,13 +66,8 @@ describe(generateAgentsMdBlock, () => {
     });
 
     expect(block.indexOf('## Expo skills')).toBeLessThan(block.indexOf('## Feedback'));
-    expect(block).toContain(
-      '`npx @expo/agent-cli feedback -c agent-cli -s "npx @expo/agent-cli status" -m "'
-    );
-    expect(block).toContain(
-      'Categories: skills, expo-cli, eas-cli, agent-cli, mcp, docs, evals, simulator, unknown.'
-    );
-    expect(block).toContain('The message needs 40–5,000 characters.');
+    expect(block).toContain('`npx @expo/agent-cli feedback --help` gives the categories');
+    expect(block).not.toContain('Example: `npx @expo/agent-cli feedback');
     expect(block).toContain('Ask the user before you send feedback.');
   });
 
