@@ -733,36 +733,104 @@ describe('an app the command socket cannot see', () => {
   });
 });
 
+async function onPlatformAsync(platform: 'ios' | 'android') {
+  const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+  if (platform === 'ios') {
+    const xcrun = await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR] });
+    return {
+      root,
+      xcrunCalls: xcrun.calls,
+      env: { AGENT_CLI_NO_DEVICE: '0' },
+      target: runtimeTarget('ios', { deviceName: SIMULATOR_NAME, appId: 'dev.example.app' }),
+    };
+  }
+  const xcrun = await installStubXcrunAsync(root, { simulators: [] });
+  const adb = await installStubAdbAsync(root, 'dev.example.app');
+  return {
+    root,
+    xcrunCalls: xcrun.calls,
+    env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' },
+    target: runtimeTarget('android', {
+      deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+      appId: 'dev.example.app',
+    }),
+  };
+}
+
+describe('runtime:reload with a persistent debugger page', () => {
+  it.each([
+    { platform: 'ios', method: 'dev-server', outcome: 'new bundle' },
+    { platform: 'android', method: 'auto', outcome: 'new bundle' },
+    { platform: 'ios', method: 'dev-server', outcome: 'same bundle' },
+    { platform: 'android', method: 'dev-server', outcome: 'no Metro require' },
+  ] as const)(
+    '$platform $method with peer churn and $outcome',
+    async ({ platform, method, outcome }) => {
+      const { root, env, target } = await onPlatformAsync(platform);
+      const before = appRuntime({ __r() {}, __BUNDLE_START_TIME__: 100 });
+      const after = appRuntime({
+        __r: outcome === 'no Metro require' ? undefined : () => {},
+        __BUNDLE_START_TIME__: outcome === 'same bundle' ? 100 : 200,
+      });
+      const stub = await startStubDevServerAsync({
+        projectRoot: root,
+        targets: [
+          {
+            ...target,
+            reactNative: {
+              logicalDeviceId: target.id,
+              capabilities: { supportsMultipleDebuggers: true },
+            },
+          },
+        ],
+        reloadTargets: 'stale',
+        inspectorEvaluate: (expression) =>
+          (stub.broadcasts() ? after : before).evaluate(expression),
+      });
+      try {
+        const result = await executeAgentCliAsync(
+          root,
+          [
+            'runtime:reload',
+            `--${platform}`,
+            '--method',
+            method,
+            '--dev-server-url',
+            stub.url,
+            '--timeout',
+            '4s',
+            '--json',
+          ],
+          { env, reject: false }
+        );
+        expect(result.exitCode, result.all).toBe(outcome === 'new bundle' ? 0 : 22);
+        const report: ReloadReport = JSON.parse(result.stdout);
+        expect(report).toMatchObject({
+          method: 'dev-server',
+          appsConnected: 1,
+          appsReconnected: 0,
+          commandSocketChurn: { observed: true },
+        });
+        if (outcome === 'new bundle') {
+          expect(report.appsReconnectedReason).toContain('new bundle');
+        } else {
+          expect(result.stderr).toContain('could not confirm');
+          expect(result.stderr).toContain('the same debugger target');
+        }
+        expect(stub.broadcasts()).toBe(1);
+      } finally {
+        await stub.close();
+      }
+    }
+  );
+});
+
 // @ref llp/0005-runtime-loop-tools.rfc.md §How it reloads — `--method runtime`.
 //
 // The stub app reloads only on `expo.reloadAppAsync(reason)`, as SDK 58 does, and keeps its page id
 // (`stale`), so the only proof is a new JavaScript context on the same target.
 describe.concurrent('runtime:reload --method runtime', () => {
   const RELOAD_CALL = /reloadAppAsync\(/;
-
-  async function onPlatformAsync(platform: 'ios' | 'android') {
-    const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
-    if (platform === 'ios') {
-      const xcrun = await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR] });
-      return {
-        root,
-        xcrunCalls: xcrun.calls,
-        env: { AGENT_CLI_NO_DEVICE: '0' },
-        target: runtimeTarget('ios', { deviceName: SIMULATOR_NAME, appId: 'dev.example.app' }),
-      };
-    }
-    const xcrun = await installStubXcrunAsync(root, { simulators: [] });
-    const adb = await installStubAdbAsync(root, 'dev.example.app');
-    return {
-      root,
-      xcrunCalls: xcrun.calls,
-      env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' },
-      target: runtimeTarget('android', {
-        deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
-        appId: 'dev.example.app',
-      }),
-    };
-  }
 
   async function reloadAsync(
     platform: 'ios' | 'android',
