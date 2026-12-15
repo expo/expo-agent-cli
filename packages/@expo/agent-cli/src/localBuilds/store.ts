@@ -1,4 +1,4 @@
-// @ref llp/0039-shared-local-development-builds.rfc.md
+// @ref llp/0040-shared-local-development-builds.rfc.md
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,6 +49,7 @@ function readEntry(key: LocalBuildKey): StoredBuild | null {
       typeof data !== 'object' ||
       !('digest' in data) ||
       typeof data.digest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(data.digest) ||
       !('bytes' in data) ||
       typeof data.bytes !== 'number' ||
       !Number.isSafeInteger(data.bytes) ||
@@ -104,14 +105,24 @@ function sizeOnDisk(file: string): number {
 
 export function readStore() {
   const names = storeNames();
-  const entries = names.filter(isBuildKey).flatMap((key) => readEntry(key) ?? []);
+  const entries: StoredBuild[] = [];
+  const invalid: LocalBuildKey[] = [];
+  let bytes = 0;
+  for (const key of names.filter(isBuildKey)) {
+    const entry = readEntry(key);
+    const size = sizeOnDisk(path.join(buildStoreDirectory(), key, artifactName(key)));
+    bytes += size;
+    if (entry && entry.bytes === size) entries.push(entry);
+    else invalid.push(key);
+  }
   const partialBytes = partialKeys(names).reduce(
     (sum, key) => sum + sizeOnDisk(partialDirectory(key)),
     0
   );
   return {
     entries,
-    bytes: entries.reduce((sum, entry) => sum + entry.bytes, partialBytes),
+    invalid,
+    bytes: bytes + partialBytes,
     limitBytes: MAX_BYTES,
   };
 }
@@ -152,15 +163,20 @@ export async function publishBuildAsync(key: LocalBuildKey, source: string): Pro
 
 /** Run after releasing the published entry. Active installs and builds hold the same locks. */
 export function pruneBuildStore(tryLock: (key: LocalBuildKey) => (() => void) | null): void {
-  // One size snapshot drives one eviction loop. Per-entry locks still protect active builds and
-  // installs. A pruner never holds an entry lock while asking for the store-wide lock.
-  const unlock = tryBuildPruneLock();
-  if (!unlock) return;
-  try {
-    pruneUnlocked(tryLock);
-  } finally {
-    unlock();
-  }
+  // Announce before trying the lock. A publisher that loses the race asks the owner to
+  // take a fresh snapshot. Check after unlocking so a last-moment request cannot be lost.
+  const pending = path.join(buildStoreDirectory(), '.prune-requested');
+  do {
+    fs.writeFileSync(pending, '');
+    const unlock = tryBuildPruneLock();
+    if (!unlock) return;
+    try {
+      fs.rmSync(pending, { force: true });
+      pruneUnlocked(tryLock);
+    } finally {
+      unlock();
+    }
+  } while (fs.existsSync(pending));
 }
 
 function pruneUnlocked(tryLock: (key: LocalBuildKey) => (() => void) | null): void {
@@ -174,7 +190,21 @@ function pruneUnlocked(tryLock: (key: LocalBuildKey) => (() => void) | null): vo
     }
   }
   const store = readStore();
-  let bytes = store.bytes;
+  // Active staging copies and invalid entries are accounted for in status. They should
+  // never evict a usable build while their owner is still replacing them.
+  for (const key of store.invalid) {
+    const release = tryLock(key);
+    if (!release) continue;
+    try {
+      const current = readEntry(key);
+      if (!current || current.bytes !== sizeOnDisk(current.path)) {
+        fs.rmSync(path.join(buildStoreDirectory(), key), { recursive: true, force: true });
+      }
+    } finally {
+      release();
+    }
+  }
+  let bytes = store.entries.reduce((sum, entry) => sum + entry.bytes, 0);
   for (const entry of store.entries.sort((a, b) => a.createdAt - b.createdAt)) {
     if (!expired(entry) && bytes <= MAX_BYTES) break;
     const release = tryLock(entry.key);

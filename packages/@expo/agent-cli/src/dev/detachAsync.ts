@@ -614,7 +614,8 @@ async function neverServedErrorAsync(
     building && logNamesRun(projectRoot, building.pid)
       ? detachedLogPath(projectRoot)
       : child.logFile;
-  const relayed = relayedSharedBuildOutcome(verdict) ?? relayedSpawnRefusal(verdict, options.port, logFile);
+  const relayed =
+    relayedSharedBuildOutcome(verdict) ?? relayedSpawnRefusal(verdict, options.port, logFile);
   if (relayed) {
     // A port refusal can follow a serving attempt. Keep the subprocess output for diagnosis.
     if (relayed.code !== 'PORT_IN_USE') child.discardLog();

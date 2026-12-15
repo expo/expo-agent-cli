@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
+import { mkdtemp, mkdir, truncate, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -103,34 +104,71 @@ it('accounts for and removes an abandoned publication without touching an active
   });
 });
 
-it('evicts only to quota when another pruner starts during eviction', async () => {
-  const keys = ['d', 'e', 'f'].map((digit) => buildKey('android', digit.repeat(40))!);
-  const source = path.join(home, 'sample.apk');
-  await writeFile(source, 'native build');
-  const bytes = 2 * 1024 ** 3;
-  for (const [index, key] of keys.entries()) {
+it.each(['missing', 'malformed', 'wrong size'])(
+  'counts and reclaims a publication with %s metadata',
+  async (problem) => {
+    const key = buildKey('android', 'a'.repeat(40))!;
+    const source = path.join(home, 'sample.apk');
+    await writeFile(source, 'native build');
     const release = await acquireBuildLockAsync(key, { timeoutMs: 1000 });
+    const directory = path.join(buildStoreDirectory(), key);
+    const manifest = path.join(directory, 'integrity.json');
     try {
       await publishBuildAsync(key, source);
-      const directory = path.join(buildStoreDirectory(), key);
-      const manifest = path.join(directory, 'integrity.json');
-      const data = JSON.parse(await readFile(manifest, 'utf8'));
-      await writeFile(manifest, JSON.stringify({ ...data, bytes }));
-      const time = new Date(Date.now() - (keys.length - index) * 1000);
-      await utimes(directory, time, time);
+      if (problem === 'missing') await rm(manifest);
+      else if (problem === 'malformed') await writeFile(manifest, '{');
+      else await writeFile(path.join(directory, 'development.apk'), 'lost');
+      expect(await findBuildAsync(key)).toBeNull();
+      pruneBuildStore(tryBuildLock);
+      expect.soft(readStore().bytes).toBe(problem === 'wrong size' ? 4 : 12);
     } finally {
       release();
     }
+    pruneBuildStore(tryBuildLock);
+    await expect(readFile(path.join(directory, 'development.apk'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   }
+);
 
-  pruneBuildStore((key) => {
-    const release = tryBuildLock(key);
-    if (key === keys[0] && release) pruneBuildStore(tryBuildLock);
-    return release;
-  });
-  expect(
-    readStore()
-      .entries.map(({ key }) => key)
-      .sort()
-  ).toEqual(keys.slice(1));
-});
+it.each([false, true])(
+  'evicts only to quota when another pruner starts during eviction (new publication: %s)',
+  async (publish) => {
+    const keys = ['d', 'e', 'f', 'a'].map((digit) => buildKey('android', digit.repeat(40))!);
+    const source = path.join(home, 'sample.apk');
+    await writeFile(source, 'native build');
+    const bytes = 2 * 1024 ** 3;
+    for (const [index, key] of keys.entries()) {
+      const release = await acquireBuildLockAsync(key, { timeoutMs: 1000 });
+      try {
+        await publishBuildAsync(key, source);
+        const directory = path.join(buildStoreDirectory(), key);
+        await truncate(path.join(directory, 'development.apk'), bytes);
+        const manifest = path.join(directory, 'integrity.json');
+        const data = JSON.parse(await readFile(manifest, 'utf8'));
+        await writeFile(manifest, JSON.stringify({ ...data, bytes }));
+        const time = new Date(Date.now() - (keys.length - index) * 1000);
+        await utimes(directory, time, time);
+      } finally {
+        release();
+      }
+    }
+
+    const incoming = path.join(buildStoreDirectory(), keys[3]!);
+    const staged = path.join(home, 'staged');
+    renameSync(incoming, staged);
+    pruneBuildStore((key) => {
+      const release = tryBuildLock(key);
+      if (key === keys[0] && release) {
+        if (publish) renameSync(staged, incoming);
+        pruneBuildStore(tryBuildLock);
+      }
+      return release;
+    });
+    expect(
+      readStore()
+        .entries.map(({ key }) => key)
+        .sort()
+    ).toEqual((publish ? keys.slice(2) : keys.slice(1, 3)).sort());
+  }
+);

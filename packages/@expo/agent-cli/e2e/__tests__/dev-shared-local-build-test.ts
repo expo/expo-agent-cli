@@ -1,3 +1,4 @@
+import { startOrphanedDevServerAsync } from '../orphanedDevServer';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -146,6 +147,22 @@ it.each(platforms)(
         env: observer.env,
       });
       expect(JSON.parse(preview.stdout).steps[0].id).toBe('install-stored-build');
+      expect
+        .soft(JSON.parse(preview.stdout).reasons)
+        .toContain('The dev server port is picked again when the plan runs.');
+      if (process.platform !== 'win32') {
+        const orphan = await startOrphanedDevServerAsync(observer.root, 'web');
+        try {
+          const plan = await executeAgentCliAsync(observer.root, [...args, '--plan'], {
+            env: observer.env,
+          });
+          expect(JSON.parse(plan.stdout).reasons).toContainEqual(
+            expect.stringContaining(`The run stops it and takes port ${orphan.port}`)
+          );
+        } finally {
+          orphan.cleanup();
+        }
+      }
       const status = await executeAgentCliAsync(observer.root, ['status', '--json'], {
         env: observer.env,
       });

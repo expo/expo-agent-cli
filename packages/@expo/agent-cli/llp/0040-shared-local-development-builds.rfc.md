@@ -1,4 +1,4 @@
-# 0039: Share local development builds by fingerprint
+# 0040: Share local development builds by fingerprint
 
 **Type:** RFC
 **Status:** Draft

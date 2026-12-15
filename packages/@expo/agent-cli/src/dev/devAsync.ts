@@ -121,7 +121,7 @@ async function planOrRunAsync(
   } = await resolveDevPlanAsync(projectRoot, state, options, acquireDevice);
 
   const draft =
-    lock && options.mode === 'plan' && boundPlatform(options)
+    options.mode === 'plan' && boundPlatform(options)
       ? await previewLocalBuildAsync(forwardedPlan, state, options)
       : forwardedPlan;
   let plan = await planDevServerPortAsync(projectRoot, lock, draft, options, orphan.claim);
@@ -142,7 +142,6 @@ async function planOrRunAsync(
       if (bindsHere) {
         acquired = await acquireDevice(plan);
       }
-      if (boundPlatform(options)) plan = await previewLocalBuildAsync(plan, state, options);
       plan = await withPlannedDevice(projectRoot, plan, acquired, options);
     }
     emitPlanOnly(plan, state, options);
