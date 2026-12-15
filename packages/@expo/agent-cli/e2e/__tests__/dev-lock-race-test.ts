@@ -292,15 +292,20 @@ describe('a dev run that starts while another dev run plans', () => {
 
       const served = await second.exit;
       expect(served.exitCode, served.all).toBe(0);
-      const { error } = JSON.parse((await first).stdout);
-      expect(error.code).toBe('DEV_DETACH_FAILED');
+      const refused = await first;
+      expect(refused.exitCode, refused.all).toBe(20);
+      const { error } = JSON.parse(refused.stdout);
+      expect(error.code).toBe('PORT_IN_USE');
       expect(error.message).toContain(`Port ${busyPort} is taken`);
-      expect(error.message).not.toContain(
-        `Detached dev run, pid ${JSON.parse(served.stdout).pid}.`
-      );
-      // The report names the log that holds that output, and the file is there to read.
-      const named = /read what it printed in (\S+\.log)/.exec(error.message)?.[1];
-      expect(fs.readFileSync(named!, 'utf8')).toContain(`Port ${busyPort} is taken`);
+      expect(error.suggestedCommand).toMatch(/ dev --web --no-open --detach --json --port \d+$/);
+      expect(error.suggestedCommand).not.toContain(`--port ${busyPort}`);
+      const winningPid = JSON.parse(served.stdout).pid;
+      const winningLog = readProjectFile(projectRoot, DETACHED_LOG_PATH);
+      expect(winningLog).toContain(`Detached dev run, pid ${winningPid}.`);
+      const failedLog = /Log: ([^\n]+\.log)/.exec(error.message)?.[1];
+      expect(failedLog).toBeDefined();
+      expect(failedLog).not.toBe(path.join(projectRoot, DETACHED_LOG_PATH));
+      expect(fs.readFileSync(failedLog!, 'utf8')).toContain(`Port ${busyPort} is taken`);
     } finally {
       gate.open();
       busy.close();

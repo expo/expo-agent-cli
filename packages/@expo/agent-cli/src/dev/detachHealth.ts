@@ -158,10 +158,23 @@ export function relayedDeviceError(verdict: DetachedChildVerdict | null): Comman
 }
 
 /**
- * A spawned child's own refusal: a device refusal, or a lock another run took after this run's
- * read. Only a spawn reads it, so an earlier run's log never names this one.
+ * A spawned child's device, named-port or lock refusal. Only a spawn reads it, so an earlier
+ * run's log never names this one.
  */
-export function relayedSpawnRefusal(verdict: DetachedChildVerdict | null): CommandError | null {
+export function relayedSpawnRefusal(
+  verdict: DetachedChildVerdict | null,
+  namedPort: number | null,
+  logFile: string
+): CommandError | null {
+  if (
+    namedPort != null &&
+    verdict?.code === 'PORT_IN_USE' &&
+    verdict.exitCode === EXIT_OUTCOME_FAILED
+  ) {
+    const error = rebuiltChildError(verdict, verdict.code);
+    error.message += `\nLog: ${logFile}`;
+    return error;
+  }
   return verdict?.code === 'DEV_SERVER_RUNNING' || verdict?.code === 'DEV_LOCK_HELD'
     ? rebuiltChildError(verdict, verdict.code)
     : relayedDeviceError(verdict);

@@ -875,24 +875,79 @@ describe('@expo/agent-cli dev', () => {
       expect(starts[1]!.args).toContain('8181');
     });
 
-    // A port the caller named is a requirement: exit 20, one attempt, and a recovery that is not
-    // the command that just failed.
-    it('exits 20 when the port the caller demanded is taken', async () => {
-      const projectRoot = await setupAsync('go-app');
+    it.each(['ios', 'android'])(
+      'reports a readable log when the port becomes busy during run:%s',
+      async (platform) => {
+        const projectRoot = await setupAsync('bare-app');
+        const port = String(await freePortAsync());
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--local', '--detach', '--wait-ready', '--port', port, '--json'],
+          { env: { STUB_EXPO_BUILD_DELAY_MS: '2000', STUB_EXPO_PORT_BUSY: port }, reject: false }
+        );
+        const { error } = JSON.parse(result.stdout);
+        expect(error.code, result.all).toBe('PORT_IN_USE');
+        const log = /^Log: (.+)$/m.exec(error.message)?.[1];
+        expect(log).toBeDefined();
+        expect(fs.readFileSync(log!, 'utf8')).toContain(`Port "${port}" became busy`);
+      }
+    );
 
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--json', '--port', '8180'],
-        { env: { STUB_EXPO_PORT_BUSY: '8180' }, reject: false }
-      );
+    it.each([
+      [
+        'wait-ready on a plan',
+        ['--ios', '--eas', '--plan', '--port', '8180', '--wait-ready'],
+        1,
+        'BAD_ARGS',
+        / dev --ios --eas --plan --port 8180 --json$/,
+        0,
+      ],
+      [
+        'missing detach',
+        ['--ios', '--eas', '--port', '8180', '--wait-ready'],
+        1,
+        'BAD_ARGS',
+        / dev --ios --eas --port 8180 --wait-ready --json --detach$/,
+        0,
+      ],
+      [
+        'named port in foreground',
+        ['-i', '--local', '--port=8180'],
+        20,
+        'PORT_IN_USE',
+        / dev --ios --local --json --port (?!8180\b)\d+$/,
+        1,
+      ],
+      [
+        'named port in background',
+        ['--android', '--local', '-p', '8180', '--detach', '--wait-ready'],
+        20,
+        'PORT_IN_USE',
+        / dev --android --local --detach --wait-ready --json --port (?!8180\b)\d+$/,
+        1,
+      ],
+    ])(
+      'suggests a retry for %s with the caller’s other options',
+      async (_case, flags, exitCode, code, retry, starts) => {
+        const projectRoot = await setupAsync('go-app');
 
-      expect(result.exitCode).toBe(20);
-      const { error } = JSON.parse(result.stdout);
-      expect(error.code).toBe('PORT_IN_USE');
-      expect(error.needsHuman).toBeNull();
-      expect(error.suggestedCommand).not.toContain('--port 8180');
-      expect(startInvocations(projectRoot)).toHaveLength(1);
-    });
+        const result = await executeAgentCliAsync(projectRoot, ['dev', ...flags, '--json'], {
+          env: { STUB_EXPO_PORT_BUSY: '8180' },
+          reject: false,
+        });
+
+        expect(result.exitCode, result.all).toBe(exitCode);
+        const { error } = JSON.parse(result.stdout);
+        expect(error).toMatchObject({
+          code,
+          needsHuman: null,
+          suggestedCommand: expect.stringMatching(retry),
+        });
+        expect(error.message).toContain(error.suggestedCommand);
+        expect(result.stderr).toContain(`Try: ${error.suggestedCommand}`);
+        expect(startInvocations(projectRoot)).toHaveLength(starts);
+      }
+    );
 
     // @ref llp/0010-agent-conventions.rfc.md §Exit codes
     it('reports a failed step as a failure, and names no dev server', async () => {

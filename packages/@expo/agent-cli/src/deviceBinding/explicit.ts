@@ -196,7 +196,7 @@ function refusalText(
   { matches = [], root, state, rerun }: RefusalFacts
 ): { what: string; how: string; line: string } {
   if (reason === 'explicit-not-ready') {
-    const how = rerunDevCommand(platform, rerun, name);
+    const how = rerunDevCommand(platform, rerun, { device: name });
     return {
       what: `adb lists ${name} as ${state}, so it cannot be bound.`,
       how,
@@ -220,7 +220,7 @@ function refusalText(
     };
   }
   if (matches.length) {
-    const how = rerunDevCommand(platform, rerun, matches[0]);
+    const how = rerunDevCommand(platform, rerun, { device: matches[0] });
     return {
       what: `No device uniquely matches "${name}"; matches: ${matches.join(', ')}.`,
       how,

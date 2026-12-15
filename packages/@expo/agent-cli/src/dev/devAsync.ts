@@ -292,7 +292,7 @@ function deviceCallbackFor(
     if (options.port != null && options.port !== claimedPort && draft.steps.some(isDevServerStep)) {
       const planned = await resolvePlannedPortAsync(options.port);
       if (!planned.bindable) {
-        throw await portDemandedError(options.port, options.platform);
+        throw await portDemandedError(options.port, options);
       }
     }
     const acquired = await acquireDeviceAsync(projectRoot, platform, {
