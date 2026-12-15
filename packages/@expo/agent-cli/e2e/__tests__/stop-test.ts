@@ -59,6 +59,9 @@ async function holdRecorderLockAsync(projectRoot: string) {
     startedAt: new Date().toISOString(),
     projectRoot,
   });
+  // `dev:stop` waits until the lock stops answering. Release it when the signal has ended the
+  // process, not after a fixed delay: a slow runner reads the lock later than any delay allows.
+  child.once('exit', () => releaseLock());
   return {
     pid: child.pid!,
     signalled: () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : null),
@@ -76,8 +79,6 @@ describe('@expo/agent-cli dev:stop', () => {
     const recorder = await holdRecorderLockAsync(projectRoot);
 
     try {
-      // The wait ends when the lock stops answering, so release it once the signal has landed.
-      setTimeout(() => recorder.releaseLock(), 500);
       const result = await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
         env: stubExpoEnv(projectRoot),
       });
