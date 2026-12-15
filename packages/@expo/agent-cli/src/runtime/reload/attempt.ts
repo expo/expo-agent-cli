@@ -128,8 +128,8 @@ export function targetProofAttempt(
 }
 
 /**
- * Why the mechanism brings the app back under the page id it had, or null when it does not. Then a
- * page id the dev server had not listed can prove the reload.
+ * Why a new id cannot be expected. Broadcasts can either keep or change the page id, so
+ * their fresh-target watch stays active even when the bundle log cannot count.
  */
 const KEEPS_PAGE_ID: Record<ReloadAttempt['method'], string | null> = {
   'page-reload': 'the app answered Page.reload, which keeps its page id',
