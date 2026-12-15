@@ -57,7 +57,6 @@ export function generateAgentsMdBlock({ projectName, packageSkills }: AgentsMdCo
     `- \`${PROGRAM_PREFIX} dev --ios\` or \`${PROGRAM_PREFIX} dev --android\` (or \`--web\`) — get the app onto a device: it prints the plan, then runs it, and builds only when the project needs a build. Add \`--plan\` to print the steps without running them.`,
     `- If Metro is running when you add a platform-specific file (such as \`*.web.ts\`) or add, edit, or remove Metro config, run \`${PROGRAM_PREFIX} dev:stop\` and repeat the original dev or start command before checking the app.`,
     `- \`${PROGRAM_PREFIX} smoke --ios\` or \`${PROGRAM_PREFIX} smoke --android\` — the gate before you are done: the dev server bundles, the app is up, and nothing threw. It also saves a screenshot of the app and prints its path; open it to check what the screen shows.`,
-    `- \`${PROGRAM_PREFIX} docs:search <query>\` — the Expo docs for this project’s SDK. See "Expo docs" below.`,
     '',
     `For everything else, run \`${ON_RAMP_POINTER}\`: the other commands in order, the exit codes, and the \`--json\` contract. \`${PROGRAM_PREFIX} help <command>\` gives the options and examples of one command.`,
     '',

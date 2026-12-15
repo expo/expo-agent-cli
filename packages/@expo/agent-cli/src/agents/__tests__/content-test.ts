@@ -32,7 +32,6 @@ describe(generateAgentsMdBlock, () => {
       '`npx @expo/agent-cli dev --ios` or `npx @expo/agent-cli dev --android`',
       'Add `--plan`',
       '`npx @expo/agent-cli smoke --ios` or `npx @expo/agent-cli smoke --android`',
-      '`npx @expo/agent-cli docs:search <query>`',
       'in place of the equivalent commands elsewhere in this file',
       'Use `bunx` instead of `npx` when `bun.lock` is present',
       '`npx @expo/agent-cli help workflow`',
