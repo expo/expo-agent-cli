@@ -337,6 +337,15 @@ function opposite(what: string, why: string, how: string, suggestedCommand: stri
 
 /** `--wait-ready` waits for a dev server this run would not have started. */
 function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandError {
+  if (argv.includes('--plan')) {
+    const plan = rerunDevCommand(example, argv, { preserveRunMode: true });
+    return opposite(
+      '--wait-ready cannot be used with --plan.',
+      'Why: a plan starts no dev server, so there is nothing to wait for.',
+      `How: omit --wait-ready to see the plan with "${plan}".`,
+      plan
+    );
+  }
   const command = rerunDevCommand(example, argv);
   // The smoke example needs a device platform, which `web` is not.
   const smokeExample = example === 'web' ? 'ios' : example;
@@ -348,7 +357,7 @@ function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandE
       `How: pass both ("${command}"), or check a dev server that is already running with "${PROGRAM_PREFIX} smoke --${smokeExample}".`,
     ].join('\n')
   );
-  error.suggestedCommand = `${command}`;
+  error.suggestedCommand = command;
   return error;
 }
 

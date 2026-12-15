@@ -875,7 +875,33 @@ describe('@expo/agent-cli dev', () => {
       expect(starts[1]!.args).toContain('8181');
     });
 
+    it.each(['ios', 'android'])(
+      'reports a readable log when the port becomes busy during run:%s',
+      async (platform) => {
+        const projectRoot = await setupAsync('bare-app');
+        const port = String(await freePortAsync());
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--local', '--detach', '--wait-ready', '--port', port, '--json'],
+          { env: { STUB_EXPO_BUILD_DELAY_MS: '2000', STUB_EXPO_PORT_BUSY: port }, reject: false }
+        );
+        const { error } = JSON.parse(result.stdout);
+        expect(error.code, result.all).toBe('PORT_IN_USE');
+        const log = /^Log: (.+)$/m.exec(error.message)?.[1];
+        expect(log).toBeDefined();
+        expect(fs.readFileSync(log!, 'utf8')).toContain(`Port "${port}" became busy`);
+      }
+    );
+
     it.each([
+      [
+        'wait-ready on a plan',
+        ['--ios', '--eas', '--plan', '--port', '8180', '--wait-ready'],
+        1,
+        'BAD_ARGS',
+        / dev --ios --eas --plan --port 8180 --json$/,
+        0,
+      ],
       [
         'missing detach',
         ['--ios', '--eas', '--port', '8180', '--wait-ready'],

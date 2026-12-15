@@ -6,8 +6,8 @@ import { isPlatformFlag } from './platformFlags';
 import type { PlanPlatform } from './types';
 
 /**
- * The caller's `dev` command again: the platform first, `--device <device>` added, `--plan`
- * dropped, and foreground commands detached unless the retry should keep the original run mode.
+ * The caller's `dev` command again: the platform first and an optional device. By default,
+ * turn plans and foreground commands into detached runs. A plan cannot wait for readiness.
  */
 export function rerunDevCommand(
   platform: PlanPlatform,
@@ -16,9 +16,10 @@ export function rerunDevCommand(
 ): string {
   const separator = callerArgv.indexOf('--') < 0 ? callerArgv.length : callerArgv.indexOf('--');
   const own = callerArgv.slice(0, separator);
+  const keepPlan = preserveRunMode && own.includes('--plan');
   const addDetach = !preserveRunMode && !own.includes('--detach');
   const args = [
-    ...own.filter((arg) => !isPlatformFlag(arg) && arg !== '--plan'),
+    ...own.filter((arg) => !isPlatformFlag(arg) && arg !== (keepPlan ? '--wait-ready' : '--plan')),
     ...(device === undefined ? [] : ['--device', device]),
     ...(addDetach ? ['--detach'] : []),
     ...(addDetach && !own.includes('--wait-ready') ? ['--wait-ready'] : []),

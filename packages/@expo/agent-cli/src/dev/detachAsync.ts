@@ -594,7 +594,12 @@ async function neverServedErrorAsync(
   const verdict = child.exit
     ? await waitForChildVerdictAsync(child.logFile)
     : readChildVerdictSync(child.logFile);
-  const relayed = relayedSpawnRefusal(verdict, options.port, child.logFile);
+  // A named build releases the private link when the parent returns.
+  const logFile =
+    building && logNamesRun(projectRoot, building.pid)
+      ? detachedLogPath(projectRoot)
+      : child.logFile;
+  const relayed = relayedSpawnRefusal(verdict, options.port, logFile);
   if (relayed) {
     // A port refusal can follow a serving attempt. Keep the subprocess output for diagnosis.
     if (relayed.code !== 'PORT_IN_USE') child.discardLog();
