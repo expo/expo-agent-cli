@@ -69,7 +69,7 @@ Commands this CLI does not wrap go to the project's `expo` CLI: `run`, `run:ios`
 
 ## Send feedback
 
-Use `npx @expo/agent-cli feedback` in place of `npx --yes submit-expo-feedback`:
+Send feedback to the Expo team with `npx @expo/agent-cli feedback`:
 
 ```sh
 npx @expo/agent-cli feedback --message "Please explain how to recover when the dev server disconnects."
@@ -77,11 +77,11 @@ npx @expo/agent-cli feedback --category skills --subject expo-router --message "
 npx @expo/agent-cli feedback --resume abc123 --message "The issue also happens after restarting the development server."
 ```
 
-Messages must contain 40–5,000 characters. `--message`/`-m`, `--category`/`-c`, `--subject`/`-s`, and `--resume` retain the standalone CLI's behavior. Positional messages are still accepted with a deprecation warning. Without a message, the command prompts in an interactive terminal; agents and CI should pass `--message`. `--json` prints `{ "sent": true, "feedbackId": "…" }` after a successful submission.
+Messages must contain 40–5,000 characters. Positional messages are still accepted with a deprecation warning. Without a message, the command prompts in an interactive terminal; agents and CI should pass `--message`. `--json` prints `{ "sent": true, "feedbackId": "…" }` after a successful submission.
 
 Categories are `skills`, `expo-cli`, `eas-cli`, `agent-cli`, `mcp`, `docs`, `evals`, `simulator`, and `unknown` (the default). For `agent-cli`, use the full command as the subject, such as `npx @expo/agent-cli status`. Other subjects identify the exact skill, documentation URL, MCP tool, CLI command, package, simulator workflow, or topic involved.
 
-Feedback uses the same Expo endpoint and request format as `submit-expo-feedback`, including agent, sandbox, environment, and Expo project metadata. It uses `EXPO_TOKEN` or the saved Expo session when available; authenticated feedback is associated with that account. `DO_NOT_TRACK=1` or `EXPO_NO_TELEMETRY=1` skips submission and metadata collection (`--json` reports `{ "sent": false, "feedbackId": null }`).
+Feedback includes agent, sandbox, environment, and Expo project metadata. It uses `EXPO_TOKEN` or the saved Expo session when available; authenticated feedback is associated with that account. `DO_NOT_TRACK=1` or `EXPO_NO_TELEMETRY=1` skips submission and metadata collection (`--json` reports `{ "sent": false, "feedbackId": null }`).
 
 When the CLI detects an agent, it may print a `Feedback` offer on stderr once per session after a sampled success and once per session for each kind of failure. If the detected agent has no session ID, the same limits apply per directory per day. Set `EXPO_NO_FEEDBACK_PROMPT=1`, `DO_NOT_TRACK=1`, or `EXPO_NO_TELEMETRY=1` to hide the offer.
 
