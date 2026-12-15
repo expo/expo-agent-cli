@@ -60,12 +60,9 @@ describe('@expo/agent-cli dev:logs', () => {
       const projectRoot = await setupFixtureAsync('dev-client-app');
       await installStubFingerprintAsync(projectRoot);
       const port = await freePortAsync();
-      const env = {
-        ...detachEnv(projectRoot, port),
-        // The stub delays both prebuild and start. run:* has its own build delay.
-        STUB_EXPO_DELAY_MS: '5000',
-        STUB_EXPO_BUILD_DELAY_MS: '5000',
-      };
+      const gates = fs.mkdtempSync(path.join(projectRoot, 'build-gates-'));
+      const env = { ...detachEnv(projectRoot, port), STUB_EXPO_BUILD_GATES: gates };
+      const release = (step: 'prebuild' | 'run') => fs.writeFileSync(path.join(gates, step), '');
       const logs = (args: string[] = []) =>
         executeAgentCliAsync(projectRoot, ['dev:logs', ...args], { env });
       const waitForStep = (command: string) =>
@@ -86,6 +83,7 @@ describe('@expo/agent-cli dev:logs', () => {
         expect(prebuild.stdout).toContain('prebuild, step 1 of 3');
         expect(prebuild.all).not.toContain('no longer running');
 
+        release('prebuild');
         expect(await waitForStep(`run:${platform}`)).toBe(true);
         const building = JSON.parse((await logs(['--json'])).stdout);
         expect(building.devServer).toBeNull();
@@ -96,12 +94,15 @@ describe('@expo/agent-cli dev:logs', () => {
         });
         expect(building.followups).toEqual([]);
 
+        release('run');
         expect(await waitForStep('start')).toBe(true);
         const serving = JSON.parse((await logs(['--json'])).stdout);
         expect(serving.devRun).toBeNull();
         expect(serving.devServer).toMatchObject({ pid, port });
         expect(serving.followups[0].command).toBe(smokeCommand(platform));
       } finally {
+        release('prebuild');
+        release('run');
         await cleanUpDetachedAsync(projectRoot);
       }
 

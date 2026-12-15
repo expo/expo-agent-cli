@@ -5,6 +5,8 @@
 // Behavior is controlled through environment variables set by the test:
 // - STUB_EXPO_EXIT_CODE: exit code to return (default 0), to test exit code forwarding
 // - STUB_EXPO_DELAY_MS: milliseconds to stay alive before exiting (default 0), for `start`
+// - STUB_EXPO_BUILD_GATES: hold prebuild and run:* --no-bundler until the test creates
+//   "prebuild" and "run" respectively in this directory.
 // - STUB_EXPO_BUILD_DELAY_MS: how long `run:*` builds before it prints the install markers: then
 //   `run:* --no-bundler` exits, and `run:*` with STUB_EXPO_LISTEN serves (default 0)
 // - STUB_EXPO_LOG: file the invocation is appended to (default `<cwd>/stub-expo-invocations.jsonl`)
@@ -467,6 +469,16 @@ function listen(port) {
 }
 
 function exit() {
+  const gates = process.env.STUB_EXPO_BUILD_GATES;
+  if (gates && (args[0] === 'prebuild' || args.includes('--no-bundler'))) {
+    const release = path.join(gates, args[0] === 'prebuild' ? 'prebuild' : 'run');
+    if (!fs.existsSync(release)) {
+      // Bound the wait even if the test runner itself exits.
+      if (process.uptime() > 60) process.exit(1);
+      setTimeout(exit, 50);
+      return;
+    }
+  }
   emit({ type: 'stub_expo_finish', exitCode });
   if (process.env.STUB_EXPO_STDERR) {
     process.stderr.write(process.env.STUB_EXPO_STDERR + '\n');
@@ -485,7 +497,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-if (delayMs > 0) {
+if (delayMs > 0 && !(args[0] === 'prebuild' && process.env.STUB_EXPO_BUILD_GATES)) {
   setTimeout(exit, delayMs);
 } else {
   exit();
