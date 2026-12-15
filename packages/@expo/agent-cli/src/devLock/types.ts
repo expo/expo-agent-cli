@@ -4,7 +4,7 @@
  * What the dev-server lock answers with: where the dev server of this project listens, and who
  * is holding the address open.
  *
- * Every field is present in every answer. A reader that gets this object got it from a process
+ * A reader that gets this object got it from a process
  * that was alive a moment ago, because the answer travelled over a connection to that process —
  * there is no file to read, and so nothing to read out of date.
  */
@@ -46,6 +46,14 @@ export interface DevServerLockInfo {
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the phase table.
    */
   phase: DevServerLockPhase;
+  /** The plan step while the run is building, when the holder publishes it. */
+  step?: DevBuildStep;
+}
+
+export interface DevBuildStep {
+  name: string;
+  index: number;
+  total: number;
 }
 
 /**

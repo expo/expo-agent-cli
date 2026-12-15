@@ -4,13 +4,19 @@
 
 import chalk from 'chalk';
 
-import { readDevServerLockAsync } from '../devLock';
+import { lockAddressFor, namedHolder, probeDevServerLockAsync } from '../devLock';
+import type { DevBuildStep } from '../devLock/types';
 import { event as cliEvent } from '../events';
 import { followUpsEnabled, reportFollowUps, type FollowUp } from '../followups';
 import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
-import { defaultSmokePlatformAsync, devCommand, smokeCommand } from '../smoke/suggest';
+import {
+  defaultSmokePlatformAsync,
+  devCommand,
+  smokeCommand,
+  statedSmokePlatform,
+} from '../smoke/suggest';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
 import {
@@ -18,6 +24,7 @@ import {
   resolveDevServerReach,
   type DevServerHostType,
 } from './advertisedUrl';
+import { readLastDevRequest } from './lastRequest';
 import { detachedLogPath, readDetachedLogSync } from './logFile';
 import type { DevLogsOptions } from './resolveLogsOptions';
 import type { OutcomeExitCode } from '../exitCodes';
@@ -30,7 +37,13 @@ export interface DevLogsResultJson {
   totalLines: number;
   /** Whether older lines were left out. */
   truncated: boolean;
-  /** The running dev server this log belongs to. */
+  /** The current dev run while it prepares to serve or finishes an EAS session start. */
+  devRun:
+    | { phase: 'preparing' }
+    | { phase: 'building'; pid: number; step: DevBuildStep | null }
+    | { phase: 'finishing'; pid: number }
+    | null;
+  /** The current dev server once its serving step starts. */
   devServer: { url: string; port: number; pid: number } | null;
   /** Null when the log never carried one. A `tunnel` URL is nowhere in `devServer.url`. */
   advertised: { url: string; hostType: DevServerHostType } | null;
@@ -45,13 +58,30 @@ export async function devLogsAsync(
   projectRoot: string,
   options: DevLogsOptions
 ): Promise<OutcomeExitCode> {
+  const probe = await probeDevServerLockAsync(lockAddressFor(projectRoot).address);
+  const lock = namedHolder(probe);
+  const smokePlatform =
+    lock?.easPlatform ??
+    lock?.localOpenPlatform ??
+    statedSmokePlatform(readLastDevRequest(projectRoot)?.platform) ??
+    (await defaultSmokePlatformAsync(projectRoot));
   const read = readDetachedLogSync(projectRoot, options.tail);
-  const [lock, smokePlatform] = await Promise.all([
-    readDevServerLockAsync(projectRoot),
-    defaultSmokePlatformAsync(projectRoot),
-  ]);
+  let devRun: DevLogsResultJson['devRun'] = null;
+  if (lock?.phase === 'building') {
+    devRun = { phase: 'building', pid: lock.pid, step: lock.step ?? null };
+  } else if (lock?.phase === 'finishing') {
+    devRun = { phase: 'finishing', pid: lock.pid };
+  } else if (probe.status === 'silent' || probe.status === 'unreadable') {
+    devRun = { phase: 'preparing' };
+  }
 
   if (!read) {
+    if (devRun) {
+      throw new CommandError(
+        'NO_DEV_LOG',
+        'This project has a dev run in progress, but no detached log is available. If it was started in a terminal, read its output there.'
+      );
+    }
     throw noLogError(projectRoot, lock != null, smokePlatform);
   }
 
@@ -63,14 +93,16 @@ export async function devLogsAsync(
     lines: read.lines,
     totalLines: read.totalLines,
     truncated: read.truncated,
-    devServer: lock ? { url: lock.url, port: lock.port, pid: lock.pid } : null,
-    advertised: reach.advertised
-      ? { url: reach.advertised.url, hostType: reach.advertised.hostType }
-      : null,
+    devRun,
+    devServer: lock?.phase === 'serving' ? { url: lock.url, port: lock.port, pid: lock.pid } : null,
+    advertised:
+      !devRun && reach.advertised
+        ? { url: reach.advertised.url, hostType: reach.advertised.hostType }
+        : null,
     followups: [],
   };
   report.followups = followUpsEnabled(options.followups)
-    ? buildFollowUps(report, smokePlatform)
+    ? buildFollowUps(report, smokePlatform, lock?.localOpenPlatform)
     : [];
 
   cliEvent('dev_logs', {
@@ -96,7 +128,21 @@ function printHumanReport(report: DevLogsResultJson): void {
       report.truncated ? chalk.dim(' · older lines not shown') : ''
     }`,
   ];
-  if (report.devServer) {
+  if (report.devRun) {
+    const run = report.devRun;
+    let message: string;
+    if (run.phase === 'building') {
+      const step = run.step
+        ? ` · ${run.step.name}, step ${run.step.index} of ${run.step.total}`
+        : '';
+      message = `build running${step} · pid ${run.pid}`;
+    } else if (run.phase === 'finishing') {
+      message = `finishing EAS session start · pid ${run.pid}`;
+    } else {
+      message = 'in progress · waiting for run details';
+    }
+    header.push(`${label('Dev run')}${message}`);
+  } else if (report.devServer) {
     header.push(
       `${label('Dev server')}${report.devServer.url}${chalk.dim(` · pid ${report.devServer.pid}`)}`
     );
@@ -125,7 +171,22 @@ function reachLine(report: DevLogsResultJson): string | null {
 }
 
 /** @ref llp/0009-smart-followups.rfc.md §Examples per command */
-function buildFollowUps(report: DevLogsResultJson, smokePlatform: NativePlatform): FollowUp[] {
+function buildFollowUps(
+  report: DevLogsResultJson,
+  smokePlatform: NativePlatform,
+  localOpenPlatform: NativePlatform | null | undefined
+): FollowUp[] {
+  // A local --wait-ready can follow only a build that opens its app on that platform.
+  if (report.devRun?.phase === 'building' && localOpenPlatform) {
+    return [
+      {
+        id: 'dev-wait-ready',
+        command: devCommand(localOpenPlatform, '--local --detach --wait-ready'),
+        why: 'Wait for this build and its app to finish starting.',
+      },
+    ];
+  }
+  if (report.devRun) return [];
   if (!report.devServer) {
     return [
       {

@@ -220,6 +220,12 @@ describe('a dev run that starts while another dev run plans', () => {
     let second: Awaited<ReturnType<typeof startWaitingRunAsync>> | null = null;
     try {
       await gate.reachedAsync();
+      const logs = await executeAgentCliAsync(projectRoot, ['dev:logs', '--json']);
+      expect(JSON.parse(logs.stdout)).toMatchObject({
+        devRun: { phase: 'preparing' },
+        devServer: null,
+        followups: [],
+      });
       second = await startWaitingRunAsync(projectRoot, ['--web', '--detach'], env);
 
       gate.open();

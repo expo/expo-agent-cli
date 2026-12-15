@@ -10,7 +10,7 @@ export const devLogsHelp: CommandHelp = {
   usage: `${PROGRAM_PREFIX} dev:logs`,
   options: [
     `--tail <lines>    How many lines from the end to print (default: 100)`,
-    `--json            Print the read as JSON: the file, the lines, and the dev server`,
+    `--json            Print the read as JSON: the file, the lines, and the dev run or server`,
     `--no-followups    Skip the "Suggested next:" section of suggested follow-up commands`,
     `-h, --help        Usage info`,
   ],
@@ -25,7 +25,16 @@ export const devLogsHelp: CommandHelp = {
   json: {
     stdout: 'one object, and nothing else',
     stderr: 'progress and errors',
-    keys: ['logFile', 'lines', 'totalLines', 'truncated', 'devServer', 'advertised', 'followups'],
+    keys: [
+      'logFile',
+      'lines',
+      'totalLines',
+      'truncated',
+      'devRun',
+      'devServer',
+      'advertised',
+      'followups',
+    ],
   },
   notes: [
     `The counterpart of "${PROGRAM_PREFIX} dev --detach", which writes to .expo/dev/logs/ instead of`,

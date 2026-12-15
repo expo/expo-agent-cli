@@ -14,6 +14,7 @@ import { EXIT_NEEDS_HUMAN } from '../../src/exitCodes';
 import { needsHumanOf } from '../../src/needsHuman/error';
 import { findNeedsHumanScenario } from '../../src/needsHuman/registry';
 import { rerunDevCommand } from '../../src/plan/rerun';
+import { devCommand } from '../../src/smoke/suggest';
 import { formatErrorCodeRow, formatNeedsHumanBlock } from '../../src/utils/errors';
 import {
   collectOutput,
@@ -571,6 +572,10 @@ describe('@expo/agent-cli dev --detach', () => {
           env.AGENT_CLI_DETACH_TIMEOUT_MS = '3000';
           expect(first.exitCode, first.all).toBe(0);
           expect(JSON.parse(first.stdout)).toMatchObject({ phase: 'building', ready: null });
+          const logs = await executeAgentCliAsync(projectRoot, ['dev:logs', '--json'], { env });
+          expect(JSON.parse(logs.stdout).followups[0].command).toBe(
+            devCommand(platform, '--local --detach --wait-ready')
+          );
 
           for (const args of [
             [`--${platform}`, '--local', '--detach', '--json'],
