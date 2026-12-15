@@ -111,12 +111,30 @@ function easBuildListArgs(platform: string): string[] {
   ];
 }
 
-/** `STUB_EAS_BUILDS` with one finished iOS simulator build. */
-function finishedEasBuild(id: string, fingerprintHash: string): string {
+function fingerprintLookupArgs(platform: string, hash: string): string[] {
+  return [
+    'build:list',
+    '--platform',
+    platform,
+    '--fingerprint-hash',
+    hash,
+    '--status',
+    'finished',
+    '--build-profile',
+    'development-simulator',
+    '--limit',
+    '1',
+    '--json',
+    '--non-interactive',
+  ];
+}
+
+/** `STUB_EAS_BUILDS` with one finished simulator build. */
+function finishedEasBuild(id: string, fingerprintHash: string, platform = 'ios'): string {
   return JSON.stringify([
     {
       id,
-      platform: 'IOS',
+      platform: platform.toUpperCase(),
       status: 'FINISHED',
       fingerprintHash,
       buildProfile: 'development-simulator',
@@ -1256,21 +1274,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     expect(plan.reasons).toContain(
       'EAS already has a finished "development-simulator" build for this fingerprint (build-reuse), so nothing is built: the EAS Simulator session installs that build.'
     );
-    expect(easInvocationArgs(projectRoot)).toContainEqual([
-      'build:list',
-      '--platform',
-      'ios',
-      '--fingerprint-hash',
-      hash,
-      '--status',
-      'finished',
-      '--build-profile',
-      'development-simulator',
-      '--limit',
-      '1',
-      '--json',
-      '--non-interactive',
-    ]);
+    expect(easInvocationArgs(projectRoot)).toContainEqual(fingerprintLookupArgs('ios', hash));
   });
 
   it.each(['ios', 'android'])(
@@ -1281,7 +1285,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
       const env = {
         ...stubExpoEnv(projectRoot),
         STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
-        STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
+        STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other', platform),
       };
       const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
         env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
@@ -1305,6 +1309,9 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           { env }
         );
         expect(result.exitCode, result.stderr).toBe(0);
+        expect(easInvocationArgs(projectRoot)).toContainEqual(
+          fingerprintLookupArgs(platform, env.STUB_FINGERPRINT_HASH)
+        );
         const plan = JSON.parse(result.stdout);
         expect(plan.steps.map((step: { argv: string[] }) => step.argv)).toContainEqual([
           'eas',
