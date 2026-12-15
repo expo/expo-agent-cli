@@ -98,14 +98,13 @@ describe('@expo/agent-cli agents:setup', () => {
     // The project name, and no fact that an install changes: the fixture's SDK is 54.0.0.
     expect(agentsMd).toContain('- Project: skills-app');
     expect(agentsMd).not.toContain('54.0.0');
-    // The command cheat sheet.
-    expect(agentsMd).toContain('@expo/agent-cli status');
-    expect(agentsMd).toContain('@expo/agent-cli status --json');
-    expect(agentsMd).toContain('add --plan to print the steps without running them');
-    expect(agentsMd).toContain('@expo/agent-cli install');
-    expect(agentsMd).toContain('@expo/agent-cli runtime:eval');
-    expect(agentsMd).toContain('@expo/agent-cli navigate');
-    expect(agentsMd).toContain('@expo/agent-cli skills:list');
+    // The everyday workflow and where to find the remaining commands.
+    expect(agentsMd).toContain('`npx @expo/agent-cli status`');
+    expect(agentsMd).toContain('@expo/agent-cli install <pkg>');
+    expect(agentsMd).toContain('@expo/agent-cli dev --ios');
+    expect(agentsMd).toContain('`--plan`');
+    expect(agentsMd).toContain('@expo/agent-cli smoke --android');
+    expect(agentsMd).toContain('@expo/agent-cli help workflow');
     // The package's own skill file.
     expect(agentsMd).toContain(
       '[node_modules/fake-module-with-skills/skills/usage/SKILL.md](node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
