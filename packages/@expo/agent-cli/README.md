@@ -69,12 +69,12 @@ Commands this CLI does not wrap go to the project's `expo` CLI: `run`, `run:ios`
 
 ## Send feedback
 
-Use `npx --yes @expo/agent-cli feedback` in place of `npx --yes submit-expo-feedback`:
+Use `npx @expo/agent-cli feedback` in place of `npx --yes submit-expo-feedback`:
 
 ```sh
-npx --yes @expo/agent-cli feedback --message "Please explain how to recover when the dev server disconnects."
-npx --yes @expo/agent-cli feedback --category skills --subject expo-router --message "Please add an example of nested routes with shared layouts."
-npx --yes @expo/agent-cli feedback --resume abc123 --message "The issue also happens after restarting the development server."
+npx @expo/agent-cli feedback --message "Please explain how to recover when the dev server disconnects."
+npx @expo/agent-cli feedback --category skills --subject expo-router --message "Please add an example of nested routes with shared layouts."
+npx @expo/agent-cli feedback --resume abc123 --message "The issue also happens after restarting the development server."
 ```
 
 Messages must contain 40–5,000 characters. `--message`/`-m`, `--category`/`-c`, `--subject`/`-s`, and `--resume` retain the standalone CLI's behavior. Positional messages are still accepted with a deprecation warning. Without a message, the command prompts in an interactive terminal; agents and CI should pass `--message`. `--json` prints `{ "sent": true, "feedbackId": "…" }` after a successful submission.

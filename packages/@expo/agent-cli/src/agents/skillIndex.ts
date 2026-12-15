@@ -76,11 +76,13 @@ export function renderSkillIndex(entries: PackageSkillEntry[] | null): string {
       ];
   return [
     INDEX_START,
+    '',
     '## Package skills',
     '',
     ...body,
     '',
     `Run \`${PROGRAM_PREFIX} skills:sync\` after changing dependencies to refresh this index. Run \`${PROGRAM_PREFIX} skills:list\` to see available package skills.`,
+    '',
     INDEX_END,
   ].join('\n');
 }

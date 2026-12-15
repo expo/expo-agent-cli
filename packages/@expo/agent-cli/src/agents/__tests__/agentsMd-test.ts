@@ -20,13 +20,13 @@ beforeEach(() => {
 describe(applyManagedBlock, () => {
   it('should create a file holding only the wrapped block', () => {
     expect(applyManagedBlock(null, 'Body line.')).toBe(
-      [BLOCK_START, 'Body line.', BLOCK_END, ''].join('\n')
+      [BLOCK_START, 'Body line.', '', BLOCK_END, ''].join('\n')
     );
   });
 
   it('should treat an empty file like a missing one', () => {
     expect(applyManagedBlock('', 'Body line.')).toBe(
-      [BLOCK_START, 'Body line.', BLOCK_END, ''].join('\n')
+      [BLOCK_START, 'Body line.', '', BLOCK_END, ''].join('\n')
     );
   });
 
@@ -41,6 +41,7 @@ describe(applyManagedBlock, () => {
         '',
         BLOCK_START,
         'Body line.',
+        '',
         BLOCK_END,
         '',
       ].join('\n')
@@ -74,6 +75,7 @@ describe(applyManagedBlock, () => {
         '',
         BLOCK_START,
         'New body.',
+        '',
         BLOCK_END,
         '',
         '## After',
@@ -188,7 +190,7 @@ describe(writeManagedBlockAsync, () => {
     });
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(
-      [BLOCK_START, 'Body line.', BLOCK_END, ''].join('\n')
+      [BLOCK_START, 'Body line.', '', BLOCK_END, ''].join('\n')
     );
   });
 

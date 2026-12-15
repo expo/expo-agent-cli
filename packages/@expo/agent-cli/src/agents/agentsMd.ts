@@ -25,7 +25,7 @@ const EXPO_COMMANDS = new Set(['install', 'start', 'add', ...forwardedCommands])
  * markers are never rebuilt, only spliced around.
  */
 export function applyManagedBlock(contents: string | null, blockBody: string): string {
-  const blockLines = [BLOCK_START, ...blockBody.replace(/\n+$/, '').split('\n'), BLOCK_END];
+  const blockLines = [BLOCK_START, ...blockBody.replace(/\n+$/, '').split('\n'), '', BLOCK_END];
 
   if (!contents?.length) {
     return blockLines.join('\n') + '\n';
