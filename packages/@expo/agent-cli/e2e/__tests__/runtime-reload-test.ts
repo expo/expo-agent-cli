@@ -198,6 +198,7 @@ describe('@expo/agent-cli runtime:reload', () => {
         'route',
         'routeCheck',
         'scope',
+        'screenChange',
         'skippedApps',
         'untrusted',
         'url',

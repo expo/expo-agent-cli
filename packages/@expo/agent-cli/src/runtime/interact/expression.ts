@@ -186,6 +186,25 @@ const PRELUDE = `
     }
   }
 
+`;
+
+// Expo Router 58 exposes the resolved pathname through RouteInfoContext. A leaf
+// screen name alone can be relative or contain a dynamic placeholder.
+export const FOCUSED_SCREEN_EXPRESSION = `(function () {${PRELUDE}
+  var pathname = null;
+  walkAll(function (fiber, depth, unfocused) {
+    if (unfocused || pathname != null) return;
+    var props = propsOf(fiber);
+    var info = props && props.value;
+    if (info && typeof info.pathname === 'string' && Array.isArray(info.segments)
+        && typeof info.pathnameWithParams === 'string' && typeof info.isIndex === 'boolean') {
+      pathname = info.pathname;
+    }
+  });
+  return pathname || (focusedScreen && 'screen:' + focusedScreen);
+})()`;
+
+const INTERACTION_PRELUDE = `${PRELUDE}
   /** Whether an ancestor carries the same testID, i.e. this fiber is inside an element, not its top. */
   function insideSameElement(f, target) {
     var p = f['return'];
@@ -454,7 +473,7 @@ export function buildTreeExpression({
   testID,
   maxNodes,
 }: TreeExpressionOptions): string {
-  return `(function () {${PRELUDE}
+  return `(function () {${INTERACTION_PRELUDE}
   var FULL = ${literal(full)};
   var ALL_SCREENS = ${literal(allScreens)};
   var TARGET = ${literal(testID)};
@@ -587,7 +606,7 @@ export interface CallExpressionOptions {
  * caller read one field without checking whether it is there (llp/0006 §Output contract).
  */
 function callPrologue(prop: string, extraFields: string = ''): string {
-  return `${PRELUDE}
+  return `${INTERACTION_PRELUDE}
   var TARGET = TESTID;
   var report = {
     supported: true,

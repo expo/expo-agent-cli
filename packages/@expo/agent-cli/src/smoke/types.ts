@@ -7,6 +7,7 @@ import type { AcquireAction } from '../deviceBinding';
 import type { FollowUp } from '../followups';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import type { BundleCheckJson } from '../runtime/bundleCheck';
+import type { ScreenChange } from '../runtime/reload/screen';
 import type { TargetReloadOutcome } from '../runtime/reload/attempt';
 import type { DevServerSource } from '../runtime/devServer';
 import type { RuntimeErrorRecord } from '../runtime/runtimeErrorCollector';
@@ -93,6 +94,7 @@ export interface SmokeEnvironmentJson {
  * Says the app fetched the served bundle after this run arrived, not that it holds any edit.
  */
 export interface SmokeReloadJson {
+  screenChange: ScreenChange | null;
   disposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** The strongest label whose evidence is in this payload (llp/0021 §The rules band). Never `app-relaunch`. */
   verifiedBy:

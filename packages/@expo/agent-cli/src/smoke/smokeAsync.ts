@@ -5,6 +5,8 @@
 import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import { restoreScreenFollowUp } from '../followups/restoreScreen';
+import { capFollowUps } from '../followups/types';
 import * as Log from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
@@ -88,7 +90,7 @@ export async function smokeAsync(
 function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOptions, argv: string[]) {
   const request = readLastDevRequest(projectRoot);
   const devServerFound = run.discovery?.reachable ?? false;
-  return buildSmokeFollowUps({
+  const followups = buildSmokeFollowUps({
     outcome: run.outcome,
     devServerFound,
     resumeEasDev:
@@ -118,6 +120,8 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
   });
+  const restore = restoreScreenFollowUp('smoke', argv, run.reload.screenChange);
+  return restore ? capFollowUps([restore, ...followups]) : followups;
 }
 
 // Built from the first phase that was not `ok`: the rest followed from it.

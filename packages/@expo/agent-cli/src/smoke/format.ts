@@ -6,6 +6,7 @@ import type { FollowUp } from '../followups';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import { bundleToJson } from '../runtime/bundleCheck';
 import { formatNativeCrashCheck } from '../runtime/nativeCrashes';
+import { describeScreenChange } from '../runtime/reload/screen';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import type { SmokeRun } from './contract';
 import { isFailingRecord } from './results';
@@ -29,6 +30,7 @@ export function smokeResultToJson(
   const failing = run.errors.filter(isFailingRecord).length;
   const readErrors = run.windowMs != null || run.errors.length > 0;
   const untrusted = ['errors.records'];
+  if (run.reload.screenChange) untrusted.push('reload.screenChange');
   const failedBundlePhase = run.phases.findIndex(isFailedBundlePhase);
   if (failedBundlePhase !== -1) {
     untrusted.push('bundle.error', `phases[${failedBundlePhase}].reason`);
@@ -91,6 +93,7 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
     ...run.phases.map((phase) => row('', phaseLine(phase, displayPhaseReason(phase)))),
   ];
 
+  if (run.reload.screenChange) lines.push(describeScreenChange(run.reload.screenChange));
   if (run.screenshot.ok) {
     lines.push(row('screenshot', run.screenshot.path));
   }

@@ -5,6 +5,8 @@
 import { AGENT_DEVICE_SPEC } from '../device/cloudSimulator';
 import type { DeviceBackend } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
+import type { ScreenChange } from '../runtime/reload/screen';
+import { restoreScreenFollowUp } from './restoreScreen';
 import { capFollowUps, type FollowUp } from './types';
 import { easCommandPrefix } from '../utils/easCli';
 
@@ -31,6 +33,8 @@ export interface ReloadFollowUpInput {
   deviceId: string | null;
   /** Route the reload landed on, or null when it resumed where it was. */
   route: string | null;
+  screenChange?: ScreenChange | null;
+  argv?: readonly string[];
   /** The `adb` that was run, so the screenshot line is a command this machine can run (F49). */
   adbPath?: string;
 }
@@ -47,6 +51,8 @@ export function buildReloadFollowUps({
   platform,
   deviceId,
   route,
+  screenChange,
+  argv = [],
   adbPath = 'adb',
 }: ReloadFollowUpInput): FollowUp[] {
   const flag = platform == null ? '' : ` --${platform}`;
@@ -76,13 +82,16 @@ export function buildReloadFollowUps({
     });
   }
 
-  if (route == null) {
+  const restore = restoreScreenFollowUp('runtime:reload', argv, screenChange);
+  if (restore) {
+    followups.push(restore);
+  } else if (route == null) {
     followups.push({
       id: 'navigate',
       // The backend the reload used, carried on: `navigate /` without it looks for a device on
       // this machine, which is the machine a cloud run has none on.
       command: `${PROGRAM_PREFIX} navigate /${flag}${on === 'cloud' ? ' --eas' : ''}`,
-      why: 'The app resumed on the route it was launched with; this puts it back on the root route.',
+      why: 'Open the root route after the reload.',
     });
   }
 

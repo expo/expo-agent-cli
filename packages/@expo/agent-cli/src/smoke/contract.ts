@@ -187,6 +187,7 @@ export interface SmokeDeps {
   ): Promise<{
     /** Observed to have reloaded, not only attempted. */
     ok: boolean;
+    screenChange: SmokeReloadJson['screenChange'];
     verifiedBy: SmokeReloadJson['verifiedBy'];
     knownTargetIds: string[];
     freshTargets: number;

@@ -699,6 +699,7 @@ describe(explainReloadFailure, () => {
   function strandedReport(): ReloadResultJson {
     return {
       reloaded: false,
+      screenChange: null,
       method: null,
       verifiedBy: null,
       devServerUrl: 'http://127.0.0.1:8081',
