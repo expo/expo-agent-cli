@@ -2,7 +2,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { evaluateJsFromCdpAsync, type CdpTarget } from '../cdpClient';
-import { probeDevServerAsync } from '../devServer';
+import { APP_RECONNECT_GRACE_MS, probeDevServerAsync } from '../devServer';
 import { FOCUSED_SCREEN_EXPRESSION } from '../interact/expression';
 import { classifyTargets } from '../targetSelection';
 import { wrapUntrustedAppOutput } from '../untrusted';
@@ -32,7 +32,10 @@ export async function screenBeforeReload(prepared: PreparedRungOne, budgetMs: nu
   const targets = prepared.classifiedTargets.read;
   const [target] = targets;
   if (targets.length !== 1 || !target?.reactNative?.logicalDeviceId || !target.appId) return null;
-  const before = await readScreen(target, budgetMs);
+  // Leave at least one peer reply window (1s) for the reload itself. On short
+  // deadlines a stalled debugger can spend at most a tenth of the time left.
+  const baselineMs = Math.min(budgetMs - 1000, Math.floor(budgetMs / 10));
+  const before = await readScreen(target, baselineMs);
   return before == null ? null : { before, target, prepared };
 }
 
@@ -44,7 +47,7 @@ export async function screenChangeAfterReload(
   if (!previous || budgetMs <= 0) return null;
   const { before, target, prepared } = previous;
   // Reconnection can precede both the bundle and the first React commit.
-  const deadline = Date.now() + Math.min(3000, budgetMs);
+  const deadline = Date.now() + Math.min(APP_RECONNECT_GRACE_MS, budgetMs);
   while (Date.now() < deadline) {
     const { targets } = await probeDevServerAsync(devServerUrl, {
       signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),

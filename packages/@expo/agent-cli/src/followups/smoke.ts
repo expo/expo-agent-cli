@@ -4,8 +4,10 @@
 import { quoteArgument } from '../utils/consent';
 import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
+import type { ScreenChange } from '../runtime/reload/screen';
 import type { SmokeAppMismatchKind } from '../smoke/contract';
 import { reconnectEasDevCommand } from '../smoke/suggest';
+import { restoreScreenFollowUp } from './restoreScreen';
 import { nativeCrashFollowUps } from './runtime';
 import { brokenBundleFollowUps } from './smokeBundle';
 import { localDeviceRestartFollowUp, staleBuildFollowUps } from './smokeStaleBuild';
@@ -28,6 +30,7 @@ export interface SmokeFollowUpInput {
   screenshotTaken: boolean;
   screenshotPath: string | null;
   route: string | null;
+  screenChange?: ScreenChange | null;
   /** Carried into every suggested command: a re-run that drops it is a different run. */
   platform: 'ios' | 'android';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
@@ -251,41 +254,37 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     ]);
   }
 
+  const restore = restoreScreenFollowUp('smoke', input.argv, input.screenChange);
   if (input.failing > 0) {
     // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
-    const windowMightPredateTheFix =
-      input.reloadDisposition === 'declined' || input.reloadDisposition === 'unproved';
-    return capFollowUps([
-      ...deviceBack,
-      ...(windowMightPredateTheFix
-        ? [
-            {
-              id: 'runtime-reload',
-              command: `${PROGRAM_PREFIX} runtime:reload --${input.platform}${onCloud}`,
-              why: 'An error window is a property of the app’s session and the session outlives a fix, so reload before believing a second reading.',
-            },
-          ]
-        : []),
-      {
-        id: 'runtime-errors',
-        command: `${PROGRAM_PREFIX} runtime:errors --${input.platform} --duration 5s --json`,
-        why: 'Prints the same records with their whole symbolicated stacks, which is more than this summary shows.',
-      },
-      ...(input.screenshotPath
-        ? [
-            {
-              id: 'screenshot',
-              command: `open ${input.screenshotPath}`,
-              why: 'What the screen looked like while the window was open.',
-            },
-          ]
-        : []),
-    ]);
+    const failed = [...deviceBack];
+    if (input.reloadDisposition === 'declined' || input.reloadDisposition === 'unproved') {
+      failed.push({
+        id: 'runtime-reload',
+        command: `${PROGRAM_PREFIX} runtime:reload --${input.platform}${onCloud}`,
+        why: 'An error window is a property of the app’s session and the session outlives a fix, so reload before believing a second reading.',
+      });
+    }
+    failed.push({
+      id: 'runtime-errors',
+      command: `${PROGRAM_PREFIX} runtime:errors --${input.platform} --duration 5s --json`,
+      why: 'Prints the same records with their whole symbolicated stacks, which is more than this summary shows.',
+    });
+    if (input.screenshotPath) {
+      failed.push({
+        id: 'screenshot',
+        command: `open ${input.screenshotPath}`,
+        why: 'What the screen looked like while the window was open.',
+      });
+    }
+    if (restore) failed.push(restore);
+    return capFollowUps(failed);
   }
 
   // A pass: what this gate cannot see (llp/0010 §The fourth).
   const passed: FollowUp[] = [
     ...deviceBack,
+    ...(input.outcome === 'passed' && restore ? [restore] : []),
     {
       id: 'typecheck',
       command: `${PROGRAM_PREFIX} typecheck`,

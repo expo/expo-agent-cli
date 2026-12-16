@@ -54,6 +54,21 @@ const mismatch = (appMismatchKind: SmokeFollowUpInput['appMismatchKind']) => ({
 });
 
 describe(buildSmokeFollowUps, () => {
+  const screenChange = { before: '/explore', after: '/' };
+  it('keeps device recovery and failure evidence ahead of route recovery', () => {
+    const cleanup = { deviceReleased: true, screenChange };
+    expect(commands({ ...failed, ...cleanup })).toEqual(
+      commands({ ...failed, deviceReleased: true })
+    );
+    expect(commands({ ...noApp, ...cleanup })).toEqual(
+      commands({ ...noApp, deviceReleased: true })
+    );
+    expect(commands(cleanup).slice(0, 2)).toEqual([
+      commands({ deviceReleased: true })[0],
+      'smoke --ios --route /explore',
+    ]);
+  });
+
   it(`stays within the budget, and gives every follow-up an id, a command and a reason`, () => {
     for (const overrides of [
       {},

@@ -15,10 +15,12 @@ export function restoreScreenFollowUp(
   if (change.before !== '/' && !segments.every((segment) => /^[\w~-][\w.~-]*$/.test(segment))) {
     return null;
   }
-  const args = [...argv, '--route', change.before].map(quoteArgument);
+  const args = [...argv];
+  const end = args.indexOf('--');
+  args.splice(end < 0 ? args.length : end, 0, '--route', change.before);
   return {
     id: 'restore-screen',
-    command: `${PROGRAM_PREFIX} ${command} ${args.join(' ')}`,
+    command: `${PROGRAM_PREFIX} ${command} ${args.map(quoteArgument).join(' ')}`,
     why: 'The reload changed the focused screen. Run again with the previous path to reopen it.',
   };
 }
