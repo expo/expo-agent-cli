@@ -66,7 +66,23 @@ manifest.json
 
 The cache root mirrors site paths. A link URL without `https://docs.expo.dev/` is the file path. The `versions/latest` link resolves the `versions/latest/...` links inside shared pages. A successful sync caches the published latest SDK even when the project selects an older SDK. The “keeps the project’s SDK and resolves latest links” end-to-end test reads a shared page’s link through the cache and checks that the selected SDK reference also remains available.
 
-`manifest.json` is `{ baseUrl, latest, available, syncedAt, bundles: { [name]: { sha256, pages, usedAt? } } }`. It is written after each bundle, so a partial sync is recorded correctly. `usedAt` is on version bundles only; §Retention uses it.
+`manifest.json` is `{ baseUrl, latest, available, syncedAt, bundles: { [name]: { sha256, pages, usedAt?, latest? } } }`. It is written after each bundle, so a partial sync is recorded correctly. `usedAt` is on version bundles only; §Retention uses it. `latest` is on the `shared` entry only: the SDK that its pages' note names.
+
+### The latest-SDK note
+
+Shared pages describe the latest SDK, and most of them name no SDK. An agent on an older SDK reads one, for example a migration guide, and writes code for the wrong SDK. So the sync puts one line on every shared page, after the frontmatter and one blank line, or at the top of a page without frontmatter:
+
+```
+> This page describes the latest Expo SDK (v58.0.0). For an older SDK, check each API in versions/<your SDK>/ before you use it.
+```
+
+- **The note names no project SDK.** One cache serves every project on the machine. `<your SDK>` is literal text.
+- **The wording is measured.** In an eval (an SDK 55 project migrates legacy `expo-contacts` and `expo-calendar` code, Haiku and Sonnet, 5 runs each), 11 of 20 runs passed without a note, 16 of 20 with a note that named the project's SDK, and 18 of 20 with this note. Change the wording only with a new eval.
+- **A new latest SDK reinstalls `shared`** even when its `sha256` is unchanged, so the note never names an old SDK. A `shared` entry without `latest` reinstalls too (`sync-test` "reinstalls the unchanged shared bundle").
+- **Search skips the note.** It is the first non-blank body line and starts with a fixed prefix, so `docs:search` reads it as neither body text nor a regex match, and line numbers stay those of the file (`search-test` "skips the latest-SDK note").
+- Version pages under `versions/` get no note.
+- **An older CLI drops `latest`** from the manifest when it syncs, and its search does not skip the note. The next sync of a newer CLI reinstalls `shared`. The cache stays correct; a machine that alternates CLI versions downloads `shared` more often.
+- **The real note gives the same gain.** A cache built by this sync, same eval: Haiku 9 of 10 (5 of 10 without the note). Every Sonnet failure fetched `docs.expo.dev/versions/latest/` from the web and never read a local page.
 
 ### Unpack safety
 
@@ -132,7 +148,7 @@ The `docs` group has no default action. Bare `docs` prints the group listing. It
 - It reads at most 32 files at a time, far below the 256 open files a macOS shell allows, and skips a file that a concurrent sync removed between the listing and the read.
 - When the cache is older than seven days, it searches the current copy and starts a background sync. When automatic syncs are off, it warns on stderr instead.
 - Scope: everything outside `versions/`, plus `versions/<chosen>/`. It never descends through `versions/latest`.
-- Default mode: case-insensitive terms that must all be on the page. The frontmatter is not body text.
+- Default mode: case-insensitive terms that must all be on the page. The frontmatter and the latest-SDK note are not body text.
 - Score, highest weight first: title, path slug (`sdk/camera`), headings, body.
 - `line` is the first line with the highest-weight matching term. `heading` is the nearest `##` or `###` at or above it.
 - `--regex`: a case-insensitive, line-level grep. The pattern is used as typed, whitespace included.

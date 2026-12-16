@@ -7,6 +7,7 @@ import {
   parseBundle,
   parseDocsIndex,
   versionNames,
+  withSharedPageNote,
   type BundleName,
   type DocsIndex,
   type VersionBundleName,
@@ -179,8 +180,9 @@ export async function syncDocsAsync(options: DocsSyncOptions): Promise<DocsSyncR
     for (const name of wanted) {
       const entry = index.bundles[name]!;
       const local = manifest.bundles[name];
-      const onDisk = name === 'shared' || fs.existsSync(versionDir(dir, name));
-      if (!force && onDisk && local?.sha256 === entry.sha256) {
+      const current =
+        name === 'shared' ? local?.latest === index.latest : fs.existsSync(versionDir(dir, name));
+      if (!force && current && local?.sha256 === entry.sha256) {
         reports.push({ name, status: 'unchanged', pages: local.pages, sha256: entry.sha256 });
         continue;
       }
@@ -195,13 +197,24 @@ export async function syncDocsAsync(options: DocsSyncOptions): Promise<DocsSyncR
           `The ${name} docs bundle from ${url} has sha256 ${digest}, but the docs index says ${entry.sha256}. Nothing was unpacked. The files may be mid-upload: run this again in a minute.`
         );
       }
-      const pages = parseBundle(bytes, name);
+      const parsed = parseBundle(bytes, name);
+      const pages =
+        name === 'shared'
+          ? parsed.map((page) => ({
+              ...page,
+              content: withSharedPageNote(page.content, index.latest),
+            }))
+          : parsed;
       // From the first swap until the last, the files are neither the old bundle nor the new one.
       await installBundleAsync(dir, name, pages, async () => {
         delete manifest.bundles[name];
         await writeManifestAsync(dir, manifest);
       });
-      manifest.bundles[name] = { sha256: entry.sha256, pages: pages.length };
+      manifest.bundles[name] = {
+        sha256: entry.sha256,
+        pages: pages.length,
+        ...(name === 'shared' && { latest: index.latest }),
+      };
       await writeManifestAsync(dir, manifest);
       reports.push({ name, status: 'downloaded', pages: pages.length, sha256: entry.sha256 });
     }

@@ -124,6 +124,38 @@ export function parseDocsIndex(value: unknown): DocsIndex {
   };
 }
 
+/**
+ * Shared pages describe the latest SDK and name no version, so an agent on an older SDK follows
+ * them. The cache is shared between projects, so the note cannot name the project's SDK.
+ *
+ * @ref llp/0030-local-docs.rfc.md §The latest-SDK note
+ */
+export const SHARED_PAGE_NOTE_PREFIX = '> This page describes the latest Expo SDK (';
+
+export function sharedPageNote(latest: VersionBundleName): string {
+  return `${SHARED_PAGE_NOTE_PREFIX}${latest}). For an older SDK, check each API in versions/<your SDK>/ before you use it.`;
+}
+
+/** Put the note after the frontmatter and one blank line, or on the first line of the page. */
+export function withSharedPageNote(content: string, latest: VersionBundleName): string {
+  const lines = content.split('\n');
+  let at = 0;
+  if (lines[0]?.trim() === '---') {
+    const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
+    if (end > 0) {
+      at = end + 1;
+    }
+  }
+  let rest = at;
+  while (rest < lines.length - 1 && lines[rest]!.trim() === '') {
+    rest++;
+  }
+  const gap = at > 0 ? [''] : [];
+  return [...lines.slice(0, at), ...gap, sharedPageNote(latest), '', ...lines.slice(rest)].join(
+    '\n'
+  );
+}
+
 /** The directory a bundle's pages land in, relative to the cache root. */
 export function bundleTargetDir(bundle: BundleName): string {
   return bundle === 'shared' ? '.' : path.join('versions', bundle);

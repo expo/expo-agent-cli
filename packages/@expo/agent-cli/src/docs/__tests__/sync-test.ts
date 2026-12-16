@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 
-import { readManifestAsync } from '../cache';
+import { sharedPageNote } from '../bundle';
+import { readManifestAsync, writeManifestAsync } from '../cache';
 import { docsBaseUrl, DEFAULT_DOCS_BUNDLE_URL, syncDocsAsync, type DocsSyncOptions } from '../sync';
 import {
   BASE_URL,
@@ -10,6 +11,7 @@ import {
   makeTempDir,
   page,
   sharedPages,
+  versionPages,
   type FakeHost,
 } from './docsFixtures';
 
@@ -51,13 +53,17 @@ describe(syncDocsAsync, () => {
       ['v57.0.0', 'downloaded', 2],
     ]);
     expect(host.count('docs-v55.0.0.jsonl.gz')).toBe(0);
-    expect(fs.existsSync(path.join(dir, 'guides', 'overview.md'))).toBe(true);
-    expect(fs.existsSync(path.join(dir, 'versions', 'latest', 'sdk', 'camera.md'))).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'guides', 'overview.md'), 'utf8')).toBe(
+      `---\ntitle: Overview\n---\n\n${sharedPageNote('v57.0.0')}\n\n# Overview\n\nSee [camera](https://docs.expo.dev/versions/latest/sdk/camera).\n`
+    );
+    expect(
+      fs.readFileSync(path.join(dir, 'versions', 'latest', 'sdk', 'camera.md'), 'utf8')
+    ).not.toContain(sharedPageNote('v57.0.0'));
     expect(await readManifestAsync(dir)).toMatchObject({
       baseUrl: BASE_URL,
       latest: 'v57.0.0',
       bundles: {
-        shared: { pages: 3, sha256: result.bundles[0]!.sha256 },
+        shared: { pages: 3, sha256: result.bundles[0]!.sha256, latest: 'v57.0.0' },
         'v57.0.0': { pages: 2 },
       },
     });
@@ -108,6 +114,37 @@ describe(syncDocsAsync, () => {
     expect(fs.readFileSync(path.join(dir, 'index.md'), 'utf8')).toContain('Changed.');
     expect(fs.existsSync(path.join(dir, 'guides'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'versions', 'v57.0.0', 'sdk', 'camera.md'))).toBe(true);
+  });
+
+  it.each([
+    [
+      'the latest SDK changes',
+      async (host: FakeHost) => {
+        host.setBundle('v58.0.0', versionPages('v58.0.0'));
+        host.latest = 'v58.0.0';
+      },
+      'v58.0.0' as const,
+    ],
+    [
+      'the manifest predates the note',
+      async (_host: FakeHost, dir: string) => {
+        const manifest = (await readManifestAsync(dir))!;
+        delete manifest.bundles.shared!.latest;
+        await writeManifestAsync(dir, manifest);
+      },
+      'v57.0.0' as const,
+    ],
+  ])('reinstalls the unchanged shared bundle when %s', async (_case, change, latest) => {
+    const host = fakeHost();
+    const dir = makeTempDir();
+    await syncWith(host, dir);
+    await change(host, dir);
+
+    const second = await syncWith(host, dir);
+
+    expect(second.bundles[0]).toMatchObject({ name: 'shared', status: 'downloaded' });
+    expect(fs.readFileSync(path.join(dir, 'index.md'), 'utf8')).toContain(sharedPageNote(latest));
+    expect((await readManifestAsync(dir))!.bundles.shared!.latest).toBe(latest);
   });
 
   it('keeps two versions side by side', async () => {
