@@ -127,7 +127,7 @@ The `docs` group has no default action. Bare `docs` prints the group listing. It
 - `--regex`: a case-insensitive, line-level grep. The pattern is used as typed, whitespace included.
 - Each hit: `{ path, file, url, title, heading, line, snippet }`. `file` is absolute, so an agent opens it at `line`.
 - Human output: `title  file:line`, then one snippet line.
-- JSON keys: `dir, sdk, query, hits, followups`. `followups` is empty today: the next step is to read a file.
+- JSON keys: `dir, sdkDir, sdk, query, hits, followups`. `followups` is empty today: the next step is to read a file.
 
 ## Automatic sync
 
@@ -150,7 +150,7 @@ The docs must exist before an agent needs them, and they must follow the project
 ## How an agent finds the files
 
 1. **The `AGENTS.md` block.** `agents:setup` writes an "Expo docs" section after "Commands". It has no absolute path, because `AGENTS.md` is committed and home directories differ per machine. It also states the link rule: a docs link `https://docs.expo.dev/<path>.md` is the file `<path>.md` in the docs directory. The pages keep their site links. Rewriting them to local paths waits for an eval that shows agents fetch linked pages from the web despite the rule.
-2. **`docs:sync` output.** Text prints the root and `versions/<v>`. JSON has `dir` and `sdkDir`.
+2. **`docs:sync` and `docs:search` output.** Both print the root and `versions/<v>`, even when a search has no hits. JSON has `dir` and `sdkDir`.
 3. **`docs:search` hits.** Each hit has an absolute `file`.
 4. **A fixed default path.** `~/.expo/agent-cli/docs` does not change, so an agent can reuse it after the first sync.
 5. **Top-level help.** `docs` is listed in the `Learn` section.

@@ -69,7 +69,7 @@ export const docsSearchHelp: CommandHelp = {
   json: {
     stdout: 'one object, and nothing else',
     stderr: 'progress, the sync it ran, and errors',
-    keys: ['dir', 'sdk', 'query', 'hits', 'followups'],
+    keys: ['dir', 'sdkDir', 'sdk', 'query', 'hits', 'followups'],
   },
   notes: [
     `Terms are case-insensitive and must all be on a page. Title matches rank first, then the path,`,

@@ -385,7 +385,12 @@ describe('docs:search', () => {
     const report = JSON.parse(result.stdout);
 
     expect(result.stderr).toContain('Syncing the Expo docs first');
-    expect(report).toMatchObject({ dir: docsDir, sdk: 'v57.0.0', query: 'barcode scanning' });
+    expect(report).toMatchObject({
+      dir: docsDir,
+      sdkDir: path.join(docsDir, 'versions', 'v57.0.0'),
+      sdk: 'v57.0.0',
+      query: 'barcode scanning',
+    });
     expect(report.hits).toEqual([
       {
         path: 'versions/v57.0.0/sdk/camera',
@@ -401,6 +406,14 @@ describe('docs:search', () => {
     expect(lines[report.hits[0].line - 1]).toBe('## Barcode scanning');
   });
 
+  it('prints both local directories even when the first search finds nothing', async () => {
+    const result = await executeAgentCliAsync(cwd, ['docs:search', 'nonexistentterm'], docsEnv());
+
+    expect(result.stdout).toContain('No page');
+    expect(result.stdout).toContain(`Docs        ${docsDir}`);
+    expect(result.stdout).toContain(`SDK docs    ${path.join(docsDir, 'versions', 'v57.0.0')}`);
+  });
+
   it('greps lines with --regex, in the version it is asked for', async () => {
     await executeAgentCliAsync(cwd, ['docs:sync', '--sdk', '54'], docsEnv());
 
@@ -411,6 +424,7 @@ describe('docs:search', () => {
     );
 
     const file = path.join(docsDir, 'versions', 'v54.0.0', 'sdk', 'camera.md');
+    expect(result.stdout).toContain(`SDK docs    ${path.join(docsDir, 'versions', 'v54.0.0')}`);
     expect(result.stdout).toContain(`Camera  ${file}:8`);
     expect(result.stdout).toContain('The v54.0.0 camera does barcode scanning.');
     expect(result.stdout).not.toContain('v57.0.0');

@@ -107,10 +107,14 @@ export async function runDocsSyncAsync(
   }
   Log.log(row('SDK', describeSelection(result.selection)));
   Log.log('');
-  Log.log(chalk.dim('Grep these directories, then read the matching .md files:'));
-  Log.log(row('Docs', result.dir));
-  Log.log(row('SDK docs', result.sdkDir));
+  printDocsDirectories(result.dir, result.sdkDir);
   reportFollowUps('docs:sync', followups);
+}
+
+function printDocsDirectories(dir: string, sdkDir: string): void {
+  Log.log(chalk.dim('Grep these directories, then read the matching .md files:'));
+  Log.log(row('Docs', dir));
+  Log.log(row('SDK docs', sdkDir));
 }
 
 function formatBundle(bundle: BundleSyncReport): string {
@@ -318,10 +322,13 @@ export async function runDocsSearchAsync(
     line: hit.line,
     snippet: hit.snippet,
   }));
+  const sdkDir = versionDir(dir, selection.version);
   const followups: FollowUp[] = [];
 
   if (options.json) {
-    Log.log(JSON.stringify({ dir, sdk: selection.version, query, hits, followups }, null, 2));
+    Log.log(
+      JSON.stringify({ dir, sdkDir, sdk: selection.version, query, hits, followups }, null, 2)
+    );
     return;
   }
 
@@ -329,11 +336,12 @@ export async function runDocsSearchAsync(
     Log.log(
       `No page of the shared docs or the ${selection.version} docs matches ${JSON.stringify(query)}.`
     );
-    return;
   }
   for (const hit of hits) {
     Log.log(`${chalk.bold(hit.title)}  ${hit.file}:${hit.line}`);
     Log.log(chalk.dim(`  ${hit.snippet}`));
   }
+  Log.log('');
+  printDocsDirectories(dir, sdkDir);
   reportFollowUps('docs:search', followups);
 }
