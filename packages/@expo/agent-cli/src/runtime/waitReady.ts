@@ -327,7 +327,8 @@ export function scopedListClassifier(
     const due = Date.now() - readAt >= INVENTORY_RETRY_MS;
     const unknown = silentTool(targetSelection, deviceInventory) != null;
     if (
-      ((key !== inventoryListKey && (key !== attemptedKey || due)) || (unknown && due)) &&
+      ((key !== inventoryListKey && (key !== attemptedKey || due)) ||
+        ((unknown || deviceInventory.absentLocally === 'unknown') && due)) &&
       Date.now() < deadline
     ) {
       attemptedKey = key;

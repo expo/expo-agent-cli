@@ -39,8 +39,8 @@ export interface DeviceInventory {
   iosBindings: LiveIosBinding[];
   /** A device bound here can claim a matching target even before its process starts. */
   androidSerial?: string | null;
-  /** A target whose app is absent on every matching local device. Valid for this list only. */
-  absentLocally?: Pick<CdpTarget, 'id' | 'deviceName' | 'appId'> | null;
+  /** A target absent on every matching device, or unknown when a process check needs a retry. */
+  absentLocally?: Pick<CdpTarget, 'id' | 'deviceName' | 'appId'> | 'unknown' | null;
 }
 
 /** Facts that know nothing, for a run that did not need to ask the device tools. */
@@ -228,18 +228,15 @@ export function silentTool(
   return null;
 }
 
-/** Whether a local device tool names this target's device: a booted simulator or an attached model. */
-function claimedLocally(
-  target: Pick<CdpTarget, 'appId' | 'deviceName'>,
-  deviceInventory: DeviceInventory
-): boolean {
-  const deviceName = typeof target.deviceName === 'string' ? target.deviceName : '';
-  return (
-    deviceInventory.booted.some((simulator) => simulator.name === deviceName) ||
-    (deviceInventory.androidDevices ?? []).some(
+/** Classification and process inspection must consider exactly the same devices. */
+function matchingLocalDevices(deviceName: string, inventory: DeviceInventory) {
+  if (typeof deviceName !== 'string') return { simulators: [], android: [] };
+  return {
+    simulators: inventory.booted.filter((sim) => sim.name === deviceName),
+    android: (inventory.androidDevices ?? []).filter(
       (device) => device.model != null && onAndroidModel(deviceName, device.model)
-    )
-  );
+    ),
+  };
 }
 
 /**
@@ -264,15 +261,9 @@ function unprovenOffMachine(
 function classifyTarget(
   target: CdpTarget,
   targetSelection: TargetSelection,
-  deviceInventory: DeviceInventory
+  deviceInventory: DeviceInventory,
+  absentLocally = false
 ): TargetClassification {
-  const absent = deviceInventory.absentLocally;
-  const absentLocally =
-    targetSelection.device?.backend === 'cloud' &&
-    absent != null &&
-    absent.id === target.id &&
-    absent.deviceName === target.deviceName &&
-    absent.appId === target.appId;
   const projectRoots = absentLocally ? null : otherWorktreesOf(target, deviceInventory);
   if (projectRoots != null) {
     return { group: 'other-worktree', projectRoots };
@@ -293,7 +284,10 @@ function classifyTarget(
     return placeOnAndroidDevice(target, targetSelection.device.serial, deviceInventory);
   }
   if (targetSelection.device?.backend === 'cloud') {
-    if (!absentLocally && claimedLocally(target, deviceInventory)) return { group: 'other-device' };
+    if (!absentLocally) {
+      const { simulators, android } = matchingLocalDevices(target.deviceName, deviceInventory);
+      if (simulators.length || android.length) return { group: 'other-device' };
+    }
     if (unprovenOffMachine(target, targetSelection, deviceInventory)) {
       return { group: 'undetermined' };
     }
@@ -370,8 +364,7 @@ export function classifyTargets(
     undetermined: [],
     skipped: [],
   };
-  for (const target of targets) {
-    const classification = classifyTarget(target, targetSelection, deviceInventory);
+  function place(target: CdpTarget, classification: TargetClassification) {
     switch (classification.group) {
       case 'read':
         classifiedTargets.read.push(target);
@@ -387,6 +380,25 @@ export function classifyTargets(
         classifiedTargets.skipped.push({ target, classification });
         break;
     }
+  }
+  for (const target of targets) {
+    place(target, classifyTarget(target, targetSelection, deviceInventory));
+  }
+  // Debugger discovery can return a different list than preflight. A stronger candidate wins
+  // even when the previous list established that the matching device was idle.
+  const absent = deviceInventory.absentLocally;
+  const candidate = soleCollisionCandidate(classifiedTargets);
+  if (
+    targetSelection.device?.backend === 'cloud' &&
+    candidate &&
+    absent &&
+    absent !== 'unknown' &&
+    candidate.id === absent.id &&
+    candidate.deviceName === absent.deviceName &&
+    candidate.appId === absent.appId
+  ) {
+    classifiedTargets.skipped.pop();
+    place(candidate, classifyTarget(candidate, targetSelection, deviceInventory, true));
   }
   const [only, ...more] = classifiedTargets.undetermined;
   // An Android session's own target has React Native Android's name shape, so an unplaced one is
@@ -431,23 +443,33 @@ function toolsCanPlace(
   );
 }
 
+function soleCollisionCandidate({ read, undetermined, skipped }: ClassifiedTargets) {
+  return !read.length && !undetermined.length && skipped.length === 1 ? skipped[0]?.target : null;
+}
+
 async function simulatorAppAbsentAsync(
   udid: string,
   appId: string,
   timeoutMs?: number
-): Promise<boolean> {
+): Promise<boolean | null> {
   const { exitCode, stdout } = await spawnCaptureAsync(
     'xcrun',
     ['simctl', 'spawn', udid, 'launchctl', 'list'],
     { timeoutMs }
   );
   // A running app has a PID and a UIKitApplication:<bundle id>[…] job. A dormant job has '-'.
-  const [header, ...rows] = stdout.split('\n');
-  return (
-    exitCode === 0 &&
-    header?.trim() === 'PID\tStatus\tLabel' &&
-    !rows.some((row) => /^\d+\s/.test(row) && row.includes(`UIKitApplication:${appId}[`))
-  );
+  const [header, ...rows] = stdout.trimEnd().split('\n');
+  if (exitCode !== 0 || header !== 'PID\tStatus\tLabel') return null;
+  for (const row of rows) {
+    const match = /^(\d+|-)\s+-?\d+\s+(.+)$/.exec(row);
+    if (!match) return null;
+    const label = match[2]!;
+    if (match[1] === '-' || !label.startsWith('UIKitApplication:')) continue;
+    const bundle = /^UIKitApplication:([^[]+)\[/.exec(label);
+    if (!bundle) return null;
+    if (bundle[1] === appId) return false;
+  }
+  return true;
 }
 
 /**
@@ -455,22 +477,16 @@ async function simulatorAppAbsentAsync(
  * no candidate, and the matching devices are neither bound here nor running the listed app.
  * A failed probe cannot rule out a local app on the same Metro port.
  */
-async function findNameCollisionAsync(
+export async function findNameCollisionAsync(
   targets: readonly CdpTarget[],
   selection: TargetSelection,
   inventory: DeviceInventory,
   timeoutMs?: number
-): Promise<CdpTarget | null> {
-  const { read, undetermined, skipped } = classifyTargets(targets, selection, inventory);
-  const [candidate] = skipped;
-  if (read.length || undetermined.length || !candidate || skipped.length !== 1) return null;
-  const { target } = candidate;
-  const { deviceName, appId } = target;
-  if (!appId || !deviceName) return null;
-  const simulators = inventory.booted.filter((sim) => sim.name === deviceName);
-  const android = (inventory.androidDevices ?? []).filter(
-    (device) => device.model != null && onAndroidModel(deviceName, device.model)
-  );
+): Promise<DeviceInventory['absentLocally']> {
+  const target = soleCollisionCandidate(classifyTargets(targets, selection, inventory));
+  if (!target?.appId || !target.deviceName) return null;
+  const { appId, deviceName } = target;
+  const { simulators, android } = matchingLocalDevices(deviceName, inventory);
   if (
     simulators.some((sim) =>
       inventory.iosBindings.some((binding) => binding.own && binding.udid === sim.udid)
@@ -478,15 +494,20 @@ async function findNameCollisionAsync(
     android.some((device) => device.serial === inventory.androidSerial)
   )
     return null;
-  const checks = [
+  const checks = await Promise.all([
     ...simulators.map((sim) => simulatorAppAbsentAsync(sim.udid, appId, timeoutMs)),
-    ...android.map(
-      async (device) =>
-        (await probeAndroidProcessAsync(resolveAdb().bin, device.serial, appId, timeoutMs)) ===
-        false
-    ),
-  ];
-  return checks.length && (await Promise.all(checks)).every(Boolean) ? target : null;
+    ...android.map(async (device) => {
+      const running = await probeAndroidProcessAsync(
+        resolveAdb().bin,
+        device.serial,
+        appId,
+        timeoutMs
+      );
+      return running == null ? null : !running;
+    }),
+  ]);
+  if (!checks.length || checks.includes(false)) return null;
+  return checks.includes(null) ? 'unknown' : target;
 }
 
 /**

@@ -2,13 +2,12 @@
 // Who the apps connected to the dev server belong to, for the dev-server line of `status`.
 
 import { devicesDisabled, hostBindsPlatform } from '../deviceBinding';
-import { liveIosBindings } from '../deviceBinding/records';
+import { liveAndroidSerial, liveIosBindings } from '../deviceBinding/records';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { CdpTarget } from '../runtime/cdpClient';
 import {
   classifyTargets,
-  deviceInventoryForSelectionAsync,
-  EMPTY_DEVICE_INVENTORY,
+  findNameCollisionAsync,
   readDeviceInventoryAsync,
   READ_EVERY_TARGET,
   skippedAppsOf,
@@ -113,12 +112,22 @@ export async function readConnectedAppsAsync(
   if (liveTargets.length === 0 || devicesDisabled() || !hostBindsPlatform('ios')) {
     return null;
   }
-  const bindings = await bindingRead.catch(() => []);
-  const iosBindings = liveIosBindings(projectRoot);
-  const scope = scopeOf({ ...EMPTY_DEVICE_INVENTORY, iosBindings }, bindings);
-  const inventory =
-    scope.device?.backend === 'cloud'
-      ? await deviceInventoryForSelectionAsync(liveTargets, scope, projectRoot, null, timeoutMs)
-      : { ...(await readDeviceInventoryAsync(timeoutMs)), iosBindings };
+  const deadline = Date.now() + timeoutMs;
+  const [bindings, tools] = await Promise.all([
+    bindingRead.catch(() => []),
+    readDeviceInventoryAsync(timeoutMs),
+  ]);
+  const inventory: DeviceInventory = { ...tools, iosBindings: liveIosBindings(projectRoot) };
+  const scope = scopeOf(inventory, bindings);
+  if (scope.device?.backend === 'cloud') {
+    if (scope.platform?.value === 'android')
+      inventory.androidSerial = liveAndroidSerial(projectRoot);
+    inventory.absentLocally = await findNameCollisionAsync(
+      liveTargets,
+      scope,
+      inventory,
+      Math.max(1, deadline - Date.now())
+    );
+  }
   return classifyConnectedApps(liveTargets, inventory, bindings);
 }
