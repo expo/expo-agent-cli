@@ -102,17 +102,19 @@ describe(parsePage, () => {
     ).toEqual(['# Nested', '## Real heading']);
   });
 
-  it.each([overview, noFrontmatter])(
+  const spaced = {
+    path: 'guides/spaced',
+    content: '---\ntitle: Spaced\n---\n\n# Spaced\n\nText.\n',
+  };
+  it.each([overview, noFrontmatter, spaced])(
     'skips the latest-SDK note of $path and keeps the line numbers of the file',
     (source) => {
       const noted = { ...source, content: withSharedPageNote(source.content, 'v58.0.0') };
       const lines = noted.content.split('\n');
       const page = parsePage(noted);
-      expect(page.body.map((line) => line.text)).toEqual(
-        parsePage(source)
-          .body.map((line) => line.text)
-          .toSpliced(0, 0, '')
-      );
+      const text = (body: { text: string }[]) =>
+        body.map((line) => line.text).filter((line) => line.trim() !== '');
+      expect(text(page.body)).toEqual(text(parsePage(source).body));
       expect(page.body.every((line) => lines[line.number - 1] === line.text)).toBe(true);
       expect(searchTerms([noted], 'latest sdk', 10)).toEqual([]);
       expect(searchRegex([noted], /older SDK/i, 10)).toEqual([]);

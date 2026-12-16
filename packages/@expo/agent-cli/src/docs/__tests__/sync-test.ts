@@ -54,7 +54,7 @@ describe(syncDocsAsync, () => {
     ]);
     expect(host.count('docs-v55.0.0.jsonl.gz')).toBe(0);
     expect(fs.readFileSync(path.join(dir, 'guides', 'overview.md'), 'utf8')).toBe(
-      `---\ntitle: Overview\n---\n${sharedPageNote('v57.0.0')}\n\n# Overview\n\nSee [camera](https://docs.expo.dev/versions/latest/sdk/camera).\n`
+      `---\ntitle: Overview\n---\n\n${sharedPageNote('v57.0.0')}\n\n# Overview\n\nSee [camera](https://docs.expo.dev/versions/latest/sdk/camera).\n`
     );
     expect(
       fs.readFileSync(path.join(dir, 'versions', 'latest', 'sdk', 'camera.md'), 'utf8')

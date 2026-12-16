@@ -70,7 +70,7 @@ The cache root mirrors site paths. A link URL without `https://docs.expo.dev/` i
 
 ### The latest-SDK note
 
-Shared pages describe the latest SDK, and most of them name no SDK. An agent on an older SDK reads one, for example a migration guide, and writes code for the wrong SDK. So the sync puts one line on every shared page, right after the frontmatter, or at the top of a page without frontmatter:
+Shared pages describe the latest SDK, and most of them name no SDK. An agent on an older SDK reads one, for example a migration guide, and writes code for the wrong SDK. So the sync puts one line on every shared page, after the frontmatter and one blank line, or at the top of a page without frontmatter:
 
 ```
 > This page describes the latest Expo SDK (v58.0.0). For an older SDK, check each API in versions/<your SDK>/ before you use it.
@@ -79,8 +79,10 @@ Shared pages describe the latest SDK, and most of them name no SDK. An agent on 
 - **The note names no project SDK.** One cache serves every project on the machine. `<your SDK>` is literal text.
 - **The wording is measured.** In an eval (an SDK 55 project migrates legacy `expo-contacts` and `expo-calendar` code, Haiku and Sonnet, 5 runs each), 11 of 20 runs passed without a note, 16 of 20 with a note that named the project's SDK, and 18 of 20 with this note. Change the wording only with a new eval.
 - **A new latest SDK reinstalls `shared`** even when its `sha256` is unchanged, so the note never names an old SDK. A `shared` entry without `latest` reinstalls too (`sync-test` "reinstalls the unchanged shared bundle").
-- **Search skips the note.** It is the first body line and starts with a fixed prefix, so `docs:search` reads it as neither body text nor a regex match, and line numbers stay those of the file (`search-test` "skips the latest-SDK note").
+- **Search skips the note.** It is the first non-blank body line and starts with a fixed prefix, so `docs:search` reads it as neither body text nor a regex match, and line numbers stay those of the file (`search-test` "skips the latest-SDK note").
 - Version pages under `versions/` get no note.
+- **An older CLI drops `latest`** from the manifest when it syncs, and its search does not skip the note. The next sync of a newer CLI reinstalls `shared`. The cache stays correct; a machine that alternates CLI versions downloads `shared` more often.
+- **The real note gives the same gain.** A cache built by this sync, same eval: Haiku 9 of 10 (5 of 10 without the note). Every Sonnet failure fetched `docs.expo.dev/versions/latest/` from the web and never read a local page.
 
 ### Unpack safety
 

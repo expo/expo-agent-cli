@@ -55,19 +55,20 @@ export function parsePage(page: DocPage): ParsedPage {
     }
   }
   let fence: string | null = null;
-  const body = lines
-    .slice(bodyStart)
-    .map((text, index) => {
-      const before = fence;
-      fence = nextFence(text, fence);
-      return {
-        number: bodyStart + index + 1,
-        text,
-        heading: before == null && fence == null && /^#{1,6}\s/.test(text),
-      };
-    })
-    // The latest-SDK note that sync puts on every shared page is not page text.
-    .filter((line, index) => !(index === 0 && line.text.startsWith(SHARED_PAGE_NOTE_PREFIX)));
+  const parsed = lines.slice(bodyStart).map((text, index) => {
+    const before = fence;
+    fence = nextFence(text, fence);
+    return {
+      number: bodyStart + index + 1,
+      text,
+      heading: before == null && fence == null && /^#{1,6}\s/.test(text),
+    };
+  });
+  // The latest-SDK note that sync puts on every shared page is not page text.
+  const first = parsed.findIndex((line) => line.text.trim() !== '');
+  const body = parsed.filter(
+    (line, index) => !(index === first && line.text.startsWith(SHARED_PAGE_NOTE_PREFIX))
+  );
   const h1 = body.find((line) => line.heading && /^#\s/.test(line.text))?.text.replace(/^#\s+/, '');
   return {
     path: page.path,

@@ -136,7 +136,7 @@ export function sharedPageNote(latest: VersionBundleName): string {
   return `${SHARED_PAGE_NOTE_PREFIX}${latest}). For an older SDK, check each API in versions/<your SDK>/ before you use it.`;
 }
 
-/** Put the note on the first line after the frontmatter, or on the first line of the page. */
+/** Put the note after the frontmatter and one blank line, or on the first line of the page. */
 export function withSharedPageNote(content: string, latest: VersionBundleName): string {
   const lines = content.split('\n');
   let at = 0;
@@ -146,8 +146,14 @@ export function withSharedPageNote(content: string, latest: VersionBundleName): 
       at = end + 1;
     }
   }
-  lines.splice(at, 0, sharedPageNote(latest), '');
-  return lines.join('\n');
+  let rest = at;
+  while (rest < lines.length - 1 && lines[rest]!.trim() === '') {
+    rest++;
+  }
+  const gap = at > 0 ? [''] : [];
+  return [...lines.slice(0, at), ...gap, sharedPageNote(latest), '', ...lines.slice(rest)].join(
+    '\n'
+  );
 }
 
 /** The directory a bundle's pages land in, relative to the cache root. */

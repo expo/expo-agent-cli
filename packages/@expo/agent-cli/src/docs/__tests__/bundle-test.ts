@@ -143,7 +143,17 @@ describe(withSharedPageNote, () => {
   });
 
   it.each([
-    ['after the frontmatter', '---\ntitle: A\n---\n# A\n', `---\ntitle: A\n---\n${note}\n\n# A\n`],
+    [
+      'after the frontmatter',
+      '---\ntitle: A\n---\n# A\n',
+      `---\ntitle: A\n---\n\n${note}\n\n# A\n`,
+    ],
+    [
+      'after the frontmatter and its blank line',
+      '---\ntitle: A\n---\n\n# A\n',
+      `---\ntitle: A\n---\n\n${note}\n\n# A\n`,
+    ],
+    ['after a frontmatter-only page', '---\ntitle: A\n---\n', `---\ntitle: A\n---\n\n${note}\n\n`],
     ['at the top without frontmatter', '# A\n', `${note}\n\n# A\n`],
     ['at the top with an unclosed frontmatter', '---\n# A', `${note}\n\n---\n# A`],
   ])('puts the note %s', (_case, content, expected) => {
