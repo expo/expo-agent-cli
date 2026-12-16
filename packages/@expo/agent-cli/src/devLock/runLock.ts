@@ -6,7 +6,12 @@ import { lockAddressOrEmpty } from './address';
 import { debugEvent, event } from './events';
 import { isHeld, nextRunState, type HeldRunState, type RunEvent, type RunState } from './runState';
 import { acquireDevServerLockAsync, reserveDevServerLockAsync } from './server';
-import type { DevServerLockHandle, DevServerLockInfo, DevServerLockReservation } from './types';
+import type {
+  DevBuildStep,
+  DevServerLockHandle,
+  DevServerLockInfo,
+  DevServerLockReservation,
+} from './types';
 
 type Published = Extract<RunEvent, { type: 'published' }>;
 type Reserved = Extract<RunEvent, { type: 'reserved' }>;
@@ -34,6 +39,7 @@ const SETTLED: PublishOutcome = { status: 'settled' };
 export class RunLock {
   readonly #projectRoot: string;
   readonly #localOpenPlatform: DevServerLockInfo['localOpenPlatform'];
+  #step: DevBuildStep | undefined;
   #state: RunState = { phase: 'unlocked', easOpen: 'none' };
   /** The address of the `reserved` state. */
   #reservation: DevServerLockReservation | null = null;
@@ -79,7 +85,7 @@ export class RunLock {
       this.#commit(published);
       return SETTLED;
     }
-    const info = lockInfo(this.#projectRoot, this.#localOpenPlatform, next);
+    const info = this.#lockInfo(next);
     const take = await settleTakeAsync(this.#projectRoot, info);
     if (take.status !== 'acquired') return take;
     const handle = take.lock;
@@ -106,6 +112,30 @@ export class RunLock {
     this.#handle?.noteServerPid(port, serverPid);
   }
 
+  /** Update build progress without changing the lock's phase or port. */
+  setBuildStep(step: DevBuildStep): void {
+    this.#step = step;
+    if (this.#state.phase === 'building') {
+      this.#handle?.update(this.#lockInfo(this.#state));
+    }
+  }
+
+  #lockInfo(state: HeldRunState): DevServerLockInfo {
+    return {
+      url: `http://127.0.0.1:${state.port}`,
+      port: state.port,
+      portReported: state.source === 'reported',
+      pid: process.pid,
+      startedAt: new Date(state.since).toISOString(),
+      projectRoot: this.#projectRoot,
+      easPlatform: state.easPlatform,
+      localOpenPlatform: this.#localOpenPlatform,
+      easOpenFinished: state.easOpen === 'returned',
+      phase: state.phase,
+      ...(state.phase === 'building' && this.#step ? { step: this.#step } : {}),
+    };
+  }
+
   /** Every event but a take. */
   apply(runEvent: Exclude<RunEvent, Published | Reserved>): void {
     this.#commit(runEvent);
@@ -128,7 +158,7 @@ export class RunLock {
       });
     }
     if (isHeld(next)) {
-      const info = lockInfo(this.#projectRoot, this.#localOpenPlatform, next);
+      const info = this.#lockInfo(next);
       if (this.#reservation && runEvent.type === 'published') {
         // The reserved address answers from here, with no second take.
         this.#handle = this.#reservation.publish(info);
@@ -164,26 +194,6 @@ export async function withRunLockAsync<T>(
   } finally {
     lock.apply({ type: 'run-ended' });
   }
-}
-
-/** What the lock answers in a held state. */
-function lockInfo(
-  projectRoot: string,
-  localOpenPlatform: DevServerLockInfo['localOpenPlatform'],
-  state: HeldRunState
-): DevServerLockInfo {
-  return {
-    url: `http://127.0.0.1:${state.port}`,
-    port: state.port,
-    portReported: state.source === 'reported',
-    pid: process.pid,
-    startedAt: new Date(state.since).toISOString(),
-    projectRoot,
-    easPlatform: state.easPlatform,
-    localOpenPlatform,
-    easOpenFinished: state.easOpen === 'returned',
-    phase: state.phase,
-  };
 }
 
 function reportAcquired(

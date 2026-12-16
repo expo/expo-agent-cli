@@ -4,7 +4,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv, waitForAsync } from '../utils';
+import { devCommand, smokeCommand } from '../../src/smoke/suggest';
+import {
+  executeAgentCliAsync,
+  freePortAsync,
+  installStubFingerprintAsync,
+  readStubExpoInvocations,
+  setupFixtureAsync,
+  stubExpoEnv,
+  waitForAsync,
+} from '../utils';
 import { DETACHED_LOG_PATH, cleanUpDetachedAsync, detachEnv } from '../detachUtils';
 
 describe('@expo/agent-cli dev:logs', () => {
@@ -44,6 +53,66 @@ describe('@expo/agent-cli dev:logs', () => {
       await cleanUpDetachedAsync(projectRoot);
     }
   });
+
+  it.each(['android', 'ios'] as const)(
+    'reports the current detached %s build step and keeps suggestions on its platform',
+    async (platform) => {
+      const projectRoot = await setupFixtureAsync('dev-client-app');
+      await installStubFingerprintAsync(projectRoot);
+      const port = await freePortAsync();
+      const gates = fs.mkdtempSync(path.join(projectRoot, 'build-gates-'));
+      const env = { ...detachEnv(projectRoot, port), STUB_EXPO_BUILD_GATES: gates };
+      const release = (step: 'prebuild' | 'run') => fs.writeFileSync(path.join(gates, step), '');
+      const logs = (args: string[] = []) =>
+        executeAgentCliAsync(projectRoot, ['dev:logs', ...args], { env });
+      const waitForStep = (command: string) =>
+        waitForAsync(
+          () => readStubExpoInvocations(projectRoot).some(({ args }) => args[0] === command),
+          15_000
+        );
+
+      try {
+        const started = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--local', '--port', String(port), '--detach', '--json'],
+          { env }
+        );
+        const { pid } = JSON.parse(started.stdout);
+        expect(await waitForStep('prebuild')).toBe(true);
+        const prebuild = await logs(['--tail', '1']);
+        expect(prebuild.stdout).toContain('prebuild, step 1 of 3');
+        expect(prebuild.all).not.toContain('no longer running');
+
+        release('prebuild');
+        expect(await waitForStep(`run:${platform}`)).toBe(true);
+        const building = JSON.parse((await logs(['--json'])).stdout);
+        expect(building.devServer).toBeNull();
+        expect(building.devRun).toEqual({
+          phase: 'building',
+          pid,
+          step: { name: `run:${platform}`, index: 2, total: 3 },
+        });
+        expect(building.followups).toEqual([]);
+
+        release('run');
+        expect(await waitForStep('start')).toBe(true);
+        const serving = JSON.parse((await logs(['--json'])).stdout);
+        expect(serving.devRun).toBeNull();
+        expect(serving.devServer).toMatchObject({ pid, port });
+        expect(serving.followups[0].command).toBe(smokeCommand(platform));
+      } finally {
+        release('prebuild');
+        release('run');
+        await cleanUpDetachedAsync(projectRoot);
+      }
+
+      const stopped = JSON.parse((await logs(['--json'])).stdout);
+      expect(stopped.devServer).toBeNull();
+      expect(stopped.devRun).toBeNull();
+      expect(stopped.followups[0].command).toBe(devCommand(platform, '--detach --wait-ready'));
+    },
+    45_000
+  );
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Where a device reaches the dev server
   //

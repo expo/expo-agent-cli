@@ -129,11 +129,15 @@ async function runPlanStepsAsync(
   for (const [index, step] of plan.steps.entries()) {
     assertRunnableStep(step);
     let args = step.argv.slice(1);
+    const progress = { index: index + 1, total: plan.steps.length };
     planEvent('start_plan_step', {
       id: step.id,
       argv: [step.argv[0]!, ...args],
-      index: index + 1,
-      total: plan.steps.length,
+      ...progress,
+    });
+    scope.lock.setBuildStep({
+      name: step.id === 'run' ? `run:${options.platform}` : step.id,
+      ...progress,
     });
     prepareEasBuildStep(projectRoot, step, options);
     const devServerStep = isDevServerStep(step);

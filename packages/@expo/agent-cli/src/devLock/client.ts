@@ -10,7 +10,7 @@ import net from 'net';
 
 import { lockAddressFor } from './address';
 import { debugEvent } from './events';
-import type { DevServerLockInfo } from './types';
+import type { DevBuildStep, DevServerLockInfo } from './types';
 
 /**
  * How long a reader waits for the lock to answer.
@@ -148,7 +148,7 @@ export async function probeDevServerLockAsync(
 /**
  * Parse one lock line into the info it names, or null.
  *
- * Every field but `portReported`, `easPlatform`, `localOpenPlatform`, `easOpenFinished` and `phase`
+ * Every field but `portReported`, `easPlatform`, `localOpenPlatform`, `easOpenFinished`, `step` and `phase`
  * is required. A partial answer is treated as no answer, because the point of the lock is that what
  * a reader gets is complete and current — half of it is neither.
  */
@@ -179,6 +179,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     localOpenPlatform,
     easOpenFinished,
     phase,
+    step,
   } = parsed as Record<string, unknown>;
   if (
     typeof url !== 'string' ||
@@ -190,6 +191,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
   ) {
     return null;
   }
+  const currentStep = parseBuildStep(step);
   // Optional on the wire: a lock held by an older CLI names no reported port, no EAS platform, no
   // finished open and no phase, and an older CLI took its lock only while it served.
   return {
@@ -204,5 +206,28 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
       localOpenPlatform === 'ios' || localOpenPlatform === 'android' ? localOpenPlatform : null,
     easOpenFinished: easOpenFinished === true,
     phase: phase === 'building' || phase === 'finishing' ? phase : 'serving',
+    ...(phase === 'building' && currentStep ? { step: currentStep } : {}),
   };
+}
+
+function parseBuildStep(value: unknown): DevBuildStep | null {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('name' in value) ||
+    !('index' in value) ||
+    !('total' in value)
+  ) {
+    return null;
+  }
+  const { name, index, total } = value;
+  return typeof name === 'string' &&
+    typeof index === 'number' &&
+    typeof total === 'number' &&
+    Number.isInteger(index) &&
+    Number.isInteger(total) &&
+    index > 0 &&
+    index <= total
+    ? { name, index, total }
+    : null;
 }
