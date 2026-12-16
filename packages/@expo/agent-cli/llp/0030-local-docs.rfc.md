@@ -66,7 +66,7 @@ manifest.json
 
 The cache root mirrors site paths. A link URL without `https://docs.expo.dev/` is the file path. The `versions/latest` link resolves the `versions/latest/...` links inside shared pages. A successful sync caches the published latest SDK even when the project selects an older SDK. The “keeps the project’s SDK and resolves latest links” end-to-end test reads a shared page’s link through the cache and checks that the selected SDK reference also remains available.
 
-`manifest.json` is `{ baseUrl, latest, syncedAt, bundles: { [name]: { sha256, pages } } }`. It is written after each bundle, so a partial sync is recorded correctly.
+`manifest.json` is `{ baseUrl, latest, available, syncedAt, bundles: { [name]: { sha256, pages, usedAt? } } }`. It is written after each bundle, so a partial sync is recorded correctly. `usedAt` is on version bundles only; §Retention uses it.
 
 ### Unpack safety
 
@@ -96,6 +96,17 @@ Each bundle is unpacked into `.tmp-<pid>/`. Then one top-level entry at a time i
 - A holder on this host is asked whether it is alive. A dead holder's lock is replaced at once: a sync stopped with Ctrl-C, or killed by a closed pipe, releases nothing [observed — a sync piped into a failing `jq` left its lock, and the next sync waited]. A live holder keeps the lock however long its download takes.
 - Only a holder this host cannot ask, on another machine that shares the directory or in an unreadable file, ages out after ten minutes.
 - A run deletes an abandoned lock only if the file still holds what it read, so two runs that found the same dead holder do not both take the lock. Node has no OS file locks, so a window of one read and one delete remains. A second run waits, then reads `manifest.json` again. It then usually has nothing to download, because the digests match.
+
+### Retention
+
+Agents grep the whole cache, so a version that no project uses any more adds wrong hits. After a project upgrades from SDK 57 to 58, `versions/v57.0.0` would otherwise stay forever.
+
+- **A version leaves the cache 60 days after its last use.** A use is a sync that downloads or checks the version, a search that selects it, or an install that finds it in the cache. Each use sets `usedAt` in the manifest. The sync that runs under the lock deletes the versions past the limit, and prints their names on stderr. The “removes a version that no sync used for 60 days” sync test enforces this with a fake clock.
+- **The selected version and `latest` always stay.** A sync keeps both, whatever their `usedAt`.
+- **An old manifest loses nothing at once.** A version without `usedAt` gets the time of the first sync that reads it. So does a `usedAt` in the future, which only a wrong clock writes.
+- **An older CLI drops `usedAt`** when it syncs. The next sync of a newer CLI sets every version to that time. Mixing CLI versions delays a deletion, never causes an early one.
+- **A search records its use only when the lock is free.** A search never waits for a download only to write `usedAt`, and it writes at most once a day per version. A search on a cache it cannot write still works. Another project that searches a version at least once in 60 days keeps it. One race stays: a search that reads a version while another project's sync deletes it gets only shared hits once. Its next search finds the version missing and syncs it.
+- **A stop between the two steps loses nothing.** The entry leaves the manifest first, then the folder goes. A folder in `versions/` with no manifest entry is deleted by the next sync, or reinstalled when that sync selects it. The “deletes versions unused for 60 days and folders with no entry” cache test enforces both rules.
 
 ## SDK version selection
 

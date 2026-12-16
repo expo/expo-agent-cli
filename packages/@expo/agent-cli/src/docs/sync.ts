@@ -16,6 +16,7 @@ import {
   installBundleAsync,
   linkLatestAsync,
   MANIFEST_FILE,
+  pruneVersionsAsync,
   readManifestAsync,
   removeLeftoversAsync,
   versionDir,
@@ -205,7 +206,17 @@ export async function syncDocsAsync(options: DocsSyncOptions): Promise<DocsSyncR
       reports.push({ name, status: 'downloaded', pages: pages.length, sha256: entry.sha256 });
     }
 
-    await writeManifestAsync(dir, manifest);
+    const now = Date.now();
+    for (const name of wanted) {
+      const entry = manifest.bundles[name];
+      if (name !== 'shared' && entry) {
+        entry.usedAt = new Date(now).toISOString();
+      }
+    }
+    const pruned = await pruneVersionsAsync(dir, manifest, [selection.version, index.latest], now);
+    if (pruned.length) {
+      progress(`Removed the ${pruned.join(', ')} docs: no sync or search used them for 60 days.`);
+    }
     await linkLatestAsync(dir, index.latest);
 
     return {

@@ -11,6 +11,7 @@ import {
   bundleTargetDir,
   isVersionBundleName,
   pageRelativeFile,
+  versionNames,
   type BundleName,
   type BundlePage,
   type VersionBundleName,
@@ -20,12 +21,18 @@ import type { DocPage } from './search';
 export const MANIFEST_FILE = 'manifest.json';
 export const LOCK_FILE = '.lock';
 export const DOCS_LOCK_STALE_MS = 10 * 60_000;
+/** A version that no sync or search selects for this long leaves the cache. */
+export const VERSION_RETENTION_MS = 60 * 24 * 60 * 60_000;
+/** A search records its version at most this often, so most searches write nothing. */
+const USED_AT_REFRESH_MS = 24 * 60 * 60_000;
 /** Far below the 256 open files a macOS shell allows by default. */
 const READ_CONCURRENCY = 32;
 
 export interface ManifestBundle {
   sha256: string;
   pages: number;
+  /** When a sync or a search last selected this version. Only on version bundles. */
+  usedAt?: string;
 }
 
 /**
@@ -76,6 +83,9 @@ export async function readManifestAsync(dir: string): Promise<DocsManifest | nul
       typeof entry?.pages === 'number'
     ) {
       bundles[name] = { sha256: entry.sha256, pages: entry.pages };
+      if (typeof entry.usedAt === 'string' && !Number.isNaN(Date.parse(entry.usedAt))) {
+        bundles[name].usedAt = entry.usedAt;
+      }
     }
   }
   const available = Array.isArray(raw.available)
@@ -113,35 +123,13 @@ export async function acquireDocsLockAsync(
 ): Promise<DocsLock> {
   await fs.promises.mkdir(dir, { recursive: true });
   const file = path.join(dir, LOCK_FILE);
-  const token = `${process.pid} ${os.hostname()} ${crypto.randomUUID()}`;
+  const token = lockToken();
   let waited = false;
 
   for (;;) {
-    try {
-      const handle = await fs.promises.open(file, 'wx');
-      try {
-        await handle.writeFile(token);
-      } finally {
-        await handle.close();
-      }
-      return {
-        waited,
-        async release() {
-          const holder = await fs.promises.readFile(file, 'utf8').catch(() => null);
-          if (holder === token) {
-            await fs.promises.rm(file, { force: true });
-          }
-        },
-      };
-    } catch (error: any) {
-      if (error.code !== 'EEXIST') {
-        throw new CommandError(
-          'DOCS_CACHE_UNWRITABLE',
-          `Could not lock the docs cache at ${dir}: ${error.message}. Set AGENT_CLI_DOCS_DIR to a writable directory.`
-        );
-      }
+    if (await createLockFileAsync(dir, file, token)) {
+      return heldLock(file, token, waited);
     }
-
     const stat = await fs.promises.stat(file).catch(() => null);
     const holder = await fs.promises.readFile(file, 'utf8').catch(() => null);
     if (stat && holder != null && isLockAbandoned(holder, Date.now() - stat.mtimeMs, staleMs)) {
@@ -154,6 +142,50 @@ export async function acquireDocsLockAsync(
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
+}
+
+/** Take `.lock` only when it is free at once, or return null. */
+export async function tryAcquireDocsLockAsync(dir: string): Promise<DocsLock | null> {
+  const file = path.join(dir, LOCK_FILE);
+  const token = lockToken();
+  return (await createLockFileAsync(dir, file, token)) ? heldLock(file, token, false) : null;
+}
+
+function lockToken(): string {
+  return `${process.pid} ${os.hostname()} ${crypto.randomUUID()}`;
+}
+
+/** Whether the exclusive create took the lock. Another holder returns false. */
+async function createLockFileAsync(dir: string, file: string, token: string): Promise<boolean> {
+  try {
+    const handle = await fs.promises.open(file, 'wx');
+    try {
+      await handle.writeFile(token);
+    } finally {
+      await handle.close();
+    }
+    return true;
+  } catch (error: any) {
+    if (error.code === 'EEXIST') {
+      return false;
+    }
+    throw new CommandError(
+      'DOCS_CACHE_UNWRITABLE',
+      `Could not lock the docs cache at ${dir}: ${error.message}. Set AGENT_CLI_DOCS_DIR to a writable directory.`
+    );
+  }
+}
+
+function heldLock(file: string, token: string, waited: boolean): DocsLock {
+  return {
+    waited,
+    async release() {
+      const holder = await fs.promises.readFile(file, 'utf8').catch(() => null);
+      if (holder === token) {
+        await fs.promises.rm(file, { force: true });
+      }
+    },
+  };
 }
 
 /**
@@ -304,6 +336,79 @@ export async function installBundleAsync(
     await fs.promises.rm(tmp, { recursive: true, force: true });
     await fs.promises.rm(parked, { recursive: true, force: true });
   }
+}
+
+/**
+ * Record that a search or an install selected `version`. Best effort: when a sync holds the lock, nothing is
+ * written, and a search never waits for a download only to record its version.
+ */
+export async function markVersionUsedAsync(
+  dir: string,
+  version: VersionBundleName,
+  now = Date.now()
+): Promise<void> {
+  const isFresh = (manifest: DocsManifest | null) => {
+    const usedAt = manifest?.bundles[version]?.usedAt;
+    const age = usedAt == null ? NaN : now - Date.parse(usedAt);
+    // A `usedAt` in the future came from a wrong clock: write `now` over it.
+    return !manifest?.bundles[version] || (age >= 0 && age < USED_AT_REFRESH_MS);
+  };
+  if (isFresh(await readManifestAsync(dir))) {
+    return;
+  }
+  const lock = await tryAcquireDocsLockAsync(dir);
+  if (!lock) {
+    return;
+  }
+  try {
+    const manifest = await readManifestAsync(dir);
+    if (manifest && !isFresh(manifest)) {
+      manifest.bundles[version]!.usedAt = new Date(now).toISOString();
+      await writeManifestAsync(dir, manifest);
+    }
+  } finally {
+    await lock.release();
+  }
+}
+
+/**
+ * Delete each version that no sync or search selected for `VERSION_RETENTION_MS`, except `keep`.
+ * Only call it while holding the lock. A version without `usedAt` gets `now`, so an old cache loses
+ * nothing on its first sync with retention. A `usedAt` in the future gets `now` too.
+ *
+ * The entry leaves the manifest before the folder goes, so a stop between the two leaves a folder
+ * with no entry. Such a folder is deleted here too, unless it is in `keep`: a sync reinstalls that one.
+ *
+ * @ref llp/0030-local-docs.rfc.md §Retention
+ */
+export async function pruneVersionsAsync(
+  dir: string,
+  manifest: DocsManifest,
+  keep: VersionBundleName[],
+  now = Date.now()
+): Promise<VersionBundleName[]> {
+  const stale: VersionBundleName[] = [];
+  for (const name of versionNames(manifest.bundles)) {
+    const entry = manifest.bundles[name]!;
+    if (entry.usedAt == null || Date.parse(entry.usedAt) > now) {
+      entry.usedAt = new Date(now).toISOString();
+    }
+    if (!keep.includes(name) && now - Date.parse(entry.usedAt) > VERSION_RETENTION_MS) {
+      stale.push(name);
+      delete manifest.bundles[name];
+    }
+  }
+  await writeManifestAsync(dir, manifest);
+
+  const onDisk = await fs.promises.readdir(path.join(dir, 'versions')).catch(() => [] as string[]);
+  const orphans = onDisk.filter(
+    (name): name is VersionBundleName =>
+      isVersionBundleName(name) && !manifest.bundles[name] && !keep.includes(name)
+  );
+  await Promise.all(
+    orphans.map((name) => fs.promises.rm(versionDir(dir, name), { recursive: true, force: true }))
+  );
+  return stale;
 }
 
 /**

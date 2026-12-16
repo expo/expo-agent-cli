@@ -18,6 +18,7 @@ import { startBackgroundDocsSync } from './autoSync';
 import { versionMajor, versionNames, type VersionBundleName } from './bundle';
 import {
   docsCacheDir,
+  markVersionUsedAsync,
   readDocPagesAsync,
   readManifestAsync,
   versionDir,
@@ -303,8 +304,12 @@ export async function runDocsSearchAsync(
   const pattern = options.regex ? parseRegex(query) : null;
 
   const dir = docsCacheDir();
-  const { selection } = await resolveSearchScopeAsync(dir, options.sdkFlag);
+  const { selection, synced } = await resolveSearchScopeAsync(dir, options.sdkFlag);
   noteSelection(selection);
+  if (!synced) {
+    // A sync records its version itself. A cache this user cannot write still searches.
+    await markVersionUsedAsync(dir, selection.version).catch(() => {});
+  }
 
   const pages = await readDocPagesAsync(dir, selection.version);
   const files = new Map(pages.map((page) => [page.path, page.file]));
