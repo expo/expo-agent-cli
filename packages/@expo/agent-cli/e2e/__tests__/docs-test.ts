@@ -200,7 +200,7 @@ describe('docs:sync', () => {
     expect(fs.readFileSync(path.join(report.dir, link), 'utf8')).toContain('The v57.0.0 camera');
   });
 
-  it('prints the two directories to grep as its last report lines', async () => {
+  it('prints the two local directories as its last report lines', async () => {
     const result = await executeAgentCliAsync(cwd, ['docs:sync', '--no-followups'], docsEnv());
     const lines = result.stdout.trim().split('\n');
 

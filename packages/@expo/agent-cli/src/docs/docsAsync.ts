@@ -112,7 +112,6 @@ export async function runDocsSyncAsync(
 }
 
 function printDocsDirectories(dir: string, sdkDir: string): void {
-  Log.log(chalk.dim('Grep these directories, then read the matching .md files:'));
   Log.log(row('Docs', dir));
   Log.log(row('SDK docs', sdkDir));
 }

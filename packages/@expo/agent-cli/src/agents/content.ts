@@ -44,7 +44,7 @@ export function generateAgentsMdBlock({ packageSkills }: AgentsMdContext): strin
     '',
     'The full Expo docs for this project’s SDK can be local Markdown files.',
     '',
-    `- \`${PROGRAM_PREFIX} docs:sync\` downloads them and prints two directories: the docs root, with the guides that do not depend on the SDK version, and this SDK’s API reference. Grep those directories. The docs root also holds the API references of other synced SDKs under \`versions/\`; skip those.`,
+    `- \`${PROGRAM_PREFIX} docs:sync\` downloads them and prints two directories: the docs root, with the guides that do not depend on the SDK version, and this SDK’s API reference. The docs root also holds the API references of other synced SDKs under \`versions/\`; skip those.`,
     `- \`${PROGRAM_PREFIX} docs:search <query>\` returns ranked pages with file paths and line numbers.`,
     '  Links in the docs point to `https://docs.expo.dev/<path>.md`. To read one locally, open `<path>.md` in the docs directory that `docs:sync` printed.',
     '  Prefer the local docs over web fetches of docs.expo.dev.',

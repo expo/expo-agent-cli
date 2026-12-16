@@ -107,7 +107,7 @@ One result with three cases (`src/docs/version.ts` §SdkSelection):
 
 ## Commands
 
-For agents, grep over the synced files is the main path. `docs:search` adds ranking, the SDK version scope and an automatic sync, and it serves humans too. The `docs:sync` help and output say that agents can grep the printed directories.
+Agents can use their own tools on the synced files. `docs:search` adds ranking, SDK version selection and automatic sync.
 
 The `docs` group has no default action. Bare `docs` prints the group listing. It is in the `Learn` help section.
 
