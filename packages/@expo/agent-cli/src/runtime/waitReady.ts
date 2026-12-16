@@ -480,14 +480,11 @@ export async function waitForFreshAppConnectionAsync(
     const fresh = own.filter((target) => !known.has(target.id));
     let bundleRestarted = false;
     if (fresh.length === 0 && bundleStarts?.size && !signal?.aborted) {
-      const current = await readBundleStartsAsync(
-        own.filter((target) => bundleStarts.has(target.id)),
-        deadline - Date.now()
-      );
-      bundleRestarted = Array.from(current).some(([id, start]) => {
-        const before = bundleStarts.get(id);
-        return before != null && start > before;
+      const restarted = await readBundleStartsAsync(own, targetSelection, deadline - Date.now(), {
+        before: bundleStarts,
+        signal,
       });
+      bundleRestarted = restarted.size > 0;
     }
     // A served bundle ends this watch too. Keep the last count without claiming a timeout.
     const proved = fresh.length > 0 || bundleRestarted;
