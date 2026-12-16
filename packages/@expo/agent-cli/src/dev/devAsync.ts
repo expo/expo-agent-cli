@@ -15,7 +15,12 @@ import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
 import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
-import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import {
+  buildStartPlanFollowUps,
+  easJsonExistsSync,
+  followUpsEnabled,
+  reportFollowUps,
+} from '../followups';
 import { Log } from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
@@ -34,6 +39,7 @@ import {
   localTool,
 } from '../toolchain/runsOn';
 import { easCommandPrefix } from '../utils/easCli';
+import { readEasJsonSync } from '../utils/easJson';
 import { CommandError } from '../utils/errors';
 import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
@@ -268,6 +274,25 @@ async function restartBlockerAsync(
   }
   if (easLookupFailure) {
     return `Could not check for a matching EAS build: ${easLookupFailure}. Retry the plan before stopping Metro.`;
+  }
+  // EAS accepts JSON5, but adding the simulator profile requires a strict JSON object.
+  if (options.deviceBackend === 'eas' && easJsonExistsSync(projectRoot)) {
+    const config = readEasJsonSync(projectRoot);
+    if (
+      !config ||
+      ('build' in config &&
+        (!config.build || typeof config.build !== 'object' || Array.isArray(config.build)))
+    ) {
+      return 'The simulator profile requires valid JSON objects in eas.json and its build section. Fix eas.json and check the plan again before stopping Metro.';
+    }
+  }
+  // The stop frees the serving port, but it cannot free another project's port.
+  if (
+    options.port != null &&
+    options.port !== lock?.port &&
+    !(await resolvePlannedPortAsync(options.port)).bindable
+  ) {
+    return `Port ${options.port} is taken. Free it or change --port and check the plan again before stopping Metro.`;
   }
   // Plain dev:stop returns as soon as Metro exits, even when the session still holds the lock.
   if (

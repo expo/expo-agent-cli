@@ -1312,7 +1312,9 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           await waitForAsync(() => fs.existsSync(sessionBindingFile(projectRoot, platform)), 20000)
         ).toBe(true);
         const ready = await executeAgentCliAsync(projectRoot, args, { env });
-        expect(JSON.parse(ready.stdout).followups[0].command).toContain('dev:stop &&');
+        const restart = JSON.parse(ready.stdout).followups[0];
+        expect(restart.command).toContain('dev:stop &&');
+        expect(restart.why).toContain('foreground');
       } finally {
         await executeAgentCliAsync(
           projectRoot,
@@ -1354,6 +1356,28 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
             5000
           )
         ).toBe(true);
+        const requestedPort = open ? await freePortAsync() : port;
+        if (open) {
+          const busy = http.createServer();
+          await new Promise<void>((resolve) => busy.listen(requestedPort, '127.0.0.1', resolve));
+          try {
+            const args = [
+              'dev',
+              `--${platform}`,
+              '--eas',
+              '--plan',
+              '--json',
+              '--port',
+              String(requestedPort),
+            ];
+            const blocked = await executeAgentCliAsync(projectRoot, args, { env });
+            const retry = JSON.parse(blocked.stdout);
+            expect(retry.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+            expect(retry.followups[0].why).toContain(`Port ${requestedPort} is taken`);
+          } finally {
+            await new Promise((resolve) => busy.close(resolve));
+          }
+        }
         const result = await executeAgentCliAsync(
           projectRoot,
           [
@@ -1364,7 +1388,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
             '--plan',
             '--json',
             '--port',
-            '19001',
+            String(requestedPort),
           ],
           { env }
         );
@@ -1384,7 +1408,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           '--dev-client',
           '--tunnel',
           '--port',
-          '19001',
+          String(requestedPort),
         ]);
         if (!open) {
           expect(start.reason).toContain('--no-open');
@@ -1395,7 +1419,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
         expect(plan.followups).toEqual([
           expect.objectContaining({
             id: 'dev-server-restart',
-            command: `npx @expo/agent-cli dev:stop${open ? ' --eas' : ''} && npx @expo/agent-cli dev --${platform} --eas${open ? '' : ' --no-open'} --json --port 19001 --detach --wait-ready`,
+            command: `npx @expo/agent-cli dev:stop${open ? ' --eas' : ''} && npx @expo/agent-cli dev --${platform} --eas${open ? '' : ' --no-open'} --json --port ${requestedPort} --detach --wait-ready`,
           }),
         ]);
         if (!open) {
@@ -1417,6 +1441,15 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
             expect(retry.followups[0].why).toContain(reason);
             expect((await fetch(statusUrl)).ok).toBe(true);
           }
+          // EAS accepts JSON5, but the profile writer requires strict JSON.
+          await fs.promises.writeFile(
+            path.join(projectRoot, 'eas.json'),
+            '{ build: { development: {} } }'
+          );
+          const invalid = await executeAgentCliAsync(projectRoot, args, { env });
+          const retry = JSON.parse(invalid.stdout);
+          expect(retry.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+          expect(retry.followups[0].why).toContain('eas.json');
         }
       } finally {
         await killAsync(server);

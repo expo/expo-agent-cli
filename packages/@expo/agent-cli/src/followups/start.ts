@@ -327,15 +327,10 @@ export function buildStartPlanFollowUps(
   // caller gets the project's default by the rule the run's error uses.
   if (plan.devServerPort?.state === 'running') {
     if (blocker) {
-      return [
-        {
-          id: 'dev-server-running',
-          command: rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv, {
-            preserveRunMode: true,
-          }),
-          why: blocker,
-        },
-      ];
+      const command = rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv, {
+        preserveRunMode: true,
+      });
+      return [{ id: 'dev-server-running', command, why: blocker }];
     }
     const { port } = plan.devServerPort;
     const smokePlatform =
@@ -347,11 +342,15 @@ export function buildStartPlanFollowUps(
       rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv),
       eas && open
     );
+    const sessionNote =
+      row.restarts && eas && !open
+        ? ' A foreground dev run also stops the EAS session it started when it exits. A detached run keeps its session.'
+        : '';
     return [
       {
         id: row.restarts ? 'dev-server-restart' : 'dev-server-running',
         command: row.command ?? `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`,
-        why: `${row.state({ port })}${row.restarts ? '.' : ', so the plan has no steps.'} ${row.does}`,
+        why: `${row.state({ port })}${row.restarts ? '.' : ', so the plan has no steps.'} ${row.does}${sessionNote}`,
       },
     ];
   }
