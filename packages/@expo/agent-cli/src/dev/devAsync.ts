@@ -22,6 +22,7 @@ import {
   reportFollowUps,
 } from '../followups';
 import { Log } from '../log';
+import { assertSignedInAsync } from '../needsHuman/assertAuth';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
 import { rerunDevCommand } from '../plan/rerun';
@@ -264,6 +265,13 @@ async function restartBlockerAsync(
   if (plan.buildLocation?.runsOn === 'eas') {
     try {
       await assertEasProjectConfiguredAsync(projectRoot);
+      // Installing expo-dev-client changes the fingerprint, so this route skips build:list.
+      if (plan.rule === 'needs-dev-client') {
+        await assertSignedInAsync(projectRoot, {
+          action: 'creating the first development build',
+          because: 'EAS Build requires an Expo account',
+        });
+      }
     } catch (error) {
       if (!(error instanceof CommandError)) throw error;
       if (error.code === 'EAS_PROJECT_NOT_LINKED') {

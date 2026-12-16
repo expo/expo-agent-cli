@@ -36,6 +36,7 @@ import {
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { installStubXcrunAsync } from './installedAppStubs';
+import { pinEasCliAsync } from './statusFixtures';
 
 /** The `--port` that `dev` puts on every step that serves. Its value is whatever this machine has free. */
 const PORT_ARGS = ['--port', expect.stringMatching(/^\d+$/)];
@@ -1315,6 +1316,15 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
         const restart = JSON.parse(ready.stdout).followups[0];
         expect(restart.command).toContain('dev:stop &&');
         expect(restart.why).toContain('foreground');
+
+        // The first development build skips build:list, so it cannot discover a lost login there.
+        await pinEasCliAsync(projectRoot);
+        const signedOut = await executeAgentCliAsync(projectRoot, args, {
+          env: { ...env, STUB_EAS_WHOAMI_EXIT: '1' },
+        });
+        const retry = JSON.parse(signedOut.stdout).followups[0];
+        expect(retry.command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+        expect(retry.why).toContain('login');
       } finally {
         await executeAgentCliAsync(
           projectRoot,
