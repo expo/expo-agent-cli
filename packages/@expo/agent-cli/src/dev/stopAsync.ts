@@ -29,7 +29,9 @@ import { EAS_SESSION_START_TIMEOUT_MS, EAS_TUNNEL_WAIT_MS } from './easSession';
 import { debugEvent, event } from './events';
 import { findPortListenerAsync, isPortInUseAsync, type PortListener } from './portListener';
 import { isProcessAlive } from './processLiveness';
-import { stopDevicesAsync, type StoppedDevices } from './stopDevices';
+import { simulatorReportAsync, stopDevicesAsync, type StoppedDevices } from './stopDevices';
+import { simulatorLines } from './stopSimulatorsText';
+import type { SimulatorReport } from '../deviceBinding/simulatorVerdicts';
 import {
   isPortFreeAsync,
   POLL_INTERVAL_MS,
@@ -82,6 +84,11 @@ export interface DevStopResultJson extends Partial<StoppedDevices> {
     reason: string | null;
     platform: CloudPlatform | null;
   } | null;
+  /**
+   * `--release` on macOS: one verdict for each simulator this CLI created. Null on every other run.
+   * @ref llp/0035-one-device-per-worktree.rfc.md §Simulator report
+   */
+  simulators?: SimulatorReport | null;
   /** A lock answered for the target port; false for this project's lock on another port than `--port`. */
   lockHeld: boolean;
   /** Signal that was sent, or null when nothing was signalled. */
@@ -180,6 +187,10 @@ export async function devStopAsync(
   if (cloud) report.session = cloud.session;
   const devServerOk = report.stopped || report.reason === 'not-running';
   Object.assign(report, await stopDevicesAsync(projectRoot, options, report, cloud));
+  // A caller that prints its own report (`smoke`) does not pay for the simulator list.
+  report.simulators = print
+    ? await simulatorReportAsync(projectRoot, options, report.reaped ?? [])
+    : null;
   report.followups = followUpsEnabled(options.followups)
     ? buildFollowUps(report, runFinishing)
     : [];
@@ -596,6 +607,8 @@ function printHumanReport(report: DevStopResultJson, finishing: boolean): void {
       `${device.released ? 'Released' : device.released === false ? 'Could not release' : 'Kept'} ${device.name}${device.reason ? `: ${device.reason}` : '.'}`
     );
   }
+  const simulators = simulatorLines(report.simulators ?? null);
+  if (simulators.length > 0) Log.log(simulators.join('\n'));
   const lines = [
     !report.stopped && report.reason === 'not-running'
       ? // Only a port found quiet shows that nothing runs; with no port, the line says what was checked.

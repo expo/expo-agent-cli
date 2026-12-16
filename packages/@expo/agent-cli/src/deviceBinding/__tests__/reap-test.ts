@@ -24,6 +24,10 @@ it('deleted-worktree-deletes-simulator after the registry lock is released', asy
   const tools = fakeTools({ simulators: [{ udid: 'OLD', name: 'old', state: 'Booted' }] });
   const file = foreign();
   writeBinding(file, bindingFor(OTHER, 'OLD'));
+  writeBinding(
+    bindingPathFor(OTHER, 'android', 'local-android'),
+    androidBindingFor(OTHER, 'PHONE', { kind: 'explicit' })
+  );
   fs.rmSync(OTHER, { recursive: true });
   const { reports: reaped } = await reapDevicesAsync(ROOT, { tools });
   expect(readBindingFile(file)).toEqual({ kind: 'none' });
@@ -37,8 +41,14 @@ it('deleted-worktree-deletes-simulator after the registry lock is released', asy
       projectRoot: OTHER,
       devServerCleanup: 'not-checked',
     },
+    { id: 'PHONE', reason: 'deleted-worktree', released: true, shutDown: false },
   ]);
-  expect(printed(stderr)).toContain('Dev-server cleanup was not checked');
+  // The dev-server line is printed once for the worktree, not once for each device.
+  expect(printed(stderr).split('\n')).toEqual([
+    `Deleted simulator agent-cli 0000: its worktree ${OTHER} no longer exists.`,
+    `No check was made for a dev server of ${OTHER}. A CLI or Metro process of that worktree can still run.`,
+    `Released Android device PHONE: its worktree ${OTHER} no longer exists.`,
+  ]);
 });
 
 it.each(['returned', 'thrown'])('reports a %s cleanup failure as not released', async (failure) => {

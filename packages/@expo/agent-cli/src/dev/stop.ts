@@ -60,6 +60,7 @@ export const devStopHelp: CommandHelp = {
       'session',
       'devices',
       'reaped',
+      'simulators',
       'deviceError',
       'waitedMs',
       'followups',
@@ -67,6 +68,8 @@ export const devStopHelp: CommandHelp = {
   },
   notes: [
     `Devices stay bound by default. --release parks created simulators and ends spawned emulators.`,
+    `On macOS, --release also lists each simulator named "agent-cli": deleted, or kept and why. For`,
+    `one that no worktree uses, it prints the "xcrun simctl delete" command and deletes nothing.`,
     `${PROGRAM_PREFIX} stop is this same command. It stops the DEV SERVER; stopping the app`,
     `on the device is "${PROGRAM_PREFIX} runtime:stop", which is a different thing to stop.`,
     `It signals the process named by this project's dev-server lock, so there is no port to`,

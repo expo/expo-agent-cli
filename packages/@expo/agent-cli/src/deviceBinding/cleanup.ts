@@ -8,7 +8,7 @@ import { killStep, withHow } from './manualStep';
 import { shutdownSimulatorAsync } from './ios';
 import { deviceReport } from './records';
 import { restoreBindingIfGoneAsync } from './release';
-import type { Binding, DeviceTools, ReleasedDevice } from './types';
+import type { Binding, BoundDevice, DeviceTools, ReleasedDevice } from './types';
 
 export type Cleanup = {
   binding: Binding;
@@ -48,6 +48,7 @@ export async function runCleanupAsync(
   tools: DeviceTools
 ): Promise<CleanupReport[]> {
   const reports: CleanupReport[] = [];
+  const uncheckedRoots = new Set<string>();
   for (const item of actions) {
     const report: CleanupReport = {
       ...deviceReport(item.binding),
@@ -70,18 +71,15 @@ export async function runCleanupAsync(
       report.error += await writeBackAsync(item.removedFile, item.binding, tools);
     const reason = gone ? 'device-gone' : item.reason;
     report.reason = reason;
-    const detail = report.error ?? gone;
-    Log.error(
-      !report.error && item.reaped && reason === 'deleted-worktree' && item.action === 'stop-cloud'
-        ? `${doneVerb(item)} ${report.name} of worktree ${item.binding.projectRoot}: that worktree no longer exists, so no other command can stop it.`
-        : `${report.error ? 'Could not release' : doneVerb(item)} ${report.name} (${reason})${detail ? `: ${detail}` : '.'}`
-    );
+    Log.error(progressLine(item, report, gone));
     // The How line rides on the error dev:stop prints, not on the progress line above.
     const step = report.error ? manualStep(item) : null;
     if (step && report.error) report.error = withHow(report.error, step);
-    if (item.reaped && item.reason === 'deleted-worktree') {
+    const root = item.binding.projectRoot;
+    if (item.reaped && item.reason === 'deleted-worktree' && !uncheckedRoots.has(root)) {
+      uncheckedRoots.add(root);
       Log.error(
-        `Dev-server cleanup was not checked for deleted worktree ${item.binding.projectRoot}; a CLI or Metro process may still be running.`
+        `No check was made for a dev server of ${root}. A CLI or Metro process of that worktree can still run.`
       );
     }
     if (item.reaped) event('device_binding_reaped', { reason });
@@ -125,10 +123,28 @@ export async function stopAndWriteBackAsync(
   return lost ? { ok: false, reason: `${result.reason ?? 'the stop failed'}${lost}` } : result;
 }
 
+function progressLine(item: Cleanup, report: CleanupReport, gone: string | null): string {
+  const { projectRoot, device } = item.binding;
+  if (!report.error && item.reaped && report.reason === 'deleted-worktree') {
+    // The verb of a stop already names the session.
+    const noun = item.action === 'stop-cloud' ? '' : `${deviceNoun(device)} `;
+    const why = item.action === 'stop-cloud' ? ', so no other command can stop it' : '';
+    return `${doneVerb(item)} ${noun}${report.name}: its worktree ${projectRoot} no longer exists${why}.`;
+  }
+  const detail = report.error ?? gone;
+  return `${report.error ? 'Could not release' : doneVerb(item)} ${report.name} (${report.reason})${detail ? `: ${detail}` : '.'}`;
+}
+
 function doneVerb({ action }: Cleanup): string {
   if (action === 'delete') return 'Deleted';
   if (action === 'stop-cloud') return 'Stopped EAS Simulator session';
   return 'Released';
+}
+
+function deviceNoun(device: BoundDevice): string {
+  if (device.backend === 'local-ios') return 'simulator';
+  if (device.backend === 'cloud') return 'EAS Simulator session';
+  return device.origin.kind === 'spawned' ? 'emulator' : 'Android device';
 }
 
 /** The command that does by hand what a failed device action did not. */

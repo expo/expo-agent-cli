@@ -83,7 +83,7 @@ it.each([true, false])(
     const { reports } = await reapDevicesAsync(root, { tools });
     if (ok)
       expect(lines).toContain(
-        `Stopped EAS Simulator session A of worktree ${other}: that worktree no longer exists, so no other command can stop it.`
+        `Stopped EAS Simulator session A: its worktree ${other} no longer exists, so no other command can stop it.`
       );
     else expect(reports[0]!.error).toContain('simulator:stop --id A');
   }
