@@ -96,7 +96,8 @@ export function rebuildRow(
   { eas = false } = {}
 ): RunPhase & { command: string; restarts: true } {
   const command = restartCommand(devCommand, { eas });
-  const session = eas ? ' and ends the EAS Simulator session' : '';
+  const session = eas ? ' and ends any EAS Simulator session for this project' : '';
+  const smoke = eas ? '' : ' Until then the smoke gate reads the app that is on the device now.';
   return {
     ...RUN_PHASE.serving,
     restarts: true,
@@ -105,7 +106,7 @@ export function rebuildRow(
     why: () =>
       'no build matches the native side of this project, so the plan builds the app. One project has one dev server, and this command does not stop a server that runs.',
     how: () =>
-      `run "${command}". It stops the dev server for every platform${session}, then builds the app. Until then the smoke gate reads the app that is on the device now.`,
+      `run "${command}". It stops the dev server for every platform${session}, then builds the app.${smoke}`,
   };
 }
 
