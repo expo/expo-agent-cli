@@ -44,6 +44,7 @@ it.each([
     const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
     await installStubEasAsync(root, { linked });
     await installStubXcrunAsync(root, { simulators: [] });
+    const adb = await installStubAdbAsync(root, 'host.exp.exponent', { attached: false });
     await writeCloudSessionFileAsync(root, 'sess-e2e');
     await writeCloudBindingAsync(expoHomeOf(root), root, { id: 'sess-e2e', platform });
     let disconnected = false;
@@ -60,6 +61,7 @@ it.each([
     try {
       const env = {
         ...stubExpoEnv(root),
+        ...adb.env,
         STUB_SIM_PLATFORM: platform.toUpperCase(),
         ...(refused ? { STUB_SIM_EXEC_SESSION_ID: 'sess-other' } : {}),
       };
