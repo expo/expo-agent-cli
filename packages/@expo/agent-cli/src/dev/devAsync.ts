@@ -33,6 +33,7 @@ import {
   localRequirement,
   localTool,
 } from '../toolchain/runsOn';
+import { easCommandPrefix } from '../utils/easCli';
 import { CommandError } from '../utils/errors';
 import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
@@ -117,6 +118,7 @@ async function planOrRunAsync(
     plan: forwardedPlan,
     acquired: boundEarly,
     dropped,
+    easLookupFailure,
   } = await resolveDevPlanAsync(projectRoot, state, options, acquireDevice);
 
   let plan = await planDevServerPortAsync(projectRoot, lock, forwardedPlan, options, orphan.claim);
@@ -139,7 +141,11 @@ async function planOrRunAsync(
       }
       plan = await withPlannedDevice(projectRoot, plan, acquired, options);
     }
-    emitPlanOnly(plan, state, options);
+    const blocker =
+      plan.devServerPort?.state === 'running' && plan.devServerPort.rebuild !== 'none'
+        ? await restartBlockerAsync(projectRoot, plan, options, lock, easLookupFailure)
+        : null;
+    emitPlanOnly(plan, state, options, blocker);
     return null;
   }
 
@@ -195,11 +201,14 @@ async function resolveDevPlanAsync(
   options: DevOptions,
   acquireDevice: (draft: StartPlan) => Promise<AcquireResult | null>
 ) {
-  const { plan: resolvedPlan, acquired: boundEarly } = await resolveStartPlanAsync(
-    projectRoot,
-    state,
-    { acquireDevice, ...devPlanRequest(projectRoot, options) }
-  );
+  const {
+    plan: resolvedPlan,
+    acquired: boundEarly,
+    easLookupFailure,
+  } = await resolveStartPlanAsync(projectRoot, state, {
+    acquireDevice,
+    ...devPlanRequest(projectRoot, options),
+  });
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   const resolved =
     options.deviceBackendSource === 'config' && options.open
@@ -215,7 +224,7 @@ async function resolveDevPlanAsync(
   // @ref llp/0015-backend-selection-and-config.rfc.md §The plan approved is the plan run
   const { plan: forwardedPlan, dropped } = withForwardedExpoArgs(resolved, options.expoArgs);
 
-  return { plan: forwardedPlan, acquired: boundEarly, dropped };
+  return { plan: forwardedPlan, acquired: boundEarly, dropped, easLookupFailure };
 }
 
 /** In `--json` mode, print the one object for a finished run. */
@@ -237,15 +246,56 @@ async function reportRunResultAsync(
   Log.log(JSON.stringify({ ...ran, followups }, null, 2));
 }
 
+// Only a restart takes down a working server. Keep --plan usable before EAS setup, but
+// check the same evaluated project config as the run before offering that command.
+async function restartBlockerAsync(
+  projectRoot: string,
+  plan: StartPlan,
+  options: DevOptions,
+  lock: DevServerLockInfo | null,
+  easLookupFailure?: string
+): Promise<string | null> {
+  if (plan.buildLocation?.runsOn === 'eas') {
+    try {
+      await assertEasProjectConfiguredAsync(projectRoot);
+    } catch (error) {
+      if (!(error instanceof CommandError)) throw error;
+      if (error.code === 'EAS_PROJECT_NOT_LINKED') {
+        return `This project is not linked to EAS. Link it with "${easCommandPrefix()} init", then check the plan again before stopping Metro.`;
+      }
+      return error.message;
+    }
+  }
+  if (easLookupFailure) {
+    return `Could not check for a matching EAS build: ${easLookupFailure}. Retry the plan before stopping Metro.`;
+  }
+  // Plain dev:stop returns as soon as Metro exits, even when the session still holds the lock.
+  if (
+    lock?.easPlatform &&
+    !lock.easOpenFinished &&
+    !(options.deviceBackend === 'eas' && options.open)
+  ) {
+    return 'The EAS Simulator session is still starting. Wait for it to finish, then check the plan again before stopping Metro.';
+  }
+  return null;
+}
+
 /** Print the `--plan` result with its follow-ups. */
-function emitPlanOnly(plan: StartPlan, state: ProjectState, options: DevOptions): void {
+function emitPlanOnly(
+  plan: StartPlan,
+  state: ProjectState,
+  options: DevOptions,
+  blocker: string | null
+): void {
   const followups = followUpsEnabled(options.followups)
     ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
       buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
         open: options.open,
+        blocker,
       })
     : [];
+  if (blocker) plan = { ...plan, reasons: [...plan.reasons, blocker] };
   emitStartPlan(plan, { mode: 'plan', json: options.json, followups });
   reportFollowUps('dev', followups, { json: options.json });
 }

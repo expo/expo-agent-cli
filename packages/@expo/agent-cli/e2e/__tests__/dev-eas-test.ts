@@ -428,8 +428,8 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     });
   }
 
-  function sessionBindingFile(projectRoot: string): string {
-    return cloudBindingFile(expoHomeOf(projectRoot), fs.realpathSync(projectRoot));
+  function sessionBindingFile(projectRoot: string, platform = 'ios'): string {
+    return cloudBindingFile(expoHomeOf(projectRoot), fs.realpathSync(projectRoot), platform);
   }
 
   async function easInvocationsAfterAsync(projectRoot: string, verb: string): Promise<string[][]> {
@@ -1277,6 +1277,52 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     expect(easInvocationArgs(projectRoot)).toContainEqual(fingerprintLookupArgs('ios', hash));
   });
 
+  it.each(['ios', 'android'])(
+    'defers a plain restart while the %s EAS session starts',
+    async (platform) => {
+      const projectRoot = await setupAsync('go-app', {
+        easScript: await slowSimulatorStartScriptAsync(10000),
+      });
+      const port = await freePortAsync();
+      const env = {
+        ...easRunEnv(projectRoot, port),
+        STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
+      };
+      const args = [
+        'dev',
+        `--${platform}`,
+        '--eas',
+        '--dev-client',
+        '--no-open',
+        '--plan',
+        '--json',
+      ];
+      try {
+        await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--eas', '--go', '--detach', '--json', '--port', String(port)],
+          { env }
+        );
+        expect(await waitForAsync(() => easRan(projectRoot, 'simulator'), 15000)).toBe(true);
+        const pending = await executeAgentCliAsync(projectRoot, args, { env });
+        const plan = JSON.parse(pending.stdout);
+        expect(plan.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+        expect(plan.followups[0].why).toContain('session is still starting');
+        expect(
+          await waitForAsync(() => fs.existsSync(sessionBindingFile(projectRoot, platform)), 20000)
+        ).toBe(true);
+        const ready = await executeAgentCliAsync(projectRoot, args, { env });
+        expect(JSON.parse(ready.stdout).followups[0].command).toContain('dev:stop &&');
+      } finally {
+        await executeAgentCliAsync(
+          projectRoot,
+          ['dev:stop', '--eas', '--json', '--timeout', '25s'],
+          { env }
+        );
+      }
+    }
+  );
+
   it.each([
     ['ios', true],
     ['android', true],
@@ -1352,6 +1398,26 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
             command: `npx @expo/agent-cli dev:stop${open ? ' --eas' : ''} && npx @expo/agent-cli dev --${platform} --eas${open ? '' : ' --no-open'} --json --port 19001 --detach --wait-ready`,
           }),
         ]);
+        if (!open) {
+          const args = ['dev', `--${platform}`, '--eas', '--no-open', '--plan', '--json'];
+          const config = path.join(projectRoot, 'unlinked.json');
+          await fs.promises.writeFile(config, JSON.stringify({ slug: 'unlinked' }));
+          for (const [extra, reason] of [
+            [{ STUB_EXPO_CONFIG_JSON: config }, 'not linked'],
+            [
+              { STUB_EAS_BUILD_LIST_EXIT: '1', STUB_EAS_BUILD_LIST_STDOUT: 'Access denied' },
+              'Access denied',
+            ],
+          ] as const) {
+            const blocked = await executeAgentCliAsync(projectRoot, args, {
+              env: { ...env, ...extra },
+            });
+            const retry = JSON.parse(blocked.stdout);
+            expect(retry.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+            expect(retry.followups[0].why).toContain(reason);
+            expect((await fetch(statusUrl)).ok).toBe(true);
+          }
+        }
       } finally {
         await killAsync(server);
       }

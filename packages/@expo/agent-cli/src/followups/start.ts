@@ -314,7 +314,11 @@ export function buildStartPlanFollowUps(
   /** The caller's `dev` arguments, which the command that runs the plan repeats. */
   callerArgv: readonly string[] = [],
   /** The run's device is on EAS, by `--eas` or the config, so the gate reads the session. */
-  { eas = false, open = true }: { eas?: boolean; open?: boolean } = {}
+  {
+    eas = false,
+    open = true,
+    blocker,
+  }: { eas?: boolean; open?: boolean; blocker?: string | null } = {}
 ): FollowUp[] {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a plan that stops on this
   // project's running dev server shows a rebuild after a restart. Otherwise the follow-up
@@ -322,6 +326,17 @@ export function buildStartPlanFollowUps(
   // stop in the same place. The smoke example needs a device platform, which `--web` is not: a web
   // caller gets the project's default by the rule the run's error uses.
   if (plan.devServerPort?.state === 'running') {
+    if (blocker) {
+      return [
+        {
+          id: 'dev-server-running',
+          command: rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv, {
+            preserveRunMode: true,
+          }),
+          why: blocker,
+        },
+      ];
+    }
     const { port } = plan.devServerPort;
     const smokePlatform =
       requestedPlatform === 'ios' || requestedPlatform === 'android'
