@@ -103,8 +103,9 @@ Agents grep the whole cache, so a version that no project uses any more adds wro
 
 - **A version leaves the cache 60 days after its last use.** A use is a sync that downloads or checks the version, a search that selects it, or an install that finds it in the cache. Each use sets `usedAt` in the manifest. The sync that runs under the lock deletes the versions past the limit, and prints their names on stderr. The “removes a version that no sync used for 60 days” sync test enforces this with a fake clock.
 - **The selected version and `latest` always stay.** A sync keeps both, whatever their `usedAt`.
-- **An old manifest loses nothing at once.** A version without `usedAt` gets the time of the first sync that reads it.
-- **A search records its use only when the lock is free.** A search never waits for a download only to write `usedAt`, and it writes at most once a day per version. A search on a cache it cannot write still works. Another project that searches a version at least once in 60 days keeps it.
+- **An old manifest loses nothing at once.** A version without `usedAt` gets the time of the first sync that reads it. So does a `usedAt` in the future, which only a wrong clock writes.
+- **An older CLI drops `usedAt`** when it syncs. The next sync of a newer CLI sets every version to that time. Mixing CLI versions delays a deletion, never causes an early one.
+- **A search records its use only when the lock is free.** A search never waits for a download only to write `usedAt`, and it writes at most once a day per version. A search on a cache it cannot write still works. Another project that searches a version at least once in 60 days keeps it. One race stays: a search that reads a version while another project's sync deletes it gets only shared hits once. Its next search finds the version missing and syncs it.
 - **A stop between the two steps loses nothing.** The entry leaves the manifest first, then the folder goes. A folder in `versions/` with no manifest entry is deleted by the next sync, or reinstalled when that sync selects it. The “deletes versions unused for 60 days and folders with no entry” cache test enforces both rules.
 
 ## SDK version selection

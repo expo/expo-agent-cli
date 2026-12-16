@@ -133,6 +133,7 @@ describe(linkLatestAsync, () => {
 
 const NOW = Date.parse('2026-12-01T00:00:00.000Z');
 const OLD = new Date(NOW - VERSION_RETENTION_MS - 1).toISOString();
+const FUTURE = new Date(NOW + 365 * 24 * 60 * 60 * 1000).toISOString();
 
 function makeManifest(bundles: DocsManifest['bundles']): DocsManifest {
   return { baseUrl: 'https://x', latest: 'v57.0.0', syncedAt: OLD, bundles };
@@ -141,13 +142,21 @@ function makeManifest(bundles: DocsManifest['bundles']): DocsManifest {
 describe(pruneVersionsAsync, () => {
   it('deletes versions unused for 60 days and folders with no entry, except the kept ones', async () => {
     const dir = makeTempDir();
-    for (const version of ['v52.0.0', 'v53.0.0', 'v55.0.0', 'v56.0.0', 'v57.0.0'] as const) {
+    for (const version of [
+      'v52.0.0',
+      'v53.0.0',
+      'v54.0.0',
+      'v55.0.0',
+      'v56.0.0',
+      'v57.0.0',
+    ] as const) {
       await installBundleAsync(dir, version, versionPages(version));
     }
     await linkLatestAsync(dir, 'v57.0.0');
     const manifest = makeManifest({
       shared: { sha256: 's', pages: 3 },
       'v53.0.0': { sha256: 'a', pages: 2, usedAt: OLD },
+      'v54.0.0': { sha256: 'f', pages: 2, usedAt: FUTURE },
       'v55.0.0': { sha256: 'b', pages: 2 },
       'v57.0.0': { sha256: 'c', pages: 2, usedAt: OLD },
     });
@@ -157,6 +166,7 @@ describe(pruneVersionsAsync, () => {
     expect(pruned).toEqual(['v53.0.0']);
     expect(fs.readdirSync(path.join(dir, 'versions')).sort()).toEqual([
       'latest',
+      'v54.0.0',
       'v55.0.0',
       'v56.0.0',
       'v57.0.0',
@@ -164,6 +174,7 @@ describe(pruneVersionsAsync, () => {
     expect(await readManifestAsync(dir)).toEqual(
       makeManifest({
         shared: { sha256: 's', pages: 3 },
+        'v54.0.0': { sha256: 'f', pages: 2, usedAt: new Date(NOW).toISOString() },
         'v55.0.0': { sha256: 'b', pages: 2, usedAt: new Date(NOW).toISOString() },
         'v57.0.0': { sha256: 'c', pages: 2, usedAt: OLD },
       })
@@ -185,6 +196,19 @@ describe(markVersionUsedAsync, () => {
     expect((await readManifestAsync(dir))!.bundles['v57.0.0']!.usedAt).toBe(OLD);
 
     await lock.release();
+    await markVersionUsedAsync(dir, 'v57.0.0', NOW);
+    expect((await readManifestAsync(dir))!.bundles['v57.0.0']!.usedAt).toBe(
+      new Date(NOW).toISOString()
+    );
+  });
+
+  it('writes now over a usedAt in the future', async () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(dir, { recursive: true });
+    await writeManifestAsync(
+      dir,
+      makeManifest({ 'v57.0.0': { sha256: 'c', pages: 2, usedAt: FUTURE } })
+    );
     await markVersionUsedAsync(dir, 'v57.0.0', NOW);
     expect((await readManifestAsync(dir))!.bundles['v57.0.0']!.usedAt).toBe(
       new Date(NOW).toISOString()

@@ -339,7 +339,7 @@ export async function installBundleAsync(
 }
 
 /**
- * Record that a search selected `version`. Best effort: when a sync holds the lock, nothing is
+ * Record that a search or an install selected `version`. Best effort: when a sync holds the lock, nothing is
  * written, and a search never waits for a download only to record its version.
  */
 export async function markVersionUsedAsync(
@@ -349,10 +349,9 @@ export async function markVersionUsedAsync(
 ): Promise<void> {
   const isFresh = (manifest: DocsManifest | null) => {
     const usedAt = manifest?.bundles[version]?.usedAt;
-    return (
-      !manifest?.bundles[version] ||
-      (usedAt != null && now - Date.parse(usedAt) < USED_AT_REFRESH_MS)
-    );
+    const age = usedAt == null ? NaN : now - Date.parse(usedAt);
+    // A `usedAt` in the future came from a wrong clock: write `now` over it.
+    return !manifest?.bundles[version] || (age >= 0 && age < USED_AT_REFRESH_MS);
   };
   if (isFresh(await readManifestAsync(dir))) {
     return;
@@ -375,7 +374,7 @@ export async function markVersionUsedAsync(
 /**
  * Delete each version that no sync or search selected for `VERSION_RETENTION_MS`, except `keep`.
  * Only call it while holding the lock. A version without `usedAt` gets `now`, so an old cache loses
- * nothing on its first sync with retention.
+ * nothing on its first sync with retention. A `usedAt` in the future gets `now` too.
  *
  * The entry leaves the manifest before the folder goes, so a stop between the two leaves a folder
  * with no entry. Such a folder is deleted here too, unless it is in `keep`: a sync reinstalls that one.
@@ -391,7 +390,9 @@ export async function pruneVersionsAsync(
   const stale: VersionBundleName[] = [];
   for (const name of versionNames(manifest.bundles)) {
     const entry = manifest.bundles[name]!;
-    entry.usedAt ??= new Date(now).toISOString();
+    if (entry.usedAt == null || Date.parse(entry.usedAt) > now) {
+      entry.usedAt = new Date(now).toISOString();
+    }
     if (!keep.includes(name) && now - Date.parse(entry.usedAt) > VERSION_RETENTION_MS) {
       stale.push(name);
       delete manifest.bundles[name];
