@@ -5,7 +5,9 @@ import {
   pageRelativeFile,
   parseBundle,
   parseDocsIndex,
+  sharedPageNote,
   versionNames,
+  withSharedPageNote,
   type BundleName,
 } from '../bundle';
 
@@ -128,5 +130,23 @@ describe(pageRelativeFile, () => {
     expect(() => pageRelativeFile(pagePath, bundle)).toThrow(
       expect.objectContaining({ code: 'DOCS_BUNDLE_INVALID' })
     );
+  });
+});
+
+describe(withSharedPageNote, () => {
+  const note = sharedPageNote('v58.0.0');
+
+  it('names the latest SDK and keeps the placeholder for the reader', () => {
+    expect(note).toBe(
+      '> This page describes the latest Expo SDK (v58.0.0). For an older SDK, check each API in versions/<your SDK>/ before you use it.'
+    );
+  });
+
+  it.each([
+    ['after the frontmatter', '---\ntitle: A\n---\n# A\n', `---\ntitle: A\n---\n${note}\n\n# A\n`],
+    ['at the top without frontmatter', '# A\n', `${note}\n\n# A\n`],
+    ['at the top with an unclosed frontmatter', '---\n# A', `${note}\n\n---\n# A`],
+  ])('puts the note %s', (_case, content, expected) => {
+    expect(withSharedPageNote(content, 'v58.0.0')).toBe(expected);
   });
 });

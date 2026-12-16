@@ -1,3 +1,4 @@
+import { withSharedPageNote } from '../bundle';
 import { parsePage, searchRegex, searchTerms, type DocPage } from '../search';
 
 const camera: DocPage = {
@@ -100,6 +101,23 @@ describe(parsePage, () => {
         .map((line) => line.text)
     ).toEqual(['# Nested', '## Real heading']);
   });
+
+  it.each([overview, noFrontmatter])(
+    'skips the latest-SDK note of $path and keeps the line numbers of the file',
+    (source) => {
+      const noted = { ...source, content: withSharedPageNote(source.content, 'v58.0.0') };
+      const lines = noted.content.split('\n');
+      const page = parsePage(noted);
+      expect(page.body.map((line) => line.text)).toEqual(
+        parsePage(source)
+          .body.map((line) => line.text)
+          .toSpliced(0, 0, '')
+      );
+      expect(page.body.every((line) => lines[line.number - 1] === line.text)).toBe(true);
+      expect(searchTerms([noted], 'latest sdk', 10)).toEqual([]);
+      expect(searchRegex([noted], /older SDK/i, 10)).toEqual([]);
+    }
+  );
 
   it('falls back to the first heading for a page without frontmatter', () => {
     expect(parsePage(noFrontmatter).title).toBe('Home');

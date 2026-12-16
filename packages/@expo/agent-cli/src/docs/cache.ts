@@ -33,6 +33,8 @@ export interface ManifestBundle {
   pages: number;
   /** When a sync or a search last selected this version. Only on version bundles. */
   usedAt?: string;
+  /** Shared only: the SDK its pages' note names. */
+  latest?: VersionBundleName;
 }
 
 /**
@@ -82,7 +84,11 @@ export async function readManifestAsync(dir: string): Promise<DocsManifest | nul
       typeof entry?.sha256 === 'string' &&
       typeof entry?.pages === 'number'
     ) {
-      bundles[name] = { sha256: entry.sha256, pages: entry.pages };
+      bundles[name] = {
+        sha256: entry.sha256,
+        pages: entry.pages,
+        ...(isVersionBundleName(entry.latest) && { latest: entry.latest }),
+      };
       if (typeof entry.usedAt === 'string' && !Number.isNaN(Date.parse(entry.usedAt))) {
         bundles[name].usedAt = entry.usedAt;
       }

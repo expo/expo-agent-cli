@@ -247,7 +247,7 @@ describe(readManifestAsync, () => {
       latest: 'v57.0.0' as const,
       syncedAt: '2026-09-30T00:00:00.000Z',
       bundles: {
-        shared: { sha256: 'a', pages: 3 },
+        shared: { sha256: 'a', pages: 3, latest: 'v57.0.0' as const },
         'v57.0.0': { sha256: 'b', pages: 2, usedAt: '2026-09-30T00:00:00.000Z' },
       },
     };

@@ -1,5 +1,6 @@
 // @ref llp/0030-local-docs.rfc.md §Commands — the ranking of `docs:search`, as pure functions.
 import { nextFence } from '../utils/markdownFence';
+import { SHARED_PAGE_NOTE_PREFIX } from './bundle';
 
 /** One page as the cache holds it: the site path and the Markdown of `<path>.md`. */
 export interface DocPage {
@@ -54,15 +55,19 @@ export function parsePage(page: DocPage): ParsedPage {
     }
   }
   let fence: string | null = null;
-  const body = lines.slice(bodyStart).map((text, index) => {
-    const before = fence;
-    fence = nextFence(text, fence);
-    return {
-      number: bodyStart + index + 1,
-      text,
-      heading: before == null && fence == null && /^#{1,6}\s/.test(text),
-    };
-  });
+  const body = lines
+    .slice(bodyStart)
+    .map((text, index) => {
+      const before = fence;
+      fence = nextFence(text, fence);
+      return {
+        number: bodyStart + index + 1,
+        text,
+        heading: before == null && fence == null && /^#{1,6}\s/.test(text),
+      };
+    })
+    // The latest-SDK note that sync puts on every shared page is not page text.
+    .filter((line, index) => !(index === 0 && line.text.startsWith(SHARED_PAGE_NOTE_PREFIX)));
   const h1 = body.find((line) => line.heading && /^#\s/.test(line.text))?.text.replace(/^#\s+/, '');
   return {
     path: page.path,
