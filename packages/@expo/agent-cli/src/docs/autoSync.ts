@@ -8,7 +8,7 @@ import { projectSdkVersionAsync } from '../project/nodeModules';
 import { env } from '../utils/env';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
 import { versionMajor, versionNames, type VersionBundleName } from './bundle';
-import { docsCacheDir, readManifestAsync, versionDir } from './cache';
+import { docsCacheDir, markVersionUsedAsync, readManifestAsync, versionDir } from './cache';
 import { docsBaseUrl, syncDocsAsync } from './sync';
 import { isNewerThanKnown, requestedVersion, selectSdkVersion } from './version';
 
@@ -111,6 +111,7 @@ export async function refreshDocsAfterInstallAsync(projectRoot: string): Promise
             available: known,
           }).version;
     if (manifest.bundles[wanted] && fs.existsSync(versionDir(dir, wanted))) {
+      await markVersionUsedAsync(dir, wanted).catch(() => {});
       return false;
     }
     return startBackgroundDocsSync(wanted);

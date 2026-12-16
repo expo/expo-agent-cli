@@ -12,11 +12,15 @@ import {
   linkLatestAsync,
   LOCK_FILE,
   MANIFEST_FILE,
+  markVersionUsedAsync,
+  pruneVersionsAsync,
   readDocPagesAsync,
   readManifestAsync,
   reclaimLockAsync,
   removeLeftoversAsync,
+  VERSION_RETENTION_MS,
   writeManifestAsync,
+  type DocsManifest,
 } from '../cache';
 import { cleanupTempDirs, makeTempDir, page, sharedPages, versionPages } from './docsFixtures';
 
@@ -127,6 +131,67 @@ describe(linkLatestAsync, () => {
   });
 });
 
+const NOW = Date.parse('2026-12-01T00:00:00.000Z');
+const OLD = new Date(NOW - VERSION_RETENTION_MS - 1).toISOString();
+
+function makeManifest(bundles: DocsManifest['bundles']): DocsManifest {
+  return { baseUrl: 'https://x', latest: 'v57.0.0', syncedAt: OLD, bundles };
+}
+
+describe(pruneVersionsAsync, () => {
+  it('deletes versions unused for 60 days and folders with no entry, except the kept ones', async () => {
+    const dir = makeTempDir();
+    for (const version of ['v52.0.0', 'v53.0.0', 'v55.0.0', 'v56.0.0', 'v57.0.0'] as const) {
+      await installBundleAsync(dir, version, versionPages(version));
+    }
+    await linkLatestAsync(dir, 'v57.0.0');
+    const manifest = makeManifest({
+      shared: { sha256: 's', pages: 3 },
+      'v53.0.0': { sha256: 'a', pages: 2, usedAt: OLD },
+      'v55.0.0': { sha256: 'b', pages: 2 },
+      'v57.0.0': { sha256: 'c', pages: 2, usedAt: OLD },
+    });
+
+    const pruned = await pruneVersionsAsync(dir, manifest, ['v56.0.0', 'v57.0.0'], NOW);
+
+    expect(pruned).toEqual(['v53.0.0']);
+    expect(fs.readdirSync(path.join(dir, 'versions')).sort()).toEqual([
+      'latest',
+      'v55.0.0',
+      'v56.0.0',
+      'v57.0.0',
+    ]);
+    expect(await readManifestAsync(dir)).toEqual(
+      makeManifest({
+        shared: { sha256: 's', pages: 3 },
+        'v55.0.0': { sha256: 'b', pages: 2, usedAt: new Date(NOW).toISOString() },
+        'v57.0.0': { sha256: 'c', pages: 2, usedAt: OLD },
+      })
+    );
+  });
+});
+
+describe(markVersionUsedAsync, () => {
+  it('records the version, unless a sync holds the lock', async () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(dir, { recursive: true });
+    await writeManifestAsync(
+      dir,
+      makeManifest({ 'v57.0.0': { sha256: 'c', pages: 2, usedAt: OLD } })
+    );
+
+    const lock = await acquireDocsLockAsync(dir);
+    await markVersionUsedAsync(dir, 'v57.0.0', NOW);
+    expect((await readManifestAsync(dir))!.bundles['v57.0.0']!.usedAt).toBe(OLD);
+
+    await lock.release();
+    await markVersionUsedAsync(dir, 'v57.0.0', NOW);
+    expect((await readManifestAsync(dir))!.bundles['v57.0.0']!.usedAt).toBe(
+      new Date(NOW).toISOString()
+    );
+  });
+});
+
 describe(readDocPagesAsync, () => {
   it('reads the shared pages and one version, never through versions/latest', async () => {
     const dir = makeTempDir();
@@ -157,7 +222,10 @@ describe(readManifestAsync, () => {
       baseUrl: 'https://x',
       latest: 'v57.0.0' as const,
       syncedAt: '2026-09-30T00:00:00.000Z',
-      bundles: { shared: { sha256: 'a', pages: 3 } },
+      bundles: {
+        shared: { sha256: 'a', pages: 3 },
+        'v57.0.0': { sha256: 'b', pages: 2, usedAt: '2026-09-30T00:00:00.000Z' },
+      },
     };
     await writeManifestAsync(dir, manifest);
     expect(await readManifestAsync(dir)).toEqual(manifest);

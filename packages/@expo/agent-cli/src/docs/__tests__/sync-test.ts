@@ -125,6 +125,35 @@ describe(syncDocsAsync, () => {
     ]);
   });
 
+  it('removes a version that no sync used for 60 days, and keeps the selected and latest ones', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const day = 24 * 60 * 60_000;
+    const start = Date.parse('2026-10-01T00:00:00.000Z');
+    const host = fakeHost();
+    const dir = makeTempDir();
+    const progress = vi.fn();
+    try {
+      vi.setSystemTime(start);
+      await syncWith(host, dir, { sdkFlag: '55' });
+
+      vi.setSystemTime(start + 59 * day);
+      await syncWith(host, dir, { progress });
+      expect(Object.keys((await readManifestAsync(dir))!.bundles)).toContain('v55.0.0');
+
+      vi.setSystemTime(start + 61 * day);
+      await syncWith(host, dir, { progress });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(fs.readdirSync(path.join(dir, 'versions')).sort()).toEqual(['latest', 'v57.0.0']);
+    expect((await readManifestAsync(dir))!.bundles).toEqual({
+      shared: expect.anything(),
+      'v57.0.0': expect.objectContaining({ usedAt: new Date(start + 61 * day).toISOString() }),
+    });
+    expect(progress).toHaveBeenCalledWith(expect.stringContaining('Removed the v55.0.0 docs'));
+  });
+
   it(`uses the project's SDK`, async () => {
     const result = await syncWith(fakeHost(), makeTempDir(), { projectSdkVersion: '55.0.3' });
     expect(result.selection).toEqual({
