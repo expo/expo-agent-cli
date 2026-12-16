@@ -807,19 +807,68 @@ async function onPlatformAsync(platform: 'ios' | 'android') {
 }
 
 describe('runtime:reload with a persistent debugger page', () => {
+  it('rechecks recipients after probing Metro, before broadcasting', async () => {
+    const { root, env, target } = await onPlatformAsync('ios');
+    const other = runtimeTarget('android', { deviceName: 'sdk_gphone64_arm64 - 15 - API 35' });
+    const own = {
+      ...target,
+      reactNative: {
+        logicalDeviceId: target.id,
+        capabilities: { supportsMultipleDebuggers: true },
+      },
+    };
+    let probed = false;
+    const stub = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: () => (probed ? [other] : [own]),
+      inspectorEvaluate: () => {
+        probed = true;
+        return 100;
+      },
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'runtime:reload',
+          '--ios',
+          '--method',
+          'dev-server',
+          '--dev-server-url',
+          stub.url,
+          '--timeout',
+          '4s',
+        ],
+        { env, reject: false }
+      );
+      expect(probed).toBe(true);
+      expect(stub.broadcasts()).toBe(0);
+      expect(result.exitCode, result.all).toBe(20);
+    } finally {
+      await stub.close();
+    }
+  });
+
   it.each([
     { platform: 'ios', method: 'dev-server', outcome: 'new bundle' },
     { platform: 'android', method: 'auto', outcome: 'new bundle' },
     { platform: 'ios', method: 'dev-server', outcome: 'same bundle' },
+    { platform: 'android', method: 'dev-server', outcome: 'invalid timestamp' },
     { platform: 'android', method: 'dev-server', outcome: 'no Metro require' },
   ] as const)(
     '$platform $method with peer churn and $outcome',
     async ({ platform, method, outcome }) => {
       const { root, env, target } = await onPlatformAsync(platform);
+      const log = path.join(root, '.expo', 'dev', 'logs', 'dev-detached.log');
+      if (outcome === 'same bundle') {
+        await fs.promises.mkdir(path.dirname(log), { recursive: true });
+        await fs.promises.writeFile(log, 'Starting Metro Bundler\n');
+      }
       const before = appRuntime({ __r() {}, __BUNDLE_START_TIME__: 100 });
       const after = appRuntime({
         __r: outcome === 'no Metro require' ? undefined : () => {},
-        __BUNDLE_START_TIME__: outcome === 'same bundle' ? 100 : 200,
+        __BUNDLE_START_TIME__:
+          outcome === 'same bundle' ? 100 : outcome === 'invalid timestamp' ? '200' : 200,
       });
       const stub = await startStubDevServerAsync({
         projectRoot: root,
@@ -833,8 +882,16 @@ describe('runtime:reload with a persistent debugger page', () => {
           },
         ],
         reloadTargets: 'stale',
-        inspectorEvaluate: (expression) =>
-          (stub.broadcasts() ? after : before).evaluate(expression),
+        inspectorEvaluate: (expression) => {
+          // A bundle served during the baseline probe predates dispatch and cannot prove it.
+          if (outcome === 'same bundle' && !stub.broadcasts()) {
+            fs.appendFileSync(
+              log,
+              'iOS Bundled 25ms node_modules/expo-router/entry.js (1 module)\n'
+            );
+          }
+          return (stub.broadcasts() ? after : before).evaluate(expression);
+        },
       });
       try {
         const result = await executeAgentCliAsync(

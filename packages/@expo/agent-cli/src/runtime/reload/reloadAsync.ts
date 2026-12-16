@@ -498,6 +498,18 @@ async function climbLadderAsync(
   const { targetSelection } = devServer;
   if (refusal != null) return refusedLadder(devServer);
 
+  // Probe only preflight's own apps, before rechecking the broadcast recipients and marking
+  // the log. A slow inspector must not widen either window.
+  const bundleStarts =
+    (options.method === 'auto' || options.method === 'dev-server') &&
+    devServer.classifiedTargets.read.length === devServer.targets.length
+      ? await readBundleStartsAsync(
+          devServer.classifiedTargets.read,
+          targetSelection,
+          remainingMs()
+        )
+      : undefined;
+
   // Read as late as possible, and always again rather than reusing the discovery probe: these
   // ids are what "the app came back" is measured against, and anything that reloaded the app in
   // the meantime — a save the watcher picked up — would otherwise be credited to this command.
@@ -532,7 +544,6 @@ async function climbLadderAsync(
   let device: NavigateDevice | null = null;
   let cloudUrl: string | null = null;
   let rungOne: RungOneOutcome | null = null;
-  let bundleStarts: ReadonlyMap<string, number> | undefined;
   /**
    * Why rung 1 did not prove the reload, or null when it did or did not run.
    *
@@ -551,9 +562,6 @@ async function climbLadderAsync(
   // answer — not `--eas`, not the location of the device — is what picks the rung. A pinned
   // `--method` skips this, as a pinned method always has.
   if (options.method === 'auto' || options.method === 'dev-server') {
-    if (prepared.policy.mechanism === 'broadcast' && prepared.policy.reachedOutside === 0) {
-      bundleStarts = await readBundleStartsAsync(prepared.classifiedTargets.read, remainingMs());
-    }
     rungOne = await runRungOneAsync(devServerUrl, { prepared, budgetMs: remainingMs() });
     attempts.push(rungOne.attempt);
     // @ref llp/0005 §How it reloads — F97. A delivered or acted reload is a mechanism that ran;
@@ -651,7 +659,10 @@ async function climbLadderAsync(
     prepared,
     rungOne,
     bundleMark,
-    bundleStarts,
+    bundleStarts:
+      prepared.policy.mechanism === 'broadcast' && prepared.policy.reachedOutside === 0
+        ? bundleStarts
+        : undefined,
     observedApps,
     mechanismProof,
     actionConnection,
