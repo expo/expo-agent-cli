@@ -7,10 +7,12 @@ import {
   refreshDeviceInventoryAsync,
   type TargetSelection,
 } from '../targetSelection';
+import { collisionSocketLiveAsync } from '../targetLiveness';
 import { scopedListClassifier } from '../waitReady';
 import { makeDeviceInventory, makeTarget, makeTargetSelection } from './targetSelectionFixtures';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
+vi.mock('../targetLiveness', () => ({ collisionSocketLiveAsync: vi.fn(async () => true) }));
 vi.mock('../../utils/spawnCapture', () => ({ spawnCaptureAsync: vi.fn() }));
 
 const target = makeTarget();
@@ -220,6 +222,15 @@ describe('an EAS app sharing a local simulator name', () => {
       return tools.simctl(args.slice(1));
     });
   }
+
+  it('rechecks the same page after an open when the debugger stopped answering', async () => {
+    stubSimulator(() => ({ stdout: header, stderr: '', exitCode: 0 }));
+    const inventory = await deviceInventoryForSelectionAsync([target], selection, null);
+    expect(classifyTargets([target], selection, inventory).read).toEqual([target]);
+    const classify = scopedListClassifier(selection, inventory, [target], null);
+    vi.mocked(collisionSocketLiveAsync).mockResolvedValueOnce(false);
+    expect((await classify([target], Date.now() + 5000)).read).toEqual([]);
+  });
 
   it('discards the collision exception when discovery adds a stronger candidate', async () => {
     stubSimulator(() => ({ stdout: header, stderr: '', exitCode: 0 }));

@@ -392,13 +392,27 @@ export async function prepareRungOneAsync(
   if (!probe.reachable) {
     return keep(`the dev server's target list could not be read again (${probe.reason})`);
   }
-  const deviceInventory = await deviceInventoryForSelectionAsync(
-    probe.targets,
-    targetSelection,
-    projectRoot,
-    devServerUrl,
-    left()
-  );
+  const readInventory = () =>
+    deviceInventoryForSelectionAsync(
+      probe.targets,
+      targetSelection,
+      projectRoot,
+      devServerUrl,
+      left()
+    );
+  let deviceInventory = await readInventory();
+  if (deviceInventory.absentLocally === 'unknown') {
+    // Retry once inside the same budget. Never broadcast on stale preflight evidence.
+    if (Date.now() < deadline) deviceInventory = await readInventory();
+    if (deviceInventory.absentLocally === 'unknown') {
+      return prepareRungOne(
+        probe.targets,
+        targetSelection,
+        deviceInventory,
+        'the local app or its debugger could not be checked again'
+      );
+    }
+  }
   if (
     preflight &&
     deviceFactsLost(probe.targets, targetSelection, preflight.deviceInventory, deviceInventory)

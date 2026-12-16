@@ -34,6 +34,7 @@ import {
   freePortAsync,
   waitForDevLockAsync,
 } from '../utils';
+import { startStubDevServerAsync } from '../stubDevServer';
 import { expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import { BOOTED_SIMULATOR, installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
 
@@ -1063,7 +1064,11 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
         bind: false,
         runningAppIds: [],
       });
-      const target = expoGoRuntimeTarget(platform);
+      // Expo Go can accept a debugger handshake without supporting Runtime.evaluate.
+      const inspector = await startStubDevServerAsync({ inspectorSocket: 'no-debugger' });
+      const target = expoGoRuntimeTarget(platform, {
+        webSocketDebuggerUrl: `ws://127.0.0.1:${inspector.port}/inspector/debug?device=${platform}&page=1`,
+      });
       const adb = await installStubAdbAsync(projectRoot, target.appId, { bound: false });
       try {
         const result = await executeAgentCliAsync(
@@ -1073,6 +1078,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
             env: {
               ...easRunEnv(projectRoot, 8534),
               ...adb.env,
+              STUB_ADB_PACKAGE_IMPORTANCE: '1000',
               STUB_EXPO_TARGETS: JSON.stringify([target]),
               STUB_SIM_PLATFORM: platform.toUpperCase(),
               AGENT_CLI_DEV_APP_WAIT_MS: '5000',
@@ -1085,6 +1091,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
           app: { attached: true, loaded: null },
         });
       } finally {
+        await inspector.close();
         await cleanUpAsync(projectRoot);
       }
     }

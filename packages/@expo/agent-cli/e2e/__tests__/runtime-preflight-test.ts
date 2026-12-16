@@ -103,7 +103,12 @@ describe.each(['ios', 'android'] as const)(
         runningAppIds: [],
       });
       const adb = await installStubAdbAsync(root, target.appId, { bound: false });
-      env = { ...adb.env, AGENT_CLI_NO_DEVICE: '0', STUB_SIM_PLATFORM: platform.toUpperCase() };
+      env = {
+        ...adb.env,
+        STUB_ADB_PACKAGE_IMPORTANCE: '1000',
+        AGENT_CLI_NO_DEVICE: '0',
+        STUB_SIM_PLATFORM: platform.toUpperCase(),
+      };
       server = await startStubDevServerAsync({
         projectRoot: root,
         targets: [target],
@@ -158,6 +163,64 @@ describe.each(['ios', 'android'] as const)(
       expect(JSON.parse(result.stdout), result.all).toMatchObject(expected);
     });
 
+    it.each(['none', 'missing-page'] as const)(
+      'does not attach to a stale local registration (%s)',
+      async (inspectorSocket) => {
+        const stale = await startStubDevServerAsync({
+          projectRoot: root,
+          targets: [target],
+          manifestOrigin: 'https://stub-tunnel.example',
+          inspectorSocket,
+        });
+        try {
+          const result = await executeAgentCliAsync(
+            root,
+            [
+              'navigate',
+              'exp://stub-tunnel.example/--/notes',
+              '--eas',
+              `--${platform}`,
+              '--attach-timeout',
+              '500ms',
+              '--dev-server-url',
+              stale.url,
+              '--json',
+            ],
+            { env, reject: false }
+          );
+          expect(result.exitCode, result.all).toBe(22);
+          expect(JSON.parse(result.stdout).attached).toBe(false);
+        } finally {
+          await stale.close();
+        }
+      }
+    );
+
+    if (platform === 'ios') {
+      it('retries a lost process observation before reloading', async () => {
+        const result = await executeAgentCliAsync(
+          root,
+          [
+            'runtime:reload',
+            '--ios',
+            '--eas',
+            '--method',
+            'dev-server',
+            '--timeout',
+            '3s',
+            '--json',
+          ],
+          {
+            env: { ...env, STUB_LAUNCHCTL_FAIL_SECOND: path.join(root, 'process-reads') },
+            reject: false,
+          }
+        );
+        expect(JSON.parse(result.stdout).verifiedBy, result.all).toBe('message-socket-peers');
+      });
+    }
+
+    // Android's main process can be named <package>:ui. In that case pidof <package> misses
+    // it, while package-importance still reports a running app.
     it.each(['running', 'bound'])(
       'skips a matching local app when the process is running or the device is bound (%s)',
       async (state) => {
@@ -180,7 +243,7 @@ describe.each(['ios', 'android'] as const)(
             '2s',
             '--json',
           ],
-          { env: { ...env, STUB_ADB_PIDOF: bound ? '' : '123' }, reject: false }
+          { env: { ...env, STUB_ADB_PACKAGE_IMPORTANCE: bound ? '1000' : '100' }, reject: false }
         );
         expect(JSON.parse(result.stdout).skippedApps, result.all).toEqual([
           { deviceName: target.deviceName, group: 'other-device' },

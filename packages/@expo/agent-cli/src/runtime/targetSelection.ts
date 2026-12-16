@@ -6,9 +6,10 @@
 // device tools report, and the run's scope, which is the caller's decision. `classifyTargets` is the
 // one function that combines them, so every runtime read places a target the same way.
 
-import { resolveAdb } from '../device/adb';
+import { runAdbAsync } from '../device/adb';
+import { quoteForDeviceShell } from '../navigate/deepLink';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
-import { probeAndroidProcessAsync } from './appProcess';
+import { collisionSocketLiveAsync } from './targetLiveness';
 import type { BoundDevice } from '../deviceBinding/types';
 import { liveAndroidSerial, liveIosBindings, type LiveIosBinding } from '../deviceBinding/records';
 import { SIMCTL_TIMEOUT_MS } from '../device/simulators';
@@ -40,7 +41,7 @@ export interface DeviceInventory {
   /** A device bound here can claim a matching target even before its process starts. */
   androidSerial?: string | null;
   /** A target absent on every matching device, or unknown when a process check needs a retry. */
-  absentLocally?: Pick<CdpTarget, 'id' | 'deviceName' | 'appId'> | 'unknown' | null;
+  absentLocally?: CdpTarget | 'unknown' | null;
 }
 
 /** Facts that know nothing, for a run that did not need to ask the device tools. */
@@ -394,6 +395,7 @@ export function classifyTargets(
     absent &&
     absent !== 'unknown' &&
     candidate.id === absent.id &&
+    candidate.webSocketDebuggerUrl === absent.webSocketDebuggerUrl &&
     candidate.deviceName === absent.deviceName &&
     candidate.appId === absent.appId
   ) {
@@ -472,6 +474,18 @@ async function simulatorAppAbsentAsync(
   return true;
 }
 
+/** ActivityManager counts all processes of the package, including a custom android:process.
+ * Only IMPORTANCE_GONE establishes absence. Older shells without the command stay inconclusive.
+ */
+async function androidAppAbsentAsync(serial: string, appId: string, timeoutMs?: number) {
+  const { exitCode, stdout, stderr } = await runAdbAsync(
+    ['-s', serial, 'shell', 'am', 'package-importance', quoteForDeviceShell(appId)],
+    { timeoutMs }
+  );
+  if (exitCode !== 0 || stderr.trim() || !/^\d+$/.test(stdout.trim())) return null;
+  return stdout.trim() === '1000';
+}
+
 /**
  * A booted device can share the session's name. Fall back only when the normal selection found
  * no candidate, and the matching devices are neither bound here nor running the listed app.
@@ -494,20 +508,16 @@ export async function findNameCollisionAsync(
     android.some((device) => device.serial === inventory.androidSerial)
   )
     return null;
+  const deadline = timeoutMs == null ? null : Date.now() + timeoutMs;
   const checks = await Promise.all([
     ...simulators.map((sim) => simulatorAppAbsentAsync(sim.udid, appId, timeoutMs)),
-    ...android.map(async (device) => {
-      const running = await probeAndroidProcessAsync(
-        resolveAdb().bin,
-        device.serial,
-        appId,
-        timeoutMs
-      );
-      return running == null ? null : !running;
-    }),
+    ...android.map((device) => androidAppAbsentAsync(device.serial, appId, timeoutMs)),
   ]);
   if (!checks.length || checks.includes(false)) return null;
-  return checks.includes(null) ? 'unknown' : target;
+  if (checks.includes(null)) return 'unknown';
+  // A local app can leave its registration in Metro after it exits.
+  const remaining = deadline == null ? undefined : Math.max(1, deadline - Date.now());
+  return (await collisionSocketLiveAsync(target, remaining)) ? target : 'unknown';
 }
 
 /**

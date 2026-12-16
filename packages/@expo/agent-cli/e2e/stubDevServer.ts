@@ -95,7 +95,7 @@ export type StubDevServerOptions = {
    * Android emulator, 2026-08-22, recorded in `createDefaultTargetSelector`], and it is the state
    * that makes `--fail-on-error` exit 22 rather than report health nothing observed.
    */
-  inspectorSocket?: 'live' | 'none' | 'no-debugger';
+  inspectorSocket?: 'live' | 'none' | 'no-debugger' | 'missing-page';
   /**
    * What a `Page.reload` sent to a `live` inspector socket does.
    *
@@ -453,7 +453,10 @@ export async function startStubDevServerAsync({
     inspectorSocket === 'none' ? null : new WebSocketServer({ noServer: true });
   // A runtime with no debugger: the socket is there, and every method it is asked for comes back
   // `-32601`. `live` stays silent instead, which is a runtime that is being asked nothing.
-  if (inspectorSocket === 'no-debugger') {
+  if (inspectorSocket === 'missing-page') {
+    // React Native's Device.handleDebuggerConnection rejects a missing page after upgrade.
+    inspectorServer?.on('connection', (socket) => socket.close(1011, 'Page not found'));
+  } else if (inspectorSocket === 'no-debugger') {
     inspectorServer?.on('connection', (socket: WebSocket, request: IncomingMessage) => {
       const device = new URL(request.url ?? '/', 'http://stub').searchParams.get('device') ?? '';
       socket.on('message', (data) => {
