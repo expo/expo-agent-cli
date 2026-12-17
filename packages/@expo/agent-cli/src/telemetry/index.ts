@@ -9,11 +9,7 @@ import type { CommandTelemetry } from './types';
  * Hand off immediately so long-running commands and explicit process.exit paths are covered
  * without adding signal handlers or changing the CLI's shutdown behavior.
  */
-export function recordCommand(
-  command: string,
-  version: string,
-  parentCommand: string | undefined = getParentCommand()
-): void {
+export function recordCommand(command: string, version: string): void {
   try {
     if (isTelemetryDisabled() || env.EXPO_OFFLINE) {
       return;
@@ -21,6 +17,7 @@ export function recordCommand(
 
     const { spawn } = require('node:child_process') as typeof import('node:child_process');
     const path = require('node:path') as typeof import('node:path');
+    const parentCommand = getParentCommand();
     const record: CommandTelemetry = {
       command,
       version,

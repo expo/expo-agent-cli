@@ -39,10 +39,10 @@ detection and tolerates failure. [observed in agent-cli-detector 0.1.7 and sandb
 ## Process boundary and latency
 
 The launcher hands only the canonical command, version, timestamp, and optional inherited parent
-command to a separately bundled Node
-worker as one JSON argument. It uses ignored stdio, `detached: true`, and `unref()`. No telemetry
-network request, detector call, settings read, or flush happens in the command process. The small
-spawn cost is paid once. Passing a small record directly avoids a temporary queue file.
+command to a separately bundled Node worker as one JSON argument. It uses ignored stdio,
+`detached: true`, and `unref()`. No telemetry network request, detector call, settings read, or
+flush happens in the command process. The small spawn cost is paid once. Passing a small record
+directly avoids a temporary queue file.
 
 Unlike Expo's short-command exit queue, the handoff occurs at invocation. This covers long-running
 commands and explicit exits without signal hooks or changes to existing shutdown behavior. The

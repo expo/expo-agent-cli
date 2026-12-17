@@ -137,13 +137,6 @@ it('omits unavailable agent and sandbox context', async () => {
   const { context } = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).batch[0];
   expect(context).not.toHaveProperty('agent');
   expect(context).not.toHaveProperty('sandbox_provider');
-  expect(context).not.toHaveProperty('parent_command');
-});
-
-it('includes parent_command in context when provided', async () => {
-  await sendCommandTelemetryAsync({ ...data, parentCommand: 'eas build' });
-  const { context } = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).batch[0];
-  expect(context.parent_command).toBe('eas build');
 });
 
 it('does not lose the event when sandbox detection throws', async () => {

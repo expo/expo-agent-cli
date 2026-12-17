@@ -1,24 +1,12 @@
 import { getParentCommand, markAsParentCommand } from '../parentCommand';
 
-beforeEach(() => {
-  vi.stubEnv('__EXPO_PARENT_COMMAND', undefined);
-});
-
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it('reads the inherited parent command, then marks child processes', () => {
-  vi.stubEnv('__EXPO_PARENT_COMMAND', 'eas build');
-
-  expect(markAsParentCommand('expo-agent-cli prebuild')).toBe('eas build');
-
-  expect(getParentCommand()).toBe('eas build');
-  expect(process.env.__EXPO_PARENT_COMMAND).toBe('expo-agent-cli prebuild');
-});
-
-it.each([undefined, ''])('has no parent command when the inherited value is %j', (value) => {
-  vi.stubEnv('__EXPO_PARENT_COMMAND', value);
+// The inherited and unset cases are covered end to end in e2e/__tests__/telemetry-test.ts.
+it('has no parent command when the inherited value is empty', () => {
+  vi.stubEnv('__EXPO_PARENT_COMMAND', '');
 
   markAsParentCommand('expo-agent-cli prebuild');
 

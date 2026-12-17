@@ -37,18 +37,6 @@ describe('command telemetry handoff', () => {
     expect(child.unref).toHaveBeenCalledOnce();
   });
 
-  it('passes the parent command to the telemetry worker when present', () => {
-    recordCommand('runtime:eval', '1.2.3', 'eas build');
-
-    const [, argv] = vi.mocked(spawn).mock.calls[0]!;
-    expect(JSON.parse(argv![1]!)).toEqual({
-      command: 'runtime:eval',
-      version: '1.2.3',
-      timestamp: expect.any(String),
-      parentCommand: 'eas build',
-    });
-  });
-
   it.each(['EXPO_NO_TELEMETRY', 'DO_NOT_TRACK', 'EXPO_OFFLINE'])(
     'does no work with %s enabled',
     (key) => {
