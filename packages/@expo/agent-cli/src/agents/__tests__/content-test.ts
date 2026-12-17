@@ -51,9 +51,10 @@ describe(generateAgentsMdBlock, () => {
     expect(block).toContain('## Expo docs');
     expect(block.indexOf('## Commands')).toBeLessThan(block.indexOf('## Expo docs'));
     expect(block.indexOf('## Expo docs')).toBeLessThan(block.indexOf('## Expo skills'));
-    expect(block).toContain('`npx @expo/agent-cli docs:sync` downloads them');
-    expect(block).toContain('open `<path>.md` in the docs directory that `docs:sync` printed');
-    expect(block).toContain('`npx @expo/agent-cli docs:search <query>`');
+    const search = block.indexOf('`npx @expo/agent-cli docs:search <query>`');
+    expect(search).toBeGreaterThan(block.indexOf('## Expo docs'));
+    expect(search).toBeLessThan(block.indexOf('`npx @expo/agent-cli docs:sync`'));
+    expect(block).toContain('open `<path>.md` under the docs root');
     expect(block).not.toContain('agent-cli/docs');
   });
 
