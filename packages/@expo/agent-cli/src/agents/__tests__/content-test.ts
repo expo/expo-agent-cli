@@ -63,11 +63,11 @@ describe(generateAgentsMdBlock, () => {
     });
 
     expect(block.indexOf('## Expo skills')).toBeLessThan(block.indexOf('## Feedback'));
-    expect(block).toContain('`npx @expo/agent-cli feedback --help` gives the categories');
+    expect(block).toContain('`npx @expo/agent-cli feedback`');
     expect(block).not.toContain('Example: `npx @expo/agent-cli feedback');
-    expect(block).toContain(
-      'Ask the user for consent before you send feedback. Show them the message.'
-    );
+    expect(block).toContain('Never include secrets or personal data.');
+    expect(block).toContain('Show the user the message and get their consent before sending.');
+    expect(block).toContain('If they decline, do not ask again this session.');
   });
 
   it('should point at skill sync when no verified skills are linked', () => {
