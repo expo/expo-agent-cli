@@ -8,7 +8,7 @@ import {
 import { generateAgentsMdBlock } from '../packages/@expo/agent-cli/src/agents/content';
 import { EMPTY_SKILLS } from '../packages/@expo/agent-cli/src/agents/skillIndex';
 import template from '../packages/@expo/agent-cli/src/agents/template.json';
-import { extractTemplate, templateRevision } from './agents-template';
+import { extractTemplate, templateDiff, templatePath } from './agents-template';
 
 const source = [
   'App instructions',
@@ -36,11 +36,8 @@ test.each([
   expect(() => extractTemplate(markdown)).toThrow('expo-app/AGENTS.md');
 });
 
-test('pins main except at the exact pre-migration commit', () => {
-  const main = 'a'.repeat(40);
-  expect(templateRevision(main)).toBe(main);
-  expect(templateRevision('4f76f6a5679fd1947db162f3539d225a9030dc98')).toBe(
-    '66dbe6c5a8e645928f0b873c0bb57a9c5e82c2b9'
-  );
-  expect(() => templateRevision('')).toThrow();
+test('previews the proposed instructions without modifying the snapshot', () => {
+  const next = { ...template, lines: [...template.lines, 'New instructions'] };
+  const diff = templateDiff(templatePath, JSON.stringify(next, null, 2) + '\n');
+  expect(diff).toContain('+    "New instructions"');
 });

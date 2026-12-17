@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
 import path from 'node:path';
 
+import { templatePath } from './agents-template';
 import {
   applyVersion,
   bumpPatch,
@@ -13,6 +14,9 @@ import {
 } from './publish';
 
 const cwd = '/repo';
+const sha = 'a'.repeat(40);
+const snapshot = { revision: 'b'.repeat(40), lines: ['Current instructions'] };
+const snapshotPath = path.join(cwd, templatePath);
 const aliasPackageJsonPath = path.join(cwd, 'packages/expo-agent-cli/package.json');
 const agentCliPackageJsonPath = path.join(cwd, 'packages/@expo/agent-cli/package.json');
 
@@ -29,7 +33,7 @@ function fail(stderr: string, stdout = ''): CommandResult {
 }
 
 function ghDispatch(tag: string, packageName: string, branch = 'main'): string {
-  return `gh workflow run publish.yml --ref ${branch} --raw-field package=${packageName} --raw-field tag=${tag}`;
+  return `gh workflow run publish.yml --ref ${branch} --raw-field package=${packageName} --raw-field tag=${tag} --raw-field expected_sha=${sha}`;
 }
 
 function createIo(
@@ -61,7 +65,11 @@ function createIo(
     log: (message) => logs.push(message),
     error: (message) => errors.push(message),
     exit: mock(() => {}),
+    fetchTemplate: mock(async () => snapshot),
+    templateDiff: mock(() => '+ New instructions'),
+    confirm: mock(() => false),
     readFile: (filePath) => {
+      if (filePath === snapshotPath) return JSON.stringify(snapshot, null, 2) + '\n';
       if (!(filePath in files)) {
         throw new Error(`ENOENT: ${filePath}`);
       }
@@ -74,6 +82,7 @@ function createIo(
     run: (command, args) => {
       const key = [command, ...args].join(' ');
       runs.push(key);
+      if (key === 'git rev-parse HEAD') return ok(sha);
       const result = commands[key];
       if (!result) {
         throw new Error(`unexpected command: ${key}`);
@@ -180,15 +189,15 @@ describe('bumpPatch', () => {
 });
 
 describe('publish', () => {
-  it('should print usage and exit 0 for --help', () => {
+  it('should print usage and exit 0 for --help', async () => {
     const io = createIo(['--help'], {});
-    publish(io);
+    await publish(io);
     expect(io.logs).toEqual([USAGE]);
     expect(io.exit).toHaveBeenCalledWith(0);
     expect(io.runs).toEqual([]);
   });
 
-  it('should bump the patch version when version is omitted for expo-agent-cli', () => {
+  it('should bump the patch version when version is omitted for expo-agent-cli', async () => {
     const io = createIo(
       ['--package', 'expo-agent-cli'],
       {
@@ -203,8 +212,9 @@ describe('publish', () => {
       { [aliasPackageJsonPath]: packageJsonAt('1.0.0', 'expo-agent-cli') }
     );
 
-    publish(io);
+    await publish(io);
 
+    expect(io.fetchTemplate).not.toHaveBeenCalled();
     expect(io.writes[aliasPackageJsonPath]).toBe(packageJsonAt('1.0.1', 'expo-agent-cli'));
     expect(io.runs).toEqual([
       'npm view expo-agent-cli@1.0.1 version',
@@ -213,6 +223,7 @@ describe('publish', () => {
       'git add packages/expo-agent-cli/package.json',
       'git commit -m Publish expo-agent-cli@1.0.1',
       'git push',
+      'git rev-parse HEAD',
       ghDispatch('latest', 'expo-agent-cli'),
     ]);
     expect(io.logs).toEqual([
@@ -223,7 +234,7 @@ describe('publish', () => {
     expect(io.exit).toHaveBeenCalledWith(0);
   });
 
-  it('should dispatch without rewriting when package.json already matches', () => {
+  it('should dispatch without rewriting when package.json already matches', async () => {
     const io = createIo(
       ['2.0.0', '--tag', 'next'],
       {
@@ -235,9 +246,10 @@ describe('publish', () => {
       { [agentCliPackageJsonPath]: packageJsonAt('2.0.0') }
     );
 
-    publish(io);
+    await publish(io);
 
     expect(io.writes).toEqual({});
+    expect(io.fetchTemplate).not.toHaveBeenCalled();
     expect(io.runs).not.toContain('git push');
     expect(io.logs).toEqual([
       'Publishing @expo/agent-cli@2.0.0 with tag next',
@@ -247,14 +259,14 @@ describe('publish', () => {
     expect(io.exit).toHaveBeenCalledWith(0);
   });
 
-  it('should not write push or dispatch on dry-run', () => {
+  it('should not write push or dispatch on dry-run', async () => {
     const io = createIo(['2.0.0', '--dry-run'], {
       'npm view @expo/agent-cli@2.0.0 version': fail('404 Not Found'),
       'git rev-parse --abbrev-ref HEAD': ok('main\n'),
       'git status --porcelain': ok(''),
     });
 
-    publish(io);
+    await publish(io);
 
     expect(io.writes).toEqual({});
     expect(io.runs).toEqual([
@@ -271,7 +283,7 @@ describe('publish', () => {
     expect(io.exit).toHaveBeenCalledWith(0);
   });
 
-  it('should publish @expo/agent-cli from packages/@expo/agent-cli by default', () => {
+  it('should publish @expo/agent-cli from packages/@expo/agent-cli by default', async () => {
     const io = createIo(['2.0.0', '--tag', 'next'], {
       'npm view @expo/agent-cli@2.0.0 version': fail('404 Not Found'),
       'git rev-parse --abbrev-ref HEAD': ok('main\n'),
@@ -282,7 +294,7 @@ describe('publish', () => {
       [ghDispatch('next', '@expo/agent-cli')]: ok(),
     });
 
-    publish(io);
+    await publish(io);
 
     expect(io.writes[agentCliPackageJsonPath]).toBe(packageJsonAt('2.0.0'));
     expect(io.runs).toEqual([
@@ -292,6 +304,7 @@ describe('publish', () => {
       'git add packages/@expo/agent-cli/package.json',
       'git commit -m Publish @expo/agent-cli@2.0.0',
       'git push',
+      'git rev-parse HEAD',
       ghDispatch('next', '@expo/agent-cli'),
     ]);
     expect(io.logs).toEqual([
@@ -302,7 +315,7 @@ describe('publish', () => {
     expect(io.exit).toHaveBeenCalledWith(0);
   });
 
-  it('should bump the patch version when version is omitted', () => {
+  it('should bump the patch version when version is omitted', async () => {
     const io = createIo([], {
       'npm view @expo/agent-cli@1.0.1 version': fail('404 Not Found'),
       'git rev-parse --abbrev-ref HEAD': ok('main\n'),
@@ -313,7 +326,7 @@ describe('publish', () => {
       [ghDispatch('latest', '@expo/agent-cli')]: ok(),
     });
 
-    publish(io);
+    await publish(io);
 
     expect(io.writes[agentCliPackageJsonPath]).toBe(packageJsonAt('1.0.1'));
     expect(io.runs).toEqual([
@@ -323,6 +336,7 @@ describe('publish', () => {
       'git add packages/@expo/agent-cli/package.json',
       'git commit -m Publish @expo/agent-cli@1.0.1',
       'git push',
+      'git rev-parse HEAD',
       ghDispatch('latest', '@expo/agent-cli'),
     ]);
     expect(io.logs).toEqual([
@@ -333,21 +347,75 @@ describe('publish', () => {
     expect(io.exit).toHaveBeenCalledWith(0);
   });
 
-  it('should exit 1 when the version is already on npm', () => {
+  const ready = {
+    'npm view @expo/agent-cli@1.0.1 version': fail('404 Not Found'),
+    'git rev-parse --abbrev-ref HEAD': ok('main'),
+    'git status --porcelain': ok(),
+  };
+  const changed = { revision: 'c'.repeat(40), lines: ['New instructions'] };
+
+  it.each([true, false])(
+    'commits the snapshot and version together (changed wording: %s)',
+    async (wording) => {
+      const next = wording ? changed : { ...snapshot, revision: changed.revision };
+      const io = createIo([], {
+        ...ready,
+        [`git add packages/@expo/agent-cli/package.json ${templatePath}`]: ok(),
+        'git commit -m Publish @expo/agent-cli@1.0.1': ok(),
+        'git push': ok(),
+        [ghDispatch('latest', DEFAULT_PACKAGE)]: ok(),
+      });
+      io.fetchTemplate = async () => next;
+      io.confirm = mock(() => true);
+      await publish(io);
+      expect(io.exit).toHaveBeenCalledWith(0);
+      expect(io.confirm).toHaveBeenCalledTimes(wording ? 1 : 0);
+      expect(io.writes[snapshotPath]).toBe(JSON.stringify(next, null, 2) + '\n');
+      expect(io.writes[agentCliPackageJsonPath]).toBe(packageJsonAt('1.0.1'));
+      expect(io.runs.at(-1)).toBe(ghDispatch('latest', DEFAULT_PACKAGE));
+    }
+  );
+
+  it.each([true, false])(
+    'previews changes without writing on dry run or refusal (dry run: %s)',
+    async (dryRun) => {
+      const io = createIo(dryRun ? ['--dry-run'] : [], ready);
+      io.fetchTemplate = async () => changed;
+      await publish(io);
+      expect(io.logs).toContain('+ New instructions');
+      expect(io.confirm).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+      expect(io.exit).toHaveBeenCalledWith(dryRun ? 0 : 1);
+      expect(io.writes).toEqual({});
+      expect(io.runs).toEqual(Object.keys(ready));
+    }
+  );
+
+  it('stops before the version bump when the template is unavailable', async () => {
+    const io = createIo([], ready);
+    io.fetchTemplate = async () => {
+      throw new Error('Cannot fetch template');
+    };
+    await publish(io);
+    expect(io.errors).toEqual(['Cannot fetch template']);
+    expect(io.writes).toEqual({});
+    expect(io.runs).toEqual(Object.keys(ready));
+  });
+
+  it('should exit 1 when the version is already on npm', async () => {
     const io = createIo(['1.0.0'], {
       'npm view @expo/agent-cli@1.0.0 version': ok('1.0.0\n'),
     });
 
-    publish(io);
+    await publish(io);
 
     expect(io.errors).toEqual(['publish: @expo/agent-cli@1.0.0 is already on npm']);
     expect(io.exit).toHaveBeenCalledWith(1);
     expect(io.writes).toEqual({});
   });
 
-  it('should exit 1 for an unknown package', () => {
+  it('should exit 1 for an unknown package', async () => {
     const io = createIo(['--package', 'not-a-package'], {});
-    publish(io);
+    await publish(io);
     expect(io.errors).toEqual([
       'publish: unknown package not-a-package (expected expo-agent-cli, @expo/agent-cli)',
     ]);
@@ -355,36 +423,36 @@ describe('publish', () => {
     expect(io.runs).toEqual([]);
   });
 
-  it('should exit 1 when the selected package is not in the repo', () => {
+  it('should exit 1 when the selected package is not in the repo', async () => {
     const io = createIo([], {}, {});
-    publish(io);
+    await publish(io);
     expect(io.errors).toEqual([
       `publish: cannot read ${agentCliPackageJsonPath} (ENOENT: ${agentCliPackageJsonPath})`,
     ]);
     expect(io.exit).toHaveBeenCalledWith(1);
   });
 
-  it('should exit 1 when the working tree is dirty', () => {
+  it('should exit 1 when the working tree is dirty', async () => {
     const io = createIo(['2.0.0'], {
       'npm view @expo/agent-cli@2.0.0 version': fail('404 Not Found'),
       'git rev-parse --abbrev-ref HEAD': ok('main\n'),
       'git status --porcelain': ok(' M README.md\n'),
     });
 
-    publish(io);
+    await publish(io);
 
     expect(io.errors).toEqual(['publish: working tree is not clean']);
     expect(io.exit).toHaveBeenCalledWith(1);
   });
 
-  it('should exit 1 for an invalid dist-tag', () => {
+  it('should exit 1 for an invalid dist-tag', async () => {
     const io = createIo(['--tag', 'latest tag'], {});
-    publish(io);
+    await publish(io);
     expect(io.errors).toEqual(['publish: invalid dist-tag latest tag']);
     expect(io.exit).toHaveBeenCalledWith(1);
   });
 
-  it('should exit 1 when gh is missing', () => {
+  it('should exit 1 when gh is missing', async () => {
     const io = createIo(['2.0.0'], {
       'npm view @expo/agent-cli@2.0.0 version': fail('404 Not Found'),
       'git rev-parse --abbrev-ref HEAD': ok('main\n'),
@@ -395,7 +463,7 @@ describe('publish', () => {
       [ghDispatch('latest', '@expo/agent-cli')]: fail('cannot find gh'),
     });
 
-    publish(io);
+    await publish(io);
 
     expect(io.errors).toEqual(['publish: failed to dispatch workflow (cannot find gh)']);
     expect(io.exit).toHaveBeenCalledWith(1);

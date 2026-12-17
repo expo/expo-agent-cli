@@ -56,4 +56,6 @@ the subsystem contracts; follow the `@ref llp/...` comments in code for the rele
 
 Edit the managed block in [expo/llm-configs](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md). Keep the line `No package skills are available.` inside the package skills markers. The CLI replaces that line with the app’s package skills.
 
-Run `bun scripts/agents-template.ts` from this repository to refresh the generated snapshot for offline development. Each `@expo/agent-cli` release fetches the block again before bundling and records the source commit in `build/llm-configs-revision.txt` in the npm package. While `main` is still at the commit before [llm-configs#10](https://github.com/expo/llm-configs/pull/10), the script uses the approved PR revision so the CLI can ship first.
+Run `bun scripts/publish.ts --dry-run` to preview a release. When bumping `@expo/agent-cli`, the script fetches the block at the current `llm-configs/main` commit. If the instructions changed, review the diff and confirm in a terminal. The script commits the snapshot and its source SHA alongside the version bump. A revision-only change needs no prompt.
+
+Retrying the same version reuses the committed snapshot. The workflow checks the release commit before building, tests the bundled instructions, and records the source SHA in `build/llm-configs-revision.txt` in the npm package. Neither the build nor the installed CLI fetches the template.

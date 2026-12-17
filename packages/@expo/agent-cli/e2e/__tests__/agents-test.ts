@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import template from '../../src/agents/template.json';
 import {
   executeAgentCliAsync,
   installStubExpoAsync,
@@ -99,13 +100,9 @@ describe('@expo/agent-cli agents:setup', () => {
     // The fixture's SDK is 54.0.0.
     expect(agentsMd).not.toContain('skills-app');
     expect(agentsMd).not.toContain('54.0.0');
-    // The everyday workflow.
-    expect(agentsMd).toContain('@expo/agent-cli status');
-    expect(agentsMd).toContain('Add `--plan` to print the steps without running them');
-    expect(agentsMd).toContain('@expo/agent-cli install');
-    expect(agentsMd).toContain('@expo/agent-cli help workflow');
-    expect(agentsMd).toContain('`navigate`');
-    expect(agentsMd).toContain('@expo/agent-cli skills:list');
+    const [before, after] = template.lines.join('\n').split('No package skills are available.');
+    expect(agentsMd).toContain(`${BLOCK_START}\n${before}`);
+    expect(agentsMd).toContain(`${after}\n\n${BLOCK_END}`);
     // The package's own skill file.
     expect(agentsMd).toContain(
       '[node_modules/fake-module-with-skills/skills/usage/SKILL.md](node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
@@ -384,7 +381,7 @@ describe('@expo/agent-cli agents:setup', () => {
     const agentsMd = readProjectFile(projectRoot, 'AGENTS.md')!;
     expect(agentsMd).not.toContain('Expo Go: compatible');
     expect(agentsMd).not.toContain('## Expo project');
-    expect(agentsMd).toContain('`npx @expo/agent-cli status` — the SDK version');
+    expect(agentsMd).toContain('@expo/agent-cli status');
     expect(agentsMd).toContain('| fake-module-with-skills | usage |');
     expect(agentsMd.startsWith(`# User rules\n\n${BLOCK_START}\n`)).toBe(true);
   });
