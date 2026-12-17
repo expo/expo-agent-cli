@@ -2,12 +2,10 @@
 import fs from 'fs';
 import path from 'path';
 
-import { PROGRAM_PREFIX } from '../programName';
 import type { DiscoveredSkill } from '../skills/types';
 import { toPosixPath } from '../utils/filePath';
 
-const INDEX_START = '<!-- BEGIN EXPO PACKAGE SKILLS -->';
-const INDEX_END = '<!-- END EXPO PACKAGE SKILLS -->';
+export const EMPTY_SKILLS = 'No package skills are available.';
 
 export interface PackageSkillEntry {
   packageName: string;
@@ -69,22 +67,8 @@ export function renderSkillIndex(entries: PackageSkillEntry[] | null): string {
             )}](${markdownHref(entry.path)}) |`
         ),
       ]
-    : [
-        entries == null
-          ? 'Package skills could not be inspected.'
-          : 'No package skills are available.',
-      ];
-  return [
-    INDEX_START,
-    '',
-    '## Package skills',
-    '',
-    ...body,
-    '',
-    `Run \`${PROGRAM_PREFIX} skills:sync\` after changing dependencies to refresh this index. Run \`${PROGRAM_PREFIX} skills:list\` to see available package skills.`,
-    '',
-    INDEX_END,
-  ].join('\n');
+    : [entries == null ? 'Package skills could not be inspected.' : EMPTY_SKILLS];
+  return body.join('\n');
 }
 
 /** Keep the `@` and `+` of scoped and pnpm store paths, so the raw link is the real path. */

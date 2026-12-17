@@ -48,7 +48,6 @@ jobs:
           package-manager-cache: false
 
       - run: bun install
-      - run: bun run test
 
       - name: Resolve package
         id: pkg
@@ -73,6 +72,9 @@ jobs:
         env:
           NPM_PACKAGE: ${{ inputs.package }}
         run: bun run --filter "$NPM_PACKAGE" prepublishOnly
+
+      # Test the exact template fetched by prepublishOnly.
+      - run: bun run test
 
       - name: Publish to npm
         working-directory: ${{ steps.pkg.outputs.dir }}

@@ -59,13 +59,7 @@ export function sourceFilesUnder(root: string): string[] {
   return found;
 }
 
-/**
- * Markdown that documents the command surface and so can go stale with it.
- *
- * The `AGENTS.md` managed block is not here because it is not a file: it is written by
- * `agents:setup` from `src/agents/content.ts`, which the source sweep already reads.
- */
-const DOCUMENTED_FILES = ['README.md'];
+const DOCUMENTED_FILES = ['README.md', 'src/agents/template.json'];
 
 export interface Sweep extends MentionCheckResult {
   /** Files read. */

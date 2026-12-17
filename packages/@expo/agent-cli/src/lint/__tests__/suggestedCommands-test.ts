@@ -30,9 +30,8 @@ describe('the suggested-command sweep', () => {
     expect(sweep.summary.suggestions).toBeGreaterThan(150);
   });
 
-  it(`reads the README, which documents the same commands and rots the same way`, () => {
-    expect(sweep.files).toContain('README.md');
-    expect(sweep.mentions.some((mention) => mention.file === 'README.md')).toBe(true);
+  it.each(['README.md', 'src/agents/template.json'])('checks commands in %s', (file) => {
+    expect(sweep.mentions.some((mention) => mention.file === file)).toBe(true);
   });
 
   it(`finds the commands of every group, so no part of the surface is invisible to it`, () => {

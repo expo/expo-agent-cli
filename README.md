@@ -51,3 +51,9 @@ the subsystem contracts; follow the `@ref llp/...` comments in code for the rele
 | Process boundaries              | [`e2e/`](packages/@expo/agent-cli/e2e), which runs the built CLI against fixtures and subprocess stubs                           |
 | npm alias                       | [`packages/expo-agent-cli/src/`](packages/expo-agent-cli/src); run `bun run bundle` after edits                                  |
 | Releases or CI                  | [`scripts/`](scripts) and [`.github/workflows/`](.github/workflows)                                                              |
+
+## Updating the Expo app instructions
+
+Edit the managed block in [expo/llm-configs](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md). Keep the line `No package skills are available.` inside the package skills markers. The CLI replaces that line with the app’s package skills.
+
+Run `bun scripts/agents-template.ts` from this repository to refresh the generated snapshot for offline development. Each `@expo/agent-cli` release fetches the block again before bundling and records the source commit in `build/llm-configs-revision.txt` in the npm package. While `main` is still at the commit before [llm-configs#10](https://github.com/expo/llm-configs/pull/10), the script uses the approved PR revision so the CLI can ship first.
