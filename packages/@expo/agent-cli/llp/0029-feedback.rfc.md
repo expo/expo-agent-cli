@@ -70,20 +70,16 @@ timeouts use `FEEDBACK_ERROR`, including the shared JSON error envelope, without
 
 ## How an agent learns to send feedback
 
-[confirmed, user, 2026-12-03] Agents rarely ran `feedback`, because only the help listing named it.
-The `AGENTS.md` block that `agents:setup` writes ends with a `Feedback` section. It tells the agent
-when to send feedback (a failed or unclear command, a wrong or missing skill or doc, a workaround),
-gives one example command, and lists the categories and message limits from the feedback types.
+The [Expo app template](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md) supplies the feedback guidance in the managed block. `feedback --help` lists categories, message limits and examples.
+
 [confirmed, user, 2026-12-03] The agent asks the user for consent before each submission: it shows
 the message, says that it describes what happened in the task and includes telemetry data, and sends
 only after the user agrees. After a refusal it does not ask again in that
 session.
-`src/agents/__tests__/content-test.ts` pins the section.
 
 ## Feedback offers
 
-[confirmed, user, 2026-12-03] The block reaches only projects that ran `agents:setup`, so commands
-also offer feedback at run time: one `Feedback` line on stderr that names the prefilled
+Commands can offer feedback even in projects without a managed block. The offer is one `Feedback` line on stderr that names the prefilled
 `feedback -c agent-cli -s "<command>"` command and tells the agent to ask the user first. The
 model is Claude Code's session survey: sampled, capped, and with its own opt-out.
 

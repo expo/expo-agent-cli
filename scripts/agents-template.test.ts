@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 
+import { applyManagedBlock } from '../packages/@expo/agent-cli/src/agents/agentsMd';
+import { generateAgentsMdBlock } from '../packages/@expo/agent-cli/src/agents/content';
 import {
-  applyManagedBlock,
   BLOCK_START,
   BLOCK_END,
-} from '../packages/@expo/agent-cli/src/agents/agentsMd';
-import { generateAgentsMdBlock } from '../packages/@expo/agent-cli/src/agents/content';
-import { EMPTY_SKILLS } from '../packages/@expo/agent-cli/src/agents/skillIndex';
+  EMPTY_SKILLS,
+} from '../packages/@expo/agent-cli/src/agents/templateFormat';
 import template from '../packages/@expo/agent-cli/src/agents/template.json';
 import { extractTemplate, templateDiff, templatePath } from './agents-template';
 

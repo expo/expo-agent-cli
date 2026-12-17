@@ -9,14 +9,18 @@ import path from 'node:path';
 
 import template from '../../src/agents/template.json';
 import {
+  BLOCK_START,
+  BLOCK_END,
+  EMPTY_SKILLS,
+  SKILLS_START,
+  SKILLS_END,
+} from '../../src/agents/templateFormat';
+import {
   executeAgentCliAsync,
   installStubExpoAsync,
   readProjectFile,
   setupFixtureAsync,
 } from '../utils';
-
-const BLOCK_START = '<!-- BEGIN EXPO AGENT CLI MANAGED BLOCK -->';
-const BLOCK_END = '<!-- END EXPO AGENT CLI MANAGED BLOCK -->';
 
 /** The shape `agents:setup --json` prints, per `src/agents/types.ts`. */
 type SetupReport = {
@@ -100,7 +104,7 @@ describe('@expo/agent-cli agents:setup', () => {
     // The fixture's SDK is 54.0.0.
     expect(agentsMd).not.toContain('skills-app');
     expect(agentsMd).not.toContain('54.0.0');
-    const [before, after] = template.lines.join('\n').split('No package skills are available.');
+    const [before, after] = template.lines.join('\n').split(EMPTY_SKILLS);
     expect(agentsMd).toContain(`${BLOCK_START}\n${before}`);
     expect(agentsMd).toContain(`${after}\n\n${BLOCK_END}`);
     for (const command of ['status', 'install <pkg>', 'help workflow']) {
@@ -371,9 +375,9 @@ describe('@expo/agent-cli agents:setup', () => {
       '- Expo Go: compatible (Expo Go can run this project)',
       '- Dev client: `expo-dev-client` is not installed',
       '',
-      '<!-- BEGIN EXPO PACKAGE SKILLS -->',
+      SKILLS_START,
       'No linked package skills are available.',
-      '<!-- END EXPO PACKAGE SKILLS -->',
+      SKILLS_END,
       BLOCK_END,
     ].join('\n');
     await fs.promises.writeFile(

@@ -1,6 +1,6 @@
 import { generateAgentsMdBlock } from '../content';
-import { EMPTY_SKILLS } from '../skillIndex';
 import template from '../template.json';
+import { EMPTY_SKILLS } from '../templateFormat';
 
 describe(generateAgentsMdBlock, () => {
   it('keeps the template intact when no package skills are linked', () => {

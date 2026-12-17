@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Draft
-**Systems:** the docs group (`src/docs/index.ts`); the bundle format and unpack safety (`src/docs/bundle.ts`); the local cache, its lock and its swap (`src/docs/cache.ts`); the download (`src/docs/sync.ts`); SDK version selection (`src/docs/version.ts`); ranking (`src/docs/search.ts`); the follow-up (`src/followups/docs.ts`); the Expo home directory (`src/utils/expoHome.ts`); the `AGENTS.md` block (`src/agents/content.ts`)
+**Systems:** the docs group (`src/docs/index.ts`); the bundle format and unpack safety (`src/docs/bundle.ts`); the local cache, its lock and its swap (`src/docs/cache.ts`); the download (`src/docs/sync.ts`); SDK version selection (`src/docs/version.ts`); ranking (`src/docs/search.ts`); the follow-up (`src/followups/docs.ts`); the Expo home directory (`src/utils/expoHome.ts`); the bundled `AGENTS.md` block (`src/agents/template.json`)
 **Author:** Vojtech Novak (drafted with Claude agent)
 **Date:** 2026-09-30
 **Related:** [[0003-knowledge-tools-and-skills]], [[0006-agent-native-cli-surface]], [[0009-smart-followups]], [[0010-agent-conventions]]
@@ -149,7 +149,7 @@ The docs must exist before an agent needs them, and they must follow the project
 
 ## How an agent finds the files
 
-1. **The `AGENTS.md` block.** `agents:setup` writes an "Expo docs" section after "Commands". It has no absolute path, because `AGENTS.md` is committed and home directories differ per machine. It also states the link rule: a docs link `https://docs.expo.dev/<path>.md` is the file `<path>.md` in the docs directory. The pages keep their site links. Rewriting them to local paths waits for an eval that shows agents fetch linked pages from the web despite the rule.
+1. **The `AGENTS.md` block.** The [Expo app template](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md) explains how to map a link like `https://docs.expo.dev/<path>.md` to `<path>.md` under the local docs root. The root varies by machine, so the committed instructions omit its absolute path.
 2. **`docs:sync` and `docs:search` output.** Both print the root and `versions/<v>`, even when a search has no hits. JSON has `dir` and `sdkDir`.
 3. **`docs:search` hits.** Each hit has an absolute `file`.
 4. **A fixed default path.** `~/.expo/agent-cli/docs` does not change, so an agent can reuse it after the first sync.

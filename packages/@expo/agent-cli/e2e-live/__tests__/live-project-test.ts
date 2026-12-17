@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
+import { BLOCK_START, BLOCK_END } from '../../src/agents/templateFormat';
 import { allOf, builtBinGate, describeLive, registryGate } from '../prereq';
 import {
   LIVE_PORT_BASE,
@@ -343,40 +344,32 @@ describeLive('live-project', gate)(
     // --- agents:setup --------------------------------------------------------------------------
 
     describe('agents:setup', () => {
-      // The scaffold ships an `AGENTS.md` of its own, which is the case that matters: this command
-      // maintains one block inside a file somebody else wrote.
-      it('appends its managed block to the scaffold’s own AGENTS.md', async () => {
-        const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-        expect(before).not.toContain('BEGIN EXPO AGENT CLI MANAGED BLOCK');
+      const setup = [
+        'agents:setup',
+        '--yes',
+        '--no-plugins',
+        '--no-docs',
+        '--project',
+        '--agent',
+        'codex',
+        '--json',
+      ];
 
-        const result = await runLiveAsync(run, projectRoot, ['agents:setup', '--json'], {
+      it('keeps the single managed block written by new', async () => {
+        const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+        expect(before.split(BLOCK_START)).toHaveLength(2);
+        expect(before.split(BLOCK_END)).toHaveLength(2);
+        expect(before).not.toContain('- Project: projapp');
+        expect(before).toContain('npx @expo/agent-cli status');
+
+        const result = await runLiveAsync(run, projectRoot, setup, {
           label: 'agents-setup',
         });
 
         expectExit(result, 0);
         const payload = parseJson(result);
-        expect(payload.agentsMd).toEqual({ path: 'AGENTS.md', action: 'updated' });
+        expect(payload.agentsMd).toEqual({ path: 'AGENTS.md', action: 'skipped' });
         expect(payload.skills.synced).toBe(true);
-
-        const after = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-        // Byte-for-byte: the user's file is a prefix of the result, with the block appended.
-        expect(after.startsWith(before.replace(/\n+$/, ''))).toBe(true);
-        expect(after).toContain('BEGIN EXPO AGENT CLI MANAGED BLOCK');
-        expect(after).toContain('END EXPO AGENT CLI MANAGED BLOCK');
-        // The block describes the project it was run in, read rather than templated.
-        expect(after).toContain('- Project: projapp');
-        expect(after).toContain('npx @expo/agent-cli status');
-      });
-
-      it('changes nothing on a second run, and says so', async () => {
-        const before = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-
-        const result = await runLiveAsync(run, projectRoot, ['agents:setup', '--json'], {
-          label: 'agents-setup-again',
-        });
-
-        expectExit(result, 0);
-        expect(parseJson(result).agentsMd.action).toBe('skipped');
         expect(fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8')).toBe(before);
       });
 
@@ -384,15 +377,11 @@ describeLive('live-project', gate)(
       // everything inside it is this command's.
       it('keeps a user edit outside the block and overwrites one inside it', async () => {
         const filePath = path.join(projectRoot, 'AGENTS.md');
-        const edited = `# My own heading\n\n${fs
-          .readFileSync(filePath, 'utf8')
-          .replace(
-            '- Project: projapp',
-            '- Project: projapp <!-- user scribble -->'
-          )}\n## My own trailing section\nDo not touch this.\n`;
+        const original = fs.readFileSync(filePath, 'utf8');
+        const edited = `# My own heading\n\n${original.replace(BLOCK_START, `${BLOCK_START}\nuser scribble`)}\n## My own trailing section\nDo not touch this.\n`;
         fs.writeFileSync(filePath, edited);
 
-        const result = await runLiveAsync(run, projectRoot, ['agents:setup', '--json'], {
+        const result = await runLiveAsync(run, projectRoot, setup, {
           label: 'agents-setup-user-edit',
         });
 
@@ -409,17 +398,14 @@ describeLive('live-project', gate)(
       it('refuses a block with no end marker rather than rewriting past it', async () => {
         const filePath = path.join(projectRoot, 'AGENTS.md');
         const good = fs.readFileSync(filePath, 'utf8');
-        fs.writeFileSync(
-          filePath,
-          good.replace('<!-- END EXPO AGENT CLI MANAGED BLOCK -->', '<!-- gone -->')
-        );
+        fs.writeFileSync(filePath, good.replace(BLOCK_END, '<!-- gone -->'));
 
-        const result = await runLiveAsync(run, projectRoot, ['agents:setup', '--json'], {
+        const result = await runLiveAsync(run, projectRoot, setup, {
           label: 'agents-setup-unclosed',
         });
 
-        expect(result.exitCode).toBe(1);
-        expect(parseJson(result).error.code).toBe('AGENTS_MD_UNCLOSED_BLOCK');
+        expect(result.exitCode).toBe(20);
+        expect(parseJson(result).errors).toContainEqual(expect.stringContaining(BLOCK_END));
         // The user's trailing section is exactly what a rewrite past the missing marker would eat.
         expect(fs.readFileSync(filePath, 'utf8')).toContain('## My own trailing section');
 

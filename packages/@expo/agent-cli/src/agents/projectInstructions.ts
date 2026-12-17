@@ -7,13 +7,12 @@ import type { DiscoveredSkill } from '../skills/types';
 import {
   AGENTS_MD_FILE,
   applyManagedBlock,
-  BLOCK_END,
-  BLOCK_START,
   resolveAgentsMdPathAsync,
   writeManagedBlockAsync,
 } from './agentsMd';
 import { generateAgentsMdBlock } from './content';
 import { collectPackageSkillsAsync } from './skillIndex';
+import { BLOCK_END, BLOCK_START } from './templateFormat';
 import type { AgentsMdResult } from './types';
 
 /** Shared by setup and scaffolding, including projects whose dependencies are not installed. */

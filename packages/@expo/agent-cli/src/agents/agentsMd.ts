@@ -8,13 +8,11 @@ import { forwardedCommands } from '../commandRegistry';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { nextFence } from '../utils/markdownFence';
+import { BLOCK_END, BLOCK_START } from './templateFormat';
 import type { AgentsMdResult, ClaudeMdResult } from './types';
 
 /** The file the block is maintained in, relative to the project root. */
 export const AGENTS_MD_FILE = 'AGENTS.md';
-
-export const BLOCK_START = '<!-- BEGIN EXPO AGENT CLI MANAGED BLOCK -->';
-export const BLOCK_END = '<!-- END EXPO AGENT CLI MANAGED BLOCK -->';
 
 const EXPO_COMMANDS = new Set(['install', 'start', 'add', ...forwardedCommands]);
 

@@ -3,6 +3,7 @@
 
 import path from 'path';
 
+import template from '../../agents/template.json';
 import { formatMentionProblems } from '../checkCommandMentions';
 import { sweepSuggestedCommands, type Sweep } from '../sweep';
 
@@ -30,8 +31,13 @@ describe('the suggested-command sweep', () => {
     expect(sweep.summary.suggestions).toBeGreaterThan(150);
   });
 
-  it.each(['README.md', 'src/agents/template.json'])('checks commands in %s', (file) => {
-    expect(sweep.mentions.some((mention) => mention.file === file)).toBe(true);
+  it('checks commands in the README and decoded template Markdown', () => {
+    expect(sweep.mentions.some(({ file }) => file === 'README.md')).toBe(true);
+    const mentions = sweep.mentions.filter(({ file }) => file === 'src/agents/template.json');
+    expect(mentions.length).toBeGreaterThan(0);
+    for (const { line, literal } of mentions) {
+      expect(literal).toBe(template.lines[line - 1]?.trim());
+    }
   });
 
   it(`finds the commands of every group, so no part of the surface is invisible to it`, () => {

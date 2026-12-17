@@ -4,11 +4,10 @@ import { forwardedCommands } from '../../commandRegistry';
 import {
   AGENTS_MD_FILE,
   applyManagedBlock,
-  BLOCK_END,
-  BLOCK_START,
   ensureClaudeMdReferenceAsync,
   writeManagedBlockAsync,
 } from '../agentsMd';
+import { BLOCK_END, BLOCK_START } from '../templateFormat';
 
 const projectRoot = '/project';
 

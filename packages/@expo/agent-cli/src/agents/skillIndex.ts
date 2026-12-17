@@ -4,8 +4,7 @@ import path from 'path';
 
 import type { DiscoveredSkill } from '../skills/types';
 import { toPosixPath } from '../utils/filePath';
-
-export const EMPTY_SKILLS = 'No package skills are available.';
+import { EMPTY_SKILLS } from './templateFormat';
 
 export interface PackageSkillEntry {
   packageName: string;

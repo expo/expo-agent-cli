@@ -1,11 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
+import { applyManagedBlock } from '../packages/@expo/agent-cli/src/agents/agentsMd';
 import {
-  BLOCK_END,
   BLOCK_START,
-  applyManagedBlock,
-} from '../packages/@expo/agent-cli/src/agents/agentsMd';
-import { EMPTY_SKILLS } from '../packages/@expo/agent-cli/src/agents/skillIndex';
+  BLOCK_END,
+  TEMPLATE_MARKERS,
+} from '../packages/@expo/agent-cli/src/agents/templateFormat';
 
 const repository = 'expo/llm-configs';
 const file = 'expo-app/AGENTS.md';
@@ -14,15 +14,8 @@ export const templatePath = 'packages/@expo/agent-cli/src/agents/template.json';
 
 export function extractTemplate(markdown: string): string[] {
   const lines = markdown.split('\n');
-  const markers = [
-    BLOCK_START,
-    '<!-- BEGIN EXPO PACKAGE SKILLS -->',
-    EMPTY_SKILLS,
-    '<!-- END EXPO PACKAGE SKILLS -->',
-    BLOCK_END,
-  ];
   let previous = -1;
-  for (const marker of markers) {
+  for (const marker of TEMPLATE_MARKERS) {
     const index = lines.indexOf(marker);
     if (index <= previous || index !== lines.lastIndexOf(marker)) {
       throw new Error(`Expected exactly one ordered "${marker}" in ${file}`);
@@ -30,7 +23,10 @@ export function extractTemplate(markdown: string): string[] {
     previous = index;
   }
 
-  const body = lines.slice(lines.indexOf(BLOCK_START) + 1, lines.indexOf(BLOCK_END) - 1);
+  const separator = lines.indexOf(BLOCK_END) - 1;
+  if (lines[separator] !== '')
+    throw new Error(`Expected a blank line before ${BLOCK_END} in ${file}`);
+  const body = lines.slice(lines.indexOf(BLOCK_START) + 1, separator);
   if (applyManagedBlock(markdown, body.join('\n')) !== markdown) {
     throw new Error(`Refreshing the managed block would change ${file}`);
   }
