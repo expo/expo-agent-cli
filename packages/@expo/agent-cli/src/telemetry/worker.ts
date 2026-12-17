@@ -28,6 +28,8 @@ function isCommandTelemetry(value: unknown): value is CommandTelemetry {
     data.version.length > 0 &&
     data.version.length < 100 &&
     typeof data.timestamp === 'string' &&
-    Number.isFinite(Date.parse(data.timestamp))
+    Number.isFinite(Date.parse(data.timestamp)) &&
+    (data.parentCommand === undefined ||
+      (typeof data.parentCommand === 'string' && data.parentCommand.length > 0))
   );
 }

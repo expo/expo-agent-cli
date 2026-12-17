@@ -51,6 +51,7 @@ export async function sendCommandTelemetryAsync(data: CommandTelemetry): Promise
             context: {
               sessionId: randomUUID(),
               app: { name: 'expo/agent-cli', version: data.version },
+              ...(data.parentCommand ? { parent_command: data.parentCommand } : {}),
               os: { name: os.platform(), version: os.release(), node: process.versions.node },
               device: { arch: os.arch() },
               ...(ciInfo.isCI ? { ci: { name: ciInfo.name, isPr: ciInfo.isPR } } : {}),

@@ -16,6 +16,7 @@ import { formatGroupHelp, formatTopLevelHelp } from './help/listing';
 import * as Log from './log';
 import { feedbackOfferLine, setFeedbackOfferSubject } from './feedback/offer';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from './programName';
+import { markAsParentCommand } from './telemetry/parentCommand';
 import { configureColor } from './utils/color';
 import { CommandError, handleUncaughtException, reportCmdError } from './utils/errors';
 import { DETACHED_EVENT_DEBUG_ENV } from './utils/eventLogEnv';
@@ -116,6 +117,10 @@ if (!isInternalInvocation && !args['--version'] && !args['--help'] && resolution
       : resolution.kind === 'passthrough'
         ? resolution.command
         : null;
+  if (name != null && name !== 'help') {
+    // Child CLI invocations inherit this command, including detached internal relaunches.
+    markAsParentCommand(`expo-agent-cli ${name}`);
+  }
   // Feedback records its event after loading project config, which can enable an opt-out.
   if (name !== 'help' && name !== 'feedback') {
     if (name != null) {

@@ -18,6 +18,7 @@ type TelemetryRequest = {
       properties: Record<string, unknown>;
       context: {
         app: { name: string; version: string };
+        parent_command?: string;
         agent?: { id: string; sessionId?: string };
         sandbox_provider?: string;
       };
@@ -112,6 +113,7 @@ if (isWorker(process.argv[1])) {
       noTelemetry: process.env.EXPO_NO_TELEMETRY,
       offline: process.env.EXPO_OFFLINE,
       internal: process.env.__EXPO_AGENT_CLI_INTERNAL_INVOCATION,
+      parentCommand: process.env.__EXPO_PARENT_COMMAND,
     }) + '\n');
   }
   const spawn = childProcess.spawn;
@@ -151,6 +153,7 @@ if (isWorker(process.argv[1])) {
       EXPO_STAGING: '0',
       EXPO_LOCAL: '0',
       EXPO_TOKEN: undefined,
+      __EXPO_PARENT_COMMAND: undefined,
       TELEMETRY_TEST_FAILURES: '0',
       CODEX_THREAD_ID: 'telemetry-e2e-agent-session',
       E2B_SANDBOX: 'true',
@@ -258,6 +261,7 @@ describe('@expo/agent-cli telemetry', () => {
       },
     });
     expect(request.body.batch[0]!.properties).toEqual({ action: 'expo-agent-cli runtime:eval' });
+    expect(request.body.batch[0]!.context).not.toHaveProperty('parent_command');
   });
 
   it('retries the same event twice in the worker without waiting in the command process', async () => {
@@ -344,6 +348,24 @@ describe('@expo/agent-cli telemetry', () => {
     expect(JSON.stringify(request)).not.toContain('private-template-secret');
     expect(JSON.stringify(request)).not.toContain('--template');
     expect(telemetry.readRequests()).toHaveLength(1);
+    expect(telemetry.readUpstreamEnvironment()).toEqual([
+      { noTelemetry: '1', offline: '0', parentCommand: 'expo-agent-cli prebuild' },
+      { noTelemetry: '0', offline: '0', parentCommand: 'expo-agent-cli prebuild' },
+    ]);
+  });
+
+  it('reports the inherited parent command and marks child CLIs with this command', async () => {
+    const result = await executeAgentCliAsync(telemetry.projectRoot, ['prebuild'], {
+      env: { ...telemetry.env, __EXPO_PARENT_COMMAND: 'eas build' },
+    });
+    const request = await telemetry.waitForRequest();
+
+    expect(result.exitCode).toBe(0);
+    expect(request.body.batch[0]!.properties).toEqual({ action: 'expo-agent-cli prebuild' });
+    expect(request.body.batch[0]!.context.parent_command).toBe('eas build');
+    expect(telemetry.readUpstreamEnvironment()).toEqual([
+      { noTelemetry: '0', offline: '0', parentCommand: 'expo-agent-cli prebuild' },
+    ]);
   });
 
   it('records one invocation when dev relaunches itself in the background', async () => {
@@ -363,8 +385,11 @@ describe('@expo/agent-cli telemetry', () => {
       const request = await telemetry.waitForRequest();
       expect(request.body.batch[0]!.properties).toEqual({ action: 'expo-agent-cli dev:run' });
       expect(telemetry.readEvents().filter((event) => event.type === 'spawn')).toHaveLength(1);
-      // The internal marker is consumed by our child; Expo keeps its own telemetry settings.
-      expect(telemetry.readUpstreamEnvironment()).toEqual([{ noTelemetry: '0', offline: '0' }]);
+      // The internal marker is consumed by our child; Expo keeps its own telemetry settings
+      // and inherits the outer command as its parent command.
+      expect(telemetry.readUpstreamEnvironment()).toEqual([
+        { noTelemetry: '0', offline: '0', parentCommand: 'expo-agent-cli dev:run' },
+      ]);
     } finally {
       await executeAgentCliAsync(telemetry.projectRoot, ['dev:stop', '--json'], {
         env: { ...telemetry.env, EXPO_NO_TELEMETRY: '1' },
