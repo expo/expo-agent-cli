@@ -96,6 +96,11 @@ export async function waitForLockHolderAsync(
   }
 }
 
+type ProbeState =
+  | { kind: 'connecting' }
+  | { kind: 'reading'; answer: string }
+  | { kind: 'settled' };
+
 /**
  * Connect to a lock address and read what it answers.
  *
@@ -107,35 +112,38 @@ export async function probeDevServerLockAsync(
   { timeoutMs = DEV_LOCK_CONNECT_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<DevLockProbe> {
   return await new Promise((resolve) => {
-    let connected = false;
-    let answer = '';
-    let settled = false;
+    let state: ProbeState = { kind: 'connecting' };
 
     const socket = net.connect(address);
 
     const finish = ({ failed = false } = {}) => {
-      if (settled) {
+      if (state.kind === 'settled') {
         return;
       }
-      settled = true;
+      const pending = state;
+      state = { kind: 'settled' };
       socket.destroy();
-      const info = failed ? null : parseLockLine(answer);
-      if (!connected) resolve({ status: 'gone' });
-      else if (info) resolve({ status: 'named', info });
-      else resolve({ status: answer.trim() ? 'unreadable' : 'silent' });
+      if (pending.kind === 'connecting') {
+        resolve({ status: 'gone' });
+        return;
+      }
+      const info = failed ? null : parseLockLine(pending.answer);
+      if (info) resolve({ status: 'named', info });
+      else resolve({ status: pending.answer.trim() ? 'unreadable' : 'silent' });
     };
 
     socket.setEncoding('utf8');
     socket.setTimeout(timeoutMs, () => finish());
 
     socket.on('connect', () => {
-      connected = true;
+      if (state.kind === 'connecting') state = { kind: 'reading', answer: '' };
     });
     socket.on('data', (chunk: string) => {
-      answer += chunk;
+      if (state.kind !== 'reading') return;
+      state.answer += chunk;
       // The lock writes exactly one line and ends, so the first newline is the whole answer and
       // there is no reason to wait for the close.
-      if (answer.includes('\n') || answer.length >= MAX_ANSWER_BYTES) {
+      if (state.answer.includes('\n') || state.answer.length >= MAX_ANSWER_BYTES) {
         finish();
       }
     });
