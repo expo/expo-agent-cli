@@ -65,7 +65,7 @@ export function generateAgentsMdBlock({ packageSkills }: AgentsMdContext): strin
     // @ref llp/0029-feedback.rfc.md §How an agent learns to send feedback
     '## Feedback',
     '',
-    `If an Expo command fails, hangs, or requires a workaround, or an Expo skill or doc gives incorrect or incomplete instructions, offer to send feedback with \`${PROGRAM_PREFIX} feedback\`. See \`--help\` for examples.`,
+    `If an Expo tool, skill, or doc leaves you guessing, forces a workaround, or gives incorrect guidance, offer to send feedback with \`${PROGRAM_PREFIX} feedback\`.`,
     '',
     'Never include secrets or personal data. Show the user the message and get their consent before sending. If they decline, do not ask again this session.',
   ].join('\n');
