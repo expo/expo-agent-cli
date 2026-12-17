@@ -14,7 +14,7 @@ describe(generateAgentsMdBlock, () => {
 
     expect(block).not.toContain('## Expo project');
     expect(block).toContain(
-      '`npx @expo/agent-cli status` — the SDK version, the native directories, whether Expo Go can run the app, and the command to run next'
+      '`npx @expo/agent-cli status` — the SDK version, the native directories, whether Expo Go can run the app, and suggested next steps'
     );
     expect(block).not.toMatch(/^- (Project|State|SDK|Native|Expo Go|Dev client):/m);
     expect(block).toContain('(node_modules/expo-sqlite/skills/usage/SKILL.md)');
