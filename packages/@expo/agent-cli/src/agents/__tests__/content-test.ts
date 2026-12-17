@@ -86,9 +86,9 @@ describe(generateAgentsMdBlock, () => {
       packageSkills: [],
     });
 
-    expect(block).toContain('start with the `expo-overview` skill when it is available');
+    expect(block).toContain('start with the `expo-overview` skill.');
     expect(block).toContain(
-      'If it is not available, ask the user whether to run `npx @expo/agent-cli agents:setup`'
+      'If unavailable, ask the user whether to run `npx @expo/agent-cli agents:setup` to install Expo skills for their user account.'
     );
     expect(block.indexOf('`expo-overview`')).toBeLessThan(block.indexOf('## Package skills'));
     expect(block).toContain('No package skills are available.');
