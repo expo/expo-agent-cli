@@ -103,6 +103,11 @@ describe('@expo/agent-cli agents:setup', () => {
     const [before, after] = template.lines.join('\n').split('No package skills are available.');
     expect(agentsMd).toContain(`${BLOCK_START}\n${before}`);
     expect(agentsMd).toContain(`${after}\n\n${BLOCK_END}`);
+    for (const command of ['status', 'install <pkg>', 'help workflow']) {
+      expect(agentsMd).toContain(`@expo/agent-cli ${command}`);
+    }
+    expect(agentsMd).toMatch(/@expo\/agent-cli dev --ios.*`--plan`/);
+    expect(agentsMd).toMatch(/@expo\/agent-cli smoke --ios.*--android/);
     // The package's own skill file.
     expect(agentsMd).toContain(
       '[node_modules/fake-module-with-skills/skills/usage/SKILL.md](node_modules/fake-module-with-skills/skills/usage/SKILL.md)'
