@@ -61,7 +61,7 @@ After the one-time setup, use this loop:
 | `agents:setup`                                                 | Set up Expo agents in a project or user home                                |
 | `feedback`                                                     | Send feedback to the Expo team, with agent and project context              |
 | `skills:sync` / `skills:list` / `skills:show` / `skills:clean` | Discover and link skills shipped by installed modules                       |
-| `docs:sync` / `docs:search`                                    | The Expo docs for the project's SDK as local Markdown files to grep         |
+| `docs:sync` / `docs:search`                                    | The Expo docs for the project's SDK as local Markdown files                 |
 
 Grouped commands use `group:action`, the way `eas-cli` does. The space form is the same command: `skills list` is `skills:list`. Bare `skills` syncs, bare `doctor` checks, bare `dev` runs the plan.
 
@@ -69,19 +69,19 @@ Commands this CLI does not wrap go to the project's `expo` CLI: `run`, `run:ios`
 
 ## Send feedback
 
-Use `npx --yes @expo/agent-cli feedback` in place of `npx --yes submit-expo-feedback`:
+Send feedback to the Expo team with `npx @expo/agent-cli feedback`:
 
 ```sh
-npx --yes @expo/agent-cli feedback --message "Please explain how to recover when the dev server disconnects."
-npx --yes @expo/agent-cli feedback --category skills --subject expo-router --message "Please add an example of nested routes with shared layouts."
-npx --yes @expo/agent-cli feedback --resume abc123 --message "The issue also happens after restarting the development server."
+npx @expo/agent-cli feedback --message "Please explain how to recover when the dev server disconnects."
+npx @expo/agent-cli feedback --category skills --subject expo-router --message "Please add an example of nested routes with shared layouts."
+npx @expo/agent-cli feedback --resume abc123 --message "The issue also happens after restarting the development server."
 ```
 
-Messages must contain 40–5,000 characters. `--message`/`-m`, `--category`/`-c`, `--subject`/`-s`, and `--resume` retain the standalone CLI's behavior. Positional messages are still accepted with a deprecation warning. Without a message, the command prompts in an interactive terminal; agents and CI should pass `--message`. `--json` prints `{ "sent": true, "feedbackId": "…" }` after a successful submission.
+Messages must contain 40–5,000 characters. Positional messages are still accepted with a deprecation warning. Without a message, the command prompts in an interactive terminal; agents and CI should pass `--message`. `--json` prints `{ "sent": true, "feedbackId": "…" }` after a successful submission.
 
 Categories are `skills`, `expo-cli`, `eas-cli`, `agent-cli`, `mcp`, `docs`, `evals`, `simulator`, and `unknown` (the default). For `agent-cli`, use the full command as the subject, such as `npx @expo/agent-cli status`. Other subjects identify the exact skill, documentation URL, MCP tool, CLI command, package, simulator workflow, or topic involved.
 
-Feedback uses the same Expo endpoint and request format as `submit-expo-feedback`, including agent, sandbox, environment, and Expo project metadata. It uses `EXPO_TOKEN` or the saved Expo session when available; authenticated feedback is associated with that account. `DO_NOT_TRACK=1` or `EXPO_NO_TELEMETRY=1` skips submission and metadata collection (`--json` reports `{ "sent": false, "feedbackId": null }`).
+Feedback includes agent, sandbox, environment, and Expo project metadata. It uses `EXPO_TOKEN` or the saved Expo session when available; authenticated feedback is associated with that account. `DO_NOT_TRACK=1` or `EXPO_NO_TELEMETRY=1` skips submission and metadata collection (`--json` reports `{ "sent": false, "feedbackId": null }`).
 
 When the CLI detects an agent, it may print a `Feedback` offer on stderr once per session after a sampled success and once per session for each kind of failure. If the detected agent has no session ID, the same limits apply per directory per day. Set `EXPO_NO_FEEDBACK_PROMPT=1`, `DO_NOT_TRACK=1`, or `EXPO_NO_TELEMETRY=1` to hide the offer.
 
@@ -111,13 +111,13 @@ The JSON report includes the selected `scope`, `cancelled`, per-agent `plugins`,
 
 ### Shared project instructions
 
-Setup creates or updates the Expo managed block in the project-root `AGENTS.md`. It also rewrites Expo command examples to agent-cli for wrapped commands (`install`, `start`, and `add`) and every registered Expo passthrough command, such as `prebuild`, `export`, `run:ios`, and `lint`. The rewrite keeps supported `npx`/`bunx` runner options and command arguments. Bare commands at the start of a line or quoted example use `npx`; `expo-doctor` and `expo-doctor@latest` become agent-cli `doctor`. Unknown commands and other template and user instructions are preserved. The block directs agents to use agent-cli for equivalent Expo install/start/lint, TypeScript, and expo-doctor operations, including commands suggested by loaded skills; it retains Expo's SDK-compatible package installation and the template's `bunx` convention for projects with `bun.lock`.
+Setup creates or updates the Expo managed block in the project-root `AGENTS.md`. It also rewrites Expo command examples to agent-cli for wrapped commands (`install`, `start`, and `add`) and every registered Expo passthrough command, such as `prebuild`, `export`, `run:ios`, and `lint`. The rewrite keeps supported `npx`/`bunx` runner options and command arguments. Bare commands at the start of a line or quoted example use `npx`; `expo-doctor` and `expo-doctor@latest` become agent-cli `doctor`. Unknown commands and other template and user instructions are preserved.
 
 `new` writes these same instructions and rewrites the template's Expo command examples after creating a project, including with `--no-install`. It does not install agent plugins or ask setup questions. Its JSON report includes `agentsMd` and `errors`; if instruction generation fails after scaffolding succeeds, `created` remains true and the command exits with code 20. Run `agents:setup` in the new project to retry instructions and configure agent skills.
 
 For selected Claude Code agents, setup creates `CLAUDE.md` with `@AGENTS.md`, or appends that import to an existing regular file. A plain mention such as “See AGENTS.md” is not a file import. Existing active imports and `CLAUDE.md` symlinks to `AGENTS.md` are retained. The reverse layout, `AGENTS.md` symlinked directly to a regular project-root `CLAUDE.md`, also shares one managed block without adding a self-import. Other instruction-file symlinks are not written through. See [Claude's shared instruction documentation](https://code.claude.com/docs/en/memory#agentsmd).
 
-The managed block points agents to `expo-overview`, when available in their skill list, as the entry point for choosing an Expo or EAS skill. It refers to the skill by name without copying its routing map or embedding installation paths. A Package / Skill / Read table follows for skills discovered in installed packages. Each row points directly to its package's `SKILL.md`, so agents can read it after dependency installation in a fresh worktree, before agent discovery links have been created. Multiple skills from one package get separate rows. Plugins and standalone skills installed from `expo/skills` stay outside this package index.
+The [Expo app template](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md) supplies the shared instructions. The release script pins the template revision when it bumps the CLI version. Setup uses that bundled copy offline and fills in the package skills table for the current app. Each row points directly to its package's `SKILL.md`, so agents can read it after dependency installation in a fresh worktree, before agent discovery links have been created. Multiple skills from one package get separate rows. Plugins and standalone skills installed from `expo/skills` stay outside this package index.
 
 `skills:sync` and automatic sync during install/start/dev refresh the existing managed block from installed package skills. `skills:clean` removes the agent discovery links and leaves the index intact. Dry runs preserve the instruction files. Rerunning setup updates older managed blocks.
 

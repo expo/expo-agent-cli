@@ -1,8 +1,9 @@
 import { vol } from 'memfs';
 
-import { applyManagedBlock, BLOCK_START } from '../agentsMd';
+import { applyManagedBlock } from '../agentsMd';
 import { refreshProjectInstructionsAsync } from '../projectInstructions';
 import { renderSkillIndex } from '../skillIndex';
+import { BLOCK_START, EMPTY_SKILLS } from '../templateFormat';
 import type { DiscoveredSkill } from '../../skills/types';
 
 const skill: DiscoveredSkill = {
@@ -35,7 +36,7 @@ describe('Refreshing the managed block after a skill sync', () => {
 
     await refreshProjectInstructionsAsync('/app', []);
     const pruned = vol.readFileSync('/app/AGENTS.md', 'utf8');
-    expect(pruned).toContain('No package skills are available.');
+    expect(pruned).toContain(EMPTY_SKILLS);
     expect(pruned).not.toContain('| expo-sqlite | usage |');
   });
 

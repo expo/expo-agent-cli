@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { semver } from 'bun';
 
+import { fetchTemplate, templateDiff, templatePath } from './agents-template';
+
 const WORKFLOW_FILE = 'publish.yml';
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$/;
 const TAG_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -26,6 +28,8 @@ export const USAGE = `Usage: bun scripts/publish.ts [version] [--package <name>]
 Bump a package to [version] and dispatch ${WORKFLOW_FILE}.
 Packages: ${PACKAGE_NAMES} (default: ${DEFAULT_PACKAGE}).
 When version is omitted, bump the patch version from package.json.
+A new @expo/agent-cli version refreshes the Expo instructions from llm-configs/main.
+Review changes in a terminal. Retrying the current version uses the committed snapshot.
 
 Options:
   --package <name>  package to publish (default: ${DEFAULT_PACKAGE})
@@ -47,6 +51,9 @@ export type PublishIo = {
   exit: (code: number) => void;
   readFile: (filePath: string) => string;
   writeFile: (filePath: string, contents: string) => void;
+  fetchTemplate: typeof fetchTemplate;
+  templateDiff: typeof templateDiff;
+  confirm: (question: string) => boolean;
   run: (command: string, args: string[]) => CommandResult;
 };
 
@@ -151,6 +158,10 @@ function defaultIo(): PublishIo {
     exit: (code) => process.exit(code),
     readFile: (filePath) => fs.readFileSync(filePath, 'utf8'),
     writeFile: (filePath, contents) => fs.writeFileSync(filePath, contents),
+    fetchTemplate,
+    templateDiff,
+    confirm: (question) =>
+      Boolean(process.stdin.isTTY && process.stdout.isTTY && confirm(question)),
     run: (command, args) => runCommand(command, args, cwd),
   };
 }
@@ -250,7 +261,24 @@ function assertGitReady(io: PublishIo): string {
   return branch;
 }
 
-function bumpAndPush(
+async function prepareTemplate(io: PublishIo, dryRun: boolean): Promise<string | undefined> {
+  const next = await io.fetchTemplate();
+  const file = path.join(io.cwd, templatePath);
+  const current = io.readFile(file);
+  const contents = JSON.stringify(next, null, 2) + '\n';
+  if (current === contents) return;
+
+  io.log(`Expo instructions from expo/llm-configs@${next.revision}`);
+  if (JSON.stringify(JSON.parse(current).lines) !== JSON.stringify(next.lines)) {
+    io.log(io.templateDiff(file, contents));
+    if (!dryRun && !io.confirm('Include these instruction changes in the release?')) {
+      throw new Error('publish: template changes require confirmation in a terminal');
+    }
+  }
+  return contents;
+}
+
+async function bumpAndPush(
   io: PublishIo,
   packageJsonPath: string,
   relPackageJson: string,
@@ -259,7 +287,8 @@ function bumpAndPush(
   version: string,
   branch: string,
   dryRun: boolean
-): void {
+): Promise<void> {
+  const template = packageName === DEFAULT_PACKAGE ? await prepareTemplate(io, dryRun) : undefined;
   const nextPackageJson = applyVersion(packageJson, version);
   if (dryRun) {
     io.log(`Would update ${relPackageJson} to ${version}`);
@@ -268,7 +297,12 @@ function bumpAndPush(
   }
 
   io.writeFile(packageJsonPath, nextPackageJson);
-  commandOutput(io, 'git', ['add', relPackageJson], 'publish: git add failed');
+  const files = [relPackageJson];
+  if (template !== undefined) {
+    io.writeFile(path.join(io.cwd, templatePath), template);
+    files.push(templatePath);
+  }
+  commandOutput(io, 'git', ['add', ...files], 'publish: git add failed');
   commandOutput(
     io,
     'git',
@@ -291,6 +325,12 @@ function dispatchWorkflow(
     return;
   }
 
+  const sha = commandOutput(
+    io,
+    'git',
+    ['rev-parse', 'HEAD'],
+    'publish: cannot read release commit'
+  );
   // --raw-field, not --field: gh treats @value as a filename, so
   // --field package=@expo/agent-cli fails with "open expo/agent-cli: no such file or directory".
   commandOutput(
@@ -306,13 +346,15 @@ function dispatchWorkflow(
       `package=${packageName}`,
       '--raw-field',
       `tag=${tag}`,
+      '--raw-field',
+      `expected_sha=${sha}`,
     ],
     'publish: failed to dispatch workflow'
   );
   io.log(`Dispatched ${WORKFLOW_FILE} on ${branch} (package ${packageName}, tag ${tag})`);
 }
 
-export function publish(io: Partial<PublishIo> = {}): void {
+export async function publish(io: Partial<PublishIo> = {}): Promise<void> {
   const resolved = { ...defaultIo(), ...io };
 
   try {
@@ -349,7 +391,7 @@ export function publish(io: Partial<PublishIo> = {}): void {
     if (currentVersion === version) {
       resolved.log(`package.json is already ${version}`);
     } else {
-      bumpAndPush(
+      await bumpAndPush(
         resolved,
         packageJsonPath,
         pkg.relPackageJson,
@@ -369,5 +411,5 @@ export function publish(io: Partial<PublishIo> = {}): void {
 }
 
 if (import.meta.main) {
-  publish();
+  await publish();
 }

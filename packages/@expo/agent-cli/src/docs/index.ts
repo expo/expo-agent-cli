@@ -19,7 +19,7 @@ export const docsSyncHelp: CommandHelp = {
   examples: [
     {
       run: `${PROGRAM_PREFIX} docs:sync`,
-      gets: `the docs as .md files for the project's SDK, and the two directories to grep`,
+      gets: `the docs as .md files for the project's SDK, and the paths to the docs root and SDK reference`,
     },
     {
       run: `${PROGRAM_PREFIX} docs:sync --sdk 55 --json`,
@@ -33,10 +33,10 @@ export const docsSyncHelp: CommandHelp = {
     keys: ['dir', 'sdkDir', 'sdk', 'latest', 'baseUrl', 'bundles', 'followups'],
   },
   notes: [
-    `Agents: grep the two printed directories, and read the matching files. A file path is the page's`,
-    `path on docs.expo.dev plus .md. Only changed bundles are downloaded. Outside a project, and for an`,
-    `SDK without docs, the latest SDK is synced. AGENT_CLI_DOCS_DIR moves the cache from`,
-    `~/.expo/agent-cli/docs; AGENT_CLI_DOCS_URL changes where the bundles come from.`,
+    `Each file's path matches the page's path on docs.expo.dev plus .md. Only changed bundles are`,
+    `downloaded. Outside a project or for an SDK without docs, the latest SDK is synced.`,
+    `AGENT_CLI_DOCS_DIR overrides the default cache path (~/.expo/agent-cli/docs).`,
+    `AGENT_CLI_DOCS_URL changes where the bundles come from.`,
   ],
 };
 
@@ -69,7 +69,7 @@ export const docsSearchHelp: CommandHelp = {
   json: {
     stdout: 'one object, and nothing else',
     stderr: 'progress, the sync it ran, and errors',
-    keys: ['dir', 'sdk', 'query', 'hits', 'followups'],
+    keys: ['dir', 'sdkDir', 'sdk', 'query', 'hits', 'followups'],
   },
   notes: [
     `Terms are case-insensitive and must all be on a page. Title matches rank first, then the path,`,

@@ -45,7 +45,7 @@
     "test:live:cloud": "vitest run --config e2e-live/vitest.config.ts live-cloud",
     "test:live:iosdevclient": "vitest run --config e2e-live/vitest.config.ts live-ios-devclient",
     "test:live:bootstrap": "vitest run --config e2e-live/vitest.config.ts live-bootstrap",
-    "prepublishOnly": "bun run clean && bun run build:prod",
+    "prepublishOnly": "bun run clean && bun run build:prod && bun -p \"require('./src/agents/template.json').revision\" > build/llm-configs-revision.txt",
     "test:eval-harness": "vitest run --config evals/harness/vitest.config.ts",
     "test:evals": "vitest run --config evals/vitest.config.ts",
     "test:evals:tier2": "vitest run --config evals/tier2/vitest.config.mts",

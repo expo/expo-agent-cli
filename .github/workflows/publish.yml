@@ -18,6 +18,10 @@ on:
         options:
           - '@expo/agent-cli'
           - expo-agent-cli
+      expected_sha:
+        description: Release commit expected by scripts/publish.ts
+        required: false
+        type: string
       tag:
         description: npm dist-tag
         required: false
@@ -33,6 +37,16 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Verify the release commit
+        if: inputs.expected_sha != ''
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if [ "$GITHUB_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Expected $EXPECTED_SHA but the branch now points to $GITHUB_SHA" >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -73,6 +87,11 @@ jobs:
         env:
           NPM_PACKAGE: ${{ inputs.package }}
         run: bun run --filter "$NPM_PACKAGE" prepublishOnly
+
+      - name: Verify the bundled Expo instructions
+        if: inputs.package == '@expo/agent-cli'
+        working-directory: packages/@expo/agent-cli
+        run: bun run test:e2e agents-test
 
       - name: Publish to npm
         working-directory: ${{ steps.pkg.outputs.dir }}

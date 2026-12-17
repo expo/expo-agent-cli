@@ -51,3 +51,11 @@ the subsystem contracts; follow the `@ref llp/...` comments in code for the rele
 | Process boundaries              | [`e2e/`](packages/@expo/agent-cli/e2e), which runs the built CLI against fixtures and subprocess stubs                           |
 | npm alias                       | [`packages/expo-agent-cli/src/`](packages/expo-agent-cli/src); run `bun run bundle` after edits                                  |
 | Releases or CI                  | [`scripts/`](scripts) and [`.github/workflows/`](.github/workflows)                                                              |
+
+## Updating the Expo app instructions
+
+Edit the managed block in [expo/llm-configs](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md). Keep the line `No package skills are available.` inside the package skills markers. The CLI replaces that line with the app’s package skills.
+
+Run `bun scripts/publish.ts --dry-run` to preview a release. When bumping `@expo/agent-cli`, the script fetches the block at the current `llm-configs/main` commit. If the instructions changed, review the diff and confirm in a terminal. The script commits the snapshot and its source SHA alongside the version bump. A revision-only change needs no prompt.
+
+Retrying the same version reuses the committed snapshot. The workflow checks the release commit before building, tests the bundled instructions, and records the source SHA in `build/llm-configs-revision.txt` in the npm package. Neither the build nor the installed CLI fetches the template.

@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Draft
-**Systems:** the docs group (`src/docs/index.ts`); the bundle format and unpack safety (`src/docs/bundle.ts`); the local cache, its lock and its swap (`src/docs/cache.ts`); the download (`src/docs/sync.ts`); SDK version selection (`src/docs/version.ts`); ranking (`src/docs/search.ts`); the follow-up (`src/followups/docs.ts`); the Expo home directory (`src/utils/expoHome.ts`); the `AGENTS.md` block (`src/agents/content.ts`)
+**Systems:** the docs group (`src/docs/index.ts`); the bundle format and unpack safety (`src/docs/bundle.ts`); the local cache, its lock and its swap (`src/docs/cache.ts`); the download (`src/docs/sync.ts`); SDK version selection (`src/docs/version.ts`); ranking (`src/docs/search.ts`); the follow-up (`src/followups/docs.ts`); the Expo home directory (`src/utils/expoHome.ts`); the bundled `AGENTS.md` block (`src/agents/template.json`)
 **Author:** Vojtech Novak (drafted with Claude agent)
 **Date:** 2026-09-30
 **Related:** [[0003-knowledge-tools-and-skills]], [[0006-agent-native-cli-surface]], [[0009-smart-followups]], [[0010-agent-conventions]]
@@ -134,7 +134,7 @@ One result with three cases (`src/docs/version.ts` §SdkSelection):
 
 ## Commands
 
-For agents, grep over the synced files is the main path. `docs:search` adds ranking, the SDK version scope and an automatic sync, and it serves humans too. The `docs:sync` help and output say that agents can grep the printed directories.
+Agents can use their own tools on the synced files. `docs:search` adds ranking, SDK version selection and automatic sync.
 
 The `docs` group has no default action. Bare `docs` prints the group listing. It is in the `Learn` help section.
 
@@ -154,7 +154,7 @@ The `docs` group has no default action. Bare `docs` prints the group listing. It
 - `--regex`: a case-insensitive, line-level grep. The pattern is used as typed, whitespace included.
 - Each hit: `{ path, file, url, title, heading, line, snippet }`. `file` is absolute, so an agent opens it at `line`.
 - Human output: `title  file:line`, then one snippet line.
-- JSON keys: `dir, sdk, query, hits, followups`. `followups` is empty today: the next step is to read a file.
+- JSON keys: `dir, sdkDir, sdk, query, hits, followups`. `followups` is empty today: the next step is to read a file.
 
 ## Automatic sync
 
@@ -176,8 +176,8 @@ The docs must exist before an agent needs them, and they must follow the project
 
 ## How an agent finds the files
 
-1. **The `AGENTS.md` block.** `agents:setup` writes an "Expo docs" section after "Commands". It has no absolute path, because `AGENTS.md` is committed and home directories differ per machine. It also states the link rule: a docs link `https://docs.expo.dev/<path>.md` is the file `<path>.md` in the docs directory. The pages keep their site links. Rewriting them to local paths waits for an eval that shows agents fetch linked pages from the web despite the rule.
-2. **`docs:sync` output.** Text prints the root and `versions/<v>`. JSON has `dir` and `sdkDir`.
+1. **The `AGENTS.md` block.** The [Expo app template](https://github.com/expo/llm-configs/blob/main/expo-app/AGENTS.md) explains how to map a link like `https://docs.expo.dev/<path>.md` to `<path>.md` under the local docs root. The root varies by machine, so the committed instructions omit its absolute path.
+2. **`docs:sync` and `docs:search` output.** Both print the root and `versions/<v>`, even when a search has no hits. JSON has `dir` and `sdkDir`.
 3. **`docs:search` hits.** Each hit has an absolute `file`.
 4. **A fixed default path.** `~/.expo/agent-cli/docs` does not change, so an agent can reuse it after the first sync.
 5. **Top-level help.** `docs` is listed in the `Learn` section.

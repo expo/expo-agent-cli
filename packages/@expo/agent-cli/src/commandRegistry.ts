@@ -197,7 +197,7 @@ export const commandGroups: { [group: string]: CommandGroup } = {
     summary: 'The Expo docs as local Markdown files, for the SDK in use',
     actions: {
       sync: {
-        summary: 'Download the Expo docs as .md files to grep',
+        summary: 'Download the Expo docs as local Markdown files',
         load: () => import('./docs').then((i) => i.agentCliDocsSync),
         help: () => import('./docs').then((i) => i.docsSyncHelp),
       },

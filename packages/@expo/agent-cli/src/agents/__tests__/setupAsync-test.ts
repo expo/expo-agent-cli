@@ -7,6 +7,7 @@ import { syncSkillsAsync } from '../../skills/skillsAsync';
 import type { DiscoveredSkill } from '../../skills/types';
 import { event } from '../events';
 import { printSetupAsync, runSetupAsync } from '../setupAsync';
+import { BLOCK_START } from '../templateFormat';
 import type { SetupOptions } from '../types';
 
 vi.mock('../../log');
@@ -75,9 +76,7 @@ describe(runSetupAsync, () => {
       docs: { status: 'skipped', reason: 'AGENT_CLI_NO_DOCS_SYNC is set' },
       notes: [],
     });
-    expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toContain(
-      '<!-- BEGIN EXPO AGENT CLI MANAGED BLOCK -->'
-    );
+    expect(vol.readFileSync('/project/AGENTS.md', 'utf8')).toContain(BLOCK_START);
   });
 
   it('should forward the resolved agents to the skill sync, so the selection resolves once', async () => {
