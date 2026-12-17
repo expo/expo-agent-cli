@@ -27,17 +27,22 @@ This also covers the dev server started by `smoke --start`, while preserving ups
 telemetry settings.
 
 Context follows Expo's fields: app/system versions, architecture, CI, a new invocation session ID,
-`context.agent = { id, sessionId }`, and `context.sandbox_provider`. Undetected agent/sandbox fields
-are omitted. The pinned detector versions use only environment checks by default, so the worker
+`context.parent_command`, `context.agent = { id, sessionId }`, and `context.sandbox_provider`.
+Undetected agent/sandbox fields and absent parent commands are omitted. The launcher reads
+`__EXPO_PARENT_COMMAND` (shared with Expo CLI and EAS CLI) as `context.parent_command`, then sets
+`__EXPO_PARENT_COMMAND = "expo-agent-cli <canonical command>"` so child CLI processes report this
+command as their parent; internal relaunches preserve the parent command inherited from the outer
+command. The pinned detector versions use only environment checks by default, so the worker
 inherits the invoking environment and performs detection there. The existing agent helper caches
 detection and tolerates failure. [observed in agent-cli-detector 0.1.7 and sandbox-cli-detector 0.2.0]
 
 ## Process boundary and latency
 
-The launcher hands only the canonical command, version, and timestamp to a separately bundled Node
-worker as one JSON argument. It uses ignored stdio, `detached: true`, and `unref()`. No telemetry
-network request, detector call, settings read, or flush happens in the command process. The small
-spawn cost is paid once. Passing a small record directly avoids a temporary queue file.
+The launcher hands only the canonical command, version, timestamp, and optional inherited parent
+command to a separately bundled Node worker as one JSON argument. It uses ignored stdio,
+`detached: true`, and `unref()`. No telemetry network request, detector call, settings read, or
+flush happens in the command process. The small spawn cost is paid once. Passing a small record
+directly avoids a temporary queue file.
 
 Unlike Expo's short-command exit queue, the handoff occurs at invocation. This covers long-running
 commands and explicit exits without signal hooks or changes to existing shutdown behavior. The

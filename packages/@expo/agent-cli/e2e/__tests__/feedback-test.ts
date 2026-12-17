@@ -474,6 +474,7 @@ module.exports = ({ config }) => ({ ...config, name: 'Dynamic config app' });
           EXPO_OFFLINE: '0',
           EXPO_NO_TELEMETRY: 'false',
           DO_NOT_TRACK: 'false',
+          __EXPO_PARENT_COMMAND: 'eas build',
         },
       }
     );
@@ -483,7 +484,11 @@ module.exports = ({ config }) => ({ ...config, name: 'Dynamic config app' });
     expect(feedback.requests).toHaveLength(1);
     const spawns = feedback.readTelemetrySpawns();
     expect(spawns).toHaveLength(1);
-    expect(JSON.parse(spawns[0]![1]!)).toMatchObject({ command: 'feedback', version });
+    expect(JSON.parse(spawns[0]![1]!)).toMatchObject({
+      command: 'feedback',
+      version,
+      parentCommand: 'eas build',
+    });
   });
 
   it('offers help without submitting, including when telemetry is off', async () => {

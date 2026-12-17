@@ -3,4 +3,5 @@ export type CommandTelemetry = {
   command: string;
   version: string;
   timestamp: string;
+  parentCommand?: string;
 };

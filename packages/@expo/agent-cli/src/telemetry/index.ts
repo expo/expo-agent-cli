@@ -1,5 +1,6 @@
 import { env, isTelemetryDisabled } from '../utils/env';
 
+import { getParentCommand } from './parentCommand';
 import type { CommandTelemetry } from './types';
 
 /**
@@ -16,7 +17,13 @@ export function recordCommand(command: string, version: string): void {
 
     const { spawn } = require('node:child_process') as typeof import('node:child_process');
     const path = require('node:path') as typeof import('node:path');
-    const record: CommandTelemetry = { command, version, timestamp: new Date().toISOString() };
+    const parentCommand = getParentCommand();
+    const record: CommandTelemetry = {
+      command,
+      version,
+      timestamp: new Date().toISOString(),
+      ...(parentCommand ? { parentCommand } : {}),
+    };
     // ncc emits the CLI in build/cli and the independent worker in build/telemetry.
     // Only this small record is passed, never raw argv or command output.
     const child = spawn(
