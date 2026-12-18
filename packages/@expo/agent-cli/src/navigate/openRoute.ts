@@ -304,7 +304,7 @@ export async function openRouteAsync(
   const reads = await scopedAppReaderAsync(
     devServerUrl,
     targetSelectionOf({ flags: { platform: null, eas: false }, device }),
-    null
+    device.backend === 'cloud' ? projectRoot : null
   );
   const resolved = finalizeRouteUrl(facts, reads.decisionTargets);
   debugEvent('url_resolved', { url: resolved.url, resolution: resolved.resolution });

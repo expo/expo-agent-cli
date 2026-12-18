@@ -34,8 +34,9 @@ import {
   freePortAsync,
   waitForDevLockAsync,
 } from '../utils';
-import { runtimeTarget } from '../runtimeTargetFixtures';
-import { installStubXcrunAsync } from './installedAppStubs';
+import { startStubDevServerAsync } from '../stubDevServer';
+import { expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
+import { BOOTED_SIMULATOR, installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
 
 /** The `--port` that `dev` puts on every step that serves. Its value is whatever this machine has free. */
 const PORT_ARGS = ['--port', expect.stringMatching(/^\d+$/)];
@@ -50,7 +51,6 @@ async function setupAsync(
   const projectRoot = await setupFixtureAsync(fixtureName);
   await installStubFingerprintAsync(projectRoot);
   await installStubEasAsync(projectRoot, { script: easScript });
-  // No local simulator: a booted one named like the session's device would claim its app.
   await installStubXcrunAsync(projectRoot, { bind: false });
   return projectRoot;
 }
@@ -1055,23 +1055,47 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — ready includes the app.
-  it('--wait-ready waits for the app of the session', async () => {
-    const projectRoot = await setupAsync('go-app');
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--json'],
-        { env: easRunEnv(projectRoot, 8534) }
-      );
-      expect(result.exitCode).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        ready: true,
-        app: { attached: true, loaded: null },
+  it.each(['ios', 'android'] as const)(
+    '--wait-ready finds the %s session beside an unbound device of the same name or model',
+    async (platform) => {
+      const projectRoot = await setupAsync('go-app');
+      await installStubXcrunAsync(projectRoot, {
+        simulators: [BOOTED_SIMULATOR],
+        bind: false,
+        runningAppIds: [],
       });
-    } finally {
-      await cleanUpAsync(projectRoot);
+      // Expo Go can accept a debugger handshake without supporting Runtime.evaluate.
+      const inspector = await startStubDevServerAsync({ inspectorSocket: 'no-debugger' });
+      const target = expoGoRuntimeTarget(platform, {
+        webSocketDebuggerUrl: `ws://127.0.0.1:${inspector.port}/inspector/debug?device=${platform}&page=1`,
+      });
+      const adb = await installStubAdbAsync(projectRoot, target.appId, { bound: false });
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--eas', '--detach', '--wait-ready', '--json'],
+          {
+            env: {
+              ...easRunEnv(projectRoot, 8534),
+              ...adb.env,
+              STUB_ADB_PACKAGE_IMPORTANCE: '1000',
+              STUB_EXPO_TARGETS: JSON.stringify([target]),
+              STUB_SIM_PLATFORM: platform.toUpperCase(),
+              AGENT_CLI_DEV_APP_WAIT_MS: '5000',
+            },
+          }
+        );
+        expect(result.exitCode).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          ready: true,
+          app: { attached: true, loaded: null },
+        });
+      } finally {
+        await inspector.close();
+        await cleanUpAsync(projectRoot);
+      }
     }
-  });
+  );
 
   it('--wait-ready says the load is unknown when the runtime cannot be asked', async () => {
     const projectRoot = await setupAsync('go-app');
