@@ -18,7 +18,8 @@ export interface LockPort {
 /** A state in which the run holds the lock; its phase is the one the lock answers. */
 export type HeldRunState = LockPort &
   (
-    | { phase: 'building' | 'serving'; easOpen: EasOpen }
+    | { phase: 'building'; easOpen: EasOpen; sharedBuildWaiting?: boolean }
+    | { phase: 'serving'; easOpen: EasOpen }
     /** Metro exited while the EAS open runs. */
     | { phase: 'finishing'; easOpen: 'running' }
   );
@@ -41,6 +42,7 @@ export type RunEvent =
   | ({ type: 'published'; phase: 'building' | 'serving' } & LockPort)
   /** The step's only port to name is another project's dev server. */
   | { type: 'foreign-port' }
+  | { type: 'shared-build-wait'; waiting: boolean }
   /** Metro reported the port it listens on. */
   | { type: 'port-reported'; port: number }
   /** `/status` answers for this project while the step runs. */
@@ -78,6 +80,8 @@ export function nextRunState(state: RunState, event: RunEvent): RunState | null 
       const { type: _, ...published } = event;
       return { ...published, easOpen };
     }
+    case 'shared-build-wait':
+      return state.phase === 'building' ? { ...state, sharedBuildWaiting: event.waiting } : state;
     case 'foreign-port':
       return finishing ? null : { phase: 'unlocked', easOpen };
     case 'port-reported':

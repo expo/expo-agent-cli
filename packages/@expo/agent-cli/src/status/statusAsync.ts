@@ -28,6 +28,9 @@ import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 import { buildStatusFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { ImpactClass } from '../impact/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
+import { previewLocalBuildAsync } from '../localBuilds/plan';
+import { readLocalBuildStatusAsync } from '../localBuilds/status';
+import { findBuildAsync, type LocalBuildKey } from '../localBuilds/store';
 import * as Log from '../log';
 import { PROGRAM_PREFIX } from '../programName';
 import { readProjectSchemeConfig } from '../navigate/deepLink';
@@ -266,6 +269,14 @@ export async function collectStatusReportAsync(
   /** The early fingerprints. Always fulfills: they are best effort, and the report is out first. */
   fingerprints: Promise<void>;
 }> {
+  const localBuilds = new Map<LocalBuildKey, Promise<string | null>>();
+  const findLocalBuild = (key: LocalBuildKey) => {
+    const existing = localBuilds.get(key);
+    if (existing) return existing;
+    const verified = findBuildAsync(key);
+    localBuilds.set(key, verified);
+    return verified;
+  };
   const easProject = readEasProject(projectRoot);
   const projectRead = attemptAsync(() => readProjectAsync(projectRoot, options));
   const authRead = attemptAsync<AuthStatus>(() => readAuthPreflightAsync(projectRoot));
@@ -400,6 +411,12 @@ export async function collectStatusReportAsync(
     report.project = buildProjectStatus(state, packageName);
     report.expoGo = buildExpoGoStatus(state);
     report.freshness = buildFreshnessStatus(state, record);
+    if (state.usesDevClient) {
+      report.freshness.localBuilds = await readLocalBuildStatusAsync(
+        report.freshness,
+        findLocalBuild
+      );
+    }
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
     // The file-level refinement, and then — only when the caller named one — the comparison
     // against an EAS build, which replaces the headline's base. Both fold into the section that
@@ -457,7 +474,19 @@ export async function collectStatusReportAsync(
       ownLock,
       request,
       deviceBackend,
-      plan,
+      plan:
+        plan && platform !== 'web' && !devicesDisabled() && hostBindsPlatform(platform)
+          ? await previewLocalBuildAsync(
+              plan,
+              state,
+              {
+                platform,
+                deviceBackend,
+                buildBackend: request?.buildBackend ?? null,
+              },
+              findLocalBuild
+            )
+          : plan,
       host: {
         now: Date.now(),
         devicesDisabled: devicesDisabled(),
