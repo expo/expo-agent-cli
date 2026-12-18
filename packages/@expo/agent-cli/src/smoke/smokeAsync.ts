@@ -6,9 +6,12 @@ import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
+import { EXPO_GO_APP_IDS } from '../navigate/target';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
+import { readInstalledVerdictAsync } from '../plan/rebuildNeed';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
+import { readConfiguredAppId } from '../runtime/appId';
 import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
 import { describeSkippedApps, scopeJson } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
@@ -69,7 +72,7 @@ export async function smokeAsync(
   });
 
   const followups = followUpsEnabled(options.followups)
-    ? buildFollowUps(projectRoot, run, options, argv)
+    ? await buildFollowUps(projectRoot, run, options, argv)
     : [];
 
   if (options.json) {
@@ -85,9 +88,44 @@ export async function smokeAsync(
   return smokeExitCode(run.outcome);
 }
 
-function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOptions, argv: string[]) {
+async function buildFollowUps(
+  projectRoot: string,
+  run: SmokeRun,
+  options: SmokeOptions,
+  argv: string[]
+) {
   const request = readLastDevRequest(projectRoot);
   const devServerFound = run.discovery?.reachable ?? false;
+  const cleanup = cleanupLeft(run.environment);
+  const portArgs = startPortArgs(options.devServerUrl);
+  const observedDevice = run.observation?.scope.device;
+  const appId =
+    run.appMismatchKind === 'expo-go-incompatible'
+      ? readConfiguredAppId(projectRoot, options.platform)
+      : null;
+  // Both recovery commands prefer the last live EAS session to a local binding.
+  const expoGoRecovery =
+    appId != null &&
+    !EXPO_GO_APP_IDS.includes(appId) &&
+    run.cloudRoute !== 'required' &&
+    run.projectRootMatched === true &&
+    !cleanup.serverStopped &&
+    !cleanup.deviceReleased &&
+    observedDevice != null &&
+    observedDevice.backend !== 'cloud' &&
+    lastDevSession(projectRoot, options.platform) == null &&
+    (await readInstalledVerdictAsync(projectRoot, options.platform, {
+      appId,
+      expectedDeviceId:
+        observedDevice.backend === 'local-ios' ? observedDevice.udid : observedDevice.serial,
+    })) === 'up-to-date' &&
+    lastDevSession(projectRoot, options.platform) == null
+      ? {
+          appId,
+          devServerUrl: run.discovery?.source === 'flag' ? run.devServerUrl : null,
+          routeCheck: options.routeCheck,
+        }
+      : undefined;
   return buildSmokeFollowUps({
     outcome: run.outcome,
     devServerFound,
@@ -110,10 +148,11 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
+    expoGoRecovery,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
-    ...cleanupLeft(run.environment),
-    port: startPortArgs(options.devServerUrl)[1] ?? null,
+    ...cleanup,
+    port: portArgs[1] ?? null,
     savedDevArgs: savedRequestArgs(request?.platform === options.platform ? request : null),
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
@@ -144,6 +183,9 @@ function explainNextStep(
   culprit: SmokeRun['phases'][number] | undefined,
   options: SmokeOptions
 ): string {
+  if (run.appMismatchKind === 'expo-go-incompatible' && run.cloudRoute !== 'required') {
+    return `Open the project in its development build, then run this gate again. If you need to create the build, run "${PROGRAM_PREFIX} dev --${options.platform}".`;
+  }
   if (run.outcome === 'failed') {
     return `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`;
   }
