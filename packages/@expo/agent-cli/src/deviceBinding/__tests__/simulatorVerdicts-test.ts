@@ -75,7 +75,9 @@ it('gives no verdict and one error when the simulator list does not answer', asy
 it('counts a binding of another Expo home and gives no delete command for its simulator', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-homes-'));
   vi.stubEnv('__UNSAFE_EXPO_HOME_DIRECTORY', '');
+  // `os.homedir()` reads `USERPROFILE` on Windows.
   vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
   try {
     const staging = path.join(
       home,
