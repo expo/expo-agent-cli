@@ -7,8 +7,8 @@
 // [observed — eas-cli 23.2 `commands/build/dev.ts`]: the per-platform fingerprint, the profile,
 // `status: finished`.
 //
-// Never throws, and every way of not getting an answer is `null`: a lookup that could not run is a
-// plan that builds, which is the plan it would have been before anyone asked.
+// A failed lookup still falls back to building. A caller about to recommend stopping Metro
+// needs to distinguish that fallback from a successful lookup that found no matching build.
 
 import { lookUpCachedBuildAsync } from '../impact/buildCache';
 import { generateFingerprintAsync } from '../project/fingerprint';
@@ -32,14 +32,22 @@ export interface EasBuildLookupOptions {
 export async function lookUpEasSimulatorBuildAsync(
   projectRoot: string,
   platform: NativePlatform,
-  { fingerprintCache, timeoutMs }: EasBuildLookupOptions = {}
+  options: EasBuildLookupOptions = {}
 ): Promise<PlanEasBuild | null> {
+  return (await resolveEasSimulatorBuildAsync(projectRoot, platform, options)).build;
+}
+
+export async function resolveEasSimulatorBuildAsync(
+  projectRoot: string,
+  platform: NativePlatform,
+  { fingerprintCache, timeoutMs }: EasBuildLookupOptions = {}
+): Promise<{ build: PlanEasBuild | null; failure?: string }> {
   const fingerprint = await generateFingerprintAsync(projectRoot, {
     platform,
     cache: fingerprintCache,
   });
   if (!fingerprint.hash) {
-    return null;
+    return { build: null, failure: fingerprint.error ?? 'no fingerprint was available' };
   }
   const outcome = await lookUpCachedBuildAsync(
     resolveEasCli(projectRoot),
@@ -48,8 +56,10 @@ export async function lookUpEasSimulatorBuildAsync(
     fingerprint.hash,
     { profile: EAS_SIMULATOR_PROFILE, ...(timeoutMs == null ? {} : { timeoutMs }) }
   );
-  if (outcome.state !== 'found' || !outcome.build.id) {
-    return null;
-  }
-  return { id: outcome.build.id, profile: outcome.build.buildProfile ?? EAS_SIMULATOR_PROFILE };
+  if (outcome.state === 'unknown') return { build: null, failure: outcome.reason };
+  if (outcome.state === 'none') return { build: null };
+  if (!outcome.build.id) return { build: null, failure: 'the build has no id' };
+  return {
+    build: { id: outcome.build.id, profile: outcome.build.buildProfile ?? EAS_SIMULATOR_PROFILE },
+  };
 }

@@ -36,6 +36,7 @@ import {
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { installStubXcrunAsync } from './installedAppStubs';
+import { pinEasCliAsync } from './statusFixtures';
 
 /** The `--port` that `dev` puts on every step that serves. Its value is whatever this machine has free. */
 const PORT_ARGS = ['--port', expect.stringMatching(/^\d+$/)];
@@ -111,12 +112,30 @@ function easBuildListArgs(platform: string): string[] {
   ];
 }
 
-/** `STUB_EAS_BUILDS` with one finished iOS simulator build. */
-function finishedEasBuild(id: string, fingerprintHash: string): string {
+function fingerprintLookupArgs(platform: string, hash: string): string[] {
+  return [
+    'build:list',
+    '--platform',
+    platform,
+    '--fingerprint-hash',
+    hash,
+    '--status',
+    'finished',
+    '--build-profile',
+    'development-simulator',
+    '--limit',
+    '1',
+    '--json',
+    '--non-interactive',
+  ];
+}
+
+/** `STUB_EAS_BUILDS` with one finished simulator build. */
+function finishedEasBuild(id: string, fingerprintHash: string, platform = 'ios'): string {
   return JSON.stringify([
     {
       id,
-      platform: 'IOS',
+      platform: platform.toUpperCase(),
       status: 'FINISHED',
       fingerprintHash,
       buildProfile: 'development-simulator',
@@ -410,8 +429,8 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     });
   }
 
-  function sessionBindingFile(projectRoot: string): string {
-    return cloudBindingFile(expoHomeOf(projectRoot), fs.realpathSync(projectRoot));
+  function sessionBindingFile(projectRoot: string, platform = 'ios'): string {
+    return cloudBindingFile(expoHomeOf(projectRoot), fs.realpathSync(projectRoot), platform);
   }
 
   async function easInvocationsAfterAsync(projectRoot: string, verb: string): Promise<string[][]> {
@@ -1256,41 +1275,197 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     expect(plan.reasons).toContain(
       'EAS already has a finished "development-simulator" build for this fingerprint (build-reuse), so nothing is built: the EAS Simulator session installs that build.'
     );
-    expect(easInvocationArgs(projectRoot)).toContainEqual([
-      'build:list',
-      '--platform',
-      'ios',
-      '--fingerprint-hash',
-      hash,
-      '--status',
-      'finished',
-      '--build-profile',
-      'development-simulator',
-      '--limit',
-      '1',
-      '--json',
-      '--non-interactive',
-    ]);
+    expect(easInvocationArgs(projectRoot)).toContainEqual(fingerprintLookupArgs('ios', hash));
   });
 
-  it('builds when EAS has a finished build of another fingerprint only', async () => {
-    const projectRoot = await setupAsync('dev-client-fresh-app');
+  it.each(['ios', 'android'])(
+    'defers a plain restart while the %s EAS session starts',
+    async (platform) => {
+      const projectRoot = await setupAsync('go-app', {
+        easScript: await slowSimulatorStartScriptAsync(10000),
+      });
+      const port = await freePortAsync();
+      const env = {
+        ...easRunEnv(projectRoot, port),
+        STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
+      };
+      const args = [
+        'dev',
+        `--${platform}`,
+        '--eas',
+        '--dev-client',
+        '--no-open',
+        '--plan',
+        '--json',
+      ];
+      try {
+        await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--eas', '--go', '--detach', '--json', '--port', String(port)],
+          { env }
+        );
+        expect(await waitForAsync(() => easRan(projectRoot, 'simulator'), 15000)).toBe(true);
+        const pending = await executeAgentCliAsync(projectRoot, args, { env });
+        const plan = JSON.parse(pending.stdout);
+        expect(plan.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+        expect(plan.followups[0].why).toContain('session is still starting');
+        expect(
+          await waitForAsync(() => fs.existsSync(sessionBindingFile(projectRoot, platform)), 20000)
+        ).toBe(true);
+        const ready = await executeAgentCliAsync(projectRoot, args, { env });
+        const restart = JSON.parse(ready.stdout).followups[0];
+        expect(restart.command).toContain('dev:stop &&');
+        expect(restart.why).toContain('foreground');
 
-    const result = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--eas', '--plan', '--json'],
-      {
-        env: {
-          STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
-          STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
-        },
+        // The first development build skips build:list, so it cannot discover a lost login there.
+        await pinEasCliAsync(projectRoot);
+        const signedOut = await executeAgentCliAsync(projectRoot, args, {
+          env: { ...env, STUB_EAS_WHOAMI_EXIT: '1' },
+        });
+        const retry = JSON.parse(signedOut.stdout).followups[0];
+        expect(retry.command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+        expect(retry.why).toContain('login');
+      } finally {
+        await executeAgentCliAsync(
+          projectRoot,
+          ['dev:stop', '--eas', '--json', '--timeout', '25s'],
+          { env }
+        );
       }
-    );
+    }
+  );
 
-    const plan = JSON.parse(result.stdout);
-    expect(plan.easBuild).toBeUndefined();
-    expect(plan.steps.map((step: { argv: string[] }) => step.argv[1])).toContain('build');
-  });
+  it.each([
+    ['ios', true],
+    ['android', true],
+    ['ios', false],
+    ['android', false],
+  ] as const)(
+    'keeps the %s EAS build steps beside a serving dev server and suggests a restart (open: %s)',
+    async (platform, open) => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      const port = await freePortAsync();
+      const env = {
+        ...stubExpoEnv(projectRoot),
+        STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
+        STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other', platform),
+      };
+      const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
+        env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
+      });
+      try {
+        expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+        const statusUrl = `http://127.0.0.1:${port}/status`;
+        expect(
+          await waitForAsync(
+            () =>
+              fetch(statusUrl).then(
+                (response) => response.ok,
+                () => false
+              ),
+            5000
+          )
+        ).toBe(true);
+        const requestedPort = open ? await freePortAsync() : port;
+        if (open) {
+          const busy = http.createServer();
+          await new Promise<void>((resolve) => busy.listen(requestedPort, '127.0.0.1', resolve));
+          try {
+            const args = [
+              'dev',
+              `--${platform}`,
+              '--eas',
+              '--plan',
+              '--json',
+              '--port',
+              String(requestedPort),
+            ];
+            const blocked = await executeAgentCliAsync(projectRoot, args, { env });
+            const retry = JSON.parse(blocked.stdout);
+            expect(retry.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+            expect(retry.followups[0].why).toContain(`Port ${requestedPort} is taken`);
+          } finally {
+            await new Promise((resolve) => busy.close(resolve));
+          }
+        }
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          [
+            'dev',
+            `--${platform}`,
+            '--eas',
+            ...(open ? [] : ['--no-open']),
+            '--plan',
+            '--json',
+            '--port',
+            String(requestedPort),
+          ],
+          { env }
+        );
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(easInvocationArgs(projectRoot)).toContainEqual(
+          fingerprintLookupArgs(platform, env.STUB_FINGERPRINT_HASH)
+        );
+        const plan = JSON.parse(result.stdout);
+        expect(plan.steps.map((step: { argv: string[] }) => step.argv)).toContainEqual([
+          'eas',
+          ...easBuildArgs(platform),
+        ]);
+        const start = plan.steps.find((step: { id: string }) => step.id === 'start');
+        expect(start.argv).toEqual([
+          'expo',
+          'start',
+          '--dev-client',
+          '--tunnel',
+          '--port',
+          String(requestedPort),
+        ]);
+        if (!open) {
+          expect(start.reason).toContain('--no-open');
+          expect(start.reason).not.toContain('the app is opened');
+          expect(plan.reasons.join(' ')).not.toContain('The app runs on an EAS Simulator session');
+        }
+        expect(plan.devServerPort).toMatchObject({ state: 'running', port });
+        expect(plan.followups).toEqual([
+          expect.objectContaining({
+            id: 'dev-server-restart',
+            command: `npx @expo/agent-cli dev:stop${open ? ' --eas' : ''} && npx @expo/agent-cli dev --${platform} --eas${open ? '' : ' --no-open'} --json --port ${requestedPort} --detach --wait-ready`,
+          }),
+        ]);
+        if (!open) {
+          const args = ['dev', `--${platform}`, '--eas', '--no-open', '--plan', '--json'];
+          const config = path.join(projectRoot, 'unlinked.json');
+          await fs.promises.writeFile(config, JSON.stringify({ slug: 'unlinked' }));
+          for (const [extra, reason] of [
+            [{ STUB_EXPO_CONFIG_JSON: config }, 'not linked'],
+            [
+              { STUB_EAS_BUILD_LIST_EXIT: '1', STUB_EAS_BUILD_LIST_STDOUT: 'Access denied' },
+              'Access denied',
+            ],
+          ] as const) {
+            const blocked = await executeAgentCliAsync(projectRoot, args, {
+              env: { ...env, ...extra },
+            });
+            const retry = JSON.parse(blocked.stdout);
+            expect(retry.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+            expect(retry.followups[0].why).toContain(reason);
+            expect((await fetch(statusUrl)).ok).toBe(true);
+          }
+          // EAS accepts JSON5, but the profile writer requires strict JSON.
+          await fs.promises.writeFile(
+            path.join(projectRoot, 'eas.json'),
+            '{ build: { development: {} } }'
+          );
+          const invalid = await executeAgentCliAsync(projectRoot, args, { env });
+          const retry = JSON.parse(invalid.stdout);
+          expect(retry.followups[0].command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+          expect(retry.followups[0].why).toContain('eas.json');
+        }
+      } finally {
+        await killAsync(server);
+      }
+    }
+  );
 });
 
 // @ref llp/0027-everything-on-eas.rfc.md §What EAS said

@@ -185,7 +185,7 @@ export function decideStartPlan(
       [
         ...facts,
         ...build.reasons,
-        `EAS already has a finished "${found.profile}" build for this fingerprint (${found.id}), so nothing is built: the EAS Simulator session installs that build.`,
+        `EAS already has a finished "${found.profile}" build for this fingerprint (${found.id}), so nothing is built${options.open === false ? '.' : ': the EAS Simulator session installs that build.'}`,
         ...targetFacts,
       ],
       null,
@@ -421,7 +421,7 @@ function easRouteSteps(
       ['eas', 'build', '--platform', platform, '--profile', profile, '--non-interactive'],
       'many-minutes',
       onEas
-        ? `Builds the ${platform} development build ${EAS_WHERE} with the "${profile}" profile — a simulator build, which needs no signing and is what an EAS Simulator session installs (a cloud build, which needs ${EAS_REQUIREMENT} rather than ${localRequirement(platform)}). Nothing is downloaded here: the session that opens the app installs it by build id. ${reason}`
+        ? `Builds the ${platform} development build ${EAS_WHERE} with the "${profile}" profile — a simulator build, which needs no signing and is what an EAS Simulator session installs (a cloud build, which needs ${EAS_REQUIREMENT} rather than ${localRequirement(platform)}). Nothing is downloaded here. An EAS Simulator session can install the build by id. ${reason}`
         : `Builds the ${platform} development build ${EAS_WHERE} (a cloud build, which needs ${EAS_REQUIREMENT} rather than ${localRequirement(platform)}) and ends with a downloadable artifact. Install it on a device before the dev server can reach it — "${easCommandPrefix()} build:run --platform ${platform} --latest" does that on a booted simulator or an attached device. ${reason}`,
       'eas'
     ),
@@ -430,7 +430,9 @@ function easRouteSteps(
       ['expo', 'start', '--dev-client'],
       'seconds',
       onEas
-        ? `Starts the dev server through a tunnel, for the build above. Once it is up, the EAS Simulator session is started with that build, and the app is opened on it.`
+        ? options.open === false
+          ? `Starts the dev server through a tunnel. With --no-open, this command does not start an EAS Simulator session or open the app.`
+          : `Starts the dev server through a tunnel, for the build above. Once it is up, the EAS Simulator session is started with that build, and the app is opened on it.`
         : `Starts the dev server for the build above. It serves nothing until the artifact is installed.`
     ),
   ];
@@ -477,7 +479,7 @@ function backendReasons(
     // @ref llp/0027-everything-on-eas.rfc.md §The build is a simulator build
     if (options.deviceBackend === 'eas') {
       reasons.push(
-        `The app runs on an EAS Simulator session, so the build uses the "${EAS_SIMULATOR_PROFILE}" profile: a simulator build, which no signing is needed for and which a simulator can install. The "${EAS_DEVELOPMENT_PROFILE}" profile is a device build, and no simulator can install one.`
+        `The build targets EAS Simulator, so it uses the "${EAS_SIMULATOR_PROFILE}" profile: a simulator build, which no signing is needed for and which a simulator can install. The "${EAS_DEVELOPMENT_PROFILE}" profile is a device build, and no simulator can install one.`
       );
       if (options.easSimulatorProfile === false) {
         reasons.push(

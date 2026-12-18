@@ -82,8 +82,8 @@ export const RUN_PHASE: Record<
   },
 };
 
-export function restartCommand(devCommand: string): string {
-  return `${PROGRAM_PREFIX} dev:stop && ${devCommand}`;
+export function restartCommand(devCommand: string, eas = false): string {
+  return `${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''} && ${devCommand}`;
 }
 
 /**
@@ -91,13 +91,16 @@ export function restartCommand(devCommand: string): string {
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
  */
-export function rebuildRow(devCommand: string): RunPhase & { command: string; restarts: true } {
-  const command = restartCommand(devCommand);
+function rebuildRow(
+  devCommand: string,
+  eas: boolean
+): RunPhase & { command: string; restarts: true } {
+  const command = restartCommand(devCommand, eas);
   return {
     ...RUN_PHASE.serving,
     restarts: true,
     command,
-    does: 'This stops the dev server, then runs the plan, which builds the app. No build runs beside a dev server.',
+    does: `This stops the dev server${eas ? ' and any EAS Simulator session for this worktree' : ''}, then runs the plan, which builds the app.`,
     why: () =>
       'no build matches the native side of this project, so the plan builds the app. One project has one dev server, and this command does not stop a server that runs.',
     how: () =>
@@ -107,7 +110,8 @@ export function rebuildRow(devCommand: string): RunPhase & { command: string; re
 
 export function runningRow(
   { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
-  devCommand: string
+  devCommand: string,
+  eas = false
 ): RunPhase & { restarts?: true } {
-  return phase === 'serving' && rebuild !== 'none' ? rebuildRow(devCommand) : RUN_PHASE[phase];
+  return phase === 'serving' && rebuild !== 'none' ? rebuildRow(devCommand, eas) : RUN_PHASE[phase];
 }
