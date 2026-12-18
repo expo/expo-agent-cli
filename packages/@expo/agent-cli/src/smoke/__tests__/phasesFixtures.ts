@@ -126,6 +126,7 @@ export function reloaded(overrides: Partial<Answer<'reloadApp'>> = {}): Answer<'
   return {
     ok: true,
     verifiedBy: 'message-socket-peers',
+    screenChange: null,
     knownTargetIds: ['page-1'],
     freshTargets: 0,
     commandSocketReconnected: true,

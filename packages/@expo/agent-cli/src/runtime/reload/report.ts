@@ -9,6 +9,7 @@ import { describeManifestFailure } from '../manifestFailure';
 import { describeSkippedApps } from '../targetSelection';
 import { hasTargetOutcomes, keepsPageId, settledAttempt, summarizeTargetOutcomes } from './attempt';
 import { describeEvidence, type Unwatched } from './evidence';
+import { describeScreenChange } from './screen';
 import { type ReloadOptions } from './resolveOptions';
 import { type RungOneOutcome, type RungOnePolicy } from './rungOne';
 import { easCommandPrefix } from '../../utils/easCli';
@@ -138,6 +139,7 @@ export function printHumanReport(report: ReloadResultJson, options: ReloadOption
       chalk`{bold Bundle} ${chalk.dim(`not checked${report.bundle.reason ? ` · ${report.bundle.reason}` : ''}`)}`
     );
   }
+  if (report.screenChange) lines.push(describeScreenChange(report.screenChange));
   if (report.route != null) {
     lines.push(
       chalk`{bold Route} ${report.route}${report.url ? chalk`{dim  · ${report.url}}` : ''}`

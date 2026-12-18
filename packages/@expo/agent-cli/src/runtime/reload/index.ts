@@ -63,6 +63,7 @@ export const runtimeReloadHelp: CommandHelp = {
       'skippedApps',
       'route',
       'routeCheck',
+      'screenChange',
       'url',
       'platform',
       'deviceId',
@@ -73,8 +74,7 @@ export const runtimeReloadHelp: CommandHelp = {
     ],
   },
   notes: [
-    `Run this after an edit, before any gate that reads the app: a component that threw keeps`,
-    `running the old code, and runtime:errors replays what it already reported.`,
+    `Reload after edits. A crash can leave old code running and runtime:errors replaying old errors.`,
     `The command socket picks the rung. dev-server broadcasts a reload where that socket holds a`,
     `client; where it does not, device relaunches, which costs the app's JavaScript state.`,
     `The rung is the socket, not the location: --eas only names the device backend.`,
@@ -121,7 +121,7 @@ export const agentCliReload: Command = async (argv) => {
   return (async () => {
     const options = resolveReloadOptions(argv ?? []);
     const projectRoot = findUpProjectRootOrAssert(process.cwd());
-    const code = await reloadAsync(projectRoot, options);
+    const code = await reloadAsync(projectRoot, options, argv ?? []);
     // An outcome, not an error: the command has already printed everything it has to say, and
     // the code is what the caller branches on (llp/0010 §Exit codes).
     return code;

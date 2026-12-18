@@ -56,6 +56,7 @@ import { reloadOnCloudSimulatorAsync } from './cloudReload';
 import { keepsPageId, settleTargetProof, type ReloadAttempt } from './attempt';
 import { observeReloadAsync, type ReloadEvidence, type Unwatched } from './evidence';
 import { debugEvent, event } from './events';
+import { screenBeforeReload, screenChangeAfterReload, type ScreenChange } from './screen';
 import { type ReloadOptions } from './resolveOptions';
 import {
   CHURN_NOT_ASKED,
@@ -212,6 +213,7 @@ export interface ReloadResultJson {
   skippedApps: SkippedApp[];
   /** Route the app was sent to afterwards, or null when none was asked for. */
   route: string | null;
+  screenChange: ScreenChange | null;
   /** Whether that route was checked against the project's routes. */
   routeCheck: RouteCheckJson;
   /** The deep link that was opened for {@link route}, or null when no route was asked for. */
@@ -258,6 +260,7 @@ interface ClimbedLadder {
   device: NavigateDevice | null;
   cloudUrl: string | null;
   prepared: PreparedRungOne;
+  previousScreen: Awaited<ReturnType<typeof screenBeforeReload>>;
   rungOne: RungOneOutcome | null;
   bundleMark: BundleSignalMark;
   observedApps: number;
@@ -284,7 +287,8 @@ interface Observation {
  */
 export async function reloadAsync(
   projectRoot: string,
-  options: ReloadOptions
+  options: ReloadOptions,
+  argv: readonly string[] = []
 ): Promise<OutcomeExitCode> {
   const startedAt = Date.now();
   const { route, json, followups: wantFollowUps } = options;
@@ -307,6 +311,10 @@ export async function reloadAsync(
 
   const exitCode = exitCodeOf(preflight.refusal, ladder.method, observation.observed);
 
+  const screenChange =
+    exitCode === EXIT_OK && ladder.kind === 'climbed'
+      ? await screenChangeAfterReload(preflight.devServerUrl, ladder.previousScreen, remainingMs())
+      : null;
   const followups =
     followUpsEnabled(wantFollowUps) && exitCode === EXIT_OK
       ? buildReloadFollowUps({
@@ -314,6 +322,8 @@ export async function reloadAsync(
           // for one, and a run told `--android` still has to hand back Android commands (F54).
           platform: device?.platform ?? options.platform ?? null,
           backend: device?.backend,
+          screenChange,
+          argv,
           deviceId: device?.deviceId ?? null,
           route,
           adbPath: device?.adb?.bin,
@@ -327,6 +337,7 @@ export async function reloadAsync(
     observation,
     device,
     url: landing?.url ?? ladder.cloudUrl,
+    screenChange,
     followups,
     startedAt,
   });
@@ -468,6 +479,20 @@ async function preflightAsync(
   };
 }
 
+function refusedLadder(devServer: RuntimeConnection): RefusedLadder {
+  return {
+    kind: 'refused',
+    attempts: [],
+    method: null,
+    device: null,
+    cloudUrl: null,
+    rungOne: null,
+    observedApps: devServer.classifiedTargets.read.length,
+    mechanismProof: null,
+    actionConnection: devServer,
+  };
+}
+
 async function climbLadderAsync(
   projectRoot: string,
   options: ReloadOptions,
@@ -475,24 +500,7 @@ async function climbLadderAsync(
   remainingMs: RemainingMs
 ): Promise<LadderOutcome> {
   const { targetSelection } = devServer;
-  // The last count anybody actually read, for the runs where no wait happens. Reporting a flat 0
-  // for a refusal would be this command inventing "no app is connected" out of a step it skipped,
-  // which is the same shape of claim as the ones it exists to remove.
-  let observedApps = classifyTargets(devServer.targets, targetSelection, devServer.deviceInventory)
-    .read.length;
-  if (refusal != null) {
-    return {
-      kind: 'refused',
-      attempts: [],
-      method: null,
-      device: null,
-      cloudUrl: null,
-      rungOne: null,
-      observedApps,
-      mechanismProof: null,
-      actionConnection: devServer,
-    };
-  }
+  if (refusal != null) return refusedLadder(devServer);
 
   // Read as late as possible, and always again rather than reusing the discovery probe: these
   // ids are what "the app came back" is measured against, and anything that reloaded the app in
@@ -507,7 +515,7 @@ async function climbLadderAsync(
   // this run's: a fresh page, a count or a relaunch id of another app is not.
   const own = (targets: CdpTarget[]) =>
     classifyTargets(targets, targetSelection, actionConnection.deviceInventory).read;
-  observedApps = prepared.classifiedTargets.read.length;
+  const observedApps = prepared.classifiedTargets.read.length;
 
   // Where the dev server's captured output stood before anything was reloaded. Marked on every rung
   // (wave 21): "was the app seen to come back" is one question, and a command that answered it two
@@ -516,6 +524,8 @@ async function climbLadderAsync(
   // Marked before any mechanism runs and after the bundle gate, so everything the wait counts is
   // output the dev server produced because of *this* command — the gate's own `HEAD` on the entry
   // bundle would otherwise be evidence for the reload it was gating.
+  const previousScreen =
+    options.route == null ? await screenBeforeReload(prepared, remainingMs()) : null;
   const bundleMark = markBundleSignalSync(projectRoot);
 
   // What the mechanism that ran observed *by itself*, apart from the app coming back. Peer churn
@@ -641,6 +651,7 @@ async function climbLadderAsync(
     device,
     cloudUrl,
     prepared,
+    previousScreen,
     rungOne,
     bundleMark,
     observedApps,
@@ -756,6 +767,7 @@ function buildReport({
   observation: { connection, unwatched, verifiedBy, appsConnected },
   device,
   url,
+  screenChange,
   followups,
   startedAt,
 }: {
@@ -765,6 +777,7 @@ function buildReport({
   observation: Observation;
   device: NavigateDevice | null;
   url: string | null;
+  screenChange: ScreenChange | null;
   followups: FollowUp[];
   startedAt: number;
 }): ReloadResultJson {
@@ -817,13 +830,18 @@ function buildReport({
         : skippedAppsOf(ladder.actionConnection.classifiedTargets),
     scope: scopeJson(devServer.targetSelection),
     route: options.route,
+    screenChange,
     routeCheck,
     url,
     platform: device?.platform ?? null,
     deviceId: device?.deviceId ?? null,
     attempts,
     waitedMs: Date.now() - startedAt,
-    untrusted: ['bundle.error', 'bundlesAfterReload.line'],
+    untrusted: [
+      'bundle.error',
+      'bundlesAfterReload.line',
+      ...(screenChange ? ['screenChange'] : []),
+    ],
     followups,
   };
 }

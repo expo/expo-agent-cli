@@ -11,6 +11,7 @@ import { probeDevServerAsync } from '../../runtime/devServer';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
+import { screenBeforeReload, screenChangeAfterReload } from '../../runtime/reload/screen';
 import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
 import { waitForAppConnectionAsync } from '../../runtime/waitReady';
@@ -128,9 +129,12 @@ async function reloadApp(
     budgetMs: remainingMs(),
     preflight: ctx.lastObservation(),
   });
+  const previousScreen =
+    ctx.options.route == null ? await screenBeforeReload(prepared, remainingMs()) : null;
   const bundleMark = markBundleSignalSync(projectRoot);
   const rungOne = await runRungOneAsync(devServerUrl, { prepared, budgetMs: remainingMs() });
   const result = {
+    screenChange: null,
     knownTargetIds: prepared.targets.map((target) => target.id),
     commandSocketReconnected: rungOne.churn.reconnected > 0,
     targetOutcomes: rungOne.attempt.method === 'page-reload' ? rungOne.attempt.outcomes : [],
@@ -160,6 +164,9 @@ async function reloadApp(
   });
   return {
     ...result,
+    screenChange: verifiedBy
+      ? await screenChangeAfterReload(devServerUrl, previousScreen, remainingMs())
+      : null,
     ok: verifiedBy != null,
     verifiedBy,
     freshTargets: evidence?.freshTargets ?? 0,
