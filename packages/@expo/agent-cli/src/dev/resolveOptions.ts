@@ -14,6 +14,7 @@ import {
   type BuildBackend,
   type RunTarget,
 } from '../settings/types';
+import { resolveDuration } from '../utils/args';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { CALLER_ARGV_ENV, resolveDeviceOption, withoutDeviceArgs } from './deviceOption';
@@ -80,6 +81,8 @@ export interface DevOptions {
   detach: boolean;
   waitReady: boolean;
   detachTimeoutMs: number;
+  /** An explicit timeout shares one deadline across the detached readiness waits. */
+  sharedDetachDeadline?: true;
   /** The child's command line. The resolver stays the one place that reads argv. */
   detachArgv: string[];
   /** The command line the caller typed, which a How line repeats; a detached child's parent gives it. */
@@ -155,6 +158,13 @@ export function resolveDevOptions(
     throw detachWithPlan(example);
   }
 
+  const { timeoutMs, remainingArgv } = resolveDetachTimeout(argv);
+  const separator = remainingArgv.indexOf('--');
+  const own = separator < 0 ? remainingArgv : remainingArgv.slice(0, separator);
+  if (timeoutMs !== undefined && (!own.includes('--detach') || !own.includes('--wait-ready'))) {
+    throw new CommandError('BAD_ARGS', '--timeout requires --detach --wait-ready.');
+  }
+
   const buildBackend = resolveBuildBackend(argv, example);
   const runTarget = resolveRunTarget(argv, example);
   const port = resolvePort(argv, example);
@@ -182,7 +192,7 @@ export function resolveDevOptions(
     // open the app a second time (llp/0026).
     expoArgs: [
       ...withoutPortArgs(
-        withoutDeviceArgs(argv).filter(
+        withoutDeviceArgs(remainingArgv).filter(
           (arg) => !AGENT_CLI_ONLY_FLAGS.includes(arg) && !isNativePlatformFlag(arg)
         )
       ),
@@ -202,10 +212,42 @@ export function resolveDevOptions(
     port,
     detach,
     waitReady,
-    detachTimeoutMs: env.AGENT_CLI_DETACH_TIMEOUT_MS,
-    detachArgv: argv,
+    detachTimeoutMs: timeoutMs ?? env.AGENT_CLI_DETACH_TIMEOUT_MS,
+    ...(timeoutMs === undefined ? {} : { sharedDetachDeadline: true }),
+    detachArgv: remainingArgv,
     callerArgv: callerArgvOf(argv, detachedChild),
     detachedChild,
+  };
+}
+
+function resolveDetachTimeout(argv: string[]): {
+  timeoutMs: number | undefined;
+  remainingArgv: string[];
+} {
+  const end = argv.indexOf('--');
+  const own = end < 0 ? argv : argv.slice(0, end);
+  const remainingArgv: string[] = [];
+  let timeoutMs: number | undefined;
+  for (let index = 0; index < own.length; index++) {
+    const arg = own[index]!;
+    if (arg === '--timeout' || arg.startsWith('--timeout=')) {
+      const value = arg === '--timeout' ? own[++index] : arg.slice('--timeout='.length);
+      if (!value?.trim() || value.startsWith('-')) {
+        throw new CommandError('BAD_ARGS', '--timeout needs a positive duration such as 20m.');
+      }
+      timeoutMs = Math.ceil(
+        resolveDuration(value, '--timeout', env.AGENT_CLI_DETACH_TIMEOUT_MS, { allowZero: false })
+      );
+      if (timeoutMs > 2_147_483_647) {
+        throw new CommandError('BAD_ARGS', '--timeout must be at most 2147483647ms.');
+      }
+    } else {
+      remainingArgv.push(arg);
+    }
+  }
+  return {
+    timeoutMs,
+    remainingArgv: end < 0 ? remainingArgv : [...remainingArgv, ...argv.slice(end)],
   };
 }
 

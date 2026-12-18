@@ -1,4 +1,6 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
+import { releaseStartedSessionAsync } from '../deviceBinding/cloudRelease';
+import * as Log from '../log';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import { readLastBuildRecord } from '../plan/lastBuild';
 import { probeProjectStateAsync } from '../project/probe';
@@ -12,7 +14,8 @@ export async function reopenEasAsync(
   projectRoot: string,
   options: DevOptions,
   devServerUrl: string,
-  tunnelUrl: string | null
+  tunnelUrl: string | null,
+  stillWanted?: () => boolean
 ): Promise<{ sessionId: string | null; staleTargetIds: string[] } | null> {
   const platform = easOpenPlatform(options);
   if (!platform) return null;
@@ -30,6 +33,7 @@ export async function reopenEasAsync(
     lastBuild: readLastBuildRecord(projectRoot),
     fingerprintCache: options.fingerprintCache,
   });
+  if (stillWanted?.() === false) throw stoppedDuringReopen();
   const expoGo = plan.target === 'expo-go';
   const result = await openAppOnEasAsync(projectRoot, {
     platform,
@@ -38,8 +42,16 @@ export async function reopenEasAsync(
     buildId: plan.easBuild?.id ?? null,
     fingerprintCache: options.fingerprintCache,
     keepSession: true,
+    stillWanted,
     readStaleTargets: options.waitReady,
   });
+  if (stillWanted?.() === false) {
+    if (result.started && result.sessionId) {
+      const release = await releaseStartedSessionAsync(projectRoot, result.sessionId, 'dev');
+      if (release.outcome === 'failed') Log.warn(release.reason);
+    }
+    throw stoppedDuringReopen();
+  }
   if (result.refusal) throw result.refusal;
   if (!result.opened) throw reopenFailedError(platform, result.sessionId, result.reason);
   return {
@@ -47,6 +59,10 @@ export async function reopenEasAsync(
     // Expo Go's route link only moves the loaded app, so its target stays and none is stale.
     staleTargetIds: expoGo ? [] : (result.targetsBeforeOpen ?? []),
   };
+}
+
+function stoppedDuringReopen(): CommandError {
+  return new CommandError('DEV_DETACH_DIED', 'The dev server stopped while reopening the EAS app.');
 }
 
 function reopenFailedError(

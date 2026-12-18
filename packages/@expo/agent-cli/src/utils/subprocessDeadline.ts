@@ -19,17 +19,17 @@ const deadlines = new AsyncLocalStorage<Deadline>();
 
 /**
  * Run `work` under a deadline. When it expires, every subprocess still running under it is killed,
- * no further one may start, and the returned promise rejects with `message`.
+ * no further one may start, and the returned promise rejects with the supplied error or message.
  */
 export async function withSubprocessDeadlineAsync<T>(
   timeoutMs: number,
-  message: string,
+  message: string | Error,
   work: () => Promise<T>
 ): Promise<T> {
   const scope: Deadline = {
     expired: false,
     children: new Set(),
-    error: new Error(message),
+    error: typeof message === 'string' ? new Error(message) : message,
     expire: () => {},
   };
   const timeout = new Promise<never>((_, reject) => {

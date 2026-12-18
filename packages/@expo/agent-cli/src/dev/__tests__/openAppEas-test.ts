@@ -596,6 +596,19 @@ describe(otherPlatformSessionAsync, () => {
     expect(report.refusal!.message).toContain('did not report its platform');
   });
 
+  it('leaves discovery to the detached child when the explicit budget expires', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(readCloudSessionIdSync).mockReturnValue('remote');
+      vi.mocked(probeCloudSessionAsync).mockImplementationOnce(() => new Promise(() => {}));
+      const result = otherPlatformSessionAsync(projectRoot, 'android', 200);
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(result).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it(`leaves the answer to the child when discovery is unsure`, async () => {
     writeCloudBinding(projectRoot, 'ios', 'i1', { expiresAt: '2999-01-01T00:00:00.000Z' });
     vi.mocked(readCloudSessionIdSync).mockReturnValue(null);

@@ -487,6 +487,13 @@ if (command === 'simulator:get') {
 }
 
 if (command === 'simulator' || command === 'simulator:start') {
+  const delayMs = Number(process.env.STUB_SIM_START_DELAY_MS || 0);
+  if (delayMs > 0) setTimeout(startSession, delayMs);
+  else startSession();
+  return;
+}
+
+function startSession() {
   const exitCode = Number(process.env.STUB_SIM_START_EXIT || 0);
   const id = process.env.STUB_SIM_START_ID || 'sess-e2e-started';
   const json = has('--json');

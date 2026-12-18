@@ -17,7 +17,8 @@ import { fetchAdvertisedUrlAsync } from '../advertisedUrl';
 import { otherPlatformSessionAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
-import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
+import { currentTunnelUrlAsync } from '../detachTunnel';
+import { isOwnBundlerAnsweringAsync, OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
 import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
 import { CALLER_ARGV_ENV } from '../deviceOption';
@@ -252,6 +253,24 @@ describe.each(['final check', 'grace'] as const)(
     });
   }
 );
+
+it('caps an explicit detached Metro health probe at the remaining budget', async () => {
+  expect(await isOwnBundlerAnsweringAsync(projectRoot, serving.url, 0)).toBeNull();
+  expect(waitForBundlerReadyAsync).not.toHaveBeenCalled();
+  await isOwnBundlerAnsweringAsync(projectRoot, serving.url, 123);
+  expect(waitForBundlerReadyAsync).toHaveBeenCalledWith(
+    serving.url,
+    expect.objectContaining({ timeoutMs: 123 })
+  );
+});
+
+it('uses only the remaining time on a detached tunnel manifest lookup', async () => {
+  vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
+  await currentTunnelUrlAsync(projectRoot, serving.url, 0);
+  expect(fetchAdvertisedUrlAsync).not.toHaveBeenCalled();
+  await currentTunnelUrlAsync(projectRoot, serving.url, 123);
+  expect(fetchAdvertisedUrlAsync).toHaveBeenCalledWith(serving.url, { timeoutMs: 123 });
+});
 
 describe('reusing a running server', () => {
   beforeEach(() => {
@@ -783,20 +802,38 @@ describe('the EAS session under --wait-ready', () => {
     expect(error.message).not.toContain('keeps going');
   });
 
-  it('exits 22 with DEV_DETACH_SESSION_PENDING, the pid and the tunnel when the wait runs out', async () => {
-    const error = await start();
+  it.each([
+    { timeout: null, deadline: 180_000 },
+    { timeout: '70s', deadline: 70_000 },
+  ])(
+    'reports a pending EAS session when the wait runs out ($timeout)',
+    async ({ timeout, deadline }) => {
+      // Spend some of the budget before the session wait, so a reset to 70s would miss the deadline.
+      vi.mocked(waitForBundlerReadyAsync).mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        return readiness();
+      });
+      const error = await start(timeout === null ? EAS_WAIT : [...EAS_WAIT, '--timeout', timeout]);
 
-    expect(error).toMatchObject({
-      code: 'DEV_DETACH_SESSION_PENDING',
-      exitCode: 22,
-      data: { pid: 4242, url: lock.url, tunnelUrl: tunnel.url, platform: 'ios' },
-    });
-    expect(error.suggestedCommand).toMatch(/dev --ios .*--eas.*--wait-ready/);
-    expect(error.message).toContain('dev:stop --eas');
-    expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
-    expect(Date.now()).toBeGreaterThanOrEqual(180_000);
-    expect(Date.now()).toBeLessThan(210_000);
-  });
+      expect(error).toMatchObject({
+        code: 'DEV_DETACH_SESSION_PENDING',
+        exitCode: 22,
+        data: { pid: 4242, url: lock.url, tunnelUrl: tunnel.url, platform: 'ios' },
+      });
+      expect(error.suggestedCommand).toMatch(/dev --ios .*--eas.*--wait-ready/);
+      expect(error.message).toContain('dev:stop --eas');
+      expect(cliEvent).not.toHaveBeenCalledWith('dev_detach', expect.anything());
+      if (timeout === null) {
+        expect(Date.now()).toBeGreaterThanOrEqual(deadline + 5_000);
+      } else {
+        expect(Date.now()).toBe(deadline);
+        expect(error.suggestedCommand).toContain('--timeout 70s');
+        expect(Log.progress).toHaveBeenCalledWith(
+          'Still waiting for the detached run (60 s elapsed, 10 s left).'
+        );
+      }
+    }
+  );
 
   it("reports the child's exit when it dies while the session starts", async () => {
     setTimeout(() => vi.mocked(isProcessAlive).mockReturnValue(false), 1_000);
