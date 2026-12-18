@@ -372,7 +372,7 @@ describe('@expo/agent-cli runtime:tap', () => {
     }
   });
 
-  it(`walks the tree again under --verify and reports what changed`, async () => {
+  it(`reports a bounded sample of changes from both walks under --verify`, async () => {
     let walks = 0;
     const devServer = await startStubDevServerAsync({
       targets: [EXPO_GO_TARGET],
@@ -385,8 +385,10 @@ describe('@expo/agent-cli runtime:tap', () => {
           return walks === 1
             ? treeAnswer({ nodes: [], nodeCount: 0 })
             : treeAnswer({
-                nodes: [node({ component: 'RCTText', testID: 'note-row', text: 'a new note' })],
-                nodeCount: 1,
+                nodes: Array.from({ length: 205 }, (_, i) =>
+                  node({ component: 'RCTText', testID: `note-row-${i}`, text: 'a new note' })
+                ),
+                nodeCount: 205,
               });
         }
         return undefined;
@@ -397,6 +399,8 @@ describe('@expo/agent-cli runtime:tap', () => {
         'runtime:tap',
         'add-note',
         '--verify',
+        '--max-nodes',
+        '1',
         '--dev-server-url',
         devServer.url,
         '--json',
@@ -405,8 +409,14 @@ describe('@expo/agent-cli runtime:tap', () => {
       expect(result.exitCode).toBe(0);
       const report = JSON.parse(result.stdout);
       expect(walks).toBe(2);
-      expect(report.verify).toMatchObject({ changed: true, removed: [], changedText: [] });
-      expect(report.verify.added[0]).toMatchObject({ testID: 'note-row', text: 'a new note' });
+      expect(report.verify).toMatchObject({
+        changed: true,
+        removed: [],
+        changedText: [],
+        omittedChanges: 204,
+      });
+      expect(report.verify.added).toHaveLength(1);
+      expect(report.verify.added[0]).toMatchObject({ testID: 'note-row-0', text: 'a new note' });
     } finally {
       await devServer.close();
     }

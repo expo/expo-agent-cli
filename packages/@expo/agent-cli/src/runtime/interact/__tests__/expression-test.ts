@@ -878,31 +878,22 @@ describe('the projections', () => {
     expect(answer.matches).toEqual([]);
   });
 
-  // The interactive projection is the right default for reading a screen and the wrong one for
-  // detecting a change: what a tap alters is usually text, and a list row that is only a `Text`
-  // carries no handler and no testID [observed — live against the notes app, 2026-08-26].
-  it(`snapshots the full projection for --verify, not the interactive one`, () => {
-    expect(buildSnapshotExpression({ allScreens: false, maxNodes: 200 })).toBe(
-      buildTreeExpression({ full: true, allScreens: false, testID: null, maxNodes: 200 })
-    );
-  });
-
-  it(`sees a text row a tap appended, which the interactive projection would miss`, () => {
-    const withRow: FiberSpec = {
+  it(`snapshots untagged text beyond the default tree output limit`, () => {
+    const root: FiberSpec = {
       name: 'Root',
       props: {},
       children: [
-        { name: 'TextInput', props: { testID: 'note-input', onChangeText: () => {}, value: '' } },
+        ...Array.from({ length: 205 }, (_, i) => ({
+          name: 'View',
+          props: { testID: `padding-${i}` },
+        })),
         { name: 'RCTText', props: { children: 'a new note' } },
       ],
     };
 
-    const answer = against<TreeAnswer>(
-      withRow,
-      buildSnapshotExpression({ allScreens: true, maxNodes: 200 })
-    );
+    const answer = against<TreeAnswer>(root, buildSnapshotExpression({ allScreens: true }));
 
-    expect(answer.nodes.map((node) => node.text)).toEqual(['', 'a new note']);
+    expect(answer.nodes.at(-1)).toMatchObject({ text: 'a new note' });
   });
 });
 
@@ -1165,7 +1156,7 @@ describe('the default listing groups by element', () => {
           },
         ],
       },
-      buildSnapshotExpression({ allScreens: true, maxNodes: 200 })
+      buildSnapshotExpression({ allScreens: true })
     );
 
     expect(answer.nodes.map((node) => [node.testID, node.text])).toEqual([

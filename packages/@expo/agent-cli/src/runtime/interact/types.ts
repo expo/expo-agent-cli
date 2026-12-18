@@ -168,8 +168,10 @@ export interface RuntimeTreeJson {
 export interface TapVerifyJson {
   /** How long the command waited for React to commit before looking again. */
   waitedMs: number;
-  /** Whether anything in the interactive projection differed. */
+  /** Whether the walks found any changes, including omitted ones. */
   changed: boolean;
+  /** Number of changes omitted from the arrays to keep the report short. */
+  omittedChanges: number;
   /** Nodes the second walk had and the first did not. */
   added: TreeNodeJson[];
   /** Nodes the first walk had and the second did not. */
