@@ -163,6 +163,9 @@ const DURATION_UNITS: Record<string, number> = {
   h: 3_600_000,
 };
 
+/** A bare number in the same decimal spelling as the number in {@link DURATION_WITH_UNIT}. */
+const BARE_DURATION = /^\d+(?:\.\d+)?$/;
+
 /** A number with one of {@link DURATION_UNITS} attached, e.g. `90s`. */
 const DURATION_WITH_UNIT = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
 
@@ -230,6 +233,8 @@ function parseDuration(value: unknown): number {
     if (match) {
       return Number(match[1]) * DURATION_UNITS[match[2]!]!;
     }
+    // `Number` alone would also read '', '1e3', '0x10' and '+100' as durations.
+    return BARE_DURATION.test(value.trim()) ? Number(value) : NaN;
   }
   return Number(value);
 }
