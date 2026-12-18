@@ -37,6 +37,7 @@ import {
   type BundlePlatformSource,
 } from '../bundleCheck';
 import { APP_RECONNECT_GRACE_MS, type DevServerSource } from '../devServer';
+import { readBundleStartsAsync } from '../bundleStart';
 import { type CdpTarget } from '../cdpClient';
 import { preflightRuntimeAsync, type RuntimeConnection } from '../preflight';
 import {
@@ -153,10 +154,7 @@ export interface ReloadResultJson {
    * How many of those targets the dev server had *not* listed before the reload.
    *
    * The evidence `verifiedBy: 'fresh-debugger-target'` rests on, and the reason it is reported next
-   * to {@link appsConnected} rather than instead of it. A reloading app's previous target stays in
-   * `/json/list` for about half a second [observed — 2026-08-23, live], so one connected and zero
-   * reconnected is an app that has not come back — which is the false success friction run 4
-   * recorded as F45, and the flake it recorded as F39.
+   * to {@link appsConnected}. An unchanged id can belong to the old or the new runtime.
    *
    * **Zero is not always "the app did not come back"** (F95): the wait for this runs against the
    * bundle watch on one budget, and whichever answers first ends both — so a run proved by another
@@ -260,6 +258,7 @@ interface ClimbedLadder {
   prepared: PreparedRungOne;
   rungOne: RungOneOutcome | null;
   bundleMark: BundleSignalMark;
+  bundleStarts?: ReadonlyMap<string, number>;
   observedApps: number;
   mechanismProof: ReloadResultJson['verifiedBy'];
   /** The connection the mechanisms act on: the prepared observation's. */
@@ -267,6 +266,28 @@ interface ClimbedLadder {
 }
 
 type LadderOutcome = RefusedLadder | ClimbedLadder;
+
+function refusedLadder(devServer: RuntimeConnection): RefusedLadder {
+  // The last count anybody actually read, for the runs where no wait happens. Reporting a flat 0
+  // for a refusal would be this command inventing "no app is connected" out of a step it skipped,
+  // which is the same shape of claim as the ones it exists to remove.
+  const observedApps = classifyTargets(
+    devServer.targets,
+    devServer.targetSelection,
+    devServer.deviceInventory
+  ).read.length;
+  return {
+    kind: 'refused',
+    attempts: [],
+    method: null,
+    device: null,
+    cloudUrl: null,
+    rungOne: null,
+    observedApps,
+    mechanismProof: null,
+    actionConnection: devServer,
+  };
+}
 
 interface Observation {
   connection: Omit<ReloadEvidence, 'bundle'> & { bundle: BundleSignalObservation | null };
@@ -348,7 +369,7 @@ export async function reloadAsync(
   if (json) {
     Log.log(JSON.stringify(report, null, 2));
   } else {
-    printHumanReport(report, options);
+    printHumanReport(report, options, observation.observed);
   }
 
   if (exitCode !== EXIT_OK) {
@@ -475,24 +496,19 @@ async function climbLadderAsync(
   remainingMs: RemainingMs
 ): Promise<LadderOutcome> {
   const { targetSelection } = devServer;
-  // The last count anybody actually read, for the runs where no wait happens. Reporting a flat 0
-  // for a refusal would be this command inventing "no app is connected" out of a step it skipped,
-  // which is the same shape of claim as the ones it exists to remove.
-  let observedApps = classifyTargets(devServer.targets, targetSelection, devServer.deviceInventory)
-    .read.length;
-  if (refusal != null) {
-    return {
-      kind: 'refused',
-      attempts: [],
-      method: null,
-      device: null,
-      cloudUrl: null,
-      rungOne: null,
-      observedApps,
-      mechanismProof: null,
-      actionConnection: devServer,
-    };
-  }
+  if (refusal != null) return refusedLadder(devServer);
+
+  // Probe only preflight's own apps, before rechecking the broadcast recipients and marking
+  // the log. A slow inspector must not widen either window.
+  const bundleStarts =
+    (options.method === 'auto' || options.method === 'dev-server') &&
+    devServer.classifiedTargets.read.length === devServer.targets.length
+      ? await readBundleStartsAsync(
+          devServer.classifiedTargets.read,
+          targetSelection,
+          remainingMs()
+        )
+      : undefined;
 
   // Read as late as possible, and always again rather than reusing the discovery probe: these
   // ids are what "the app came back" is measured against, and anything that reloaded the app in
@@ -507,7 +523,7 @@ async function climbLadderAsync(
   // this run's: a fresh page, a count or a relaunch id of another app is not.
   const own = (targets: CdpTarget[]) =>
     classifyTargets(targets, targetSelection, actionConnection.deviceInventory).read;
-  observedApps = prepared.classifiedTargets.read.length;
+  const observedApps = prepared.classifiedTargets.read.length;
 
   // Where the dev server's captured output stood before anything was reloaded. Marked on every rung
   // (wave 21): "was the app seen to come back" is one question, and a command that answered it two
@@ -643,6 +659,10 @@ async function climbLadderAsync(
     prepared,
     rungOne,
     bundleMark,
+    bundleStarts:
+      prepared.policy.mechanism === 'broadcast' && prepared.policy.reachedOutside === 0
+        ? bundleStarts
+        : undefined,
     observedApps,
     mechanismProof,
     actionConnection,
@@ -656,18 +676,8 @@ async function observeAsync(
   ladder: LadderOutcome,
   remainingMs: RemainingMs
 ): Promise<Observation> {
-  // The app has to come back with a JavaScript runtime the rest of the CLI can read, so the wait is
-  // on the debugger target list rather than on the socket that proved the reload — and on a target
-  // the dev server had *not* listed before, because the one it had is the runtime on its way out.
-  // Peer churn proves the app acted on the broadcast; only a new target proves it came back. The
-  // last read this wait makes is the re-read of the target list, so a success is never a peer count:
-  // it is a runtime that was observed after the reload.
-  //
-  // Watched **alongside** the dev server's own output, on every rung. Some apps register no debugger
-  // target at all — Expo Go loaded this project on a cloud session and `/json/list` stayed empty for
-  // three minutes [observed — live run S11] — and a relaunched app re-registers under the page
-  // id it had before, so on both of those the bundle the dev server finished is the observation that
-  // is left (`./bundleSignal.ts`).
+  // Peer churn shows the broadcast was acted on. The app can come back with a new page id,
+  // a later bundle on the same page, or a bundle visible only in the captured dev server log.
   const seen =
     ladder.kind === 'climbed' && ladder.method != null
       ? await observeReloadAsync(devServerUrl, projectRoot, {
@@ -676,6 +686,7 @@ async function observeAsync(
           churn: ladder.rungOne?.churn ?? CHURN_NOT_ASKED,
           attempts: ladder.attempts,
           bundleMark: ladder.bundleMark,
+          bundleStarts: ladder.bundleStarts,
           timeoutMs: remainingMs(),
         })
       : null;
@@ -683,6 +694,7 @@ async function observeAsync(
   const connection = seen?.evidence ?? {
     appsConnected: ladder.observedApps,
     freshTargets: 0,
+    bundleRestarted: false,
     timedOut: false,
     waitedMs: 0,
     bundle: null,
@@ -693,6 +705,7 @@ async function observeAsync(
   const observed =
     unwatched === 'context-replaced' ||
     connection.freshTargets > 0 ||
+    connection.bundleRestarted ||
     bundleObservation?.observed === true;
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — **F141.** `appsConnected` is
@@ -789,6 +802,7 @@ function buildReport({
     appsReconnectedReason: describeNoReconnection({
       method,
       freshTargets: connection.freshTargets,
+      bundleRestarted: connection.bundleRestarted,
       bundle: bundleObservation,
       timedOut: connection.timedOut,
       timeoutMs: options.timeoutMs,
@@ -839,12 +853,14 @@ function buildReport({
 function describeNoReconnection({
   method,
   freshTargets,
+  bundleRestarted,
   bundle,
   timedOut,
   timeoutMs,
 }: {
   method: ReloadResultJson['method'];
   freshTargets: number;
+  bundleRestarted: boolean;
   bundle: BundleSignalObservation | null;
   timedOut: boolean;
   timeoutMs: number;
@@ -854,6 +870,9 @@ function describeNoReconnection({
   }
   if (method == null) {
     return 'no reload happened, so nothing had reason to reconnect';
+  }
+  if (bundleRestarted) {
+    return 'the same debugger target started a new bundle without changing its id';
   }
   if (bundle?.observed === true) {
     return 'the dev server was seen to serve a bundle first, which ended this watch — so this is not a count of an app that failed to come back';
