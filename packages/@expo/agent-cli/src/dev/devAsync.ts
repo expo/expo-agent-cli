@@ -1,4 +1,5 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
+import { otherPlatformSessionError } from '../device/cloudErrors';
 import {
   acquireDeviceAsync,
   acquireLine,
@@ -10,6 +11,7 @@ import {
   type AcquireResult,
   type DevicePlatform,
 } from '../deviceBinding';
+import { readCloudBindings } from '../deviceBinding/cloud';
 import { isExplicitChoiceRefusal } from '../deviceBinding/errors';
 import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
 import { withRunLockAsync, type RunLock } from '../devLock';
@@ -21,11 +23,12 @@ import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { emitStartPlan } from '../plan/emit';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import { describeExpoGo, selectNativePlanTarget, selectRunTarget } from '../plan/runTarget';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { probeProjectStateAsync } from '../project/probe';
 import type { ProjectState, StartPlan } from '../project/types';
-import { CONFIG_LOCATION } from '../settings/read';
+import { CONFIG_LOCATION, readAgentCliSettings } from '../settings/read';
 import {
   EAS_REQUIREMENT,
   EAS_WHERE,
@@ -34,6 +37,7 @@ import {
   localTool,
 } from '../toolchain/runsOn';
 import { CommandError } from '../utils/errors';
+import { currentTunnelUrlAsync } from './currentTunnel';
 import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
 import {
@@ -47,11 +51,13 @@ import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
 import { claimDetachedLog } from './logFile';
+import { otherPlatformSessionAsync } from './openAppEas';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
-import { localOpenPlatform, type DevOptions } from './resolveOptions';
+import { easReopenNoTunnelError } from './reopenEas';
+import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
-import { reserveRunLockAsync } from './runningDevServer';
+import { reserveRunLockAsync, runningDevServerAsync } from './runningDevServer';
 import type { OutcomeExitCode } from '../exitCodes';
 
 /** @returns 0 after a successful foreground run or plan, or the detached parent's result. */
@@ -104,11 +110,20 @@ async function planOrRunAsync(
   }
   recordLastDevRequest(projectRoot, options);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
-  const orphan = await findUntrackedDevServerAsync(projectRoot, lock, options);
+  const runOrphan =
+    options.mode === 'run' ? await findUntrackedDevServerAsync(projectRoot, lock, options) : null;
 
   const state = await probeProjectStateAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });
+  if (
+    options.mode === 'plan' &&
+    (await emitEasRefusalPlanAsync(projectRoot, options, lock, state))
+  ) {
+    return null;
+  }
+
+  const orphan = runOrphan ?? (await findUntrackedDevServerAsync(projectRoot, lock, options));
   // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the resolver binds the device
   // for a draft that builds nothing, before its presence probe.
   const acquireDevice = deviceCallbackFor(projectRoot, options, lock, orphan.claim.claimedPort);
@@ -189,6 +204,72 @@ async function planOrRunAsync(
   return await executeDevPlanAsync(projectRoot, plan, state, options, acquired, runLock);
 }
 
+/** Preview a session conflict before resolving any build or dev-server port. */
+// @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree at the open
+async function emitEasRefusalPlanAsync(
+  projectRoot: string,
+  options: DevOptions,
+  lock: DevServerLockInfo | null,
+  state: ProjectState
+): Promise<boolean> {
+  const platform = easOpenPlatform(options);
+  if (!platform || state.app !== 'ready' || (lock && lock.phase !== 'serving')) return false;
+
+  const { bindings, unreadable } = readCloudBindings(projectRoot);
+  if (unreadable.some((binding) => binding.platform === platform)) return false;
+  const other = await otherPlatformSessionAsync(projectRoot, platform, bindings);
+  if (!other) return false;
+
+  const running = lock && (await runningDevServerAsync(projectRoot, lock));
+  if (running && running.phase !== 'serving') return false;
+
+  // The detached reopen checks Metro's current tunnel before it can reach the session guard.
+  const missingTunnel = lock != null && !(await currentTunnelUrlAsync(projectRoot, lock.url));
+  const refusal = missingTunnel
+    ? easReopenNoTunnelError(platform)
+    : otherPlatformSessionError(other.platform, {
+        wanted: platform,
+        sessionId: other.sessionId,
+        devServerRunning: lock != null,
+      });
+  const { settings } = readAgentCliSettings(projectRoot);
+  const preference = selectRunTarget({ requested: options.runTarget, configured: settings.target });
+  const plan: StartPlan = {
+    target: selectNativePlanTarget(state, preference),
+    rule: 'eas-open-refused',
+    steps: [],
+    buildLocation: null,
+    ...(running && {
+      devServerPort: {
+        port: running.lock.port,
+        movedFrom: null,
+        state: 'running',
+        phase: running.phase,
+        rebuild: running.rebuild,
+      },
+    }),
+    reasons: [
+      ...`Will refuse — ${refusal.message}`.split('\n'),
+      ...(preference ? [preference.why] : []),
+      describeExpoGo(state),
+    ],
+  };
+  const followups =
+    followUpsEnabled(options.followups) && refusal.suggestedCommand
+      ? [
+          {
+            id: missingTunnel ? 'eas-reopen-no-tunnel' : 'eas-session-platform-mismatch',
+            command: refusal.suggestedCommand,
+            why: missingTunnel
+              ? 'Stops Metro so it can be restarted with a tunnel. The existing session stays running.'
+              : 'Ends the existing EAS Simulator session so this worktree can switch platforms.',
+          },
+        ]
+      : [];
+  emitPlanOnly(plan, state, options, followups);
+  return true;
+}
+
 async function resolveDevPlanAsync(
   projectRoot: string,
   state: ProjectState,
@@ -238,13 +319,17 @@ async function reportRunResultAsync(
 }
 
 /** Print the `--plan` result with its follow-ups. */
-function emitPlanOnly(plan: StartPlan, state: ProjectState, options: DevOptions): void {
-  const followups = followUpsEnabled(options.followups)
+function emitPlanOnly(
+  plan: StartPlan,
+  state: ProjectState,
+  options: DevOptions,
+  followups = followUpsEnabled(options.followups)
     ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
       buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
       })
-    : [];
+    : []
+): void {
   emitStartPlan(plan, { mode: 'plan', json: options.json, followups });
   reportFollowUps('dev', followups, { json: options.json });
 }
