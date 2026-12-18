@@ -123,15 +123,17 @@ export async function stopAndWriteBackAsync(
   return lost ? { ok: false, reason: `${result.reason ?? 'the stop failed'}${lost}` } : result;
 }
 
-function progressLine(item: Cleanup, report: CleanupReport, gone: string | null): string {
+function progressLine(item: Cleanup, report: CleanupReport, deviceGone: string | null): string {
   const { projectRoot, device } = item.binding;
   if (!report.error && item.reaped && report.reason === 'deleted-worktree') {
+    const worktreeGone = `${report.name}: its worktree ${projectRoot} no longer exists`;
     // The verb of a stop already names the session.
-    const noun = item.action === 'stop-cloud' ? '' : `${deviceNoun(device)} `;
-    const why = item.action === 'stop-cloud' ? ', so no other command can stop it' : '';
-    return `${doneVerb(item)} ${noun}${report.name}: its worktree ${projectRoot} no longer exists${why}.`;
+    if (item.action === 'stop-cloud') {
+      return `${doneVerb(item)} ${worktreeGone}, so no other command can stop it.`;
+    }
+    return `${doneVerb(item)} ${deviceNoun(device)} ${worktreeGone}.`;
   }
-  const detail = report.error ?? gone;
+  const detail = report.error ?? deviceGone;
   return `${report.error ? 'Could not release' : doneVerb(item)} ${report.name} (${report.reason})${detail ? `: ${detail}` : '.'}`;
 }
 

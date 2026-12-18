@@ -14,6 +14,13 @@ export function getExpoHomeDirectory(): string {
   );
 }
 
+/** Each Expo home that one machine can have. The service flags select one of them. */
+export function getAllExpoHomeDirectories(): string[] {
+  const override = process.env.__UNSAFE_EXPO_HOME_DIRECTORY;
+  if (override) return [override];
+  return ['.expo', '.expo-staging', '.expo-local'].map((name) => path.join(homedir(), name));
+}
+
 export function getAgentCliHomeDirectory(): string {
   return path.join(getExpoHomeDirectory(), 'agent-cli');
 }

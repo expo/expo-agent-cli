@@ -8,7 +8,6 @@ import { deviceUnavailableError } from '../deviceBinding/errors';
 import { keptDevices, unreadableBindingFiles } from '../deviceBinding/records';
 import { reapDevicesAsync } from '../deviceBinding/reap';
 import type { CleanupReport } from '../deviceBinding/cleanup';
-import { reportSimulatorsAsync, type SimulatorReport } from '../deviceBinding/simulatorVerdicts';
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { PROGRAM_PREFIX } from '../programName';
 import type { DevStopOptions } from './resolveStopOptions';
@@ -40,19 +39,6 @@ export async function stopDevicesAsync(
     );
   }
   return report;
-}
-
-/**
- * The verdict for each simulator this CLI created, or null when the run does not report them.
- * @ref llp/0035-one-device-per-worktree.rfc.md §Simulator report
- */
-export async function simulatorReportAsync(
-  projectRoot: string,
-  options: DevStopOptions,
-  reaped: CleanupReport[]
-): Promise<SimulatorReport | null> {
-  if (!options.release || process.platform !== 'darwin' || devicesDisabled()) return null;
-  return reportSimulatorsAsync(projectRoot, reaped);
 }
 
 async function stopLocalDevicesAsync(

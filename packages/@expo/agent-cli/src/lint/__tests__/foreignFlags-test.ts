@@ -224,7 +224,6 @@ describe('the flags this CLI writes onto a command line', () => {
           "-j  src/deviceBinding/ios.ts",
           "-j  src/deviceBinding/ios.ts",
           "-j  src/deviceBinding/ios.ts",
-          "-j  src/deviceBinding/simulatorVerdicts.ts",
           "-j  src/runtime/targetSelection.ts",
           "-l  src/deviceBinding/emulator.ts",
           "-l  src/install/cloneWorktreeDependencies.ts",

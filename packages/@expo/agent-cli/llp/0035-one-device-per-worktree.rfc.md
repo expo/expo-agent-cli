@@ -194,36 +194,32 @@ A reap reports device cleanup only (`devServerCleanup: 'not-checked'`). A delete
 
 ## Simulator report
 
-A reap deletes only the simulator of a deleted worktree, so a machine with many worktrees keeps many `agent-cli …` simulators. `dev:stop --release` on macOS says what it did with each of them, or why it kept it. The report runs after the reap and changes nothing: it deletes no simulator and writes no binding (Contract 5).
+A reap deletes only the simulator of a deleted worktree, so a machine with many worktrees keeps many `agent-cli …` simulators. `dev:stop --release` on macOS says why each of them is still there. The report runs after the reap and changes nothing: it deletes no simulator and writes no binding. The reap itself says what it deleted (§Reap).
 
-A listed simulator gets a verdict when its name is a created name, or when a `created` binding names its udid. A binding matches by udid, never by name.
+A listed simulator gets a verdict when its name is a created name. A binding matches by udid, never by name.
 
-| Verdict         | When                                                             | The report says                                                                                            |
-| --------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `deleted`       | this run's reap deleted it                                       | deleted, and the worktree that no longer exists                                                            |
-| `worktree-gone` | a binding names it, the root is deleted, this run did not delete | not deleted, the error of the delete when there is one, and that the next `dev:stop` tries again           |
-| `in-use`        | a binding names it, the root exists, the lease is live           | kept, and the worktree that uses it                                                                        |
-| `parked`        | a binding names it, the root exists, the lease is expired        | kept, the worktree, and the whole hours since the lease ended; the caller's own worktree has its own group |
-| `unbound`       | a created name, and no local iOS binding of any origin names it  | kept, and the command `xcrun simctl delete <udid>`, one command per simulator                              |
+| Verdict         | When                                                                    | Text group           | The row says                                                                               |
+| --------------- | ----------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------ |
+| `worktree-gone` | a binding names it, and the root is deleted                             | bound to a worktree  | the worktree, and that it is gone                                                          |
+| `in-use`        | a binding names it, the root exists, the lease is live                  | bound to a worktree  | the worktree, and that the last use was in the last hour                                   |
+| `parked`        | a binding of any origin names it, the root exists, the lease is expired | bound to a worktree  | the worktree, and the whole hours since the lease ended, as a lower limit of the idle time |
+| `unbound`       | no local iOS binding of any origin names it                             | bound to no worktree | the command `xcrun simctl delete <udid>`                                                   |
 
-- **Not reap inventory.** The simulator list of the report is read after the reap and is never passed to it. The reap of `dev:stop` still holds no inventory (§Records).
-- **No false `unbound`.** The report reads the simulator list first, then every local iOS binding in one section. A simulator of a `simctl create` that still runs is therefore not in the list, and a finished create has its binding (Decision 7).
-- **An unreadable binding file can name any simulator.** While one exists, an `unbound` verdict has no delete command, and the report names the file.
-- **A report that cannot run is not a failed stop.** When `simctl` fails or does not answer, or the lock is not taken in the read wait, the report has no verdicts and one error. `deviceError` and the exit code do not change.
-- **The text promises no delete for a `parked` simulator.** A reap deletes a `created` simulator of a deleted worktree and only forgets an `explicit` one (§Records), which is then `unbound`. The text says that `dev:stop --release` deletes the simulator or prints the delete command.
+- **Two text groups.** The text has one group for all simulators that a binding names. Its heading says that a worktree binds each of them and when the reap deletes one, and each row gives its own reason. The JSON keeps the four verdicts.
+- **Each Expo home counts.** `EXPO_STAGING` and `EXPO_LOCAL` select a different registry, and all registries bind the simulators of one machine. The report reads the local iOS bindings of each registry. The lock covers only the registry of the run.
+- **An unreadable binding file can name any simulator.** While one exists, an `unbound` verdict has no delete command, and `unreadableFiles` names the file.
+- **A report that cannot run is not a failed stop.** When `simctl` fails or does not answer, the lock is not taken in the read wait, or a registry directory cannot be listed, the report has no verdicts and `error` says why. `error` has no other use. `deviceError` and the exit code do not change.
 - **Each simulator has its own row.** The text report has no cap. One delete command names one udid, because `simctl delete` with one invalid udid deletes none of the others [observed — exit 148 "Invalid device", 2026-12-16].
 - A run that prints no `dev:stop` report (smoke's cleanup), a plain `dev:stop`, a host that is not macOS, and `AGENT_CLI_NO_DEVICE=1` make no report: `simulators` is `null`.
-
-Tests: `src/deviceBinding/__tests__/simulatorVerdicts-test.ts` (the verdicts), `src/dev/__tests__/stopSimulatorsText-test.ts` (the text of the states a stub machine cannot hold), `e2e/__tests__/device-lifecycle-test.ts` (the text and the JSON).
 
 ## Output and errors
 
 - `dev:stop` JSON always has `devices`: what `--release` let go of, or, on a plain stop, the kept bindings with `released: null`. `false` is a release that failed.
-- `dev:stop --json` always has `simulators`: `{ verdicts, error }` for a `--release` on macOS, else `null` (§Simulator report).
+- `dev:stop --json` always has `simulators`: `{ verdicts, unreadableFiles, error }` for a `--release` on macOS, else `null` (§Simulator report).
 - `status --json` has `binding`, one entry per readable file of the worktree (an unreadable file has none) (`platform`, `backend`, `id`, `name`, `origin`, `state`, `expiresAt`), cloud bindings unprobed.
 - A `DEVICE_UNAVAILABLE`, `DEVICE_REGISTRY_LOCKED` or `NO_BOUND_DEVICE` error from the detached child reaches the agent unchanged: code, exit, data and How line.
 - The `dev` command of a How line is `<cli> dev --<platform> --detach --wait-ready`, with `--eas` for a cloud binding.
-- The agent guide has a `## Devices` heading: run `dev` before a device verb, and never boot, shut down or delete an `agent-cli …` simulator yourself, except with a delete command that `dev:stop --release` prints.
+- The agent guide has a `## Devices` heading: run `dev` before a device verb, and never boot, shut down or delete an `agent-cli …` simulator yourself.
 
 | Code                     | Reason                    | Exit | How                                                                                                             |
 | ------------------------ | ------------------------- | ---- | --------------------------------------------------------------------------------------------------------------- |

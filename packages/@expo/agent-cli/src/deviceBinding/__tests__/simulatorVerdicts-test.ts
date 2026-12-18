@@ -1,46 +1,36 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Simulator report
-import type { CleanupReport } from '../cleanup';
-import { deviceReport } from '../records';
+// `e2e/__tests__/device-lifecycle-test.ts` has the verdicts of a run with no failure.
+import fs from 'fs';
+import path from 'path';
+
+import { registryDirectory } from '../registry';
 import {
   reportSimulatorsAsync,
   simulatorVerdicts,
   type BoundSimulator,
   type SimulatorVerdictInput,
 } from '../simulatorVerdicts';
-import { bindingFor, fakeTools } from './fakeTools';
+import { bindingFor, fakeTools, writeBinding } from './fakeTools';
+
+// The lock is a directory rename that memfs does not model, so this suite runs on the real disk.
+vi.unmock('fs');
+vi.unmock('node:fs');
+const os = await vi.importActual<typeof import('os')>('os');
 
 const NOW = new Date('2026-10-08T10:00:00.000Z');
-const LIVE = '2026-10-08T10:30:00.000Z';
 const NAME = 'agent-cli 0b7d41c2';
 const ROOT = '/work/app';
 
-function sim(udid: string, name = NAME, state = 'Shutdown') {
-  return { udid, name, state };
-}
+const sim = (udid: string, name = NAME) => ({ udid, name });
 
-function bound(
-  udid: string,
-  {
-    expiresAt = LIVE,
-    ...rest
-  }: Partial<Omit<BoundSimulator, 'binding'>> & { expiresAt?: string } = {}
-): BoundSimulator {
+function bound(udid: string, overrides: Parameters<typeof bindingFor>[2] = {}): BoundSimulator {
   return {
-    binding: bindingFor(ROOT, udid, { expiresAt, name: NAME }),
+    binding: bindingFor(ROOT, udid, {
+      expiresAt: '2026-10-08T10:30:00.000Z',
+      name: NAME,
+      ...overrides,
+    }),
     rootDeleted: false,
-    own: false,
-    ...rest,
-  };
-}
-
-function reaped(udid: string, overrides: Partial<CleanupReport> = {}): CleanupReport {
-  return {
-    ...deviceReport(bindingFor(ROOT, udid, { name: NAME })),
-    released: true,
-    shutDown: true,
-    reason: 'deleted-worktree',
-    projectRoot: ROOT,
-    ...overrides,
   };
 }
 
@@ -49,81 +39,85 @@ function verdicts(input: Partial<SimulatorVerdictInput>) {
     simulators: [],
     bound: [],
     unreadableFiles: [],
-    reaped: [],
     now: NOW,
     ...input,
   });
 }
 
-it.each<[string, Partial<SimulatorVerdictInput>, object]>([
-  [
-    'deleted: this run deleted it, also when simctl still lists it',
-    { simulators: [sim('A')], reaped: [reaped('A')] },
-    { kind: 'deleted', udid: 'A', name: NAME, projectRoot: ROOT },
-  ],
-  [
-    'worktree-gone: the delete failed and the binding is back',
-    {
-      simulators: [sim('A')],
-      bound: [bound('A', { rootDeleted: true })],
-      reaped: [reaped('A', { released: false, shutDown: false, error: 'exited 1\nHow: retry' })],
-    },
-    { kind: 'worktree-gone', udid: 'A', name: NAME, projectRoot: ROOT, error: 'exited 1' },
-  ],
-  [
-    'in-use: a live lease of this worktree',
-    { simulators: [sim('A')], bound: [bound('A', { own: true })] },
-    { kind: 'in-use', udid: 'A', name: NAME, projectRoot: ROOT, own: true },
-  ],
-  [
-    'parked: an expired lease, with whole idle hours',
-    { simulators: [sim('A')], bound: [bound('A', { expiresAt: '2026-10-08T07:00:01.000Z' })] },
-    { kind: 'parked', udid: 'A', name: NAME, projectRoot: ROOT, own: false, idleHours: 2 },
-  ],
-  [
-    'unbound: a created name that no binding names',
-    { simulators: [sim('A', NAME, 'Booted')] },
-    {
-      kind: 'unbound',
-      udid: 'A',
-      name: NAME,
-      state: 'Booted',
-      deleteCommand: 'xcrun simctl delete A',
-    },
-  ],
-])('%s', (_label, input, verdict) => {
-  expect(verdicts(input)).toEqual({ verdicts: [verdict], error: null });
-});
-
-it('matches a binding by udid, of any origin, and never by name', () => {
-  const explicit = bound('A');
-  explicit.binding.device = { ...explicit.binding.device, origin: 'explicit' } as never;
-  const renamed = bound('C');
+it('reads a binding of any origin, and a deleted worktree before a lease', () => {
   const report = verdicts({
-    simulators: [sim('A'), sim('B'), sim('C', 'iPhone 17'), sim('D', 'iPhone 17')],
-    bound: [explicit, renamed],
+    simulators: [sim('A'), sim('B')],
+    bound: [bound('A', { origin: 'explicit' }), { ...bound('B'), rootDeleted: true }],
   });
-  // A and B share a name and only A is bound; C has a `created` binding and another name; D is
-  // not this CLI's.
-  expect(report.verdicts.map(({ udid, kind }) => [udid, kind])).toEqual([
-    ['A', 'in-use'],
-    ['B', 'unbound'],
-    ['C', 'in-use'],
+  expect(report.verdicts).toEqual([
+    { kind: 'in-use', udid: 'A', name: NAME, projectRoot: ROOT },
+    { kind: 'worktree-gone', udid: 'B', name: NAME, projectRoot: ROOT },
   ]);
 });
 
-it('prints no delete command while a binding file that can name any simulator is unreadable', () => {
-  const report = verdicts({ simulators: [sim('A')], unreadableFiles: ['/registry/x.json'] });
-  expect(report.verdicts).toEqual([
-    expect.objectContaining({ kind: 'unbound', deleteCommand: null }),
-  ]);
-  expect(report.error).toContain('/registry/x.json');
+it('gives no delete command while a binding file that can name any simulator is unreadable', () => {
+  expect(verdicts({ simulators: [sim('A')], unreadableFiles: ['/registry/x.json'] })).toEqual({
+    verdicts: [{ kind: 'unbound', udid: 'A', name: NAME, deleteCommand: null }],
+    unreadableFiles: ['/registry/x.json'],
+    error: null,
+  });
 });
 
 it('gives no verdict and one error when the simulator list does not answer', async () => {
   const tools = fakeTools({ listTimesOut: true });
-  expect(await reportSimulatorsAsync(ROOT, [], { tools })).toEqual({
+  expect(await reportSimulatorsAsync({ tools })).toEqual({
     verdicts: [],
+    unreadableFiles: [],
     error: expect.stringContaining('did not answer'),
   });
+});
+
+it('counts a binding of another Expo home and gives no delete command for its simulator', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-homes-'));
+  vi.stubEnv('__UNSAFE_EXPO_HOME_DIRECTORY', '');
+  vi.stubEnv('HOME', home);
+  try {
+    const staging = path.join(
+      home,
+      '.expo-staging',
+      'agent-cli',
+      'bindings',
+      'ab-ios-local-ios.json'
+    );
+    expect(path.dirname(staging)).not.toBe(registryDirectory());
+    writeBinding(staging, bindingFor(home, 'A', { name: NAME }));
+    const tools = fakeTools({
+      simulators: [
+        { udid: 'A', name: NAME, state: 'Shutdown' },
+        { udid: 'B', name: NAME, state: 'Shutdown' },
+      ],
+    });
+    expect((await reportSimulatorsAsync({ tools })).verdicts).toEqual([
+      { kind: 'in-use', udid: 'A', name: NAME, projectRoot: home },
+      { kind: 'unbound', udid: 'B', name: NAME, deleteCommand: 'xcrun simctl delete B' },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it('gives no verdict when a registry directory cannot be listed', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-cli-homes-'));
+  vi.stubEnv('__UNSAFE_EXPO_HOME_DIRECTORY', home);
+  const readdir = vi.spyOn(fs, 'readdirSync').mockImplementation(() => {
+    throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+  });
+  try {
+    const tools = fakeTools({ simulators: [{ udid: 'A', name: NAME, state: 'Shutdown' }] });
+    expect(await reportSimulatorsAsync({ tools })).toEqual({
+      verdicts: [],
+      unreadableFiles: [],
+      error: expect.stringContaining('EACCES'),
+    });
+  } finally {
+    readdir.mockRestore();
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

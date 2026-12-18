@@ -264,19 +264,18 @@ describe('device lifecycle across two worktrees', () => {
       await seedAsync();
       const text = await executeAgentCliAsync(projectRoot, ['dev:stop', '--release'], { env });
       expect(text.exitCode).toBe(0);
+      expect(text.stderr).toContain(
+        `Deleted simulator agent-cli 325a2145: its worktree ${roots.deleted} no longer exists.`
+      );
       const lines = text.stdout.split('\n');
       const first = lines.findIndex((line) => line.startsWith('Simulators'));
-      expect(lines.slice(first, first + 12)).toEqual([
-        'Simulators 6 named "agent-cli": 1 deleted, 1 in use, 2 kept for a worktree, 2 that no worktree uses',
-        '  Deleted. The worktree no longer exists:',
-        `    agent-cli 325a2145  ${roots.deleted}`,
-        '  Kept. A worktree uses it now:',
-        `    agent-cli 91d0b3f2  ${roots.busy}`,
-        '  Kept for this worktree. "dev" starts it again:',
-        `    ${bound[0]!.name}  idle for less than 1 hour`,
-        '  Kept. The worktree still exists and does not use it now. To remove one, delete its worktree, then run "dev:stop --release" again:',
-        `    agent-cli 0b7d41c2  ${roots.idle}  idle for 203 hours`,
-        '  Kept. No worktree uses these, and the CLI does not delete them. To delete them, run:',
+      expect(lines.slice(first, first + 8)).toEqual([
+        'Simulators: 5 named "agent-cli" remain. 3 bound to a worktree, 2 bound to no worktree',
+        '  Not deleted. A worktree binds each of these. After a worktree no longer exists, "npx @expo/agent-cli dev:stop --release" deletes the simulator that the CLI made for it:',
+        `    agent-cli 0b7d41c2  ${roots.idle}  idle for at least 203 hours`,
+        `    ${bound[0]!.name}  ${own}  idle`,
+        `    agent-cli 91d0b3f2  ${roots.busy}  used in the last hour`,
+        '  Not deleted. No worktree uses these, and the CLI does not delete them. To delete them, run:',
         '    xcrun simctl delete SIM-LOOSE-1',
         '    xcrun simctl delete SIM-LOOSE-2',
       ]);
@@ -301,28 +300,20 @@ describe('device lifecycle across two worktrees', () => {
       const named = { name: expect.stringMatching(/^agent-cli /) };
       expect(report.simulators).toEqual({
         error: null,
+        unreadableFiles: [],
         verdicts: [
-          { ...named, kind: 'deleted', udid: 'SIM-DELETED', projectRoot: roots.deleted },
-          { ...named, kind: 'parked', udid: 'SIM-OWN', projectRoot: own, own: true, idleHours: 0 },
-          { ...named, kind: 'in-use', udid: 'SIM-BUSY', projectRoot: roots.busy, own: false },
-          {
-            ...named,
-            kind: 'parked',
-            udid: 'SIM-IDLE',
-            projectRoot: roots.idle,
-            own: false,
-            idleHours: 203,
-          },
+          { ...named, kind: 'parked', udid: 'SIM-OWN', projectRoot: own, idleHours: 0 },
+          { ...named, kind: 'in-use', udid: 'SIM-BUSY', projectRoot: roots.busy },
+          { ...named, kind: 'parked', udid: 'SIM-IDLE', projectRoot: roots.idle, idleHours: 203 },
           ...loose.map(({ udid }) => ({
             ...named,
             kind: 'unbound',
             udid,
-            state: 'Shutdown',
             deleteCommand: `xcrun simctl delete ${udid}`,
           })),
         ],
       });
-      // The CLI deletes only the simulator of the deleted worktree.
+      // The CLI deletes only the simulator of the deleted worktree, once in each of the two runs.
       expect(readXcrun().filter((args) => args[1] === 'delete')).toEqual([
         ['simctl', 'delete', 'SIM-DELETED'],
         ['simctl', 'delete', 'SIM-DELETED'],
