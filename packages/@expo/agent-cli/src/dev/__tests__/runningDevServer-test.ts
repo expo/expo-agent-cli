@@ -131,6 +131,16 @@ describe(devServerRunningError, () => {
     expect(devServerRunningReason(stale)).toMatch(/The plan must build/);
   });
 
+  it('describes an EAS rebuild without assuming Metro has a session or an app', () => {
+    const error = devServerRunningError({ ...serving, rebuild: 'likely' }, 'android', {
+      eas: true,
+      devCommand: 'npx @expo/agent-cli dev --android --eas --detach',
+    });
+
+    expect(error.message).toContain('any EAS Simulator session');
+    expect(error.message).not.toContain('the app that is on the device');
+  });
+
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   it(`points a run whose device is on EAS at the session`, () => {
     const error = devServerRunningError(serving, 'ios', { eas: true });

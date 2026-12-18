@@ -137,7 +137,7 @@ export function devServerRunningError(
   // A run whose device is on EAS reads the running server on the session.
   const smoke = `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`;
   const navigate = `${PROGRAM_PREFIX} navigate /${eas ? ' --eas' : ''}`;
-  const row = runningRow(running, devCommand);
+  const row = runningRow(running, devCommand, { eas });
   const error = new CommandError(
     'DEV_SERVER_RUNNING',
     [

@@ -1,4 +1,5 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
+import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { otherPlatformSessionError } from '../../device/cloudErrors';
 import { resolveStartPlanAsync } from '../../plan/resolveAsync';
 import { openAppOnEasAsync } from '../openAppEas';
@@ -12,6 +13,7 @@ vi.mock('../openAppEas', () => ({ openAppOnEasAsync: vi.fn() }));
 
 const projectRoot = '/project';
 const DEV_SERVER = 'http://127.0.0.1:8081';
+const lock = lockInfo({ url: DEV_SERVER, port: 8081, phase: 'serving' });
 const TUNNEL = 'https://abc.tunnel.example';
 const options = resolveDevOptions(['--ios', '--eas', '--detach']);
 const opened = {
@@ -36,7 +38,7 @@ afterEach(() => {
 });
 
 it(`refuses at once next to a Metro with no tunnel`, async () => {
-  const error = await reopenEasAsync(projectRoot, options, DEV_SERVER, null).catch((e) => e);
+  const error = await reopenEasAsync(projectRoot, options, lock, null).catch((e) => e);
 
   expect(error.code).toBe('DEVICE_UNAVAILABLE');
   expect(error.message).toContain('has no tunnel');
@@ -51,7 +53,7 @@ it.each([
 ] as const)(`a %s open reloads the app: %s`, async (target, reloadsApp) => {
   vi.mocked(resolveStartPlanAsync).mockResolvedValue({ plan: { target } } as any);
 
-  await expect(reopenEasAsync(projectRoot, options, DEV_SERVER, TUNNEL)).resolves.toEqual({
+  await expect(reopenEasAsync(projectRoot, options, lock, TUNNEL)).resolves.toEqual({
     sessionId: 'sess-1',
     staleTargetIds: reloadsApp ? ['old'] : [],
   });
@@ -66,7 +68,7 @@ it.each([
     await reopenEasAsync(
       projectRoot,
       resolveDevOptions(['--ios', '--eas', '--detach', ...flags]),
-      DEV_SERVER,
+      lock,
       TUNNEL
     );
 
@@ -96,13 +98,13 @@ it(`throws the one-session refusal unchanged`, async () => {
     refusal,
   });
 
-  await expect(reopenEasAsync(projectRoot, options, DEV_SERVER, TUNNEL)).rejects.toBe(refusal);
+  await expect(reopenEasAsync(projectRoot, options, lock, TUNNEL)).rejects.toBe(refusal);
 });
 
 it(`fails a plain failed open with DEVICE_UNAVAILABLE`, async () => {
   vi.mocked(openAppOnEasAsync).mockResolvedValue({ ...opened, opened: false, reason: 'no luck' });
 
-  const error = await reopenEasAsync(projectRoot, options, DEV_SERVER, TUNNEL).catch((e) => e);
+  const error = await reopenEasAsync(projectRoot, options, lock, TUNNEL).catch((e) => e);
 
   expect(error.code).toBe('DEVICE_UNAVAILABLE');
   expect(error.message).toMatch(
@@ -116,6 +118,6 @@ it(`fails a plain failed open with DEVICE_UNAVAILABLE`, async () => {
 it(`opens nothing for --no-open, with or without a tunnel`, async () => {
   const noOpen = resolveDevOptions(['--ios', '--eas', '--detach', '--no-open']);
 
-  await expect(reopenEasAsync(projectRoot, noOpen, DEV_SERVER, null)).resolves.toBeNull();
+  await expect(reopenEasAsync(projectRoot, noOpen, lock, null)).resolves.toBeNull();
   expect(openAppOnEasAsync).not.toHaveBeenCalled();
 });
