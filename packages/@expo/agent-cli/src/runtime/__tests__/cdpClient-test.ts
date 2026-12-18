@@ -1,6 +1,7 @@
 import { describeSkippedApps } from '../targetSelection';
 import { EventEmitter } from 'events';
 import type WebSocketImpl from 'ws';
+import { WebSocket } from 'ws';
 
 import {
   CdpClient,
@@ -14,6 +15,7 @@ import {
   RPC_METHOD_NOT_FOUND,
   type CdpTarget,
 } from '../cdpClient';
+import { openCdpSession } from '../cdpSession';
 import { MockWebSocket } from './MockWebSocket';
 import LIVE from './fixtures/live-promise-frames.json';
 import { EVERY_TARGET_CLIENT, makeDeviceInventory } from './targetSelectionFixtures';
@@ -28,6 +30,17 @@ const TARGET = {
   devtoolsFrontendUrl: '/devtools',
   webSocketDebuggerUrl: 'ws://debugger',
 };
+
+it('handles cancellation before the debugger socket connects', async () => {
+  const url = 'ws://127.0.0.1:1';
+  const socket = new WebSocket(url);
+  const closed = new Promise<void>((resolve) => socket.once('close', resolve));
+  const cancelled = new Error('Cancelled');
+  const session = openCdpSession(socket, url, { signal: AbortSignal.abort(cancelled) });
+
+  await expect(session.sendAsync('Runtime.enable', {}, 1000)).rejects.toBe(cancelled);
+  await closed;
+});
 
 function createClient(responder: (request: any, socket: MockWebSocket) => void): CdpClient {
   return new CdpClient({

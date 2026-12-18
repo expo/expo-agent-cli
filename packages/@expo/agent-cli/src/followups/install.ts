@@ -66,6 +66,14 @@ export function buildInstallFollowUps({
     });
   }
 
+  if (reports.some((report) => report.packageName === 'expo-sqlite')) {
+    followups.push({
+      id: 'sqlite-web-metro',
+      command: `${PROGRAM_PREFIX} smoke --web`,
+      why: 'For web, add wasm to Metro resolver.assetExts and serve COEP and COOP headers for SharedArrayBuffer. Restart Metro after changing its config. See https://docs.expo.dev/versions/latest/sdk/sqlite/#web-setup.',
+    });
+  }
+
   if (packagesWithSkills.length === 1) {
     followups.push({
       id: 'skills-show',

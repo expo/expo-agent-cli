@@ -2,7 +2,7 @@ import { devDetachAsync } from '../../dev/detachAsync';
 import { devStopAsync } from '../../dev/stopAsync';
 import { resolveStartPlanAsync } from '../../plan/resolveAsync';
 import { NATIVE_BUILD_TIMEOUT_MS } from '../../utils/nativeBuild';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import { buildSmokeDeps } from '../smokeAsync';
 
 vi.mock('../../log');

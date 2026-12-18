@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { formatSmokeResult, smokeResultToJson } from '../format';
 import type { SmokeRun } from '../contract';
 import { noReload, noScreenshot } from '../results';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 
 function environment(overrides: Partial<SmokeRun['environment']> = {}): SmokeRun['environment'] {
   return {

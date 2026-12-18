@@ -16,6 +16,7 @@ import { waitForBundlerReadyAsync, type BundlerReadyResult } from '../../runtime
 import { fetchAdvertisedUrlAsync } from '../advertisedUrl';
 import { otherPlatformSessionAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
+import { waitForDetachedStartupAsync } from '../detachLockWait';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
 import { claimDetachedLog, detachedLogPath } from '../logFile';
@@ -344,7 +345,12 @@ describe('reusing a running server', () => {
       fs.unlinkSync(logFile);
     }
 
-    expect(await settle(reuse(waitReady))).toEqual({ code: 0, run: 'followed', pid: 4242 });
+    expect(await settle(reuse(waitReady))).toEqual({
+      code: 0,
+      run: 'followed',
+      pid: 4242,
+      url: serving.url,
+    });
     expect(cliEvent).toHaveBeenCalledWith(
       'dev_detach',
       expect.objectContaining({ alreadyRunning: true, pid: 4242, ready: waitReady ? true : null })
@@ -484,9 +490,9 @@ describe('a lock whose port Metro has not reported', () => {
     expect(cliEvent).toHaveBeenCalledWith('dev_detach', expect.objectContaining({ port: 8180 }));
   });
 
-  async function exitAfterSpawn(argv: string[]) {
+  async function exitAfterSpawn(argv: string[], hooks?: DevDetachOptions) {
     vi.mocked(isProcessAlive).mockReturnValue(false);
-    const result = detach(argv).catch((error) => error);
+    const result = detach(argv, hooks).catch((error) => error);
     await vi.advanceTimersByTimeAsync(1000);
     child.emit('exit', 1, null);
     await vi.runAllTimersAsync();
@@ -494,9 +500,16 @@ describe('a lock whose port Metro has not reported', () => {
   }
 
   it('reports a dead child, not a missing lock, when the child exits first', async () => {
-    const error = await exitAfterSpawn(['--ios', '--detach', '--local', '--json']);
+    const onSpawn = vi.fn<NonNullable<DevDetachOptions['onSpawn']>>();
+    const error = await exitAfterSpawn(['--ios', '--detach', '--local', '--json'], {
+      print: false,
+      onSpawn,
+    });
 
     expect(error).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
+    const [, stopAsync] = onSpawn.mock.calls[0]!;
+    // This fake does not implement kill. The stop handle must recognize that it has exited.
+    await expect(stopAsync()).resolves.toBe(true);
     expect(Date.now()).toBeLessThan(20_000);
     expect(error.message).not.toContain('dev --ios --eas');
   });
@@ -847,4 +860,19 @@ describe('the EAS session under --wait-ready', () => {
       expect(printedReport()).toMatchObject({ eas: { sessionId: null } });
     });
   });
+});
+
+it('waits for the caller deadline when it falls before the next lock poll', async () => {
+  vi.useRealTimers();
+  vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  await expect(
+    waitForDetachedStartupAsync(projectRoot, resolveDevOptions(['--web', '--detach']), {
+      startedAt,
+      readyBy: startedAt + 100,
+      hasExited: () => false,
+      signal: controller.signal,
+    })
+  ).rejects.toMatchObject({ name: 'TimeoutError' });
 });

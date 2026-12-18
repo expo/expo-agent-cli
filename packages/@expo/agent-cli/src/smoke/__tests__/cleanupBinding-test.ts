@@ -10,7 +10,7 @@ import { devDetachAsync } from '../../dev/detachAsync';
 import { devStopAsync } from '../../dev/stopAsync';
 import { readDevServerLockAsync } from '../../devLock';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import { buildSmokeDeps } from '../smokeAsync';
 
 const { spawn } = await vi.importActual<typeof import('child_process')>('child_process');
@@ -196,7 +196,7 @@ it.skipIf(process.platform === 'win32')(
     });
     const exited = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
     vi.mocked(devDetachAsync).mockImplementationOnce(async (_root, _options, hooks) => {
-      hooks?.onSpawn?.(child.pid!);
+      hooks?.onSpawn?.(child.pid!, async () => true);
       throw new Error('another run holds the lock');
     });
     vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
@@ -214,7 +214,12 @@ it.skipIf(process.platform === 'win32')(
 
 it('a start that followed another run and spawned nothing signals nothing at cleanup', async () => {
   const kill = vi.spyOn(process, 'kill');
-  vi.mocked(devDetachAsync).mockResolvedValueOnce({ code: 0, run: 'followed', pid: process.pid });
+  vi.mocked(devDetachAsync).mockResolvedValueOnce({
+    code: 0,
+    run: 'followed',
+    pid: process.pid,
+    url: 'http://127.0.0.1:8081',
+  });
   vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
   const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
   expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: false });

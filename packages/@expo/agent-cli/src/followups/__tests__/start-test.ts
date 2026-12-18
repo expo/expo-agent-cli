@@ -179,15 +179,30 @@ describe(buildStartFollowUps, () => {
 });
 
 describe(buildStartPlanFollowUps, () => {
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // The same two the run's error suggests: the server when it answers, `status` until it does. A
-  // `--web` caller gets the project's default device platform by the rule the run's error uses: a
-  // single checked-in native folder, whatever the host.
+  it('names the running web address and checks the same port', () => {
+    const followups = buildStartPlanFollowUps(
+      mockPlan({
+        steps: [],
+        devServerPort: {
+          port: 8134,
+          movedFrom: null,
+          state: 'running',
+          phase: 'serving',
+          rebuild: 'none',
+        },
+      }),
+      createProjectState(),
+      'web'
+    );
+    expect(followups.map(({ command }) => command)).toEqual([
+      'http://localhost:8134',
+      'npx @expo/agent-cli smoke --web --no-start --port 8134',
+    ]);
+  });
+
   it.each([
     ['serving', 'ios', { ios: false, android: false }, 'npx @expo/agent-cli smoke --ios'],
     ['serving', 'android', { ios: false, android: false }, 'npx @expo/agent-cli smoke --android'],
-    ['serving', 'web', { ios: false, android: true }, 'npx @expo/agent-cli smoke --android'],
-    ['serving', 'web', { ios: true, android: false }, 'npx @expo/agent-cli smoke --ios'],
     ['starting', 'ios', { ios: false, android: false }, 'npx @expo/agent-cli status'],
   ] as const)(
     `offers the running dev server, not the plan, when the plan stopped on one (%s, %s, %o)`,

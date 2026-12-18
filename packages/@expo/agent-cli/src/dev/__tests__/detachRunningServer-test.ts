@@ -209,7 +209,12 @@ describe('a lock another run takes after the spawn', () => {
     const result = run(['--local', '--wait-ready'], { reuseRunning: true });
     await vi.runAllTimersAsync();
 
-    expect(await result).toEqual({ code: 0, run: 'followed', pid: OTHER_PID });
+    expect(await result).toEqual({
+      code: 0,
+      run: 'followed',
+      pid: OTHER_PID,
+      url: lock(OTHER_PID).url,
+    });
     expect(cliEvent).toHaveBeenCalledWith(
       'dev_detach',
       expect.objectContaining({ alreadyRunning: true, pid: OTHER_PID })

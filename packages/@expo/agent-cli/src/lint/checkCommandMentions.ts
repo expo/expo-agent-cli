@@ -53,7 +53,7 @@ const PLACEHOLDER = /<[^<>\s][^<>]*>/;
  * required flag is one line of maintenance rather than a wave of exit-1 suggestions.
  */
 export const REQUIRED_OPTION_GROUPS: ReadonlyMap<string, readonly (readonly string[])[]> = new Map([
-  ['smoke', [['--ios', '--android', '--platform']]],
+  ['smoke', [['--ios', '--android', '--web', '--platform']]],
 ]);
 
 /**

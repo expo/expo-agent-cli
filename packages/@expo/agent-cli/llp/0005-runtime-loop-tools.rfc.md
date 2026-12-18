@@ -525,7 +525,7 @@ When no dev server answers, `smoke` runs `dev --<platform> --detach --wait-ready
 
 Each row's `status` in `--json` is `ok`, `failed`, `inconclusive` or `skipped`; the human report prints `unknown` for `inconclusive`. A phase before `runtime` that gets `failed` or `inconclusive` in the last column ends the run with that outcome. An app mismatch, an `unproved` reload and a `bundle` with no answer do not end the run: the reads still run, and the `bundle` row does not block `passed` (`phasesChecks-test.ts` "is inconclusive for a bundle the dev server said nothing about"). A run that reaches the reads is `failed` on an error in the window. Else it is `passed` when the runtime evaluated `1`, the error window was read, the reload is not `unproved` and the app fits the project. Else it is `inconclusive` (§Android).
 
-`smoke --platform web` is `BAD_ARGS`, exit 1, with `suggestedCommand` set to `typecheck`. The later phases read the inspector's list of React Native runtimes, and a browser never registers in it. Rejected: exit 22 for web, because looking again never makes a browser answer.
+For the browser gate, see [[0040-web-smoke]].
 
 The `errors` phase fails on a record with `isError: true` or `source: "exception"`. React Native reports an uncaught error through the console path as one string with its stack frames, and the collector sets `isError` when it finds frames. So `console.error(new Error(…))` fails the gate too, and plain `console.error` text does not.
 
