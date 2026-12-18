@@ -14,7 +14,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "bun run test:repo && bun run test:cli",
-    "test:repo": "bun test scripts packages/expo-agent-cli",
+    "test:repo": "bun test ./scripts ./packages/expo-agent-cli",
     "test:cli": "bun run --filter @expo/agent-cli test",
     "test:e2e": "bun run build && bun run --filter @expo/agent-cli test:e2e"
   },

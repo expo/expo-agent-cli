@@ -6,7 +6,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - The working directory is the repo root.
 - `V=.claude/skills/verify/verify.mjs`.
-- `node $V launch` printed `"ready": true`. The app is the committed `apps/eas-example`: SDK 58, Expo Router, `expo-dev-client`, routes `/`, `/explore` and `/_sitemap`, app id `dev.expo.easexample`.
+- `node $V launch` printed `"ready": true`. The app is the committed `apps/eas-example`: SDK 59, Expo Router, `expo-dev-client`, routes `/`, `/explore` and `/_sitemap`, app id `dev.expo.easexample`.
 - The home screen has the `testID`s `home-title` (text `EAS Example home`), `counter-button`, `counter-value` (text `Count: 0`) and `explore-link`. The explore screen has `explore-title` (text `EAS Example explore`).
 - `node $V doctor` exits 0.
 - macOS with Xcode, and the Android SDK with one AVD. `dev --ios` creates a simulator for this checkout. `dev --android` starts an emulator for it.

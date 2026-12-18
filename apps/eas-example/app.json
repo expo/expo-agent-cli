@@ -8,7 +8,8 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "dev.expo.easexample"
+      "bundleIdentifier": "dev.expo.easexample",
+      "useCocoaPods": false
     },
     "android": {
       "adaptiveIcon": {
