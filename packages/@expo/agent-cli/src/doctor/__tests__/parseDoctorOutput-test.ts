@@ -19,6 +19,51 @@ function report(raw: string, exitCode: number): DoctorReport {
 }
 
 describe(parseDoctorOutput, () => {
+  it.each([
+    ['issues', ['first issue']],
+    ['advice', ['first issue', 'Advice:', 'first advice']],
+  ])('resets a block from %s on a new check or terminator', (_section, firstBlock) => {
+    for (const boundary of [
+      [],
+      ['2 checks failed, indicating possible issues with the project.'],
+      ['One or more checks failed due to network errors,'],
+    ]) {
+      const parsed = parseDoctorOutput(
+        [
+          '0/2 checks passed. 2 checks failed. Possible issues detected:',
+          'Advice:',
+          'ignored outside a block',
+          '✖ First',
+          ...firstBlock,
+          ...boundary,
+          ...(boundary.length ? ['Advice:', 'ignored after terminator'] : []),
+          '✖ Second',
+          '',
+          'second issue',
+          'Advice:',
+          '',
+          'Advice:',
+          'second advice',
+        ].join('\n')
+      );
+
+      expect(parsed.checks).toEqual([
+        {
+          name: 'First',
+          status: 'failed',
+          issues: ['first issue'],
+          advice: _section === 'advice' ? ['first advice'] : [],
+        },
+        {
+          name: 'Second',
+          status: 'failed',
+          issues: ['second issue'],
+          advice: ['second advice'],
+        },
+      ]);
+    }
+  });
+
   describe('a verbose run with failures', () => {
     const parsed = parseDoctorOutput(fixture('verbose-five-failed.txt'));
 

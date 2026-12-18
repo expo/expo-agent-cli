@@ -155,34 +155,34 @@ function readCheckList(lines: string[]): DoctorCheck[] {
   return checks;
 }
 
-/** The per-check detail below the summary: the name, what it found, and what to do. */
+type FailureBlockState =
+  | { kind: 'outside' }
+  | { kind: 'issues'; check: DoctorCheck }
+  | { kind: 'advice'; check: DoctorCheck };
+
+/**
+ * A check header enters issues; Advice: enters advice; a terminator returns outside.
+ * Another check header starts fresh from any state. Blank lines preserve the current state.
+ */
 function readFailureBlocks(lines: string[]): DoctorCheck[] {
   const blocks: DoctorCheck[] = [];
-  let current: DoctorCheck | null = null;
-  let inAdvice = false;
+  let state: FailureBlockState = { kind: 'outside' };
 
   for (const line of lines) {
     const opener = FAILED_BLOCK.exec(line);
     if (opener) {
-      current = {
+      const check: DoctorCheck = {
         name: opener[1]!.trim(),
         status: 'failed',
         issues: [],
         advice: [],
       };
-      inAdvice = false;
-      blocks.push(current);
+      state = { kind: 'issues', check };
+      blocks.push(check);
       continue;
     }
     if (BLOCK_TERMINATORS.some((terminator) => terminator.test(line))) {
-      current = null;
-      continue;
-    }
-    if (!current) {
-      continue;
-    }
-    if (ADVICE_HEADER.test(line)) {
-      inAdvice = true;
+      state = { kind: 'outside' };
       continue;
     }
     // Blank lines are the block's own paragraph breaks; they carry nothing and would otherwise
@@ -190,7 +190,26 @@ function readFailureBlocks(lines: string[]): DoctorCheck[] {
     if (!line.trim()) {
       continue;
     }
-    (inAdvice ? current.advice : current.issues).push(line);
+    switch (state.kind) {
+      case 'outside':
+        break;
+      case 'issues':
+        if (ADVICE_HEADER.test(line)) {
+          state = { kind: 'advice', check: state.check };
+        } else {
+          state.check.issues.push(line);
+        }
+        break;
+      case 'advice':
+        if (!ADVICE_HEADER.test(line)) {
+          state.check.advice.push(line);
+        }
+        break;
+      default: {
+        const exhaustive: never = state;
+        return exhaustive;
+      }
+    }
   }
 
   return blocks;
