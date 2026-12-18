@@ -9,7 +9,7 @@ import path from 'path';
 import { writeFileAtomicSync } from '../utils/atomicWrite';
 import { digestOf } from '../devLock/address';
 import { canonicalizeExistingPath } from '../utils/dir';
-import { getAgentCliHomeDirectory } from '../utils/expoHome';
+import { getAgentCliHomeDirectory, getAllExpoHomeDirectories } from '../utils/expoHome';
 import { registryLockedError } from './errors';
 import { event } from './events';
 import { commandOf } from './tools';
@@ -44,13 +44,25 @@ export function bindingPathFor(
   );
 }
 
-/** Every binding file of one platform and backend, of every worktree. */
-export function listBindingFiles(platform: DevicePlatform, backend: BindingBackend): string[] {
-  const directory = registryDirectory();
+/** The registry of each Expo home. All of them bind the simulators of one machine. */
+export function allRegistryDirectories(): string[] {
+  return getAllExpoHomeDirectories().map((home) => path.join(home, 'agent-cli', 'bindings'));
+}
+
+/**
+ * Every binding file of one platform and backend, of every worktree. With `strict`, a directory
+ * that exists and cannot be listed throws, for a caller that reads "no file" as "no binding".
+ */
+export function listBindingFiles(
+  platform: DevicePlatform,
+  backend: BindingBackend,
+  { directory = registryDirectory(), strict = false } = {}
+): string[] {
   let names: string[];
   try {
     names = fs.readdirSync(directory);
-  } catch {
+  } catch (error: unknown) {
+    if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return [];
   }
   const suffix = `-${platform}-${backend}.json`;

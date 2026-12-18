@@ -753,6 +753,7 @@ describe(buildFollowUps, () => {
     untracked: false,
     waitedMs: 0,
     followups: [],
+    simulators: null,
     ...overrides,
   });
   const cloud = (released: boolean | null) => ({

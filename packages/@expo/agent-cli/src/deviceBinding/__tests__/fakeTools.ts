@@ -174,11 +174,12 @@ export function bindingFor(
     expiresAt,
     boundAt,
     name = 'agent-cli 0000',
-  }: { expiresAt?: string; boundAt?: string; name?: string } = {}
+    origin = 'created',
+  }: { expiresAt?: string; boundAt?: string; name?: string; origin?: 'created' | 'explicit' } = {}
 ): Binding {
   return {
     version: 1,
-    device: { backend: 'local-ios', platform: 'ios', udid, name, origin: 'created' },
+    device: { backend: 'local-ios', platform: 'ios', udid, name, origin },
     projectRoot,
     boundAt: boundAt ?? '2026-10-08T09:00:00.000Z',
     expiresAt: expiresAt ?? '2026-10-08T11:00:00.000Z',

@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { createdSimulatorName } from '../../src/deviceBinding/choose';
+import { digestOf } from '../../src/devLock/address';
 import { canonicalizeExistingPath as canonicalRoot } from '../../src/utils/dir';
 import type { Binding } from '../../src/deviceBinding/types';
 import {
@@ -206,51 +208,117 @@ describe('device lifecycle across two worktrees', () => {
   });
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Reap
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Simulator report
   it.skipIf(process.platform !== 'darwin')(
-    'reaps the simulator a deleted worktree booted, on the next dev:stop of another worktree',
+    'dev:stop --release deletes the simulator of a deleted worktree and says what it did with every agent-cli simulator',
     async () => {
       const projectRoot = await setupFixtureAsync('go-app');
       projects.push(projectRoot);
-      const deleted = path.join(machine, 'deleted-worktree');
+      const own = canonicalRoot(projectRoot);
+      const roots = {
+        deleted: path.join(canonicalRoot(machine), 'deleted-worktree'),
+        busy: path.join(canonicalRoot(machine), 'busy-worktree'),
+        idle: path.join(canonicalRoot(machine), 'idle-worktree'),
+      };
+      const hour = 3_600_000;
+      const bound = [
+        { udid: 'SIM-OWN', name: createdSimulatorName(digestOf(own)), root: own, expiresIn: hour },
+        { udid: 'SIM-DELETED', name: 'agent-cli 325a2145', root: roots.deleted, expiresIn: hour },
+        { udid: 'SIM-BUSY', name: 'agent-cli 91d0b3f2', root: roots.busy, expiresIn: hour },
+        {
+          udid: 'SIM-IDLE',
+          name: 'agent-cli 0b7d41c2',
+          root: roots.idle,
+          expiresIn: -203.5 * hour,
+        },
+      ];
+      const loose = [
+        { udid: 'SIM-LOOSE-1', name: 'agent-cli 1f0c2a6e' },
+        // The same name as a bound simulator: the udid decides, never the name.
+        { udid: 'SIM-LOOSE-2', name: 'agent-cli 91d0b3f2' },
+      ];
       const directory = path.join(expoHome, 'agent-cli', 'bindings');
-      await fs.promises.mkdir(directory, { recursive: true });
-      const now = new Date().toISOString();
-      fs.writeFileSync(
-        path.join(directory, 'deleted-ios-local-ios.json'),
-        JSON.stringify({
-          version: 1,
-          device: {
-            backend: 'local-ios',
-            platform: 'ios',
-            udid: SIMULATORS[0]!.udid,
-            name: SIMULATORS[0]!.name,
-            origin: 'created',
-          },
-          projectRoot: path.join(canonicalRoot(machine), 'deleted-worktree'),
-          boundAt: now,
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-        })
+      /** The whole machine again: the first run deletes one simulator and parks another. */
+      async function seedAsync() {
+        await installStubXcrunAsync(machine, {
+          simulators: [...bound, ...loose, { udid: 'SIM-HUMAN', name: 'iPhone 17' }],
+        });
+        await fs.promises.mkdir(directory, { recursive: true });
+        for (const root of [roots.busy, roots.idle]) fs.mkdirSync(root, { recursive: true });
+        for (const { udid, name, root, expiresIn } of bound) {
+          const binding: Binding = {
+            version: 1,
+            device: { backend: 'local-ios', platform: 'ios', udid, name, origin: 'created' },
+            projectRoot: root,
+            boundAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + expiresIn).toISOString(),
+          };
+          fs.writeFileSync(
+            path.join(directory, `${digestOf(root)}-ios-local-ios.json`),
+            JSON.stringify(binding)
+          );
+        }
+      }
+      const env = envFor(projectRoot);
+
+      await seedAsync();
+      const text = await executeAgentCliAsync(projectRoot, ['dev:stop', '--release'], { env });
+      expect(text.exitCode).toBe(0);
+      expect(text.stderr).toContain(
+        `Deleted simulator agent-cli 325a2145: its worktree ${roots.deleted} no longer exists.`
       );
-      expect(fs.existsSync(deleted)).toBe(false);
+      const lines = text.stdout.split('\n');
+      const first = lines.findIndex((line) => line.startsWith('Simulators'));
+      expect(lines.slice(first, first + 8)).toEqual([
+        'Simulators: 5 named "agent-cli" remain. 3 bound to a worktree, 2 bound to no worktree',
+        '  Not deleted. A worktree binds each of these. After a worktree no longer exists, "npx @expo/agent-cli dev:stop --release" deletes the simulator that the CLI made for it:',
+        `    agent-cli 0b7d41c2  ${roots.idle}  idle for at least 203 hours`,
+        `    ${bound[0]!.name}  ${own}  idle`,
+        `    agent-cli 91d0b3f2  ${roots.busy}  used in the last hour`,
+        '  Not deleted. No worktree uses these, and the CLI does not delete them. To delete them, run:',
+        '    xcrun simctl delete SIM-LOOSE-1',
+        '    xcrun simctl delete SIM-LOOSE-2',
+      ]);
 
+      await seedAsync();
       const stopped = await executeAgentCliAsync(projectRoot, ['dev:stop', '--release', '--json'], {
-        env: envFor(projectRoot),
+        env,
       });
-
       expect(stopped.exitCode).toBe(0);
-      expect(JSON.parse(stopped.stdout).reaped).toEqual([
+      const report = JSON.parse(stopped.stdout);
+      expect(report.reaped).toEqual([
         expect.objectContaining({
-          id: SIMULATORS[0]!.udid,
+          id: 'SIM-DELETED',
           backend: 'local-ios',
           released: true,
           shutDown: true,
           reason: 'deleted-worktree',
-          projectRoot: path.join(canonicalRoot(machine), 'deleted-worktree'),
+          projectRoot: roots.deleted,
           devServerCleanup: 'not-checked',
         }),
       ]);
-      expect(readXcrun()).toContainEqual(['simctl', 'delete', SIMULATORS[0]!.udid]);
-      expect(bindings()).toEqual([]);
+      const named = { name: expect.stringMatching(/^agent-cli /) };
+      expect(report.simulators).toEqual({
+        error: null,
+        unreadableFiles: [],
+        verdicts: [
+          { ...named, kind: 'parked', udid: 'SIM-OWN', projectRoot: own, idleHours: 0 },
+          { ...named, kind: 'in-use', udid: 'SIM-BUSY', projectRoot: roots.busy },
+          { ...named, kind: 'parked', udid: 'SIM-IDLE', projectRoot: roots.idle, idleHours: 203 },
+          ...loose.map(({ udid }) => ({
+            ...named,
+            kind: 'unbound',
+            udid,
+            deleteCommand: `xcrun simctl delete ${udid}`,
+          })),
+        ],
+      });
+      // The CLI deletes only the simulator of the deleted worktree, once in each of the two runs.
+      expect(readXcrun().filter((args) => args[1] === 'delete')).toEqual([
+        ['simctl', 'delete', 'SIM-DELETED'],
+        ['simctl', 'delete', 'SIM-DELETED'],
+      ]);
+      expect(bindings().map((binding) => binding.projectRoot)).not.toContain(roots.deleted);
     }
   );
 });

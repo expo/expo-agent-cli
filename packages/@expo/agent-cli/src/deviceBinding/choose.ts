@@ -20,6 +20,11 @@ export function createdSimulatorName(digest: string): string {
   return `agent-cli ${digest.slice(0, 8)}`;
 }
 
+/** Whether a simulator has the name of a created one. A name is a hint for a report, never identity. */
+export function isCreatedSimulatorName(name: string): boolean {
+  return /^agent-cli [0-9a-f]{8}$/.test(name);
+}
+
 /**
  * Choose the simulator of a worktree.
  *

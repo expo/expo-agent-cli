@@ -136,6 +136,7 @@ describe('@expo/agent-cli dev:stop', () => {
       'reaped',
       'reason',
       'signal',
+      'simulators',
       'stopped',
       'untracked',
       'url',
