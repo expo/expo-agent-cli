@@ -1,4 +1,4 @@
-import type { ScreenshotResult } from '../../device/screenshot';
+import type { ScreenshotCapture } from '../../device/screenshot';
 import type { DeviceBackend } from '../../navigate/device';
 import { noScreenshot, showingReason, type ScreenshotSubject } from '../results';
 import type { SmokeOutcome, SmokePhaseStatus } from '../types';
@@ -6,7 +6,7 @@ import type { PhaseWalk, SmokeRunReport, WalkRun } from './walk';
 
 // The screenshot is the one phase that may resolve a device of its own.
 interface CaptureOutcome {
-  screenshot: ScreenshotResult;
+  screenshot: ScreenshotCapture;
   deviceId: string | null;
   deviceBackend: DeviceBackend | null;
 }

@@ -95,6 +95,7 @@ A `--eas` run's follow-ups aim at the session: `navigate / --eas`, `runtime:erro
 - A smoke run that started the session still does its normal app open, which binds the controller. An app this run opened needs no extra reload. A reused session keeps the usual reload check.
 - When the screenshot fails with `SESSION_NOT_FOUND`, smoke opens the app on the controller without a relaunch, and retries once. [not observed: whether that open keeps the current screen.]
 - A skipped screenshot quotes the controller's error and hint, never the EAS CLI update banner.
+- If an EAS screenshot fails while the dev server and session remain available, smoke suggests `smoke --no-start --no-reload` with the same platform and a fresh destination. The retry keeps `--eas` and the dev server URL when explicitly selected. Otherwise it preserves cloud fallback and server discovery. A session mismatch gets recovery instructions only. The `EAS screenshot on $platform` cases in `e2e/__tests__/smoke-binding-test.ts` cover both platforms.
 
 ## dev:stop
 

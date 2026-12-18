@@ -100,6 +100,8 @@
 //
 // `simulator:exec`
 // - STUB_SIM_EXEC_EXIT / STUB_SIM_STDERR: a verb the session refused
+// - STUB_SIM_EXEC_SESSION_ID: simulate the connection changing between selection and exec
+// - STUB_SIM_SCREENSHOT_EXIT: override the exit code for a screenshot only
 // - STUB_SIM_OPEN_FAILS_AFTER_CLOSE: an `open` that comes after a `close` exits 1
 // - STUB_SIM_ALERT: what `alert get` answers. Unset is the controller's own empty answer — exit 1
 //   and `Error (COMMAND_FAILED): alert not found` [observed — `agent-device@latest alert get`,
@@ -579,6 +581,9 @@ if (command === 'simulator:exec') {
     // file as EAS. The npx stub routes agent-device to this file as __controller, after cmd.exe has
     // decoded the Windows shim arguments just as it would for the real package runner.
     const env = loadSessionEnv({ ...process.env });
+    if (process.env.STUB_SIM_EXEC_SESSION_ID) {
+      env.EAS_SIMULATOR_SESSION_ID = process.env.STUB_SIM_EXEC_SESSION_ID;
+    }
     const result = require('node:child_process').spawnSync(args[1], args.slice(2), {
       env,
       stdio: 'inherit',
@@ -593,7 +598,11 @@ if (command === 'simulator:exec') {
   ) {
     exitWith(process.stderr, 'open failed', 1);
   }
-  const exitCode = Number(process.env.STUB_SIM_EXEC_EXIT || 0);
+  const exitCode = Number(
+    (has('screenshot') && process.env.STUB_SIM_SCREENSHOT_EXIT) ||
+      process.env.STUB_SIM_EXEC_EXIT ||
+      0
+  );
   if (exitCode !== 0) {
     exitWith(
       process.stderr,
@@ -623,6 +632,15 @@ if (command === 'simulator:exec') {
   if (has('install-from-source') || has('install')) {
     printJson({ success: true, data: { message: 'Installed' } });
     process.exit(0);
+  }
+  if (has('screenshot')) {
+    fs.writeFileSync(
+      valueOf('screenshot'),
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64'
+      )
+    );
   }
   if (has('open')) markAppOpened();
   exitWith(process.stdout, 'opened', 0);

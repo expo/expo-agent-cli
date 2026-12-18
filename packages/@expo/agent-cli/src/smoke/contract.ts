@@ -2,7 +2,7 @@
 // Types only, so the formatter and the follow-ups can name a result without importing the walk.
 
 import type { NativeCrashCheck, readNativeCrashesAsync } from '../runtime/nativeCrashes';
-import type { ScreenshotResult } from '../device/screenshot';
+import type { ScreenshotCapture } from '../device/screenshot';
 import type { AcquireAction, ReleasedDevice } from '../deviceBinding';
 import type { CloudPreference, DeviceBackend } from '../navigate/device';
 import type { ExpoGoProjectOpen, OpenRouteResult } from '../navigate/openRoute';
@@ -202,7 +202,7 @@ export interface SmokeDeps {
     since: number
   ): ReturnType<typeof readNativeCrashesAsync>;
   collectErrors(devServerUrl: string, windowMs: number): Promise<SmokeErrorsResult>;
-  captureScreenshot(deviceId: string, backend: DeviceBackend | null): Promise<ScreenshotResult>;
+  captureScreenshot(deviceId: string, backend: DeviceBackend | null): Promise<ScreenshotCapture>;
   /** Nothing says "rendered", so wait until the app stops re-registering targets. */
   waitForStableTargets(devServerUrl: string, timeoutMs: number): Promise<{ stable: boolean }>;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it */
@@ -240,7 +240,7 @@ export interface SmokeRun {
   nativeCrashCheck?: NativeCrashCheck;
   windowMs: number | null;
   errors: RuntimeErrorRecord[];
-  screenshot: ScreenshotResult;
+  screenshot: ScreenshotCapture;
   durationMs: number;
 }
 
