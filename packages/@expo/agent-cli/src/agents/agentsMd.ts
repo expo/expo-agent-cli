@@ -169,25 +169,52 @@ export async function ensureClaudeMdReferenceAsync(projectRoot: string): Promise
   return { path: 'CLAUDE.md', action: stats ? 'updated' : 'created' };
 }
 
-/** Imports inside Markdown examples and comments do not load shared instructions. */
+type ImportState = { kind: 'prose' } | { kind: 'comment' } | { kind: 'fence'; marker: string };
+
+/** Only prose can start a block. Inside a block only its own closing delimiter matters. */
 function claudeImportText(contents: string): { prose: string; openBlock: boolean } {
-  let openComment = false;
-  const uncommented = contents.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => {
-    if (!comment.endsWith('-->')) openComment = true;
-    return '';
-  });
-  let fence: string | null = null;
+  let state: ImportState = { kind: 'prose' };
   const lines: string[] = [];
-  for (const line of uncommented.split('\n')) {
-    const before = fence;
-    fence = nextFence(line, fence);
-    if (before == null && fence == null && !/^( {4}|\t)/.test(line)) {
-      lines.push(line);
+  for (const line of contents.split('\n')) {
+    if (state.kind === 'fence') {
+      if (nextFence(line, state.marker) == null) state = { kind: 'prose' };
+      continue;
     }
+    if (state.kind === 'prose') {
+      const marker = nextFence(line, null);
+      if (marker) {
+        state = { kind: 'fence', marker };
+        continue;
+      }
+      if (/^( {4}|\t)/.test(line)) continue;
+    }
+
+    // Skip inline code while looking for comment openers. Resume on the same line after -->.
+    let rest = line;
+    let prose = '';
+    while (rest) {
+      if (state.kind === 'comment') {
+        const end = rest.indexOf('-->');
+        if (end < 0) break;
+        state = { kind: 'prose' };
+        rest = rest.slice(end + 3);
+        continue;
+      }
+      const token = /(`+).*?\1|<!--/.exec(rest);
+      if (!token) {
+        prose += rest;
+        break;
+      }
+      prose += rest.slice(0, token.index);
+      rest = rest.slice(token.index + token[0].length);
+      if (token[0] === '<!--') state = { kind: 'comment' };
+      else prose += token[0];
+    }
+    lines.push(prose);
   }
   return {
     prose: lines.join('\n').replace(/(`+)[\s\S]*?\1/g, ''),
-    openBlock: openComment || fence != null,
+    openBlock: state.kind !== 'prose',
   };
 }
 

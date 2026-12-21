@@ -242,17 +242,22 @@ describe(ensureClaudeMdReferenceAsync, () => {
     expect((await ensureClaudeMdReferenceAsync(projectRoot)).action).toBe('skipped');
   });
 
-  it.each(['@AGENTS.md\n', 'See @./AGENTS.md for shared rules.\n'])(
-    'should retain an existing import (%s)',
-    async (contents) => {
-      vol.writeFileSync(`${projectRoot}/CLAUDE.md`, contents);
-      expect((await ensureClaudeMdReferenceAsync(projectRoot)).action).toBe('skipped');
-      expect(vol.readFileSync(`${projectRoot}/CLAUDE.md`, 'utf8')).toBe(contents);
-    }
-  );
+  it.each([
+    '@AGENTS.md\n',
+    'See @./AGENTS.md for shared rules.\n',
+    '<!-- notes\n~~~\n--> See @AGENTS.md\n',
+  ])('should retain an existing import (%s)', async (contents) => {
+    vol.writeFileSync(`${projectRoot}/CLAUDE.md`, contents);
+    expect((await ensureClaudeMdReferenceAsync(projectRoot)).action).toBe('skipped');
+    expect(vol.readFileSync(`${projectRoot}/CLAUDE.md`, 'utf8')).toBe(contents);
+  });
 
-  it('should ignore imports inside comments and code examples', async () => {
-    const contents = '<!-- @AGENTS.md -->\n```md\n@AGENTS.md\n```\n`@AGENTS.md`\n';
+  it.each([
+    '<!-- @AGENTS.md -->\n```md\n@AGENTS.md\n```\n`@AGENTS.md`\n',
+    '~~~html\n<!-- @AGENTS.md\n~~~\n',
+    '    <!-- @AGENTS.md\n',
+    'Example: `<!-- @AGENTS.md`\n',
+  ])('should ignore imports inside comments and code examples (%s)', async (contents) => {
     vol.writeFileSync(`${projectRoot}/CLAUDE.md`, contents);
     await ensureClaudeMdReferenceAsync(projectRoot);
     expect(vol.readFileSync(`${projectRoot}/CLAUDE.md`, 'utf8')).toBe(contents + '\n@AGENTS.md\n');
