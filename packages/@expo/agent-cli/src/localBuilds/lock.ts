@@ -68,6 +68,9 @@ function renameLock(staged: string, lock: string): boolean {
 // elapsed lock age: a live native build may legitimately take hours.
 function processStart(pid: number): number | undefined {
   const windows = process.platform === 'win32';
+  // A Windows owner can identify itself without starting PowerShell. A peer
+  // compares against the OS creation time, which precedes Node initialization.
+  if (windows && pid === process.pid) return Math.floor(performance.timeOrigin);
   const { stdout, status } = spawnSync(
     windows ? 'powershell.exe' : 'ps',
     windows
@@ -75,7 +78,7 @@ function processStart(pid: number): number | undefined {
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString("o")`,
+          `([DateTimeOffset](Get-Process -Id ${pid}).StartTime).ToUnixTimeMilliseconds()`,
         ]
       : ['-p', String(pid), '-o', 'lstart='],
     {
@@ -86,7 +89,7 @@ function processStart(pid: number): number | undefined {
     }
   );
   if (status !== 0 || !stdout?.trim()) return undefined;
-  const start = Date.parse(stdout.trim() + (windows ? '' : ' UTC'));
+  const start = windows ? Number(stdout.trim()) : Date.parse(stdout.trim() + ' UTC');
   return Number.isFinite(start) ? start : undefined;
 }
 

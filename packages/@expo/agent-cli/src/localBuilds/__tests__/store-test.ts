@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { renameSync } from 'node:fs';
 import { mkdtemp, mkdir, truncate, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -61,6 +63,30 @@ it.each(['legacy', 'timestamp'])(
     }
   }
 );
+
+it('distinguishes a live peer from a stale marker with the same peer PID', async () => {
+  const peer = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  const exited = once(peer, 'exit');
+  try {
+    await once(peer, 'spawn');
+    const key = buildKey('android', 'b'.repeat(40))!;
+    const lock = path.join(buildStoreDirectory(), key + '.lock');
+    await mkdir(lock, { recursive: true });
+    const marker = path.join(lock, peer.pid + '-.lock-live');
+    await writeFile(marker, String(Date.now()));
+    expect(tryBuildLock(key)).toBeNull();
+    await rm(marker);
+    await writeFile(path.join(lock, peer.pid + '-.lock-previous'), String(Date.now() - 60000));
+    const release = tryBuildLock(key);
+    expect(release).not.toBeNull();
+    release?.();
+  } finally {
+    peer.stdin.end();
+    await exited;
+  }
+}, 15000);
 
 it.each(['android', 'ios'] as const)(
   'shares a verified %s artifact with a waiter after the owner publishes it',
