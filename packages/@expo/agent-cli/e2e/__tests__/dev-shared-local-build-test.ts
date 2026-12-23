@@ -239,16 +239,43 @@ it.skipIf(process.platform !== 'darwin')(
   'keeps the terminal and native failure on an interactive miss',
   async () => {
     const { root, env } = await setupAsync('android');
+    const gate = path.join(root, '.interactive-build');
+    const peer = await setupAsync('android', { home: expoHomeOf(root), peer: true });
     const child = spawn(
       '/usr/bin/script',
       ['-q', '/dev/null', process.execPath, bin, 'dev', '--android', '--local', '--no-open'],
       {
         cwd: root,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, ...env, CI: '0', STUB_EXPO_TTY_FAIL: '1' },
+        env: {
+          ...process.env,
+          ...env,
+          CI: '0',
+          STUB_EXPO_TTY_FAIL: '1',
+          STUB_EXPO_BUILD_GATE: gate,
+        },
       }
     );
-    const result = await waitForExitAsync(child, collectOutput(child));
+    const ended = waitForExitAsync(child, collectOutput(child));
+    try {
+      expect(
+        await waitForAsync(
+          () => readStubExpoInvocations(root).some(({ args }) => args[0] === 'run:android'),
+          15000
+        )
+      ).toBe(true);
+      const waiting = await executeAgentCliAsync(
+        peer.root,
+        ['dev', '--android', '--local', '--no-open', '--json'],
+        { env: { ...peer.env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '100' }, reject: false }
+      );
+      expect(waiting.exitCode).toBe(22);
+      expect(JSON.parse(waiting.stdout).error.code).toBe('SHARED_BUILD_TIMEOUT');
+    } finally {
+      await fs.writeFile(gate, '');
+      await ended;
+    }
+    const result = await ended;
     expect(result.stdout).toContain('native terminal: true,true,true');
     expect(readStubExpoInvocations(root).map(({ args }) => args[0])).not.toContain('start');
     expect(result.exitCode).toBe(1);

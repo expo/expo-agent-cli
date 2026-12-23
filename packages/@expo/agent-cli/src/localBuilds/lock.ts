@@ -43,8 +43,8 @@ function tryStoreLock(name: string): ReleaseBuildLock | null {
   const staged = fs.mkdtempSync(path.join(root, '.lock-'));
   const marker = `${process.pid}-${path.basename(staged)}`;
   try {
-    ownStart ??= processStart(process.pid);
-    fs.writeFileSync(path.join(staged, marker), String(ownStart ?? ''));
+    ownStart ??= processIdentity(process.pid) ?? '';
+    fs.writeFileSync(path.join(staged, marker), ownStart);
     if (!renameLock(staged, lock) && (!removeDeadOwner(lock) || !renameLock(staged, lock))) {
       return null;
     }
@@ -90,14 +90,42 @@ function processStart(pid: number): number | undefined {
   return Number.isFinite(start) ? start : undefined;
 }
 
-let ownStart: number | undefined;
+// Linux derives wall-clock process start times from the boot time, which can
+// change under clock corrections. Boot ID and kernel start ticks stay stable.
+function processIdentity(pid: number): string | undefined {
+  if (process.platform !== 'linux') return processStart(pid)?.toString();
+  try {
+    const boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // Field 2 (comm) can itself contain spaces and closing parentheses.
+    const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    if (boot && ticks && /^\d+$/.test(ticks)) return `linux:${boot}:${ticks}`;
+  } catch {
+    // Restricted procfs. Fall back to the PID liveness check.
+  }
+  return undefined;
+}
+
+let ownStart: string | undefined;
+let checkedWindowsOwner: { marker: string; until: number } | undefined;
 function ownerGone(pid: number, marker: string): boolean {
   if (!isProcessRunning(pid)) return true;
-  const start = pid === process.pid ? ownStart : processStart(pid);
-  if (start === undefined) return false;
+  // Avoid launching PowerShell on every poll. Recheck periodically in case
+  // the owner dies and its PID is reused during a long wait.
+  if (checkedWindowsOwner?.marker === marker && performance.now() < checkedWindowsOwner.until)
+    return false;
+  if (process.platform === 'win32')
+    checkedWindowsOwner = { marker, until: performance.now() + 30_000 };
   const saved = fs.readFileSync(marker, 'utf8');
-  // Older releases wrote an empty marker. Only reclaim it if it predates the process.
-  return saved === '' ? fs.statSync(marker).mtimeMs < start : Number(saved) !== start;
+  const current = pid === process.pid ? ownStart : processIdentity(pid);
+  if (current === undefined) return false;
+  if (saved.startsWith('linux:')) return current.startsWith('linux:') && current !== saved;
+  // Older markers have no identity. Only reclaim a marker clearly older than
+  // the current process. Allow for timestamp rounding on both sides.
+  const start = current.startsWith('linux:') ? processStart(pid) : Number(current);
+  const recorded = saved === '' ? fs.statSync(marker).mtimeMs : Number(saved);
+  if (start !== undefined && start > recorded + 2000) return true;
+  return false;
 }
 
 function removeDeadOwner(lock: string): boolean {

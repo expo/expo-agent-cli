@@ -31,6 +31,17 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+it('does not steal a live lock for a one-second clock discrepancy', async () => {
+  const key = buildKey('android', 'a'.repeat(40))!;
+  const lock = path.join(buildStoreDirectory(), key + '.lock');
+  await mkdir(lock, { recursive: true });
+  await writeFile(
+    path.join(lock, process.pid + '-.lock-live'),
+    String(Math.floor((Date.now() - process.uptime() * 1000) / 1000) * 1000 - 1000)
+  );
+  expect(tryBuildLock(key)).toBeNull();
+});
+
 it.each(['legacy', 'timestamp'])(
   'reclaims a %s lock from a previous process using the same PID',
   async (kind) => {
