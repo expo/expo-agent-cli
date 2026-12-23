@@ -27,6 +27,7 @@ import { dropEasNoneEntry } from '../status/easBuilds';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
 import { easCommandPrefix } from '../utils/easCli';
 import { classifyEasFailure } from '../utils/easFailure';
+import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { readConfiguredAppId } from '../runtime/appId';
 import { stopAppOnDeviceAsync } from '../runtime/appProcess';
 import { ensureSimulatorProfileSync } from '../utils/easJson';
@@ -70,6 +71,13 @@ interface StepFailure {
   stderr: string;
   logFileWritten?: true;
   binPath: string | null;
+}
+
+function warnStoredInstallFailure({ stderr, stdout, exitCode }: StepFailure): void {
+  const detail = outputTail(stderr, 1) || outputTail(stdout, 1);
+  Log.warn(
+    `The stored development build could not be installed (exit ${exitCode}). Building locally.${detail ? '\n' + wrapUntrustedAppOutput(detail.slice(-500)) : ''}`
+  );
 }
 
 type StepResult = {
@@ -155,15 +163,12 @@ export async function executeDevPlanAsync(
             if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
               return cached;
             }
-            Log.warn('The stored development build could not be installed. Building locally.');
+            warnStoredInstallFailure(cached.failure);
             ran = resolveLocalBuildPlan(plan, device.platform, null, device);
           }
         }
         await announce(ran);
-        // The native CLI owns all three terminal streams in an interactive run. There is no
-        // cross-platform artifact path without captured build output.
-        if (output === 'inherit') release();
-        const storeBuild = shared && key && output !== 'inherit' ? { key, release } : undefined;
+        const storeBuild = shared && key ? { key, release } : undefined;
         return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
           lock,
           steps,
@@ -372,6 +377,8 @@ async function runStepAsync(
       signal,
       timeoutMs: 120_000,
     });
+    if (result.timedOut)
+      return { exitCode: 1, stdout: '', stderr: 'installer timed out after 120 seconds', binPath };
     return { ...result, exitCode: result.exitCode ?? 1, binPath };
   }
   if (step.argv[0] === 'eas') {

@@ -13,6 +13,8 @@ import {
   readStore,
 } from '../store';
 
+vi.unmock('node:child_process');
+vi.unmock('child_process');
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
 vi.unmock('fs');
@@ -28,6 +30,26 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(home, { recursive: true, force: true });
 });
+
+it.each(['legacy', 'timestamp'])(
+  'reclaims a %s lock from a previous process using the same PID',
+  async (kind) => {
+    const key = buildKey('android', 'a'.repeat(40))!;
+    const lock = path.join(buildStoreDirectory(), key + '.lock');
+    await mkdir(lock, { recursive: true });
+    const marker = path.join(lock, process.pid + '-.lock-previous');
+    const previous = new Date(Date.now() - process.uptime() * 1000 - 60_000);
+    await writeFile(marker, kind === 'legacy' ? '' : String(previous.getTime()));
+    if (kind === 'legacy') await utimes(marker, previous, previous);
+    const release = tryBuildLock(key);
+    expect(release).not.toBeNull();
+    try {
+      expect(tryBuildLock(key)).toBeNull();
+    } finally {
+      release?.();
+    }
+  }
+);
 
 it.each(['android', 'ios'] as const)(
   'shares a verified %s artifact with a waiter after the owner publishes it',

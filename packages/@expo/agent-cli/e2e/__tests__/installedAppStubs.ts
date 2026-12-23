@@ -47,6 +47,10 @@ export const PHONE_UDID = '00001110-001111110110101A';
 
 // Opt into a device installer that is still running when dev:stop signals its owning run.
 const interruptibleInstall = `
+  if (process.env.STUB_INSTALL_ERROR) {
+    console.error(process.env.STUB_INSTALL_ERROR);
+    process.exit(1);
+  }
   if (process.env.STUB_INSTALL_SIGNAL_FILE) {
     const file = process.env.STUB_INSTALL_SIGNAL_FILE;
     process.on('SIGTERM', () => { fs.writeFileSync(file, 'stopped'); process.exit(0); });

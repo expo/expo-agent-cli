@@ -67,13 +67,21 @@ export async function saveSharedBuildAsync(
   output: string
 ): Promise<void> {
   const source = installedBuildPath(output, platform);
-  if (!source) return;
+  if (!source) {
+    Log.progress('Build not shared because Expo CLI provided no artifact path in captured output.');
+    return;
+  }
   try {
     // Prebuild, dependency installation or an edit during the run can move the fingerprint.
     // Publishing under the input hash would tell other worktrees the wrong binary matches.
     clearFingerprintMemo(projectRoot);
     const current = await generateFingerprintAsync(projectRoot, { cache: false });
-    if (current.hash !== hash) return;
+    if (current.hash !== hash) {
+      Log.progress(
+        'Build not shared because the native fingerprint changed or could not be verified.'
+      );
+      return;
+    }
     await publishBuildAsync(key, source);
   } catch {
     Log.warn('The development build installed successfully but could not be saved for reuse.');

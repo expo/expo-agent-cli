@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -42,7 +43,8 @@ function tryStoreLock(name: string): ReleaseBuildLock | null {
   const staged = fs.mkdtempSync(path.join(root, '.lock-'));
   const marker = `${process.pid}-${path.basename(staged)}`;
   try {
-    fs.writeFileSync(path.join(staged, marker), '');
+    ownStart ??= processStart(process.pid);
+    fs.writeFileSync(path.join(staged, marker), String(ownStart ?? ''));
     if (!renameLock(staged, lock) && (!removeDeadOwner(lock) || !renameLock(staged, lock))) {
       return null;
     }
@@ -62,6 +64,42 @@ function renameLock(staged: string, lock: string): boolean {
   }
 }
 
+// A PID can outlive its owner in a leftover marker. Compare process identities, not
+// elapsed lock age: a live native build may legitimately take hours.
+function processStart(pid: number): number | undefined {
+  const windows = process.platform === 'win32';
+  const { stdout, status } = spawnSync(
+    windows ? 'powershell.exe' : 'ps',
+    windows
+      ? [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString("o")`,
+        ]
+      : ['-p', String(pid), '-o', 'lstart='],
+    {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+    }
+  );
+  if (status !== 0 || !stdout?.trim()) return undefined;
+  const start = Date.parse(stdout.trim() + (windows ? '' : ' UTC'));
+  return Number.isFinite(start) ? start : undefined;
+}
+
+let ownStart: number | undefined;
+function ownerGone(pid: number, marker: string): boolean {
+  if (!isProcessRunning(pid)) return true;
+  const start = pid === process.pid ? ownStart : processStart(pid);
+  if (start === undefined) return false;
+  const saved = fs.readFileSync(marker, 'utf8');
+  // Older releases wrote an empty marker. Only reclaim it if it predates the process.
+  return saved === '' ? fs.statSync(marker).mtimeMs < start : Number(saved) !== start;
+}
+
 function removeDeadOwner(lock: string): boolean {
   try {
     const owners = fs.readdirSync(lock);
@@ -71,7 +109,7 @@ function removeDeadOwner(lock: string): boolean {
     }
     for (const owner of owners) {
       const pid = Number(/^(\d+)-\.lock-/.exec(owner)?.[1]);
-      if (pid > 0 && !isProcessRunning(pid)) {
+      if (pid > 0 && ownerGone(pid, path.join(lock, owner))) {
         removeMarker(lock, owner);
         return true;
       }

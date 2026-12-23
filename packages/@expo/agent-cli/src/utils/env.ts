@@ -123,7 +123,7 @@ class Env {
   }
 
   /**
-   * How long `dev --detach --wait-ready` waits while the run's lock says `building`.
+   * How long a detached caller waits for a build, or a foreground run waits for a peer’s local build.
    *
    * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */

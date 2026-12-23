@@ -220,6 +220,14 @@ it.each(platforms)(
         expect(await fs.readFile(signalFile, 'utf8')).toBe('stopped');
         expect(readLastBuildFile(observer.root)).toBeNull();
       }
+      const fallback = await executeAgentCliAsync(observer.root, args, {
+        env: { ...observer.env, STUB_INSTALL_ERROR: 'INSTALL_FAILED_INSUFFICIENT_STORAGE' },
+      });
+      expect(fallback.stderr).toContain('INSTALL_FAILED_INSUFFICIENT_STORAGE');
+      expect(fallback.stderr).toContain('no artifact path');
+      expect(
+        JSON.parse(fallback.stdout).steps.some((step: { id: string }) => step.id === 'run')
+      ).toBe(true);
     } finally {
       await fs.writeFile(gate, '');
       await build;

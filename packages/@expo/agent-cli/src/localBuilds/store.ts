@@ -152,7 +152,8 @@ export async function publishBuildAsync(key: LocalBuildKey, source: string): Pro
     const destination = path.join(temporary, artifactName(key));
     await fs.promises.cp(source, destination, { recursive: true, verbatimSymlinks: true });
     const integrity = await artifactIntegrityAsync(destination);
-    if (integrity.bytes === 0 || integrity.bytes > MAX_BYTES) return;
+    if (integrity.bytes === 0 || integrity.bytes > MAX_BYTES)
+      throw new Error('Artifact is empty or exceeds the store limit.');
     await fs.promises.writeFile(path.join(temporary, 'integrity.json'), JSON.stringify(integrity));
     await fs.promises.rm(directory, { recursive: true, force: true });
     await fs.promises.rename(temporary, directory);
