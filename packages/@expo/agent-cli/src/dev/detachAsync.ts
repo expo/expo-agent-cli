@@ -42,7 +42,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
-import { SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
+import { SHARED_BUILD_TIMEOUT_CODE, SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
@@ -143,6 +143,7 @@ interface DetachContext {
   readyBy: number;
   print: boolean;
   printLogPath: boolean;
+  onSharedBuildWait: () => void;
   onRunning: OnRunning;
   preserveEasRequest: boolean;
   smokePlatform: NativePlatform;
@@ -182,7 +183,14 @@ export async function devDetachAsync(
   }
   const smokePlatform =
     statedSmokePlatform(options.platform) ?? (await defaultSmokePlatformAsync(projectRoot));
+  let reportedSharedWait = false;
+  function onSharedBuildWait() {
+    if (!printLogPath || reportedSharedWait) return;
+    reportedSharedWait = true;
+    Log.progress(SHARED_BUILD_WAIT_LINE);
+  }
   const context = {
+    onSharedBuildWait,
     projectRoot,
     options,
     startedAt,
@@ -194,11 +202,20 @@ export async function devDetachAsync(
     preserveEasRequest,
     onSpawn,
   };
-  if (!running) return await startDetachedAsync(context);
-  if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
-    printDetachedLogPath(projectRoot);
+  try {
+    if (!running) return await startDetachedAsync(context);
+    if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
+      printDetachedLogPath(projectRoot);
+    }
+    return await followRunningAsync(context, running);
+  } catch (error) {
+    // A child can enter and leave the wait between lock polls. Its own
+    // timeout verdict still confirms the wait for this invocation.
+    if (error instanceof CommandError && error.code === SHARED_BUILD_TIMEOUT_CODE) {
+      onSharedBuildWait();
+    }
+    throw error;
   }
-  return await followRunningAsync(context, running);
 }
 
 /** Whether the detached log is the one the run with `pid` writes; a foreground run writes none. */
@@ -228,9 +245,7 @@ async function followRunningAsync(
     startedAt,
     readyBy: context.readyBy,
     hasExited: () => !isProcessAlive(lock.pid),
-    onSharedBuildWait: context.printLogPath
-      ? () => Log.progress(SHARED_BUILD_WAIT_LINE)
-      : undefined,
+    onSharedBuildWait: context.onSharedBuildWait,
     // A run that took the lock after this one is another run, with its own flags. A busy-port
     // retry can move this run off the port the follower named.
     follows: {
@@ -500,7 +515,7 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     startedAt,
     readyBy,
     hasExited,
-    onSharedBuildWait: printLogPath ? () => Log.progress(SHARED_BUILD_WAIT_LINE) : undefined,
+    onSharedBuildWait: beforeLock.onSharedBuildWait,
     // Another run's lock ends the wait at once, before its build budget can run out here.
     follows: child.pid == null ? null : { pid: child.pid, port: null },
   })

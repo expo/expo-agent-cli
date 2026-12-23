@@ -43,16 +43,12 @@ async function waitForLockAsync(
   let readyBy = initialReadyBy;
   // A run that ends in its build lets go of its lock; its last `building` answer says it built.
   let building: DevServerLockInfo | null = null;
-  let reportedSharedWait = false;
   for (;;) {
     const lock = await readDevServerLockAsync(projectRoot);
     if (lock && follows && !isFollowed(lock, follows)) return { lock, readyBy };
     if (lock?.phase === 'building') {
       building = lock;
-      if (lock.sharedBuildWaiting && !reportedSharedWait) {
-        onSharedBuildWait?.();
-        reportedSharedWait = true;
-      }
+      if (lock.sharedBuildWaiting) onSharedBuildWait?.();
       buildBy ??= Date.now() + buildTimeoutMs;
       readyBy = Date.now() + timeoutMs;
     }

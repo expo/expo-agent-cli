@@ -113,7 +113,7 @@ it.each(platforms)(
         );
         expect(detached.exitCode).toBe(22);
         expect(JSON.parse(detached.stdout).error.code).toBe('SHARED_BUILD_TIMEOUT');
-        expect(detached.stderr).toContain('Waiting for another worktree');
+        expect(detached.stderr.match(/Waiting for another worktree/g)).toHaveLength(1);
       } finally {
         await executeAgentCliAsync(peer.root, ['dev:stop', '--json'], {
           env: peer.env,
