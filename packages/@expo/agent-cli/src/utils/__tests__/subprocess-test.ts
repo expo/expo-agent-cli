@@ -1,5 +1,7 @@
 import { spawn } from 'child_process';
 
+import fs from 'fs';
+
 import { vol } from 'memfs';
 
 import { spawnSubprocessAsync } from '../subprocess';
@@ -292,6 +294,60 @@ describe('logFile', () => {
     await expect(promise).resolves.toMatchObject({ exitCode: 65, logFileWritten: true });
     expect(vol.readFileSync(target, 'utf8')).toBe('keep this');
     expect(vol.readFileSync(logFile, 'utf8')).toBe('build failed\n');
+  });
+
+  it.each(['ios', 'android'])('freezes the %s build log before Metro exits', async (platform) => {
+    const child = mockSpawnChild();
+    const build = new AbortController();
+    const file = `/project/.expo/dev/logs/build-${platform}.log`;
+    const promise = spawnSubprocessAsync('expo', [`run:${platform}`], {
+      logFile: file,
+      logCaptureUntil: build.signal,
+    });
+
+    child.stdout!.emit('data', 'build output\n');
+    build.abort();
+    expect(vol.readFileSync(file, 'utf8')).toBe('build output\n');
+    child.stderr!.emit('data', 'later Metro output\n');
+    child.emit('close', 0, null);
+
+    await expect(promise).resolves.toMatchObject({
+      logFileWritten: true,
+      stderr: 'later Metro output\n',
+    });
+    expect(vol.readFileSync(file, 'utf8')).toBe('build output\n');
+  });
+
+  it('discards an empty capture even if output arrives after the cutoff', async () => {
+    const child = mockSpawnChild();
+    const build = new AbortController();
+    const promise = spawnSubprocessAsync('expo', ['run:ios'], {
+      logFile,
+      logCaptureUntil: build.signal,
+    });
+    build.abort();
+    child.stdout!.emit('data', 'later Metro output\n');
+    child.emit('close', 0, null);
+
+    expect((await promise).logFileWritten).toBeUndefined();
+    expect(vol.readdirSync('/project/.expo/dev/logs')).toEqual([]);
+  });
+
+  it('discards the whole log after a short write even when later output succeeds', async () => {
+    const child = mockSpawnChild();
+    const promise = spawnSubprocessAsync('expo', ['run:ios'], { logFile });
+    child.stdout!.emit('data', 'first\n');
+    const write = vi.spyOn(fs, 'writeSync').mockReturnValueOnce(1);
+    try {
+      child.stderr!.emit('data', 'incomplete\n');
+    } finally {
+      write.mockRestore();
+    }
+    child.stdout!.emit('data', 'last\n');
+    child.emit('close', 0, null);
+
+    expect((await promise).logFileWritten).toBeUndefined();
+    expect(vol.readdirSync('/project/.expo/dev/logs')).toEqual([]);
   });
 
   it('writes nothing in inherit mode, where no byte passes through', async () => {

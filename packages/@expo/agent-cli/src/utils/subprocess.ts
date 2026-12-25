@@ -316,13 +316,17 @@ function forwardTerminalSignals(child: ChildProcess): () => void {
   };
 }
 
+// A failed write still owns the temporary file until finish closes and discards it.
+// The build cutoff and child exit can both finish the same capture.
+type LogCaptureState = 'empty' | 'recording' | 'failed' | 'published' | 'discarded';
+
 function captureOutput(
   child: ChildProcess,
   logFile: string,
   logCaptureUntil: AbortSignal | undefined
 ): ((completed: boolean) => boolean) | null {
   const temporaryLog = `${logFile}.${randomUUID()}.tmp`;
-  let fd: number | null;
+  let fd: number;
   try {
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     try {
@@ -335,43 +339,41 @@ function captureOutput(
     return null;
   }
 
-  let wroteOutput = false;
-  let writeFailed = false;
+  let state: LogCaptureState = 'empty';
   const write = (chunk: string) => {
-    if (fd == null || writeFailed) return;
+    if (state !== 'empty' && state !== 'recording') return;
     try {
       const bytesWritten = fs.writeSync(fd, chunk);
-      wroteOutput ||= bytesWritten > 0;
-      writeFailed = bytesWritten !== Buffer.byteLength(chunk);
+      if (bytesWritten !== Buffer.byteLength(chunk)) state = 'failed';
+      else if (bytesWritten > 0) state = 'recording';
     } catch {
-      writeFailed = true;
+      state = 'failed';
     }
   };
   child.stdout?.on('data', write);
   child.stderr?.on('data', write);
 
-  let published = false;
   const publish = () => finish(true);
   const finish = (completed: boolean) => {
-    if (fd == null) return published;
+    if (state === 'published' || state === 'discarded') return state === 'published';
     logCaptureUntil?.removeEventListener('abort', publish);
     child.stdout?.off('data', write);
     child.stderr?.off('data', write);
     try {
       fs.closeSync(fd);
     } catch {
-      writeFailed = true;
+      state = 'failed';
     }
-    fd = null;
-    if (completed && wroteOutput && !writeFailed) {
+    if (completed && state === 'recording') {
       try {
         fs.renameSync(temporaryLog, logFile);
-        published = true;
+        state = 'published';
         return true;
       } catch {
         // A failed publish leaves no usable log for the caller.
       }
     }
+    state = 'discarded';
     try {
       fs.rmSync(temporaryLog, { force: true });
     } catch {
