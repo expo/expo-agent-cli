@@ -28,15 +28,15 @@ export function buildStoreDirectory(): string {
   return path.join(getAgentCliHomeDirectory(), 'local-builds-v1');
 }
 
-export function tryBuildLock(key: LocalBuildKey): ReleaseBuildLock | null {
-  return tryStoreLock(`${key}.lock`);
+export function tryBuildLock(key: LocalBuildKey, deadline?: number): ReleaseBuildLock | null {
+  return tryStoreLock(`${key}.lock`, deadline);
 }
 
 export function tryBuildPruneLock(): ReleaseBuildLock | null {
   return tryStoreLock('.prune.lock');
 }
 
-function tryStoreLock(name: string): ReleaseBuildLock | null {
+function tryStoreLock(name: string, deadline = Infinity): ReleaseBuildLock | null {
   const root = buildStoreDirectory();
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const lock = path.join(root, name);
@@ -45,7 +45,10 @@ function tryStoreLock(name: string): ReleaseBuildLock | null {
   try {
     ownStart ??= processIdentity(process.pid) ?? '';
     fs.writeFileSync(path.join(staged, marker), ownStart);
-    if (!renameLock(staged, lock) && (!removeDeadOwner(lock) || !renameLock(staged, lock))) {
+    if (
+      !renameLock(staged, lock) &&
+      (!removeDeadOwner(lock, deadline) || !renameLock(staged, lock))
+    ) {
       return null;
     }
   } finally {
@@ -66,11 +69,15 @@ function renameLock(staged: string, lock: string): boolean {
 
 // A PID can outlive its owner in a leftover marker. Compare process identities, not
 // elapsed lock age: a live native build may legitimately take hours.
-function processStart(pid: number): number | undefined {
+function processStart(pid: number, deadline = Infinity): number | undefined {
   const windows = process.platform === 'win32';
   // A Windows owner can identify itself without starting PowerShell. A peer
   // compares against the OS creation time, which precedes Node initialization.
   if (windows && pid === process.pid) return Math.floor(performance.timeOrigin);
+  // Cold PowerShell startup can take several seconds on a busy Windows host.
+  // Never pass zero to spawnSync: that would disable its timeout.
+  const timeout = windows ? Math.min(10_000, deadline - Date.now()) : 2000;
+  if (timeout <= 0) return undefined;
   const { stdout, status } = spawnSync(
     windows ? 'powershell.exe' : 'ps',
     windows
@@ -83,7 +90,7 @@ function processStart(pid: number): number | undefined {
       : ['-p', String(pid), '-o', 'lstart='],
     {
       encoding: 'utf8',
-      timeout: 2000,
+      timeout,
       windowsHide: true,
       env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
     }
@@ -95,8 +102,8 @@ function processStart(pid: number): number | undefined {
 
 // Linux derives wall-clock process start times from the boot time, which can
 // change under clock corrections. Boot ID and kernel start ticks stay stable.
-function processIdentity(pid: number): string | undefined {
-  if (process.platform !== 'linux') return processStart(pid)?.toString();
+function processIdentity(pid: number, deadline?: number): string | undefined {
+  if (process.platform !== 'linux') return processStart(pid, deadline)?.toString();
   try {
     const boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
@@ -109,29 +116,32 @@ function processIdentity(pid: number): string | undefined {
   return undefined;
 }
 
+const START_TIME_TOLERANCE_MS = 2000;
 let ownStart: string | undefined;
 let checkedWindowsOwner: { marker: string; until: number } | undefined;
-function ownerGone(pid: number, marker: string): boolean {
+function ownerGone(pid: number, marker: string, deadline: number): boolean {
   if (!isProcessRunning(pid)) return true;
   // Avoid launching PowerShell on every poll. Recheck periodically in case
   // the owner dies and its PID is reused during a long wait.
   if (checkedWindowsOwner?.marker === marker && performance.now() < checkedWindowsOwner.until)
     return false;
-  if (process.platform === 'win32')
-    checkedWindowsOwner = { marker, until: performance.now() + 30_000 };
   const saved = fs.readFileSync(marker, 'utf8');
-  const current = pid === process.pid ? ownStart : processIdentity(pid);
+  const recorded = saved === '' ? fs.statSync(marker).mtimeMs : Number(saved);
+  if (process.platform === 'win32' && pid !== process.pid) {
+    // No existing process can have started after this threshold yet.
+    if (Date.now() <= recorded + START_TIME_TOLERANCE_MS || Date.now() >= deadline) return false;
+    checkedWindowsOwner = { marker, until: performance.now() + 30_000 };
+  }
+  const current = pid === process.pid ? ownStart : processIdentity(pid, deadline);
   if (current === undefined) return false;
   if (saved.startsWith('linux:')) return current.startsWith('linux:') && current !== saved;
   // Older markers have no identity. Only reclaim a marker clearly older than
   // the current process. Allow for timestamp rounding on both sides.
   const start = current.startsWith('linux:') ? processStart(pid) : Number(current);
-  const recorded = saved === '' ? fs.statSync(marker).mtimeMs : Number(saved);
-  if (start !== undefined && start > recorded + 2000) return true;
-  return false;
+  return start !== undefined && start > recorded + START_TIME_TOLERANCE_MS;
 }
 
-function removeDeadOwner(lock: string): boolean {
+function removeDeadOwner(lock: string, deadline: number): boolean {
   try {
     const owners = fs.readdirSync(lock);
     if (owners.length === 0) {
@@ -140,7 +150,7 @@ function removeDeadOwner(lock: string): boolean {
     }
     for (const owner of owners) {
       const pid = Number(/^(\d+)-\.lock-/.exec(owner)?.[1]);
-      if (pid > 0 && ownerGone(pid, path.join(lock, owner))) {
+      if (pid > 0 && ownerGone(pid, path.join(lock, owner), deadline)) {
         removeMarker(lock, owner);
         return true;
       }
@@ -173,7 +183,7 @@ export async function acquireBuildLockAsync(
   for (let waiting = false; ; waiting = true) {
     options.signal?.throwIfAborted();
     if (waiting && Date.now() >= deadline) throw sharedBuildTimeoutError();
-    const release = tryBuildLock(key);
+    const release = tryBuildLock(key, deadline);
     if (release) return release;
     if (!waiting) options.waiting?.();
     const remaining = deadline - Date.now();

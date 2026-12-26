@@ -79,6 +79,13 @@ it('distinguishes a live peer from a stale marker with the same peer PID', async
     expect(tryBuildLock(key)).toBeNull();
     await rm(marker);
     await writeFile(path.join(lock, peer.pid + '-.lock-previous'), String(Date.now() - 60000));
+    if (process.platform === 'win32') {
+      // An expired wait cannot start PowerShell or prevent a later probe.
+      await expect(acquireBuildLockAsync(key, { timeoutMs: 0 })).rejects.toMatchObject({
+        code: 'SHARED_BUILD_TIMEOUT',
+        exitCode: 22,
+      });
+    }
     const release = tryBuildLock(key);
     expect(release).not.toBeNull();
     release?.();
