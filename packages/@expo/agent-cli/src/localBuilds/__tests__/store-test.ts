@@ -4,6 +4,7 @@ import { renameSync } from 'node:fs';
 import { mkdtemp, mkdir, truncate, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { acquireBuildLockAsync, tryBuildLock } from '../lock';
 import {
@@ -76,6 +77,9 @@ it('distinguishes a live peer from a stale marker with the same peer PID', async
     await mkdir(lock, { recursive: true });
     const marker = path.join(lock, peer.pid + '-.lock-live');
     await writeFile(marker, String(Date.now()));
+    // Age the live marker past the two-second tolerance so Windows actually
+    // compares the peer's OS creation time before deciding to keep the lock.
+    if (process.platform === 'win32') await delay(2100);
     expect(tryBuildLock(key)).toBeNull();
     await rm(marker);
     await writeFile(path.join(lock, peer.pid + '-.lock-previous'), String(Date.now() - 60000));
@@ -93,7 +97,7 @@ it('distinguishes a live peer from a stale marker with the same peer PID', async
     peer.stdin.end();
     await exited;
   }
-}, 15000);
+}, 30_000);
 
 it.each(['android', 'ios'] as const)(
   'shares a verified %s artifact with a waiter after the owner publishes it',
