@@ -282,6 +282,7 @@ describe(formatTap, () => {
         verify: {
           waitedMs: 1000,
           changed: true,
+          omittedChanges: 3,
           added: [node({ component: 'RCTText', testID: null, text: 'a new note' })],
           removed: [],
           changedText: [{ key: 'note-input', before: 'a new note', after: '' }],
@@ -291,11 +292,21 @@ describe(formatTap, () => {
 
     expect(output).toMatch(/verif/i);
     expect(output).toContain('a new note');
+    expect(output).toContain('3 more change(s) omitted');
   });
 
   it(`says --verify saw nothing change, which is a real answer`, () => {
     const output = formatTap(
-      tap({ verify: { waitedMs: 1000, changed: false, added: [], removed: [], changedText: [] } })
+      tap({
+        verify: {
+          waitedMs: 1000,
+          changed: false,
+          omittedChanges: 0,
+          added: [],
+          removed: [],
+          changedText: [],
+        },
+      })
     );
 
     expect(output).toMatch(/nothing.*chang|no.*chang/i);
@@ -456,6 +467,7 @@ describe(diffSnapshots, () => {
     expect(diffSnapshots(before, [...before], 1000)).toEqual({
       waitedMs: 1000,
       changed: false,
+      omittedChanges: 0,
       added: [],
       removed: [],
       changedText: [],
@@ -494,6 +506,26 @@ describe(diffSnapshots, () => {
     ]);
     expect(diff.added).toEqual([]);
     expect(diff.removed).toEqual([]);
+  });
+
+  it(`compares untagged text by content and preserves repeated occurrences`, () => {
+    const text = (value: string) => node({ testID: null, component: 'RCTText', text: value });
+    const first = text('85');
+    const second = text('Streets');
+    const shared = text('Shared');
+    const diff = diffSnapshots([first, shared, first], [shared, second, first], 1000);
+
+    expect(diff.added).toEqual([second]);
+    expect(diff.removed).toEqual([first]);
+    expect(diff.changedText).toEqual([]);
+  });
+
+  it(`counts a change that is too large to show even with a raised row limit`, () => {
+    const short = node({ testID: 'short' });
+    const large = node({ testID: 'large', text: '👋'.repeat(4096) });
+    const diff = diffSnapshots([], [large, short], 1000, 1e100);
+
+    expect(diff).toMatchObject({ changed: true, omittedChanges: 1, added: [short] });
   });
 
   // Two rows with the same testID must not read as one node whose text changed twice.

@@ -3,6 +3,7 @@ import { printCommandHelp } from '../../help/format';
 import type { CommandHelp } from '../../help/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import type { Command } from '../../types';
+import { DEFAULT_MAX_VERIFY_CHANGES } from './resolveOptions';
 import { assertWithOptionsArgs } from '../../utils/args';
 
 export const runtimeTapHelp: CommandHelp = {
@@ -13,7 +14,7 @@ export const runtimeTapHelp: CommandHelp = {
     `--all-screens             Look on every mounted screen, not only the focused one`,
     `--verify                  Walk the tree again afterwards and report what changed`,
     `--force                   Tap an element the app reports as disabled`,
-    `--max-nodes <n>           Nodes per --verify walk (default: 200)`,
+    `--max-nodes <n>           Changes shown by --verify (default: ${DEFAULT_MAX_VERIFY_CHANGES})`,
     `--dev-server-url <url>    Dev server to talk to (default: the project's own, then 8081)`,
     `--port <number>           Dev server on this port, short for --dev-server-url`,
     `--ios, --android          Drive the app on this platform (default: whichever is connected)`,
@@ -75,6 +76,7 @@ export const runtimeTapHelp: CommandHelp = {
     `gesture recognition, and the synthetic event's coordinates are all zero.`,
     `A disabled element is refused with exit 20 — calling onPress would report a pass for`,
     `something a user cannot do. --force calls it anyway and says so.`,
+    `--verify summarizes changes omitted when the report reaches its row or size limit.`,
     `--verify is the only proof offered. Without it, the claim is that a tap was made.`,
     `An invisible button is still tapped: this walks the component tree and has no geometry, so`,
     `a button behind a modal or at zero opacity is indistinguishable from a visible one.`,
