@@ -13,6 +13,7 @@
 // that the dev server that answered belongs to this project — the caveat `discoverDevServerAsync`
 // documents but cannot close.
 
+import { readBundleStartsAsync } from './bundleStart';
 import type { CdpTarget } from './cdpClient';
 import { normalizeDevServerUrl, probeDevServerAsync } from './devServer';
 import { decodeProjectRoot, matchProjectRoot, PROJECT_ROOT_HEADER } from './projectRootHeader';
@@ -413,6 +414,7 @@ export interface WaitForFreshAppConnectionOptions extends Omit<
    * the `--method device` case where "reload" and "start" are the same act.
    */
   knownTargetIds: readonly string[];
+  bundleStarts?: ReadonlyMap<string, number>;
   /**
    * Stop the wait from outside, for a caller watching a second proof at the same time.
    *
@@ -426,13 +428,9 @@ export interface WaitForFreshAppConnectionOptions extends Omit<
 }
 
 export interface FreshAppConnectionResult extends Omit<AppConnectionResult, 'skippedApps'> {
-  /**
-   * Targets the dev server listed that it had not listed before the reload.
-   *
-   * The only number a reload may be called a success on. `appsConnected` is kept beside it because
-   * the two answer different questions, and their difference is the diagnosis: one connected and
-   * zero fresh is an app that never acted on the broadcast, and zero of both is an app that went.
-   */
+  /** A known target answered from a later Metro bundle. */
+  bundleRestarted: boolean;
+  /** Only ids absent from the pre-reload list count here. */
   freshTargets: number;
 }
 
@@ -448,8 +446,7 @@ export interface FreshAppConnectionResult extends Omit<AppConnectionResult, 'ski
  * why `runtime:reload` reported `appsConnected: 1` for an app that had quit (F45) and why
  * `runtime:errors` immediately afterwards could not find a target to talk to (F39).
  *
- * Metro's page ids come from a per-device counter, so a re-registered page is a new id rather than
- * the same one — the same never-reused-id property the message socket's peer churn relies on.
+ * SDK 58 can keep the id. In that case the same target must show a later bundle start.
  */
 export async function waitForFreshAppConnectionAsync(
   devServerUrl: string,
@@ -457,6 +454,7 @@ export async function waitForFreshAppConnectionAsync(
     timeoutMs,
     intervalMs = 250,
     knownTargetIds,
+    bundleStarts,
     signal,
     targetSelection,
     deviceInventory,
@@ -480,22 +478,25 @@ export async function waitForFreshAppConnectionAsync(
     const own = (await classify(probe.targets, deadline)).read;
     appsConnected = own.length;
     const fresh = own.filter((target) => !known.has(target.id));
-    if (fresh.length > 0) {
+    let bundleRestarted = false;
+    if (fresh.length === 0 && bundleStarts?.size && !signal?.aborted) {
+      const restarted = await readBundleStartsAsync(own, targetSelection, deadline - Date.now(), {
+        before: bundleStarts,
+        signal,
+      });
+      bundleRestarted = restarted.size > 0;
+    }
+    // A served bundle ends this watch too. Keep the last count without claiming a timeout.
+    const proved = fresh.length > 0 || bundleRestarted;
+    const timedOut = !proved && !signal?.aborted && Date.now() + intervalMs >= deadline;
+    if (proved || signal?.aborted || timedOut) {
       return {
         appsConnected,
+        bundleRestarted,
         freshTargets: fresh.length,
-        timedOut: false,
+        timedOut,
         waitedMs: Date.now() - startedAt,
       };
-    }
-    // A caller watching a second proof has had it answered, so this one has nothing left to
-    // decide. The counts are what the last read said, and `timedOut` is false: the budget did not
-    // run out, the question was settled elsewhere.
-    if (signal?.aborted) {
-      return { appsConnected, freshTargets: 0, timedOut: false, waitedMs: Date.now() - startedAt };
-    }
-    if (Date.now() + intervalMs >= deadline) {
-      return { appsConnected, freshTargets: 0, timedOut: true, waitedMs: Date.now() - startedAt };
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }

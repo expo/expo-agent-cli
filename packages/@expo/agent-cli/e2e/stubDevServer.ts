@@ -136,14 +136,13 @@ export type StubDevServerOptions = {
    * `expo.reloadAppAsync(reason)` evaluate over the debugger.
    *
    * The peer churn and the debugger target list are two independent facts, and friction run 4
-   * found `runtime:reload` believing the first about the second. The three values are the three
-   * things a real app does:
+   * found `runtime:reload` believing the first about the second. The list can change independently of the JavaScript context:
    *
    * - `reconnect` (default) — the app's JavaScript registers again under a page id the dev server
-   *   has never used, which is what a reload looks like [observed — 2026-08-23, live: `8a9d…-1`
+   *   has never used [observed — 2026-08-23, live: `8a9d…-1`
    *   -> `8a9d…-2`, 761 ms after the broadcast].
-   * - `stale` — the peers churn and the same target stays listed, i.e. the runtime that answers is
-   *   the one from before the reload (F39).
+   * - `stale` — the same target stays listed. Its runtime may have reloaded (SDK 58) or stayed
+   *   on the previous bundle (F39).
    * - `gone` — the app quits and the list empties (F45).
    * - `late-reconnect` — the list empties *and then* the new page id appears, after
    *   {@link reloadReconnectDelayMs}. This is what `reconnect` above compresses to nothing and what
@@ -427,7 +426,7 @@ export async function startStubDevServerAsync({
     }
   };
 
-  /** The same targets under page ids the dev server has never used, which is what a reload does. */
+  /** A reload that assigns new page ids. */
   const reloadedTargets = (current: unknown[]): unknown[] => {
     const pageId = nextPageId++;
     return current.map((target) => ({
