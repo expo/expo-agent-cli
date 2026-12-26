@@ -169,26 +169,52 @@ export async function ensureClaudeMdReferenceAsync(projectRoot: string): Promise
   return { path: 'CLAUDE.md', action: stats ? 'updated' : 'created' };
 }
 
+type MarkdownBlock = { kind: 'prose' } | { kind: 'comment' } | { kind: 'fence'; marker: string };
+
 /** Imports inside Markdown examples and comments do not load shared instructions. */
 function claudeImportText(contents: string): { prose: string; openBlock: boolean } {
-  let openComment = false;
-  const uncommented = contents.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => {
-    if (!comment.endsWith('-->')) openComment = true;
-    return '';
-  });
-  let fence: string | null = null;
+  let block: MarkdownBlock = { kind: 'prose' };
   const lines: string[] = [];
-  for (const line of uncommented.split('\n')) {
-    const before = fence;
-    fence = nextFence(line, fence);
-    if (before == null && fence == null && !/^( {4}|\t)/.test(line)) {
-      lines.push(line);
-    }
+  for (const line of contents.split('\n')) {
+    block = scanImportLine(line, block, lines);
   }
   return {
     prose: lines.join('\n').replace(/(`+)[\s\S]*?\1/g, ''),
-    openBlock: openComment || fence != null,
+    openBlock: block.kind !== 'prose',
   };
+}
+
+function scanImportLine(line: string, block: MarkdownBlock, lines: string[]): MarkdownBlock {
+  // Inside a fence only its closing marker matters, even when the example contains "<!--".
+  if (block.kind === 'fence') {
+    return nextFence(line, block.marker) == null ? { kind: 'prose' } : block;
+  }
+  if (block.kind === 'prose') {
+    const marker = nextFence(line, null);
+    if (marker) return { kind: 'fence', marker };
+    if (/^( {4}|\t)/.test(line)) return block;
+  }
+
+  let prose = '';
+  let offset = 0;
+  while (true) {
+    if (block.kind === 'comment') {
+      const end = line.indexOf('-->', offset);
+      if (end < 0) break;
+      offset = end + 3;
+      block = { kind: 'prose' };
+    }
+    const start = line.indexOf('<!--', offset);
+    if (start < 0) {
+      prose += line.slice(offset);
+      break;
+    }
+    prose += line.slice(offset, start);
+    offset = start + 4;
+    block = { kind: 'comment' };
+  }
+  if (prose) lines.push(prose);
+  return block;
 }
 
 function withTrailingNewline(contents: string): string {
