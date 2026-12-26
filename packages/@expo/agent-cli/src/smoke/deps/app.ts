@@ -67,8 +67,12 @@ async function checkAppFitsProject(
   // @ref llp/0005 §Expo Go is only a target for a project that fits in it
   // Only a ruled-out project is a mismatch, not an unknown one (@ref src/project/expoGo §RULES_OUT_EXPO_GO).
   if (decidesAgainstExpoGo(await checkExpoGoCompatibilityAsync(projectRoot)) === false) {
+    const build =
+      ctx.cloudRoute.current === 'required'
+        ? `"${PROGRAM_PREFIX} dev --${options.platform} --eas" makes the development build that can run it`
+        : 'Open this project in a development build to check it';
     return {
-      mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project. "${PROGRAM_PREFIX} dev --${options.platform}${ctx.cloudRoute.current === 'required' ? ' --eas' : ''}" makes the development build that can run it`,
+      mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project. ${build}`,
       kind: 'expo-go-incompatible' as const,
       note: null,
     };

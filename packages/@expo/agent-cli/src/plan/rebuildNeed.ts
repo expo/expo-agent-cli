@@ -28,7 +28,11 @@ export function rebuildNeed(plan: RebuildPlan | null, installed: CheckStatus | n
 export async function readInstalledVerdictAsync(
   projectRoot: string,
   platform: NativePlatform,
-  { fingerprintCache }: { fingerprintCache?: boolean } = {}
+  {
+    appId = null,
+    fingerprintCache,
+    expectedDeviceId,
+  }: { appId?: string | null; fingerprintCache?: boolean; expectedDeviceId?: string } = {}
 ): Promise<CheckStatus | null> {
   if (devicesDisabled()) return null;
   try {
@@ -39,13 +43,15 @@ export async function readInstalledVerdictAsync(
         checkInstalledAppAsync(projectRoot, {
           platforms: [platform],
           device: null,
-          appId: null,
+          appId,
           fingerprintCache,
           // No phone is asked without a named device, so this budget is never spent.
           timeoutMs: DEFAULT_RESPONSE_TIMEOUT_MS,
         })
     );
-    return report.platforms[platform]?.status ?? null;
+    const installed = report.platforms[platform];
+    if (expectedDeviceId != null && installed?.device?.identifier !== expectedDeviceId) return null;
+    return installed?.status ?? null;
   } catch {
     return null;
   }

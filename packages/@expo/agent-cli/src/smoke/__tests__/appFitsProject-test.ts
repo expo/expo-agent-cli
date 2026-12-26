@@ -21,11 +21,11 @@ function ctxOn(cloud: 'required' | 'fallback'): SmokeDepsContext {
 
 describe('checkAppFitsProject', () => {
   it.each([
-    ['fallback', '"npx @expo/agent-cli dev --ios" makes'],
+    ['fallback', 'Open this project in a development build'],
     ['required', '"npx @expo/agent-cli dev --ios --eas" makes'],
-  ] as const)('names the build on the run route (%s)', async (cloud, command) => {
+  ] as const)('describes the needed runtime on the run route (%s)', async (cloud, guidance) => {
     const result = await createAppDeps(ctxOn(cloud)).checkAppFitsProject('http://localhost:8081');
     expect(result.kind).toBe('expo-go-incompatible');
-    expect(result.mismatch).toContain(command);
+    expect(result.mismatch).toContain(guidance);
   });
 });
