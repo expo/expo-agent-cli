@@ -72,6 +72,7 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
     reload: {
       disposition: 'reloaded',
       verifiedBy: 'message-socket-peers',
+      screenChange: null,
       knownTargetIds: ['page-1'],
       freshTargets: 0,
       commandSocketReconnected: true,

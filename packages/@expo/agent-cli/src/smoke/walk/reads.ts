@@ -39,6 +39,7 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
       'reload',
       async () => {
         const result = await deps.reloadApp(devServerUrl, Math.min(RELOAD_TIMEOUT_MS, remaining()));
+        reloadJson.screenChange = result.screenChange;
         reloadJson.knownTargetIds = result.knownTargetIds;
         reloadJson.freshTargets = result.freshTargets;
         reloadJson.commandSocketReconnected = result.commandSocketReconnected;
@@ -78,7 +79,9 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
       id: 'route',
       status: 'skipped',
       ms: 0,
-      reason: 'no --route was given, so the app was read where it already was',
+      reason: walk.report.reload.screenChange
+        ? 'the reload changed the focused screen. Use --route to check the previous screen'
+        : 'no --route was given, so no route was opened',
     });
     return { next: null };
   }

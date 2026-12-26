@@ -108,6 +108,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     route: options.route,
     platform: options.platform,
     reloadDisposition: run.reload.disposition,
+    screenChange: run.reload.screenChange,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first

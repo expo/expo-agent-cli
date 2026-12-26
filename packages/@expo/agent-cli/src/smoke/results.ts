@@ -15,6 +15,7 @@ export function noReload(): SmokeReloadJson {
   return {
     disposition: 'not-needed',
     verifiedBy: null,
+    screenChange: null,
     knownTargetIds: [],
     freshTargets: null,
     commandSocketReconnected: null,
