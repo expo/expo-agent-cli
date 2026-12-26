@@ -85,3 +85,11 @@ export function liveIosBindings(projectRoot: string, now = new Date()): LiveIosB
     return [{ udid: device.udid, name: device.name, projectRoot: root, own: file === ownFile }];
   });
 }
+
+/** The live emulator or phone of this worktree, keyed by adb serial. */
+export function liveAndroidSerial(projectRoot: string): string | null {
+  const read = readBindingFile(bindingPathFor(projectRoot, 'android', 'local-android'));
+  if (read.kind !== 'binding' || isStale(read.binding, new Date())) return null;
+  const { device } = read.binding;
+  return device.backend === 'local-android' ? device.serial : null;
+}

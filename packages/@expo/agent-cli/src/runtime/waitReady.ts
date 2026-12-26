@@ -326,8 +326,17 @@ export function scopedListClassifier(
     const key = listKey(targets);
     const due = Date.now() - readAt >= INVENTORY_RETRY_MS;
     const unknown = silentTool(targetSelection, deviceInventory) != null;
+    // A route open can stop a previously live app without removing its Metro registration.
+    // Recheck recovered targets at attachment, even when the page id did not change.
+    const recovered =
+      deviceInventory.absentLocally != null && deviceInventory.absentLocally !== 'unknown';
+    if (recovered && Date.now() >= deadline) {
+      return classifyTargets(targets, targetSelection, { ...deviceInventory, absentLocally: null });
+    }
     if (
-      ((key !== inventoryListKey && (key !== attemptedKey || due)) || (unknown && due)) &&
+      (recovered ||
+        (key !== inventoryListKey && (key !== attemptedKey || due)) ||
+        ((unknown || deviceInventory.absentLocally === 'unknown') && due)) &&
       Date.now() < deadline
     ) {
       attemptedKey = key;
@@ -339,7 +348,7 @@ export function scopedListClassifier(
         devServerUrl,
         Math.max(1, deadline - Date.now())
       );
-      if (silentTool(targetSelection, fresh) == null || unknown) {
+      if (silentTool(targetSelection, fresh) == null || unknown || recovered) {
         deviceInventory = fresh;
         inventoryListKey = key;
       }

@@ -6,8 +6,12 @@
 // device tools report, and the run's scope, which is the caller's decision. `classifyTargets` is the
 // one function that combines them, so every runtime read places a target the same way.
 
+import { runAdbAsync } from '../device/adb';
+import { quoteForDeviceShell } from '../navigate/deepLink';
+import { spawnCaptureAsync } from '../utils/spawnCapture';
+import { collisionSocketLiveAsync } from './targetLiveness';
 import type { BoundDevice } from '../deviceBinding/types';
-import { liveIosBindings, type LiveIosBinding } from '../deviceBinding/records';
+import { liveAndroidSerial, liveIosBindings, type LiveIosBinding } from '../deviceBinding/records';
 import { SIMCTL_TIMEOUT_MS } from '../device/simulators';
 import type { NavigateDevice, NavigatePlatform } from '../navigate/device';
 import type { CdpTarget } from './cdpClient';
@@ -31,9 +35,13 @@ export interface DeviceInventory {
   androidReverse: { port: number; serials: string[] } | null;
   /**
    * Every worktree's live local iOS binding, read only for a run in a project. A run with no
-   * project root (a `navigate` wait) has no "this worktree", so it reads none.
+   * project root has no "this worktree", so it reads none.
    */
   iosBindings: LiveIosBinding[];
+  /** A device bound here can claim a matching target even before its process starts. */
+  androidSerial?: string | null;
+  /** A target absent on every matching device, or unknown when a process check needs a retry. */
+  absentLocally?: CdpTarget | 'unknown' | null;
 }
 
 /** Facts that know nothing, for a run that did not need to ask the device tools. */
@@ -221,18 +229,15 @@ export function silentTool(
   return null;
 }
 
-/** Whether a local device tool names this target's device: a booted simulator or an attached model. */
-function claimedLocally(
-  target: Pick<CdpTarget, 'appId' | 'deviceName'>,
-  deviceInventory: DeviceInventory
-): boolean {
-  const deviceName = typeof target.deviceName === 'string' ? target.deviceName : '';
-  return (
-    deviceInventory.booted.some((simulator) => simulator.name === deviceName) ||
-    (deviceInventory.androidDevices ?? []).some(
+/** Classification and process inspection must consider exactly the same devices. */
+function matchingLocalDevices(deviceName: string, inventory: DeviceInventory) {
+  if (typeof deviceName !== 'string') return { simulators: [], android: [] };
+  return {
+    simulators: inventory.booted.filter((sim) => sim.name === deviceName),
+    android: (inventory.androidDevices ?? []).filter(
       (device) => device.model != null && onAndroidModel(deviceName, device.model)
-    )
-  );
+    ),
+  };
 }
 
 /**
@@ -255,11 +260,12 @@ function unprovenOffMachine(
 }
 
 function classifyTarget(
-  target: Pick<CdpTarget, 'appId' | 'deviceName'>,
+  target: CdpTarget,
   targetSelection: TargetSelection,
-  deviceInventory: DeviceInventory
+  deviceInventory: DeviceInventory,
+  absentLocally = false
 ): TargetClassification {
-  const projectRoots = otherWorktreesOf(target, deviceInventory);
+  const projectRoots = absentLocally ? null : otherWorktreesOf(target, deviceInventory);
   if (projectRoots != null) {
     return { group: 'other-worktree', projectRoots };
   }
@@ -279,9 +285,10 @@ function classifyTarget(
     return placeOnAndroidDevice(target, targetSelection.device.serial, deviceInventory);
   }
   if (targetSelection.device?.backend === 'cloud') {
-    // A cloud scope reads no target a local device tool claims. An app id says nothing about which
-    // device runs it, so only an answered tool can show that no local device does.
-    if (claimedLocally(target, deviceInventory)) return { group: 'other-device' };
+    if (!absentLocally) {
+      const { simulators, android } = matchingLocalDevices(target.deviceName, deviceInventory);
+      if (simulators.length || android.length) return { group: 'other-device' };
+    }
     if (unprovenOffMachine(target, targetSelection, deviceInventory)) {
       return { group: 'undetermined' };
     }
@@ -338,7 +345,7 @@ export function androidModelTwins(
  *
  * One rule needs the whole list, so it lives here and not in `platformOfTarget`: on an EAS
  * Simulator session, with or without a platform flag, exactly one undetermined target is the
- * session's app. Its device name is the cloud simulator's model, which no local tool reports, and a
+ * session's app. The simulator reports its model, which a local device can share, and a
  * development build's app id is often the same on both platforms. The run named the session, or this
  * worktree bound it, so the one target nothing on this machine claims is its app, provided the
  * scope's device tools answered or this host cannot run them. A failed inspection cannot establish
@@ -348,7 +355,7 @@ export function androidModelTwins(
  * simulator is skipped in every scope, so it never takes that slot.
  */
 export function classifyTargets(
-  targets: CdpTarget[],
+  targets: readonly CdpTarget[],
   targetSelection: TargetSelection,
   deviceInventory: DeviceInventory
 ): ClassifiedTargets {
@@ -358,8 +365,7 @@ export function classifyTargets(
     undetermined: [],
     skipped: [],
   };
-  for (const target of targets) {
-    const classification = classifyTarget(target, targetSelection, deviceInventory);
+  function place(target: CdpTarget, classification: TargetClassification) {
     switch (classification.group) {
       case 'read':
         classifiedTargets.read.push(target);
@@ -375,6 +381,26 @@ export function classifyTargets(
         classifiedTargets.skipped.push({ target, classification });
         break;
     }
+  }
+  for (const target of targets) {
+    place(target, classifyTarget(target, targetSelection, deviceInventory));
+  }
+  // Debugger discovery can return a different list than preflight. A stronger candidate wins
+  // even when the previous list established that the matching device was idle.
+  const absent = deviceInventory.absentLocally;
+  const candidate = soleCollisionCandidate(classifiedTargets);
+  if (
+    targetSelection.device?.backend === 'cloud' &&
+    candidate &&
+    absent &&
+    absent !== 'unknown' &&
+    candidate.id === absent.id &&
+    candidate.webSocketDebuggerUrl === absent.webSocketDebuggerUrl &&
+    candidate.deviceName === absent.deviceName &&
+    candidate.appId === absent.appId
+  ) {
+    classifiedTargets.skipped.pop();
+    place(candidate, classifyTarget(candidate, targetSelection, deviceInventory, true));
   }
   const [only, ...more] = classifiedTargets.undetermined;
   // An Android session's own target has React Native Android's name shape, so an unplaced one is
@@ -419,13 +445,88 @@ function toolsCanPlace(
   );
 }
 
+function soleCollisionCandidate({ read, undetermined, skipped }: ClassifiedTargets) {
+  return !read.length && !undetermined.length && skipped.length === 1 ? skipped[0]?.target : null;
+}
+
+async function simulatorAppAbsentAsync(
+  udid: string,
+  appId: string,
+  timeoutMs?: number
+): Promise<boolean | null> {
+  const { exitCode, stdout } = await spawnCaptureAsync(
+    'xcrun',
+    ['simctl', 'spawn', udid, 'launchctl', 'list'],
+    { timeoutMs }
+  );
+  // A running app has a PID and a UIKitApplication:<bundle id>[…] job. A dormant job has '-'.
+  const [header, ...rows] = stdout.trimEnd().split('\n');
+  if (exitCode !== 0 || header !== 'PID\tStatus\tLabel') return null;
+  for (const row of rows) {
+    const match = /^(\d+|-)\s+-?\d+\s+(.+)$/.exec(row);
+    if (!match) return null;
+    const label = match[2]!;
+    if (match[1] === '-' || !label.startsWith('UIKitApplication:')) continue;
+    const bundle = /^UIKitApplication:([^[]+)\[/.exec(label);
+    if (!bundle) return null;
+    if (bundle[1] === appId) return false;
+  }
+  return true;
+}
+
+/** ActivityManager counts all processes of the package, including a custom android:process.
+ * Only IMPORTANCE_GONE establishes absence. Older shells without the command stay inconclusive.
+ */
+async function androidAppAbsentAsync(serial: string, appId: string, timeoutMs?: number) {
+  const { exitCode, stdout, stderr } = await runAdbAsync(
+    ['-s', serial, 'shell', 'am', 'package-importance', quoteForDeviceShell(appId)],
+    { timeoutMs }
+  );
+  if (exitCode !== 0 || stderr.trim() || !/^\d+$/.test(stdout.trim())) return null;
+  return stdout.trim() === '1000';
+}
+
+/**
+ * A booted device can share the session's name. Fall back only when the normal selection found
+ * no candidate, and the matching devices are neither bound here nor running the listed app.
+ * A failed probe cannot rule out a local app on the same Metro port.
+ */
+export async function findNameCollisionAsync(
+  targets: readonly CdpTarget[],
+  selection: TargetSelection,
+  inventory: DeviceInventory,
+  timeoutMs?: number
+): Promise<DeviceInventory['absentLocally']> {
+  const target = soleCollisionCandidate(classifyTargets(targets, selection, inventory));
+  if (!target?.appId || !target.deviceName) return null;
+  const { appId, deviceName } = target;
+  const { simulators, android } = matchingLocalDevices(deviceName, inventory);
+  if (
+    simulators.some((sim) =>
+      inventory.iosBindings.some((binding) => binding.own && binding.udid === sim.udid)
+    ) ||
+    android.some((device) => device.serial === inventory.androidSerial)
+  )
+    return null;
+  const deadline = timeoutMs == null ? null : Date.now() + timeoutMs;
+  const checks = await Promise.all([
+    ...simulators.map((sim) => simulatorAppAbsentAsync(sim.udid, appId, timeoutMs)),
+    ...android.map((device) => androidAppAbsentAsync(device.serial, appId, timeoutMs)),
+  ]);
+  if (!checks.length || checks.includes(false)) return null;
+  if (checks.includes(null)) return 'unknown';
+  // A local app can leave its registration in Metro after it exits.
+  const remaining = deadline == null ? undefined : Math.max(1, deadline - Date.now());
+  return (await collisionSocketLiveAsync(target, remaining)) ? target : 'unknown';
+}
+
 /**
  * Ask the device tools again for a new list, when their answer can change where it falls. Twins of
  * the bound Android model are asked what they reverse of the dev server's port, as the first read
  * does: a twin that attached since then decides whether the own app is placed.
  */
 export async function refreshDeviceInventoryAsync(
-  targets: readonly Pick<CdpTarget, 'appId' | 'deviceName'>[],
+  targets: readonly CdpTarget[],
   targetSelection: TargetSelection,
   previous: DeviceInventory,
   devServerUrl: string | null,
@@ -436,12 +537,22 @@ export async function refreshDeviceInventoryAsync(
   }
   const deadline = timeoutMs == null ? null : Date.now() + timeoutMs;
   const tools = await readDeviceInventoryAsync(timeoutMs);
-  const inventory = {
+  const inventory: DeviceInventory = {
     ...previous,
     booted: tools.booted,
     bootedStatus: tools.bootedStatus,
     androidDevices: tools.androidDevices,
   };
+  if (targetSelection.device?.backend === 'cloud') {
+    inventory.absentLocally = null;
+    inventory.absentLocally = await findNameCollisionAsync(
+      targets,
+      targetSelection,
+      inventory,
+      deadline == null ? undefined : Math.max(1, deadline - Date.now())
+    );
+    return inventory;
+  }
   return await withAndroidReverseAsync(
     targetSelection,
     inventory,
@@ -472,7 +583,7 @@ export function deviceFactsLost(
 
 /** Read bindings and ask the tools only when their answer can change placement. */
 export async function deviceInventoryForSelectionAsync(
-  targets: readonly Pick<CdpTarget, 'appId' | 'deviceName'>[],
+  targets: readonly CdpTarget[],
   targetSelection: TargetSelection,
   projectRoot: string | null,
   devServerUrl: string | null = null,
@@ -482,7 +593,15 @@ export async function deviceInventoryForSelectionAsync(
   return await refreshDeviceInventoryAsync(
     targets,
     targetSelection,
-    { ...EMPTY_DEVICE_INVENTORY, iosBindings },
+    {
+      ...EMPTY_DEVICE_INVENTORY,
+      iosBindings,
+      ...(projectRoot &&
+      targetSelection.device?.backend === 'cloud' &&
+      targetSelection.platform?.value !== 'ios'
+        ? { androidSerial: liveAndroidSerial(projectRoot) }
+        : {}),
+    },
     devServerUrl,
     timeoutMs
   );
@@ -550,8 +669,6 @@ export async function readDeviceInventoryAsync(timeoutMs?: number): Promise<Devi
     require('../device/adb') as typeof import('../device/adb');
   const { parseBootedSimulators } =
     require('../device/simulators') as typeof import('../device/simulators');
-  const { spawnCaptureAsync } =
-    require('../utils/spawnCapture') as typeof import('../utils/spawnCapture');
 
   const [simctl, adb] = await Promise.all([
     spawnCaptureAsync('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'], { timeoutMs }).catch(

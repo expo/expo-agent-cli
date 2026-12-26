@@ -2,14 +2,17 @@ import { fakeTools } from '../../deviceBinding/__tests__/fakeTools';
 import { spawnCaptureAsync, type SpawnCaptureResult } from '../../utils/spawnCapture';
 import { resolveTargetSelectionAsync } from '../resolveTargetSelection';
 import {
+  classifyTargets,
   deviceInventoryForSelectionAsync,
   refreshDeviceInventoryAsync,
   type TargetSelection,
 } from '../targetSelection';
+import { collisionSocketLiveAsync } from '../targetLiveness';
 import { scopedListClassifier } from '../waitReady';
 import { makeDeviceInventory, makeTarget, makeTargetSelection } from './targetSelectionFixtures';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
+vi.mock('../targetLiveness', () => ({ collisionSocketLiveAsync: vi.fn(async () => true) }));
 vi.mock('../../utils/spawnCapture', () => ({ spawnCaptureAsync: vi.fn() }));
 
 const target = makeTarget();
@@ -199,4 +202,66 @@ it('a wait poll asks `adb reverse` again when a twin of the bound model attached
   const classify = scopedListClassifier(selection, start, [], url);
   const { read, undetermined } = await classify([own], Date.now() + 5000);
   expect({ read, undetermined }).toEqual({ read: [own], undetermined: [] });
+});
+
+describe('an EAS app sharing a local simulator name', () => {
+  const header = 'PID\tStatus\tLabel\n';
+  const selection = makeTargetSelection({
+    device: { backend: 'cloud', deviceId: 'session' },
+    platform: { value: 'ios', by: 'flag' },
+  });
+
+  function stubSimulator(probe: () => SpawnCaptureResult) {
+    mockPlatform('darwin');
+    const tools = fakeTools({
+      simulators: [{ udid: 'LOCAL', name: target.deviceName, state: 'Booted' }],
+    });
+    vi.mocked(spawnCaptureAsync).mockImplementation(async (command, args) => {
+      if (command !== 'xcrun') return tools.adb(args);
+      if (args.includes('launchctl')) return probe();
+      return tools.simctl(args.slice(1));
+    });
+  }
+
+  it('rechecks the same page after an open when the debugger stopped answering', async () => {
+    stubSimulator(() => ({ stdout: header, stderr: '', exitCode: 0 }));
+    const inventory = await deviceInventoryForSelectionAsync([target], selection, null);
+    expect(classifyTargets([target], selection, inventory).read).toEqual([target]);
+    const classify = scopedListClassifier(selection, inventory, [target], null);
+    vi.mocked(collisionSocketLiveAsync).mockResolvedValueOnce(false);
+    expect((await classify([target], Date.now() + 5000)).read).toEqual([]);
+  });
+
+  it('discards the collision exception when discovery adds a stronger candidate', async () => {
+    stubSimulator(() => ({ stdout: header, stderr: '', exitCode: 0 }));
+    const inventory = await deviceInventoryForSelectionAsync([target], selection, null);
+    const second = makeTarget({ id: '2', deviceName: 'iPhone 16' });
+    expect(classifyTargets([target, second], selection, inventory).read).toEqual([second]);
+  });
+
+  it.each([
+    { name: 'timed out', stdout: '', exitCode: null },
+    {
+      name: 'unrecognized row',
+      stdout: header + '?\t0\tUIKitApplication:dev.example.app[123]\n',
+      exitCode: 0,
+    },
+  ])(
+    'retries a process check after $name without changing targets',
+    async ({ stdout, exitCode }) => {
+      let recovered = false;
+      stubSimulator(() =>
+        recovered
+          ? { stdout: header + '-\t0\tcom.apple.dormant\n', stderr: '', exitCode: 0 }
+          : { stdout, stderr: '', exitCode }
+      );
+      const inventory = await deviceInventoryForSelectionAsync([target], selection, null);
+      const classify = scopedListClassifier(selection, inventory, [target], null);
+      const now = Date.now();
+      recovered = true;
+      expect((await classify([target], now + 5000)).read).toEqual([]);
+      vi.spyOn(Date, 'now').mockReturnValue(now + 1100);
+      expect((await classify([target], now + 5000)).read).toEqual([target]);
+    }
+  );
 });

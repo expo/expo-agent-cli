@@ -16,7 +16,8 @@
 
 import type { WebSocket } from 'ws';
 
-import { createInspectorWebSocket, type CdpTarget } from './cdpClient';
+import type { CdpTarget } from './cdpClient';
+import { createInspectorWebSocket } from './inspectorSocket';
 import { debugEvent } from './events';
 
 /** How long one handshake gets before the target is called unreachable. */
@@ -56,11 +57,26 @@ export async function probeTargetLivenessAsync(
   return { listed: targets.length, live: results.length - stale.length, stale };
 }
 
+/**
+ * React Native's inspector proxy upgrades the socket before checking that the device and page
+ * exist. A missing page closes immediately. Require a round trip for a collision, without
+ * requiring CDP support from Expo Go.
+ */
+export function collisionSocketLiveAsync(target: CdpTarget, timeoutMs = LIVENESS_TIMEOUT_MS) {
+  return opensAsync(
+    target.webSocketDebuggerUrl,
+    Math.min(timeoutMs, LIVENESS_TIMEOUT_MS),
+    createInspectorWebSocket,
+    true
+  );
+}
+
 /** Whether a debugger socket opens within the budget. Closed again immediately either way. */
 function opensAsync(
   url: string,
   timeoutMs: number,
-  createWebSocket: (url: string) => WebSocket
+  createWebSocket: (url: string) => WebSocket,
+  requirePong = false
 ): Promise<boolean> {
   if (!url) {
     return Promise.resolve(false);
@@ -91,7 +107,11 @@ function opensAsync(
 
     const timer = setTimeout(() => finish(false), timeoutMs);
     timer.unref?.();
-    socket.on('open', () => finish(true));
+    socket.on('open', () => {
+      if (!requirePong) return finish(true);
+      socket.once('pong', () => finish(true));
+      socket.ping();
+    });
     socket.on('error', () => finish(false));
     socket.on('close', () => finish(false));
   });
