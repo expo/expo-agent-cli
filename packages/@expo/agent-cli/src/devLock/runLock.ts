@@ -132,6 +132,9 @@ export class RunLock {
       localOpenPlatform: this.#localOpenPlatform,
       easOpenFinished: state.easOpen === 'returned',
       phase: state.phase,
+      ...(state.phase === 'building' && state.sharedBuildWaiting
+        ? { sharedBuildWaiting: true }
+        : {}),
       ...(state.phase === 'building' && this.#step ? { step: this.#step } : {}),
     };
   }

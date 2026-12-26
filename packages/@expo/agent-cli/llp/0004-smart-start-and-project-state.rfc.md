@@ -379,7 +379,7 @@ Every build this CLI plans, suggests, or waits on says where it runs: `local` on
 How the engine differs from an ideal table:
 
 1. **The device is asked one question.** The plan asks whether the development build is installed, only as §A current build is not an installed app says. It never asks whether Expo Go is installed; `dev`'s open installs it.
-2. **The build cache is consulted only on EAS.** For a local device, freshness is the last-build record alone, so `dev` plans a build even when EAS has one for the fingerprint. For an EAS device, a finished EAS build is reused ([[0027-everything-on-eas]] §Reuse). `status` consults the cache too ([[0011-impact-and-freshness]]).
+2. **Local and EAS builds have separate stores.** When the worktree record calls for a local development build, `dev` first looks for a verified local artifact with the same platform and fingerprint ([[0040-shared-local-development-builds]]). For an EAS device, a finished EAS build is reused ([[0027-everything-on-eas]] §Reuse). `status` consults the cache too ([[0011-impact-and-freshness]]).
 3. **`web` fires only on an explicit `--web`.** The probe cannot prove "web-only".
 4. **One reader for the app config.** Every value the probe, the plan, `dev` and `status` read from the app config (scheme, slug, app id, plugins, router root, EAS project id) comes from one in-process reader: a static file as written, and a dynamic `app.config.js/ts` evaluated with `@expo/config` in `development` mode after the env files are loaded ([[0005-runtime-loop-tools]] §Pointing an app at this dev server). No config plugin runs, so a plugin that is not installed does not fail the read. One command evaluates a dynamic config once per project, and again when the static file changes. A dynamic config that fails to evaluate keeps the static values and reports why; its plugins and router root are unknown, so Expo Go gets an `unknown-app-config` reason and the route check is skipped. Three readers spawn `expo config` instead, because config plugins can change what they read: `runtimeVersion` ([[0011-impact-and-freshness]]), `inspect:config-plugins` (introspect), and the EAS project preflight. The fingerprint's asset sources read the static file only ([[0023-fingerprint-caching]]). `sdkVersion: null` never forces a rule.
 
@@ -441,7 +441,7 @@ The verdict is the `installed` section of `status`: one row per platform, the st
 
 ## Open questions
 
-None. The installed-app verdict stays a report (§Reported by status), and the local plan stays on the last-build record (Risk 1).
+None. The installed-app verdict stays a report (§Reported by status), and the local plan checks the worktree record and the shared local store ([[0040-shared-local-development-builds]]).
 
 ## Testing
 

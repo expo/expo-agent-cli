@@ -11,6 +11,7 @@ import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBindin
 import * as bindingSummary from '../../deviceBinding/summary';
 import { SIMCTL_CALL_TIMEOUT_MS } from '../../deviceBinding/ios';
 import { event as cliEvent } from '../../events';
+import { sharedBuildTimeoutError, SHARED_BUILD_WAIT_LINE } from '../../localBuilds/lock';
 import * as Log from '../../log';
 import { waitForBundlerReadyAsync, type BundlerReadyResult } from '../../runtime/waitReady';
 import { fetchAdvertisedUrlAsync } from '../advertisedUrl';
@@ -553,6 +554,16 @@ describe('the bound device', () => {
 
     expect(error).toMatchObject({ code: 'DEV_DETACH_NOT_READY' });
     expect(error.message).toContain('dev:stop --eas');
+  });
+
+  it('reports a shared build wait that ended between lock polls', async () => {
+    vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
+    spawnChild(childLogOf(sharedBuildTimeoutError()).join('\n') + '\n', 22);
+
+    const error = await settle(detach(WAIT, { printLogPath: true }));
+
+    expect(error).toMatchObject({ code: 'SHARED_BUILD_TIMEOUT', exitCode: 22 });
+    expect(Log.progress).toHaveBeenCalledWith(SHARED_BUILD_WAIT_LINE);
   });
 
   // detached-device-error-relayed

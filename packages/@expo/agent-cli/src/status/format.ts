@@ -526,6 +526,21 @@ function freshnessLine(freshness: FreshnessStatus): string {
   if (provenance) {
     lines.push(`${indent}${chalk.dim(provenance)}`);
   }
+  if (freshness.localBuilds) {
+    const { bytes, limitBytes, platforms } = freshness.localBuilds;
+    const cases = platforms.map(({ platform, state }) => {
+      const detail = {
+        stored: 'stored build',
+        recorded: 'current build recorded',
+        'build-needed': 'build needed',
+        unknown: 'unknown',
+      }[state];
+      return `${platform} ${detail}`;
+    });
+    lines.push(
+      `${indent}Local build store (${bytes} of ${limitBytes} bytes) · ${cases.join(SEPARATOR)}`
+    );
+  }
   return lines.join('\n');
 }
 

@@ -178,6 +178,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     easPlatform,
     localOpenPlatform,
     easOpenFinished,
+    sharedBuildWaiting,
     phase,
     step,
   } = parsed as Record<string, unknown>;
@@ -207,6 +208,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     easOpenFinished: easOpenFinished === true,
     phase: phase === 'building' || phase === 'finishing' ? phase : 'serving',
     ...(phase === 'building' && currentStep ? { step: currentStep } : {}),
+    ...(phase === 'building' && sharedBuildWaiting === true ? { sharedBuildWaiting } : {}),
   };
 }
 
