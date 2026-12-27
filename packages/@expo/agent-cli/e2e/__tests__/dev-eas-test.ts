@@ -376,7 +376,8 @@ describe('@expo/agent-cli dev — the EAS route', () => {
 });
 
 // @ref llp/0027-everything-on-eas.rfc.md
-describe('@expo/agent-cli dev --eas — the device on EAS', () => {
+// Each run owns its fixture and session store. Give repeated rows distinct ports too.
+describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
   /** How long the stub dev server stays up: long enough for the child's open to reach the stub eas. */
   const STUB_ALIVE_MS = '20000';
   const TUNNEL_HOST = 'abc.tunnel.example';
@@ -640,7 +641,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     await fs.promises.mkdir(path.dirname(lastDev), { recursive: true });
     await fs.promises.writeFile(lastDev, previous);
     const child = spawnAgentCli(projectRoot, ['dev', '--ios', '--eas'], {
-      env: { ...easRunEnv(projectRoot, 8539), STUB_SIM_START_EXIT: startExit },
+      env: { ...easRunEnv(projectRoot, await freePortAsync()), STUB_SIM_START_EXIT: startExit },
     });
     const output = collectOutput(child);
     const exited = waitForExitAsync(child, output);
@@ -675,7 +676,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
       if (state === 'reused') await writeCloudSessionFileAsync(projectRoot, 'sess-e2e');
       const child = spawnAgentCli(projectRoot, ['dev', '--ios', '--eas'], {
         env: {
-          ...easRunEnv(projectRoot, 8588),
+          ...easRunEnv(projectRoot, await freePortAsync()),
           STUB_SIM_SESSIONS: state === 'reused' ? '1' : '0',
           STUB_SIM_START_EXIT: state === 'failed' ? '1' : '0',
         },
@@ -1186,7 +1187,7 @@ describe('@expo/agent-cli dev --eas — the device on EAS', () => {
     }
     await writeCloudSessionFileAsync(projectRoot, 'sess-e2e');
     const env = {
-      ...easRunEnv(projectRoot, 8537),
+      ...easRunEnv(projectRoot, await freePortAsync()),
       STUB_SIM_SESSIONS: '1',
       STUB_EXPO_TARGETS: JSON.stringify([
         runtimeTarget(targetId, {

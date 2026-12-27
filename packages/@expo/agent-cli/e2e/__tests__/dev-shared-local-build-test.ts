@@ -70,7 +70,7 @@ async function setupAsync(
 const platforms =
   process.platform === 'darwin' ? (['ios', 'android'] as const) : (['android'] as const);
 
-it.each(platforms)(
+it.concurrent.each(platforms)(
   'reuses one %s build across projects and follows it after a timeout',
   async (platform) => {
     const owner = await setupAsync(platform);

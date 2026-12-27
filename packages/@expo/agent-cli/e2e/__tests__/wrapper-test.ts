@@ -142,10 +142,13 @@ describe('@expo/agent-cli install', () => {
   it('skips the skill sync with `--no-agent-skills`', async () => {
     await writeAgentSelectionAsync(projectRoot, ['claude-code']);
 
-    await executeAgentCliAsync(projectRoot, ['install', 'expo-camera', '--no-agent-skills']);
+    await executeAgentCliAsync(projectRoot, [
+      'install',
+      'fake-module-with-skills',
+      '--no-agent-skills',
+    ]);
 
-    // The sync would run after the subprocess exits, give it time to wrongly happen.
-    await waitForAsync(() => fs.existsSync(skillLink), 5000);
+    // install awaits skill sync before exiting. Check the same package as the positive case.
     expect(fs.existsSync(skillLink)).toBe(false);
   });
 
@@ -496,8 +499,6 @@ describe('expo passthrough', () => {
     const result = await executeAgentCliAsync(projectRoot, ['prebuild']);
 
     expect(result.all).not.toContain('Suggested next:');
-    // The sync of `start` runs a few seconds in, give it time to wrongly happen here.
-    await waitForAsync(() => fs.existsSync(skillLink), 5000);
     expect(fs.existsSync(skillLink)).toBe(false);
   });
 

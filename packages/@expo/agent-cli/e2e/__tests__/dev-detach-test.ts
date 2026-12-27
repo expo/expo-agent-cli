@@ -553,11 +553,10 @@ describe('@expo/agent-cli dev --detach', () => {
           ...servingEnv(projectRoot),
           ...(await devicesOnAsync(projectRoot, platform)),
           STUB_EXPO_TARGETS: JSON.stringify([target]),
-          // Counted from each stub's start: it outlives two 15 s builds and the follow after them.
           STUB_EXPO_DELAY_MS: '90000',
           RCT_METRO_PORT: '8473',
           STUB_EXPO_PORT_BUSY: '8473',
-          STUB_EXPO_BUILD_DELAY_MS: '15000',
+          STUB_EXPO_BUILD_GATE: path.join(projectRoot, 'finish-build'),
         };
         const follow = [`--${platform}`, '--local', '--detach', '--wait-ready', '--json'];
 
@@ -606,13 +605,25 @@ describe('@expo/agent-cli dev --detach', () => {
 
           // A follower that names the planned port passes the first check, and is refused as soon
           // as the busy-port retry moves the run off that port.
-          const [followed, portMoved] = await Promise.all([
-            executeAgentCliAsync(projectRoot, ['dev', ...follow], { env, reject: false }),
-            executeAgentCliAsync(projectRoot, ['dev', ...follow, '--port', '8473'], {
-              env,
-              reject: false,
-            }),
-          ]);
+          function startFollower(extra: string[]) {
+            const child = spawnAgentCli(projectRoot, ['dev', ...follow, ...extra], { env });
+            const output = collectOutput(child);
+            return { output, result: waitForExitAsync(child, output) };
+          }
+          const anyPort = startFollower([]);
+          const pinned = startFollower(['--port', '8473']);
+          // Both followers print the log path once they have accepted the building lock.
+          expect(
+            await waitForAsync(
+              () => [anyPort, pinned].every(({ output }) => output.stderr.includes('Log: ')),
+              15_000
+            )
+          ).toBe(true);
+          fs.writeFileSync(path.join(projectRoot, 'finish-build.busy'), '');
+          // Keep the retry building until the pinned follower observes the port change.
+          const portMoved = await pinned.result;
+          fs.writeFileSync(path.join(projectRoot, 'finish-build'), '');
+          const followed = await anyPort.result;
           expect(followed.exitCode, followed.all).toBe(0);
           expect(portMoved.exitCode, portMoved.all).toBe(20);
           expect(JSON.parse(portMoved.stdout).error).toMatchObject({

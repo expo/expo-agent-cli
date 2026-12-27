@@ -361,6 +361,7 @@ it('a start for the other platform beside a bound session refuses and spawns not
       env: {
         ...envFor(root),
         STUB_EXPO_DEV_SERVER_PORT: '8764',
+        STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example',
         STUB_EXPO_LISTEN: '1',
         STUB_EXPO_DELAY_MS: '90000',
       },

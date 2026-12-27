@@ -191,6 +191,10 @@ describe('a dev run that starts while another dev run plans', () => {
         }
         expect(devices.made()).toEqual({ simulators: [], emulators: [], bindings: [] });
         expect(lastRequest(projectRoot)).toMatchObject({ platform: 'web', port });
+        // The losing run can exit before the winner's Expo subprocess has logged its argv.
+        expect(
+          await waitForAsync(() => readStubExpoInvocations(projectRoot).length > 0, 5000)
+        ).toBe(true);
         expect(readStubExpoInvocations(projectRoot).map(({ args }) => args[0])).toEqual(['start']);
         expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ pid: first.pid, port });
       } finally {

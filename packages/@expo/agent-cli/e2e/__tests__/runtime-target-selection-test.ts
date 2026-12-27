@@ -442,7 +442,7 @@ it('runtime:reload selects its bound cloud platform without a platform flag', as
 // This worktree's simulator and another worktree's clone simulator are both booted, and both load
 // from this dev server. The clone's app is skipped: nothing is sent to it and nothing it does proves
 // this reload (llp/0005 §What proves a reload).
-describe("runtime:reload beside another worktree's iOS app", () => {
+describe.concurrent("runtime:reload beside another worktree's iOS app", () => {
   const BOUND = { AGENT_CLI_NO_DEVICE: '0' };
   const CLONE = {
     udid: 'SIM-CLONE',
@@ -723,7 +723,7 @@ describe("runtime:reload beside another worktree's iOS app", () => {
 });
 
 // A broadcast reaches the other platform's app too, so its churn is not this app's proof.
-describe("runtime:reload beside the other platform's app", () => {
+describe.concurrent("runtime:reload beside the other platform's app", () => {
   const android = runtimeTarget('go-android', {
     deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
     appId: 'host.exp.exponent',

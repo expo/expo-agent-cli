@@ -111,7 +111,7 @@ it('smoke takes an Android bundle as proof when Page.reload kept the context bes
 
 // One dev server with no detached log, and an app of each platform on it: a broadcast reloads both.
 // Expo Go's app id places each app on its platform.
-describe("smoke beside the other platform's app", () => {
+describe.concurrent("smoke beside the other platform's app", () => {
   const ios = app('ios', 'iPhone 17');
   const android = runtimeTarget('android', {
     deviceName: 'sdk_gphone64_arm64 - 15 - API 35',

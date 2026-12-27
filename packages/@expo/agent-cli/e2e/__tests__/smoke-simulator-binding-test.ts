@@ -5,7 +5,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { appRuntime, bindOtherWorktreeAsync, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
+import {
+  appRuntime,
+  bindOtherWorktreeAsync,
+  expoGoRuntimeTarget,
+  runtimeTarget,
+} from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
   setupFixtureAsync,
@@ -35,7 +40,7 @@ type Simulator = { udid: string; name: string; state: 'Booted' | 'Shutdown' };
 const ARGS = ['--ios', '--json', '--no-screenshot', '--timeout', '4s'];
 const BOUND_ENV = { AGENT_CLI_NO_DEVICE: '0' };
 
-describe.skipIf(process.platform !== 'darwin')('@expo/agent-cli smoke', () => {
+describe.skipIf(process.platform !== 'darwin').concurrent('@expo/agent-cli smoke', () => {
   /** This worktree's simulator and another worktree's clone, both booted. */
   async function besideOtherWorktreeAsync() {
     const projectRoot = await fs.promises.realpath(await setupFixtureAsync('go-app'));
@@ -152,13 +157,14 @@ describe.skipIf(process.platform !== 'darwin')('@expo/agent-cli smoke', () => {
         env: BOUND_ENV,
         // A target counts as an iOS app only on a booted simulator's name.
         targets: [
-          {
+          runtimeTarget('1', {
             ...DEV_BUILD_TARGET,
             appId: DEV_CLIENT_ID,
             deviceName: createdSimulatorName(digestForRoot(projectRoot)),
-          },
+          }),
         ],
         targetsAppearWithFile: appStartedMarkerPath(projectRoot),
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
       });
 
       const binding = readBinding(projectRoot);
@@ -286,10 +292,12 @@ describe.skipIf(process.platform !== 'darwin')('@expo/agent-cli smoke', () => {
 
       const { report } = await runSmokeAsync(projectRoot, ARGS, {
         env: BOUND_ENV,
-        targets: [EXPO_GO_TARGET],
+        targets: [expoGoRuntimeTarget('ios', { deviceName: PARKED.name })],
         targetsAppearWithFile: appStartedMarkerPath(projectRoot),
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
       });
 
+      expect(report.appsConnected).toBe(1);
       expect(readXcrun().some((argv) => argv[1] === 'create')).toBe(false);
       expect(readXcrun()).toContainEqual(['simctl', 'bootstatus', 'E2E-PARKED', '-b']);
       expect(readBinding(projectRoot)).toMatchObject({ device: { udid: 'E2E-PARKED' } });

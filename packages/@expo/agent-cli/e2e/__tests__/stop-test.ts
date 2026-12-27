@@ -548,7 +548,7 @@ describe.skipIf(process.platform === 'win32')('after a SIGKILL of a foreground d
           `require('http').createServer((_, res) => {
             res.writeHead(200, { 'X-React-Native-Project-Root': encodeURI(${JSON.stringify(projectRoot)}) });
             res.end('packager-status:running');
-          }).listen(${port}, 'localhost');`,
+          }).listen(${port}, '::1');`,
         ],
         { stdio: 'ignore' }
       );

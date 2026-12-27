@@ -127,6 +127,7 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
         npm_config_userconfig: config,
         npm_config_audit: 'false',
         npm_config_fund: 'false',
+        npm_config_prefer_offline: 'true',
       };
       fs.mkdirSync(main, { recursive: true });
 

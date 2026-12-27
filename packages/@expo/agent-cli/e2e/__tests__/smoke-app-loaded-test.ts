@@ -17,7 +17,7 @@ type Row = {
 };
 
 describe('an app that ran no bundle', () => {
-  it.each<Row>([
+  it.concurrent.each<Row>([
     { name: '--no-reload, ios', platform: 'ios', flags: ['--no-reload', '--timeout', '20s'] },
     {
       name: '--no-reload, android',

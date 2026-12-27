@@ -28,6 +28,7 @@ import {
   setupFixtureAsync,
   type ExecuteResult,
 } from '../utils';
+import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync } from '../stubDevServer';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import { BOOTED_SIMULATOR, bindingFixture, installStubXcrunAsync } from './installedAppStubs';
@@ -131,7 +132,7 @@ function navigateCloud(
   );
 }
 
-describe('@expo/agent-cli navigate --eas', () => {
+describe.concurrent('@expo/agent-cli navigate --eas', () => {
   it(`opens the link through simulator:exec, with the session's own platform`, async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
@@ -857,7 +858,7 @@ describe('@expo/agent-cli runtime:stop --eas', () => {
 // cloud half of `smoke` and of `runtime:reload` was reachable only by running it against a real
 // billed session. What is asked here is the same three questions: which binary was spawned, with
 // which argv, and what a run with no session is told.
-describe('@expo/agent-cli smoke --eas', () => {
+describe.concurrent('@expo/agent-cli smoke --eas', () => {
   // The device-dependent phases go to the session rather than to this machine's tools. The local
   // half of this is `smoke-test.ts` ("hands xcrun simctl io the udid and the path"), and the two
   // have to be checked separately because they cross different process boundaries.
@@ -974,7 +975,7 @@ describe('@expo/agent-cli smoke --eas', () => {
   });
 });
 
-describe('@expo/agent-cli runtime:reload --eas', () => {
+describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
   it('reports an inner agent-device install failure without blaming the EAS installation', async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
@@ -1281,11 +1282,12 @@ describe('@expo/agent-cli runtime:reload --eas', () => {
 });
 
 // @ref llp/0027-everything-on-eas.rfc.md §smoke
-describe('@expo/agent-cli smoke --eas brings its own session', () => {
+describe.concurrent('@expo/agent-cli smoke --eas brings its own session', () => {
   it(`starts a session with Expo Go and the tunnelled URL when none is up, finds it, and ends it by id`, async () => {
     const projectRoot = await setupAsync('go-app');
     const stub = await startStubDevServerAsync({
-      targets: [EXPO_GO_TARGET],
+      targets: [runtimeTarget('1', EXPO_GO_TARGET)],
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
       projectRoot,
       manifestOrigin: 'https://stub-tunnel.example',
     });
@@ -1299,7 +1301,17 @@ describe('@expo/agent-cli smoke --eas brings its own session', () => {
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['smoke', '--eas', '--ios', '--json', '--timeout', '4s', '--no-followups'],
+        [
+          'smoke',
+          '--eas',
+          '--ios',
+          '--json',
+          '--timeout',
+          '4s',
+          '--window',
+          '100ms',
+          '--no-followups',
+        ],
         // No session on the account — apart from the one this run is about to start, which the
         // stub remembers the way the service does.
         { reject: false, env: { STUB_SIM_SESSIONS: '0' } }
