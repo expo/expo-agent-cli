@@ -171,7 +171,7 @@ const cases: {
   },
 ];
 
-it.each(cases)(
+it.concurrent.each(cases)(
   '$command.0 on a $status $platform session with apps [$targets] exits $exitCode',
   async ({ command, platform, status, targets, exitCode, code }) => {
     const { root, env } = await setupAsync(platform, status);

@@ -82,7 +82,10 @@ describe('no dev server is running', () => {
     // A tool error, not an outcome: nothing was attempted, so there is nothing about the subject to
     // report (llp/0010 §Exit codes).
     expect(result.exitCode).toBe(1);
-    const { error } = JSON.parse(result.stdout);
+    const report = JSON.parse(result.stdout);
+    expect(Object.keys(report)).toEqual(['error']);
+    const { error } = report;
+    expect(error.needsHuman).toBeFalsy();
     expect(error.code).toBe('NO_DEV_SERVER');
     // One ladder, in one order: start the dev server, then open the app.
     expect(error.message).toContain(DEAD_URL);
@@ -142,7 +145,7 @@ describe('a dev server with no app connected', () => {
     await stub.close();
   });
 
-  it.each(NEEDS_AN_APP)(
+  it.concurrent.each(NEEDS_AN_APP)(
     // 22 rather than 1, and the same 22 for all five: an empty target list is the one refusal of
     // this family a second look can disagree with, because a reloading app is absent from it for
     // about half a second (F141). The wait is inside the preflight, so the code says "asked for as
@@ -174,7 +177,7 @@ describe('a dev server with no app connected', () => {
   // one situation. Nothing can be read off a screen that is not there, whatever the code on disk
   // says, so the connection is the first question and the answer to it is one code — `22` since
   // F141 — whatever the bundle would have said.
-  it.each(NEEDS_AN_APP)(
+  it.concurrent.each(NEEDS_AN_APP)(
     `%s answers no-app with 22 even when the project does not compile`,
     async (_name, argv) => {
       const broken = await startStubDevServerAsync({ targets: [], bundle: 'broken' });
@@ -295,7 +298,7 @@ describe('a dev server whose app ran no bundle', () => {
     'runtime:errors --fail-on-error',
     [...errors![1], '--fail-on-error'],
   ];
-  it.each([
+  it.concurrent.each([
     ...(['ios', 'android'] as const).flatMap((platform) =>
       [errors!, failOnError, tree!].map(([name, argv]) => [name, platform, argv] as const)
     ),
@@ -448,28 +451,20 @@ describe('a run that names a platform', () => {
 // `reload → errors` chain — so `runtime:tree`, which asks the identical question, asked it once and
 // refused. Every command that needs a runtime now waits out the same window.
 describe('a dev server whose app is re-registering', () => {
-  it.each(NEEDS_AN_APP)(`%s waits for the app to come back`, async (_name, argv) => {
-    // Empty at first, and answering with the app once the file exists — which a timer creates
-    // inside the reconnect window, exactly as a reloading app registers inside it.
-    const appeared = path.join(projectRoot, `.reconnected-${argv[0]}`);
-    fs.rmSync(appeared, { force: true });
+  it.concurrent.each(NEEDS_AN_APP)(`%s waits for the app to come back`, async (_name, argv) => {
+    // Make every CLI see the gap, even if its process takes longer to start than a reload.
+    let reads = 0;
     const reconnecting = await startStubDevServerAsync({
-      targets: [EXPO_GO_TARGET],
-      targetsAppearWithFile: appeared,
+      targets: () => (++reads <= 2 ? [] : [EXPO_GO_TARGET]),
       inspectorEvaluate: () => undefined,
     });
-    const timer = setTimeout(() => fs.writeFileSync(appeared, ''), 600);
 
     try {
       const result = await runAsync(argv, reconnecting.url);
-
-      // Not 22 and not 1: the list filled while this command was still asking, so there was an app
-      // to answer about. Which is the whole finding — the retry was always going to work.
+      expect(reads).toBeGreaterThan(2);
       expect(JSON.parse(result.stdout).error?.code).not.toBe('NO_APP_CONNECTED');
     } finally {
-      clearTimeout(timer);
       await reconnecting.close();
-      fs.rmSync(appeared, { force: true });
     }
   });
 });

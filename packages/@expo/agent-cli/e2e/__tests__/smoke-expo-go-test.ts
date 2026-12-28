@@ -20,7 +20,7 @@ import {
 
 const ANDROID_ARGS = ['--android', '--json', '--no-screenshot', '--timeout', '4s'];
 
-describe('@expo/agent-cli smoke', () => {
+describe.concurrent('@expo/agent-cli smoke', () => {
   // A development build is the app of a `native-build` project, so the Expo Go beside it is not
   // part of the install decision.
   describe('a stale Expo Go beside an installed development build', () => {

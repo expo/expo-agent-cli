@@ -45,46 +45,6 @@ const EXPO_GO_TARGET = {
 const DEAD_URL = 'http://127.0.0.1:1';
 
 describe('@expo/agent-cli runtime:eval', () => {
-  it('exits 1 and names the command that starts one when no dev server answers', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    const result = await executeAgentCliAsync(
-      projectRoot,
-      ['runtime:eval', '1 + 1', '--dev-server-url', DEAD_URL, '--json'],
-      { reject: false }
-    );
-
-    expect(result.exitCode).toBe(1);
-    const report = JSON.parse(result.stdout);
-    expect(report.error.code).toBe('NO_DEV_SERVER');
-    expect(report.error.suggestedCommand).toBe(
-      `npx @expo/agent-cli dev --detach --${process.platform === 'darwin' ? 'ios' : 'android'}`
-    );
-    expect(report.error.needsHuman).toBeFalsy();
-  });
-
-  // The other half of "nobody to talk to", and a different answer in both the code and the band: the
-  // dev server is up, so the recovery is opening the app rather than starting a server, and a
-  // reloading app makes an empty list a thing a second look can disagree with (F141, exit 22). An
-  // agent that could not tell these apart would restart a healthy dev server.
-  it('exits 22 with a different code when the dev server has no app attached', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const stub = await startStubDevServerAsync({ targets: [] });
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['runtime:eval', '1 + 1', '--dev-server-url', stub.url, '--json'],
-        { reject: false }
-      );
-
-      expect(result.exitCode).toBe(22);
-      const report = JSON.parse(result.stdout);
-      expect(report.error.code).toBe('NO_APP_CONNECTED');
-    } finally {
-      await stub.close();
-    }
-  });
-
   // @ref llp/0010-agent-conventions.rfc.md §Exit codes — the tool worked and the app threw: an
   // outcome, so the report stays on stdout and the code is 20, not the tool error 1.
   it.each([
@@ -150,6 +110,7 @@ describe('@expo/agent-cli runtime:eval', () => {
 
     expect(result.exitCode).toBe(1);
     const report = JSON.parse(result.stdout);
+    expect(Object.keys(report)).toEqual(['error']);
     expect(typeof report.error.message).toBe('string');
     // A usage error, so nothing was attempted: the dev server is never named.
     expect(report.error.code).not.toBe('NO_DEV_SERVER');
@@ -165,25 +126,9 @@ describe('@expo/agent-cli runtime:eval', () => {
     expect(result.exitCode).toBe(1);
     expect(result.all).toContain('--nope');
   });
-
-  // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope — the property, checked as
-  // a property: a caller that committed to parsing stdout can parse a failure too.
-  it('prints exactly one parseable object on stdout for every failure', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    for (const argv of [
-      ['runtime:eval', '1 + 1', '--dev-server-url', DEAD_URL, '--json'],
-      ['runtime:errors', '--dev-server-url', DEAD_URL, '--json'],
-      ['runtime:eval', '--json'],
-    ]) {
-      const result = await executeAgentCliAsync(projectRoot, argv, { reject: false });
-      expect(() => JSON.parse(result.stdout)).not.toThrow();
-      expect(Object.keys(JSON.parse(result.stdout))).toEqual(['error']);
-    }
-  });
 });
 
-describe('@expo/agent-cli runtime:errors', () => {
+describe.concurrent('@expo/agent-cli runtime:errors', () => {
   it('exits 1 when no dev server answers, whatever --fail-on-error says', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
 
@@ -488,8 +433,10 @@ describe('the runtime group at the process boundary', () => {
       { reject: false }
     );
 
+    const report = JSON.parse(colon.stdout);
+    expect(Object.keys(report)).toEqual(['error']);
     expect(space.exitCode).toBe(colon.exitCode);
-    expect(JSON.parse(space.stdout).error.code).toBe(JSON.parse(colon.stdout).error.code);
+    expect(JSON.parse(space.stdout).error.code).toBe(report.error.code);
   });
 
   it('names the actions of the group for an action it does not have', async () => {

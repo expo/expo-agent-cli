@@ -257,7 +257,7 @@ describe('@expo/agent-cli runtime:reload', () => {
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['runtime:reload', '--method', 'dev-server', '--json'],
+        ['runtime:reload', '--method', 'dev-server', '--timeout', '3s', '--json'],
         { env: stubExpoEnv(projectRoot), reject: false }
       );
 
@@ -375,49 +375,6 @@ describe('@expo/agent-cli runtime:reload', () => {
     }
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — friction run 4, F45.
-  // Peer churn proves the app acted on the broadcast. It does not prove the app came back, and
-  // this is the case where it did not: the two facts have to be read separately or the command
-  // reports success for an app that is gone.
-  it('exits 22 when the app acted on the reload and did not come back', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const stub = await startStubDevServerAsync({
-      projectRoot,
-      targets: [EXPO_GO_TARGET],
-      reloadTargets: 'gone',
-    });
-    const releaseLock = await holdLockForAsync(projectRoot, stub);
-
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        // `--timeout` covers the whole command, so the discovery and device reads before the
-        // bundle check spend it too; on a busy Windows runner they spent all of 1s, and the run
-        // refused on the bundle check instead of reaching the reload this test is about.
-        [
-          'runtime:reload',
-          '--dev-server-url',
-          stub.url,
-          '--method',
-          'dev-server',
-          '--timeout',
-          '2s',
-          '--json',
-        ],
-        { env: stubExpoEnv(projectRoot), reject: false }
-      );
-
-      expect(result.exitCode, result.all).toBe(22);
-      const report: ReloadReport = JSON.parse(result.stdout);
-      expect(report.reloaded).toBe(true);
-      expect(report.appsConnected).toBe(0);
-      expect(report.appsReconnected).toBe(0);
-    } finally {
-      releaseLock();
-      await stub.close();
-    }
-  });
-
   // F95 — MAJOR, found by the live tier on 2026-08-27. `verifiedBy: 'message-socket-peers'` sat
   // beside `appsReconnected: 0`, which is a label reconciled against a *different* signal's count:
   // the peer churn's own count was not in the payload at all. The rule (llp/0021 §The rules,
@@ -456,6 +413,14 @@ describe('@expo/agent-cli runtime:reload', () => {
 
           const report = JSON.parse(result.stdout);
           expect(result.exitCode, result.all).toBe(reloadTargets === 'reconnect' ? 0 : 22);
+          if (reloadTargets === 'gone') {
+            // F45: peer churn proves the app acted on the reload even if it never returned.
+            expect(report).toMatchObject({ reloaded: true, appsConnected: 0, appsReconnected: 0 });
+          } else if (reloadTargets === 'stale') {
+            // F39: a target left over from before the reload is still listed, but never reconnected.
+            expect(report).toMatchObject({ appsConnected: 1, appsReconnected: 0 });
+            expect(result.stderr).toContain('the same debugger target');
+          }
           // `reloaded` is exactly "a label was earned", so the two can never disagree.
           expect(report.reloaded, result.all).toBe(report.verifiedBy != null);
           const evidence: Record<string, number> = {
@@ -503,47 +468,6 @@ describe('@expo/agent-cli runtime:reload', () => {
         await stub.close();
       }
     });
-  });
-
-  // Friction run 4, F39: the target that is listed is the runtime the reload was meant to replace.
-  // Reporting it as a connected app is what made the printed `runtime:errors` follow-up flaky.
-  it('exits 22 when the listed target is the one from before the reload', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const stub = await startStubDevServerAsync({
-      projectRoot,
-      targets: [EXPO_GO_TARGET],
-      reloadTargets: 'stale',
-    });
-    const releaseLock = await holdLockForAsync(projectRoot, stub);
-
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        // `--timeout` covers the whole command, so the discovery and device reads before the
-        // bundle check spend it too; on a busy Windows runner they spent all of 1s, and the run
-        // refused on the bundle check instead of reaching the reload this test is about.
-        [
-          'runtime:reload',
-          '--dev-server-url',
-          stub.url,
-          '--method',
-          'dev-server',
-          '--timeout',
-          '2s',
-          '--json',
-        ],
-        { env: stubExpoEnv(projectRoot), reject: false }
-      );
-
-      expect(result.exitCode).toBe(22);
-      const report: ReloadReport = JSON.parse(result.stdout);
-      expect(report.appsConnected).toBe(1);
-      expect(report.appsReconnected).toBe(0);
-      expect(result.stderr).toContain('the same debugger target');
-    } finally {
-      releaseLock();
-      await stub.close();
-    }
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — **F141**, the reload half.
@@ -626,20 +550,6 @@ describe('@expo/agent-cli runtime:reload', () => {
       releaseLock();
       await stub.close();
     }
-  });
-
-  it('refuses to reload onto a dev server that is not there', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-
-    const result = await executeAgentCliAsync(
-      projectRoot,
-      ['runtime:reload', '--dev-server-url', 'http://127.0.0.1:8199', '--json'],
-      { env: stubExpoEnv(projectRoot), reject: false }
-    );
-
-    // A tool error, not an outcome: there was nothing to reload onto.
-    expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout).error.code).toBe('NO_DEV_SERVER');
   });
 
   // A held lock whose URL did not answer is named in the reason, not only the 8081 the ladder ends on.
@@ -827,7 +737,7 @@ describe('an app the command socket cannot see', () => {
 //
 // The stub app reloads only on `expo.reloadAppAsync(reason)`, as SDK 58 does, and keeps its page id
 // (`stale`), so the only proof is a new JavaScript context on the same target.
-describe('runtime:reload --method runtime', () => {
+describe.concurrent('runtime:reload --method runtime', () => {
   const RELOAD_CALL = /reloadAppAsync\(/;
 
   async function onPlatformAsync(platform: 'ios' | 'android') {

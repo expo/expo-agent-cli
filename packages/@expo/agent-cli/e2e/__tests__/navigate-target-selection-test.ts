@@ -286,7 +286,7 @@ async function deviceFixture(root: string, scenario: Scenario) {
   };
 }
 
-it.each(scenarios)('$name', async (scenario) => {
+it.concurrent.each(scenarios)('$name', async (scenario) => {
   const root = await fs.promises.realpath(await setupFixtureAsync('dev-client-app'));
   const device = await deviceFixture(root, scenario);
   if (scenario.backend === 'local-android') {

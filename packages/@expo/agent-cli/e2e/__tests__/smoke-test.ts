@@ -20,7 +20,7 @@ import {
   holdLockForAsync,
   readEvents,
 } from '../utils';
-import { expoGoRuntimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import { DETACHED_LOG_PATH } from '../detachUtils';
 import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
 import {
@@ -41,7 +41,7 @@ import {
   writeAgentCliConfigAsync,
 } from './smokeFixtures';
 
-describe('@expo/agent-cli smoke', () => {
+describe.concurrent('@expo/agent-cli smoke', () => {
   // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
   it('--help names the flags, the exit codes, and what the run starts and builds', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
@@ -283,10 +283,11 @@ describe('@expo/agent-cli smoke', () => {
 
       const { report } = await runSmokeAsync(
         projectRoot,
-        ['--ios', '--json', '--no-screenshot', '--timeout', '20s'],
+        ['--ios', '--json', '--no-screenshot', '--window', '100ms', '--timeout', '20s'],
         {
-          targets: [{ ...EXPO_GO_TARGET, deviceName: 'iPhone 17 Pro' }],
+          targets: [expoGoRuntimeTarget('ios')],
           targetsAppearWithFile: opened,
+          inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
         }
       );
 
@@ -332,9 +333,13 @@ describe('@expo/agent-cli smoke', () => {
     const { stub } = await runSmokeAsync(
       projectRoot,
       // A generous budget: the ladder opens the loading link only while budget is left, and the
-      // install alone can take most of a short one on a loaded machine. Nothing waits it out.
-      ['--ios', '--json', '--no-screenshot', '--timeout', '60s'],
-      { targets: [DEV_BUILD_TARGET], targetsAppearWithFile: appStartedMarkerPath(projectRoot) }
+      // install alone can take most of a short one on a loaded machine.
+      ['--ios', '--json', '--no-screenshot', '--window', '100ms', '--timeout', '60s'],
+      {
+        targets: [runtimeTarget('1', DEV_BUILD_TARGET)],
+        targetsAppearWithFile: appStartedMarkerPath(projectRoot),
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+      }
     );
 
     const opens = readXcrun()
@@ -583,15 +588,16 @@ describe('@expo/agent-cli smoke', () => {
   // An attached app runs whatever it last loaded, so the gate reloads it first. The stub dev
   // server speaks the real `/message` protocol.
   describe('putting the app on the code on disk', () => {
-    const args = ['--ios', '--json', '--no-screenshot', '--timeout', '20s'];
+    const args = ['--ios', '--json', '--no-screenshot', '--window', '100ms', '--timeout', '20s'];
 
     it('reloads an app that was already attached, and says what proved it', async () => {
       const projectRoot = await setupFixtureAsync('go-app');
 
       const { report } = await runSmokeAsync(projectRoot, args, {
-        targets: [EXPO_GO_TARGET],
+        targets: [expoGoRuntimeTarget('ios')],
         messageSocket: 'v2',
         reloadTargets: 'reconnect',
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
       });
 
       expect(phaseOf(report, 'reload')).toMatchObject({ status: 'ok' });

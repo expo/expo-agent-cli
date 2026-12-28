@@ -180,8 +180,7 @@ describe('@expo/agent-cli dev', () => {
           {
             env: {
               STUB_EXPO_LISTEN: '1',
-              // Long enough that the foreign server below has left before the stub binds the port.
-              STUB_EXPO_BUILD_DELAY_MS: '6000',
+              STUB_EXPO_BUILD_GATE: path.join(projectRoot, 'finish-build'),
               STUB_EXPO_DELAY_MS: '30000',
             },
           }
@@ -205,6 +204,7 @@ describe('@expo/agent-cli dev', () => {
           await new Promise((resolve) => setTimeout(resolve, 1500));
           expect(await readDevLockAsync(projectRoot)).toMatchObject(building);
           await new Promise((resolve) => foreign.close(resolve));
+          fs.writeFileSync(path.join(projectRoot, 'finish-build'), '');
 
           expect(await waitForLockPhaseAsync(projectRoot, 'serving', 20_000)).toMatchObject({
             pid: child.pid,
@@ -271,7 +271,7 @@ describe('@expo/agent-cli dev', () => {
             env: {
               STUB_EXPO_LISTEN: '1',
               STUB_EXPO_NO_PORT_REPORT: '1',
-              STUB_EXPO_BUILD_DELAY_MS: '2000',
+              STUB_EXPO_BUILD_GATE: path.join(projectRoot, 'finish-build'),
               STUB_EXPO_DELAY_MS: '30000',
             },
           }
@@ -280,6 +280,7 @@ describe('@expo/agent-cli dev', () => {
           expect(await waitForDevLockAsync(projectRoot, 10_000)).toMatchObject({
             phase: 'building',
           });
+          fs.writeFileSync(path.join(projectRoot, 'finish-build'), '');
           // Well inside the 20 s port watch, which the poll does not wait for.
           expect(await waitForLockPhaseAsync(projectRoot, 'serving', 10_000)).toMatchObject({
             pid: child.pid,
@@ -1290,14 +1291,14 @@ describe('@expo/agent-cli dev', () => {
       const child = spawnAgentCli(projectRoot, ['dev', '--android', '--local'], {
         env: {
           ...env,
-          STUB_EXPO_BUILD_DELAY_MS: '5000',
+          STUB_EXPO_BUILD_GATE: path.join(projectRoot, 'finish-build'),
           STUB_EXPO_DELAY_MS: '5000',
           STUB_EXPO_DEV_SERVER_PORT: '8097',
         },
       });
 
       try {
-        // The step records itself before it sleeps, so the install is still running here.
+        // The step records itself before it waits for the gate.
         expect(
           await waitForAsync(
             () => invocationArgs(projectRoot).some((args) => args[0] === 'run:android'),
@@ -1309,6 +1310,7 @@ describe('@expo/agent-cli dev', () => {
           phase: 'building',
         });
 
+        fs.writeFileSync(path.join(projectRoot, 'finish-build'), '');
         expect(await waitForLockPhaseAsync(projectRoot, 'serving', 30_000)).toMatchObject({
           phase: 'serving',
           url: 'http://127.0.0.1:8097',

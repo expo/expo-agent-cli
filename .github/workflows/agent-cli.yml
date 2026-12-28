@@ -70,9 +70,8 @@ jobs:
         run: bun evals/run.mjs --tier 0
         working-directory: packages/@expo/agent-cli
 
-  # E2E is the long pole of tier 0 (~320s run as one step), so it is sharded across parallel
-  # jobs instead. A size-balanced sequencer (see e2e/vitest.config.ts) splits the 31 files so no
-  # shard gets both big ones; each builds its own ncc bundle because the suite spawns `bin/cli.js`.
+  # Balance parallel jobs by measured file duration (e2e/vitest.config.ts).
+  # Each shard builds its own ncc bundle because the suite spawns `bin/cli.js`.
   # Both OSes run here — the win32 shards are what exercise the skills linker's directory-junction
   # path (nothing else does).
   tier0-e2e:
@@ -130,23 +129,17 @@ jobs:
       - name: 🛠 Build @expo/agent-cli
         run: bun run build
         working-directory: packages/@expo/agent-cli
-      - name: 🧪 E2E installed-app check on macOS
-        run: bun run test:e2e -- status-installed-test installed-readers-test
+      - name: 🧪 E2E installs, device lifecycle, session reuse and reload on macOS
+        run: >-
+          bun run test:e2e --
+          status-installed-test installed-readers-test install-bootstrap-test
+          dev-detach-test cloud-binding-test device-lifecycle-test dev-shared-local-build-test
+          runtime-target-selection-test
         working-directory: packages/@expo/agent-cli
-      - name: 🧪 E2E dependency clones on macOS
-        run: bun run test:e2e -- install-bootstrap-test
-        working-directory: packages/@expo/agent-cli
-      - name: 🧪 E2E iOS device binding and Expo Go install
-        run: bun run test:e2e -- dev-test smoke-simulator-binding-test -t "two worktrees, two simulators|binding the device to boot"
-        working-directory: packages/@expo/agent-cli
-      - name: 🧪 E2E detached startup and session reuse
-        run: bun run test:e2e -- dev-detach-test cloud-binding-test device-lifecycle-test dev-shared-local-build-test
-        working-directory: packages/@expo/agent-cli
-      - name: 🧪 E2E reload beside a local simulator
-        run: bun run test:e2e -- runtime-target-selection-test
-        working-directory: packages/@expo/agent-cli
-      - name: 🧪 E2E a killed run's dev server beside one started by hand on [::1]
-        run: bun run test:e2e -- stop-test -t "after a SIGKILL of a foreground dev"
+      - name: 🧪 E2E iOS simulator binding and foreground dev cleanup
+        run: >-
+          bun run test:e2e -- dev-test smoke-simulator-binding-test stop-test
+          -t "two worktrees, two simulators|binding the device to boot|after a SIGKILL of a foreground dev"
         working-directory: packages/@expo/agent-cli
 
   # Windows unit coverage: `resolveSpawnTarget` and the win32 branches of the path helpers.

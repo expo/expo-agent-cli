@@ -498,7 +498,7 @@ describe('@expo/agent-cli navigate', () => {
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §A loaded app
-describe('the bundle of the attached app', () => {
+describe.concurrent('the bundle of the attached app', () => {
   type Platform = 'ios' | 'android';
 
   /** `navigate` on a stub device of `platform`, against a stub dev server. */

@@ -9,7 +9,7 @@
 //   "prebuild" and "run" respectively in this directory.
 // - STUB_EXPO_BUILD_DELAY_MS: how long `run:*` builds before it prints the install markers: then
 //   `run:* --no-bundler` exits, and `run:*` with STUB_EXPO_LISTEN serves (default 0)
-// - STUB_EXPO_BUILD_GATE: hold the build until this file exists
+// - STUB_EXPO_BUILD_GATE: hold the build until this file exists (append .busy for the busy-port attempt)
 // - STUB_EXPO_BUILD_ARTIFACT: the local .app or .apk path that a successful run installs
 // - STUB_EXPO_LOG: file the invocation is appended to (default `<cwd>/stub-expo-invocations.jsonl`)
 // - STUB_EXPO_DEV_SERVER_PORT: port to report as a `metro:instantiate` event, the way the real CLI
@@ -190,16 +190,26 @@ if (process.env.STUB_EXPO_STDOUT) {
   process.stdout.write(process.env.STUB_EXPO_STDOUT + '\n');
 }
 
+function afterBuild(finish, busy = false) {
+  const gate = process.env.STUB_EXPO_BUILD_GATE;
+  setTimeout(
+    function checkGate() {
+      if (gate && !fs.existsSync(busy ? gate + '.busy' : gate)) {
+        if (process.uptime() > 120) process.exit(1);
+        setTimeout(checkGate, 50);
+        return;
+      }
+      finish();
+    },
+    Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
+  );
+}
+
 // `expo run:* --no-bundler` builds, installs and launches the app, then exits: it starts no dev
 // server, so it does not stay alive for STUB_EXPO_DELAY_MS the way `start` does. A failed build
 // (STUB_EXPO_EXIT_CODE) installs nothing.
 if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-bundler')) {
-  const gate = process.env.STUB_EXPO_BUILD_GATE;
-  function finishBuild() {
-    if (gate && !fs.existsSync(gate)) {
-      setTimeout(finishBuild, 50);
-      return;
-    }
+  afterBuild(() => {
     if (process.env.STUB_EXPO_TTY_FAIL) {
       const tty = [process.stdin, process.stdout, process.stderr].map((stream) => !!stream.isTTY);
       process.stdout.write('native terminal: ' + tty.join(',') + '\n› Installing /tmp/app.apk\n');
@@ -217,8 +227,7 @@ if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-
       ].join('\n') + '\n'
     );
     exit();
-  }
-  setTimeout(finishBuild, Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0));
+  });
   // This invocation ends with that timer: nothing below may serve or exit first.
   return;
 }
@@ -232,18 +241,15 @@ if (
   askedRunPort === process.env.STUB_EXPO_PORT_BUSY
 ) {
   // The port check comes after the build, so a busy port costs the build time first.
-  setTimeout(
-    () => {
-      process.stdout.write(
-        (args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s') + '\n'
-      );
-      process.stderr.write(
-        `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
-      );
-      process.exit(1);
-    },
-    Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0)
-  );
+  afterBuild(() => {
+    process.stdout.write(
+      (args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s') + '\n'
+    );
+    process.stderr.write(
+      `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
+    );
+    process.exit(1);
+  }, true);
   // This invocation ends with that timer: nothing below may serve or exit first.
   return;
 }
@@ -273,7 +279,7 @@ if (
 // server the `start` path binds. This is the shape the F140 grace-window e2e needs: a run step
 // whose launch dies *after* the bundler has answered.
 if ((args[0] === 'run:ios' || args[0] === 'run:android') && process.env.STUB_EXPO_LISTEN) {
-  setTimeout(serveAfterRunBuild, Number(process.env.STUB_EXPO_BUILD_DELAY_MS || 0));
+  afterBuild(serveAfterRunBuild);
 }
 
 function serveAfterRunBuild() {
@@ -509,7 +515,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-if (delayMs > 0 && !(args[0] === 'prebuild' && process.env.STUB_EXPO_BUILD_GATES)) {
+// A listening server's lifetime must not delay the prebuild that precedes it.
+const skipDelay =
+  args[0] === 'prebuild' && (process.env.STUB_EXPO_BUILD_GATES || process.env.STUB_EXPO_LISTEN);
+if (delayMs > 0 && !skipDelay) {
   setTimeout(exit, delayMs);
 } else {
   exit();

@@ -10,15 +10,9 @@ import type { TestSpecification } from 'vitest/node';
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Split shards by measured test duration, not by path hash or file size.
- *
- * The default sequencer shards by the sha1 of each path, so which shard gets the slow files is luck,
- * and one shard ran minutes longer than the rest [observed — CI, 2026-09-05]. File size is no better
- * a proxy: `smoke-test.ts` runs ~257 s (it boots devices and waits) while the larger-on-disk
- * `dev-test.ts` runs ~31 s. So this bin-packs by real per-file durations, recorded in
- * `shard-weights.json` — largest first, each onto the lightest shard so far. A file not in the map
- * (a new one) gets the median weight, enough to land it on the lightest shard without skewing the
- * split; refresh the map with `test:e2e --reporter=json` when the times drift.
+ * Start long files first even on a cold Vitest cache, where file size would otherwise decide.
+ * Pack the same ordering onto CI shards, always assigning the next file to the lightest shard.
+ * Refresh the millisecond weights with test:e2e --reporter=json. New files get the median.
  */
 const WEIGHTS: Record<string, number> = JSON.parse(
   readFileSync(path.join(rootDir, 'shard-weights.json'), 'utf8')
@@ -26,20 +20,25 @@ const WEIGHTS: Record<string, number> = JSON.parse(
 const WEIGHT_VALUES = Object.values(WEIGHTS).sort((a, b) => a - b);
 const MEDIAN_WEIGHT = WEIGHT_VALUES[Math.floor(WEIGHT_VALUES.length / 2)] ?? 10_000;
 
+function weight(spec: TestSpecification): number {
+  return WEIGHTS[path.basename(spec.moduleId)] ?? MEDIAN_WEIGHT;
+}
+
 class DurationBalancedSequencer extends BaseSequencer {
+  async sort(specs: TestSpecification[]): Promise<TestSpecification[]> {
+    return [...specs].sort((a, b) => weight(b) - weight(a));
+  }
+
   async shard(specs: TestSpecification[]): Promise<TestSpecification[]> {
     const { index, count } = this.ctx.config.shard!;
     const bins = Array.from({ length: count }, () => ({
       load: 0,
       specs: [] as TestSpecification[],
     }));
-    const weighted = specs
-      .map((spec) => ({ spec, weight: WEIGHTS[path.basename(spec.moduleId)] ?? MEDIAN_WEIGHT }))
-      .sort((a, b) => b.weight - a.weight);
-    for (const { spec, weight } of weighted) {
+    for (const spec of await this.sort(specs)) {
       const lightest = bins.reduce((min, bin) => (bin.load < min.load ? bin : min));
       lightest.specs.push(spec);
-      lightest.load += weight;
+      lightest.load += weight(spec);
     }
     return bins[index - 1]!.specs;
   }
@@ -59,6 +58,8 @@ export default defineConfig({
     exclude: ['**/node_modules/**', 'fixtures/**'],
     testTimeout: process.platform === 'win32' ? 300_000 : 180_000,
     pool: 'forks',
+    // Concurrent cases each spawn a CLI and often a device tool. Bound that fan-out per worker.
+    maxConcurrency: 3,
     sequence: {
       // @see DurationBalancedSequencer — balances shards by measured per-file runtime.
       sequencer: DurationBalancedSequencer,

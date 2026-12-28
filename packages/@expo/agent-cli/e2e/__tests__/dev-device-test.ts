@@ -306,7 +306,7 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
   }, 60_000);
 
   // The runtime of the app on the bound simulator answers the bundle question.
-  it.skipIf(process.platform !== 'darwin').each([
+  it.skipIf(process.platform !== 'darwin').concurrent.each([
     ['exits 0 for an app that ran its bundle', { __r() {} }, 8626, undefined],
     ['exits 20 for an attached app with a render error', { __r() {} }, 8628, 'Render error'],
     ['exits 22 APP_NOT_LOADED for an app that ran no bundle', {}, 8627, undefined],
