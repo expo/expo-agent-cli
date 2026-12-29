@@ -90,6 +90,7 @@ export function hasEvidenceFor(
 
 /** What the wait for a cloud reload found: the target list, and the dev server's own output. */
 export interface ReloadEvidence {
+  bundleRestarted: boolean;
   appsConnected: number;
   freshTargets: number;
   timedOut: boolean;
@@ -98,7 +99,7 @@ export interface ReloadEvidence {
 }
 
 /**
- * Wait for either proof a reload leaves: a fresh debugger target, or a bundle the dev server served.
+ * Watch the debugger for a new target or a later bundle on a known target, and the log for a served bundle.
  *
  * Two watches on one budget, and the first to answer ends the wait — the target list because it is
  * the stronger fact and the rest of the CLI needs it, the log because on some apps it is the only one
@@ -111,6 +112,7 @@ export async function waitForReloadEvidenceAsync(
   {
     timeoutMs,
     knownTargetIds,
+    bundleStarts,
     bundleMark,
     bundlePlatforms,
     targetSelection,
@@ -120,6 +122,7 @@ export async function waitForReloadEvidenceAsync(
     deviceInventory: DeviceInventory;
     timeoutMs: number;
     knownTargetIds: readonly string[];
+    bundleStarts?: ReadonlyMap<string, number>;
     bundleMark: BundleSignalMark;
     /**
      * Which bundles and targets may count: a skipped app's never do (llp/0005 §Target owner), and
@@ -136,11 +139,12 @@ export async function waitForReloadEvidenceAsync(
   const targets = waitForFreshAppConnectionAsync(devServerUrl, {
     timeoutMs,
     knownTargetIds,
+    bundleStarts,
     targetSelection,
     deviceInventory,
     signal: settled.signal,
   }).then((result) => {
-    if (result.freshTargets > 0) {
+    if (result.freshTargets > 0 || result.bundleRestarted) {
       settled.abort();
     }
     return result;
@@ -160,6 +164,7 @@ export async function waitForReloadEvidenceAsync(
   return {
     appsConnected: connection.appsConnected,
     freshTargets: connection.freshTargets,
+    bundleRestarted: connection.bundleRestarted,
     timedOut: connection.timedOut && !observation.observed,
     waitedMs: Date.now() - startedAt,
     bundle: observation,
@@ -208,6 +213,7 @@ export async function observeReloadAsync<Proof extends Label>(
   projectRoot: string,
   {
     prepared,
+    bundleStarts,
     mechanismProof,
     churn,
     attempts,
@@ -215,6 +221,7 @@ export async function observeReloadAsync<Proof extends Label>(
     timeoutMs,
   }: {
     prepared: PreparedRungOne;
+    bundleStarts?: ReadonlyMap<string, number>;
     mechanismProof: Proof | null;
     churn: CommandSocketChurn;
     attempts: readonly ReloadAttempt[];
@@ -240,6 +247,7 @@ export async function observeReloadAsync<Proof extends Label>(
     unwatched == null
       ? await waitForReloadEvidenceAsync(devServerUrl, projectRoot, {
           timeoutMs,
+          bundleStarts: mechanismProof === 'message-socket-peers' ? bundleStarts : undefined,
           knownTargetIds: prepared.targets.map((target) => target.id),
           targetSelection: prepared.targetSelection,
           deviceInventory: prepared.deviceInventory,

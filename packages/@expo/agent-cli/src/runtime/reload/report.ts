@@ -44,7 +44,11 @@ function explainCloudRelaunchRefusal(report: ReloadResultJson): string[] {
   ];
 }
 
-export function printHumanReport(report: ReloadResultJson, options: ReloadOptions): void {
+export function printHumanReport(
+  report: ReloadResultJson,
+  options: ReloadOptions,
+  observed: boolean
+): void {
   const lines = [
     chalk`{bold Reloaded} ${report.reloaded ? chalk.green('yes') : chalk.red('no')}${
       report.method
@@ -96,7 +100,7 @@ export function printHumanReport(report: ReloadResultJson, options: ReloadOption
   // `Reloaded yes`, which reads as a failure inside a success.
   if (
     report.bundlesAfterReload.observed === true ||
-    (report.bundlesAfterReload.observed != null && report.appsReconnected === 0)
+    (report.bundlesAfterReload.observed != null && !observed)
   ) {
     lines.push(
       chalk`{bold Bundle served after} ${
@@ -229,7 +233,7 @@ function unprovedHowLine({
       : `How: ${screenCheck} — and at what the dev server was asked for, with "${PROGRAM_PREFIX} dev:logs".`,
     ...(restartAdvised
       ? [
-          `This project has no captured dev server log, which is where the one usable proof would have been: stop the dev server that runs in a terminal, then start it with ${restartCommands} so its output is recorded.`,
+          `This project has no captured dev server log: stop the dev server that runs in a terminal, then start it with ${restartCommands} so its output is recorded.`,
         ]
       : []),
     ...(cloud
@@ -351,9 +355,7 @@ export function explainReloadFailure(
             : `How: open the app on a device or simulator first ("${PROGRAM_PREFIX} navigate /"), then run this command again. A reload needs an app that is already running: it replaces the JavaScript in one, it does not start one.`,
     ].join('\n');
   }
-  // Two shapes of "not back", and they are told apart by what the target list says. An empty list
-  // is an app that went and did not return; a list holding only the runtime that was there before
-  // the reload is an app that never re-registered. Reporting either as a success is F45.
+  // Peer churn alone leaves the return of the JavaScript runtime unconfirmed.
   if (report.appsConnected === 0) {
     return [
       chalk.red(
@@ -365,9 +367,14 @@ export function explainReloadFailure(
   }
   return [
     chalk.red(
-      `The app reloaded, but its JavaScript had not registered again ${options.timeoutMs}ms later.`
+      `A command socket client reconnected, but the CLI could not confirm that the app ran a new bundle within ${options.timeoutMs}ms.`
     ),
-    `Why: ${report.devServerUrl}/json/list still names ${report.appsConnected === 1 ? 'the same debugger target' : `only the same ${report.appsConnected} debugger targets`} it named before the reload, and the dev server never reuses a target id — so the runtime that answers now is the one from before, not a reloaded one. Its errors and its state describe the run this reload was meant to replace.`,
-    `How: run this command again with a longer --timeout, or run "${smokeBase}" and read the app after it. Do not believe "${PROGRAM_PREFIX} runtime:errors" until a reload reports a reconnected app.`,
+    `Why: ${report.devServerUrl}/json/list still names ${report.appsConnected === 1 ? 'the same debugger target' : `only the same ${report.appsConnected} debugger targets`}. A reload can keep the same target id, so the list alone cannot tell which bundle is running.`,
+    unprovedHowLine({
+      smokeBase,
+      statedPlatform,
+      cloud: options.cloud,
+      bundleLogMissing: state.bundleLogMissing,
+    }),
   ].join('\n');
 }
