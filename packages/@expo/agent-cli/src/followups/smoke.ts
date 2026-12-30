@@ -8,6 +8,7 @@ import type { SmokeAppMismatchKind } from '../smoke/contract';
 import { reconnectEasDevCommand } from '../smoke/suggest';
 import { nativeCrashFollowUps } from './runtime';
 import { brokenBundleFollowUps } from './smokeBundle';
+import { expoGoIncompatibleFollowUps } from './smokeExpoGo';
 import { localDeviceRestartFollowUp, staleBuildFollowUps } from './smokeStaleBuild';
 import { capFollowUps, type FollowUp } from './types';
 
@@ -54,6 +55,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   const onPort = input.port == null ? '' : ` --port ${input.port}`;
   const same = ` --${input.platform}${sameRoute}${onCloud}${onPort}`;
   const otherPlatform = input.platform === 'android' ? 'ios' : 'android';
+  const retry = [PROGRAM_PREFIX, 'smoke', ...input.argv.map(quoteArgument)].join(' ');
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
   // Above the dev-server rows: the same Expo Go will answer the same way for ever.
@@ -100,27 +102,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
       ];
       return capFollowUps(staleBuildFollowUps(input.platform, devArgs, input.serverStopped));
     }
-    return capFollowUps([
-      {
-        id: 'dev-build',
-        command: `${PROGRAM_PREFIX} dev --${input.platform}${onCloud}`,
-        why: 'This project needs a development build to run at all, and that is the command that makes one and starts the dev server for it. Expo Go cannot load its native code, so no reading taken through Expo Go is about this project.',
-      },
-      {
-        id: 'status',
-        command: `${PROGRAM_PREFIX} status`,
-        why: 'Names every reason this project cannot run in Expo Go, which is what decides whether the build above is the whole of what is needed.',
-      },
-      ...(input.screenshotPath
-        ? [
-            {
-              id: 'screenshot',
-              command: `open ${input.screenshotPath}`,
-              why: 'What Expo Go had on screen while it was read, which is evidence about Expo Go rather than about this project.',
-            },
-          ]
-        : []),
-    ]);
+    return capFollowUps(expoGoIncompatibleFollowUps(input, retry));
   }
 
   if (!input.devServerFound) {
@@ -169,7 +151,6 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   }
 
   if (input.bundle?.outcome === 'broken') {
-    const retry = [PROGRAM_PREFIX, 'smoke', ...input.argv.map(quoteArgument)].join(' ');
     return brokenBundleFollowUps(input.bundle.error, retry);
   }
 

@@ -217,8 +217,12 @@ describe(buildSmokeFollowUps, () => {
     // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
     [
       'a project Expo Go cannot run',
-      mismatch('expo-go-incompatible'),
-      ['dev --ios', 'status', shot],
+      { ...mismatch('expo-go-incompatible'), argv: ['--ios', '--route', '/a b', '--no-start'] },
+      [
+        "runtime:stop --ios --app-id host.exp.Exponent && runtime:stop --ios && smoke --ios --route '/a b' --no-start",
+        'status',
+        shot,
+      ],
     ],
     [
       'a project Expo Go cannot run, on Android on EAS',

@@ -22,6 +22,7 @@ import { runSmokePhasesAsync, smokeExitCode } from './phases';
 import { buildSmokeProgress } from './progress';
 import type { SmokeOptions } from './resolveOptions';
 import { isFailingRecord } from './results';
+import { stopExpoGoAndBuildCommand } from './suggest';
 import type { SmokeEnvironmentJson } from './types';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -162,6 +163,9 @@ function explainNextStep(
   if (run.appMismatchKind === 'expo-go-version') {
     // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
     return `${notAFailure} The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.`;
+  }
+  if (run.appMismatchKind === 'expo-go-incompatible' && run.cloudRoute !== 'required') {
+    return `${notAFailure} Looking again reads the same Expo Go. Run "${stopExpoGoAndBuildCommand(options.platform)}", then run this gate again: it opens the development build, and without --no-start it builds one when the device has none.`;
   }
   if (run.appMismatch != null) {
     // @ref llp/0009 §the no-useless-re-run rule.

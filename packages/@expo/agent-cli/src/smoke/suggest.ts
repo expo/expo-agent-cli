@@ -4,6 +4,7 @@
 import { readProjectNativeDirsAsync } from '../project/nativeCode';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
+import { EXPO_GO_APP_ID } from '../runtime/appId';
 
 export function smokeCommand(platform: NativePlatform): string {
   return `${PROGRAM_PREFIX} smoke --${platform}`;
@@ -11,6 +12,15 @@ export function smokeCommand(platform: NativePlatform): string {
 
 export function devCommand(platform: PlanPlatform, flags?: string): string {
   return `${PROGRAM_PREFIX} dev --${platform}${flags ? ` ${flags}` : ''}`;
+}
+
+/**
+ * The second stop ends a build that runs behind Expo Go: iOS suspends that build, and it stays
+ * attached. It exits 0 when no build runs.
+ */
+export function stopExpoGoAndBuildCommand(platform: NativePlatform): string {
+  const stop = `${PROGRAM_PREFIX} runtime:stop --${platform}`;
+  return `${stop} --app-id ${EXPO_GO_APP_ID[platform]} && ${stop}`;
 }
 
 export function reconnectEasDevCommand(platform: NativePlatform, port: string | null): string {

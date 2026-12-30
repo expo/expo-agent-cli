@@ -41,7 +41,8 @@ async function openRoute(
     platform: options.platform,
     devServerUrl,
     devServerUrlSource: options.devServerUrl == null ? 'discovered' : 'flag',
-    routeCheck: options.routeCheck,
+    // With no `--route`, the app opens where it starts, and a project can have no `/`.
+    routeCheck: options.routeCheck && options.route != null,
     command: 'smoke',
     cloud: ctx.cloudRoute.current,
     // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it.
@@ -70,7 +71,7 @@ async function checkAppFitsProject(
   // Only a ruled-out project is a mismatch, not an unknown one (@ref src/project/expoGo §RULES_OUT_EXPO_GO).
   if (decidesAgainstExpoGo(await checkExpoGoCompatibilityAsync(projectRoot)) === false) {
     return {
-      mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project. "${PROGRAM_PREFIX} dev --${options.platform}${ctx.cloudRoute.current === 'required' ? ' --eas' : ''}" makes the development build that can run it`,
+      mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project${ctx.cloudRoute.current === 'required' ? `. "${PROGRAM_PREFIX} dev --${options.platform} --eas" makes the development build that can run it` : ''}`,
       kind: 'expo-go-incompatible' as const,
       note: null,
     };
