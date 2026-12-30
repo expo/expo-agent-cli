@@ -27,14 +27,14 @@ function foundBy(source: DevServerSource): { source: DevServerSource; discovered
  */
 const STATUS_READ_TIMEOUT_MS = 3000;
 
-// @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder — the five steps, what
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder — the steps, what
 // each one proves, and why none may be skipped on the strength of a faster one.
 /**
  * Probe for a dev server. An explicit URL is probed alone (the user named it, so no guessing);
  * without one, 8081 is tried first and, only when it does not answer, the next few ports
  * `expo start` falls back to are scanned in parallel with a short timeout each.
  *
- * A server found by the log or the port scan must prove it is this project's: when `projectRoot`
+ * A server found on 8081 or by the port scan must prove it is this project's: when `projectRoot`
  * is given, the `X-React-Native-Project-Root` header of its `GET /status` is compared with it. A
  * mismatch is a foreign server and the scan goes on; when nothing else matches, the result is
  * unreachable and names the foreign servers in {@link DevServerProbe.foreignServers}. A server that

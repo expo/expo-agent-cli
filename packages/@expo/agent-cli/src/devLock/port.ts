@@ -66,8 +66,8 @@ async function* reportedPorts(
   }
 }
 
-/** The `metro:instantiate` ports in a `2g` JSONL file, in order, written at or after `since` when given. */
-function portsInEventFile(file: string, since: number | undefined): number[] {
+/** The `metro:instantiate` ports in a `2g` JSONL file, in order, written at or after `since`. */
+function portsInEventFile(file: string, since: number): number[] {
   let contents: string;
   try {
     contents = fs.readFileSync(file, 'utf8');
@@ -90,7 +90,7 @@ function portsInEventFile(file: string, since: number | undefined): number[] {
     if (entry._e !== 'metro:instantiate' || typeof entry.port !== 'number') {
       continue;
     }
-    if (since != null && (typeof entry._t !== 'number' || entry._t < since)) {
+    if (typeof entry._t !== 'number' || entry._t < since) {
       continue;
     }
     ports.push(entry.port);
