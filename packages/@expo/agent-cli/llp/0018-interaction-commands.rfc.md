@@ -19,7 +19,7 @@ The eight rules in §Must not lose are the contract. They came from a live spike
 
 ```
 @expo/agent-cli runtime:tree [--all] [--all-screens] [--testID <id>] [--max-nodes <n>] [--json]
-@expo/agent-cli runtime:tap <testID> [--index <n>] [--all-screens] [--verify] [--force] [--json]
+@expo/agent-cli runtime:tap <testID> | --testID <id> [--index <n>] [--all-screens] [--verify] [--force] [--json]
 @expo/agent-cli runtime:type <text> --testID <id> [--submit] [--index <n>] [--force] [--all-screens] [--json]
 @expo/agent-cli runtime:type <testID> <text> [--submit] [--index <n>] [--force] [--all-screens] [--json]
 ```
@@ -153,7 +153,7 @@ node with a handler and no testID is still a row, grouped by its own fiber ident
 row's `handlers` are the element's own, never an ancestor's. `runtime:tap` walks up when
 the group has no `onPress` and no switch, and says `handlerOutsideMatch: true` about it.
 The row's `value` is the first boolean `value` of the group, or null: the state of a
-switch.
+switch. A `Switch` with a testID and no `value` prop is `false`.
 
 `nodeCount` is what came back. `nodesBeforeTruncation` is what the projection produced.
 
@@ -195,11 +195,14 @@ and a real touch calls `onValueChange(!value)`. `runtime:tap` makes the same cal
 looks for its handler in this order:
 
 1. `onPress` on a fiber of the group.
-2. A fiber of the group with an `onValueChange` function and a boolean `value`.
+2. A fiber of the group with an `onValueChange` function and a boolean `value`. A `Switch`
+   with no `value` prop is one too: React Native shows it as off, and a touch calls
+   `onValueChange(true)`.
 3. `onPress` on an ancestor.
 
 Rule 2 is before rule 3: a touch on a switch in a pressable row toggles the switch and
-does not press the row. The `value` must be a boolean. A `Slider` has a number `value`,
+does not press the row. When a tap has a handler to call, `runtime:tree --testID` names
+that handler. The `value` must be a boolean. A `Slider` has a number `value`,
 and a `Picker` has none, so a tap has no argument to give them. They are refused as
 `no-handler`. A disabled switch is refused like a disabled button.
 

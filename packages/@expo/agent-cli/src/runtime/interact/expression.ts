@@ -253,9 +253,32 @@ const PRELUDE = `
   }
 
   /**
+   * A switch's state: the boolean \`value\` prop, or null.
+   *
+   * React Native shows a \`Switch\` with no \`value\` as off, and only its host view says so: in
+   * \`value\` on iOS, in \`on\` on Android. So a fiber with \`onValueChange\` and no state of its own
+   * takes the state below it, up to the next fiber that has \`onValueChange\` itself.
+   */
+  function booleanValueOf(f) {
+    var p = propsOf(f);
+    if (!p) return null;
+    if (typeof p.value === 'boolean') return p.value;
+    var target = testIDOf(f);
+    if (typeof p.onValueChange !== 'function' || target == null) return null;
+    var group = groupOf(f, target);
+    for (var i = 1; i < group.length; i++) {
+      var below = propsOf(group[i].f);
+      if (typeof below.onValueChange === 'function') return null;
+      if (typeof below.value === 'boolean') return below.value;
+      if (typeof below.on === 'boolean') return below.on;
+    }
+    return null;
+  }
+
+  /**
    * What \`runtime:tap\` calls: the group's \`onPress\`, else its switch, else an ancestor's \`onPress\`.
    *
-   * A switch is a fiber of the group with an \`onValueChange\` function and a boolean \`value\`.
+   * A switch is a fiber of the group with an \`onValueChange\` function and a boolean state.
    * Never an ancestor's: a touch on a switch in a pressable row does not press the row
    * (llp/0018-interaction-commands.rfc.md §A tap on a switch toggles it).
    */
@@ -264,17 +287,12 @@ const PRELUDE = `
     if (press && !press.outside) return press;
     for (var i = 0; i < group.length; i++) {
       var p = propsOf(group[i].f);
-      if (p && typeof p.onValueChange === 'function' && typeof p.value === 'boolean') {
-        return { f: group[i].f, outside: false, prop: 'onValueChange', next: !p.value };
+      var state = booleanValueOf(group[i].f);
+      if (p && typeof p.onValueChange === 'function' && state != null) {
+        return { f: group[i].f, outside: false, prop: 'onValueChange', next: !state };
       }
     }
     return press;
-  }
-
-  /** A switch's state: the boolean \`value\` prop, or null. */
-  function booleanValueOf(f) {
-    var p = propsOf(f);
-    return p && typeof p.value === 'boolean' ? p.value : null;
   }
 
   /**
@@ -530,18 +548,17 @@ export function buildTreeExpression({
       var element = elements[mi];
       var group = groupOf(element.f, TARGET);
       var disabled = groupDisabledOn(group);
-      var handler = null;
-      var handlerName = null;
+      // The tap's own search first, so this row names the handler that a tap calls.
+      var handler = findTapHandler(group);
       for (var hi = 0; hi < HANDLER_PROPS.length && !handler; hi++) {
         handler = findHandler(group, HANDLER_PROPS[hi]);
-        if (handler) handlerName = HANDLER_PROPS[hi];
       }
       matches.push({
         index: mi,
         component: nameOf(element.f),
         screen: element.s,
         groupSize: group.length,
-        handler: handlerName,
+        handler: handler ? handler.prop : null,
         handlerOn: handler ? nameOf(handler.f) : null,
         handlerOutsideMatch: handler ? handler.outside : null,
         disabled: disabled != null,

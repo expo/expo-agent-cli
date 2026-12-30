@@ -769,71 +769,129 @@ describe('the focus filter in an expo-router 58 app', () => {
 // sat between 128 and 152.
 // @ref llp/0018-interaction-commands.rfc.md §A tap on a switch toggles it — dogfood N2-38.
 describe('a tap on a switch', () => {
-  /** A React Native `Switch` over its host view, the way RN 0.88 renders it on iOS. */
-  function switchSpec(props: Record<string, unknown>): FiberSpec {
+  /** A React Native `Switch` over its host view: iOS puts the state in `value`, Android in `on`. */
+  function switchSpec(props: Record<string, unknown>, host: 'ios' | 'android' = 'ios'): FiberSpec {
+    const state = props.value === true;
     return {
       name: 'Switch',
       props: { testID: 'reminders', ...props },
       children: [
-        { name: 'RCTSwitch', props: { testID: 'reminders', value: props.value === true } },
+        host === 'ios'
+          ? { name: 'RCTSwitch', props: { testID: 'reminders', value: state } }
+          : { name: 'AndroidSwitch', host: true, props: { testID: 'reminders', on: state } },
       ],
     };
   }
 
-  it.each([
-    {
-      shape: 'off',
-      props: { value: false },
-      row: false,
-      handler: 'onValueChange',
-      toggledTo: true,
-    },
-    { shape: 'on', props: { value: true }, row: false, handler: 'onValueChange', toggledTo: false },
+  /** An app component that takes `onValueChange` too, and gives it to the switch in a new shape. */
+  const inWrapper = (control: FiberSpec): FiberSpec => ({
+    name: 'SettingRow',
+    props: { testID: 'reminders', onValueChange: () => {} },
+    children: [control],
+  });
+  const calls: string[] = [];
+  beforeEach(() => {
+    calls.length = 0;
+  });
+  const inPressable = (control: FiberSpec): FiberSpec => ({
+    name: 'Pressable',
+    props: { onPress: () => calls.push('row'), onLongPress: () => calls.push('row') },
+    children: [control],
+  });
+
+  interface SwitchCase {
+    shape: string;
+    props?: Record<string, unknown>;
+    host?: 'ios' | 'android';
+    around?: (control: FiberSpec) => FiberSpec;
+    call: string;
+    toggledTo: boolean | null;
+    handlerOn?: string;
+  }
+
+  it.each<SwitchCase>([
+    { shape: 'off', props: { value: false }, call: 'onValueChange(true)', toggledTo: true },
+    { shape: 'on', props: { value: true }, call: 'onValueChange(false)', toggledTo: false },
     {
       shape: 'in a pressable row',
       props: { value: false },
-      row: true,
-      handler: 'onValueChange',
+      around: inPressable,
+      call: 'onValueChange(true)',
       toggledTo: true,
     },
     {
       shape: 'with its own onPress',
-      props: { value: false, onPress: true },
-      row: false,
-      handler: 'onPress',
+      props: { value: false, onPress: () => calls.push('onPress') },
+      call: 'onPress',
       toggledTo: null,
     },
-  ])(`calls $handler on a switch $shape`, ({ props, row, handler, toggledTo }) => {
-    const calls: unknown[][] = [];
-    const record =
-      (name: string) =>
-      (...args: unknown[]) => {
-        calls.push([name, ...args]);
-      };
-    const { onPress, ...rest } = props as { onPress?: boolean; value: boolean };
-    const control = switchSpec({
-      ...rest,
-      onValueChange: record('onValueChange'),
-      ...(onPress ? { onPress: record('onPress') } : {}),
-    });
-    const tree: FiberSpec = row
-      ? { name: 'Pressable', props: { onPress: record('row') }, children: [control] }
-      : control;
+    // React Native shows a switch with no `value` as off, and a touch calls onValueChange(true).
+    { shape: 'with no value, iOS', call: 'onValueChange(true)', toggledTo: true },
+    {
+      shape: 'with no value, Android',
+      host: 'android',
+      call: 'onValueChange(true)',
+      toggledTo: true,
+    },
+    {
+      shape: 'with no value, in a pressable row',
+      around: inPressable,
+      call: 'onValueChange(true)',
+      toggledTo: true,
+    },
+    {
+      shape: 'in a component that has onValueChange and no value',
+      props: { value: true },
+      around: inWrapper,
+      call: 'onValueChange(false)',
+      toggledTo: false,
+    },
+    {
+      shape: 'that names its state `checked`, over a toggle with `value`',
+      props: { checked: true },
+      around: ({ props }) => ({
+        name: 'FormSwitch',
+        props,
+        children: [{ name: 'Toggle', props: { testID: 'reminders', value: true } }],
+      }),
+      call: 'onValueChange(false)',
+      toggledTo: false,
+      handlerOn: 'FormSwitch',
+    },
+  ])(`calls what runtime:tree --testID names: $call on a switch $shape`, (testCase) => {
+    const {
+      props,
+      host,
+      around = (control) => control,
+      call,
+      toggledTo,
+      handlerOn = 'Switch',
+    } = testCase;
+    const tree = around(
+      switchSpec(
+        { ...props, onValueChange: (next: unknown) => calls.push(`onValueChange(${next})`) },
+        host
+      )
+    );
+    const found = {
+      handler: toggledTo == null ? 'onPress' : 'onValueChange',
+      handlerOn,
+      handlerOutsideMatch: false,
+    };
 
+    const preview = against<TreeAnswer>(
+      tree,
+      buildTreeExpression({ full: false, allScreens: true, testID: 'reminders', maxNodes: 200 })
+    );
+    restore?.();
     const answer = against<CallAnswer & { toggledTo: boolean | null }>(
       tree,
       buildTapExpression({ testID: 'reminders', index: null, allScreens: true, force: false })
     );
 
-    expect(answer).toMatchObject({
-      called: true,
-      handler,
-      handlerOn: 'Switch',
-      handlerOutsideMatch: false,
-      toggledTo,
-    });
-    expect(calls.map((call) => call[0])).toEqual([handler]);
-    if (toggledTo != null) expect(calls[0]?.[1]).toBe(toggledTo);
+    expect(preview.matches).toMatchObject([found]);
+    expect(answer).toMatchObject({ called: true, ...found, toggledTo });
+    expect(calls).toEqual([call]);
   });
 
   it(`refuses a Slider, whose value is a number a tap has no argument for`, () => {
@@ -845,17 +903,27 @@ describe('a tap on a switch', () => {
     expect(answer).toMatchObject({ called: false, reason: 'no-handler', toggledTo: null });
   });
 
-  it(`shows the switch state as the row's value, which --verify compares`, () => {
-    const answer = against<TreeAnswer>(
-      { name: 'Root', props: {}, children: [switchSpec({ value: true, onValueChange: () => {} })] },
-      buildSnapshotExpression({ allScreens: true, maxNodes: 200 })
-    );
+  it.each([
+    { shape: 'on', props: { value: true }, host: 'ios', value: true },
+    { shape: 'with no value, Android', props: {}, host: 'android', value: false },
+  ] as const)(
+    `shows the state of a switch $shape as the row's value, which --verify compares`,
+    ({ props, host, value }) => {
+      const answer = against<TreeAnswer>(
+        {
+          name: 'Root',
+          props: {},
+          children: [switchSpec({ ...props, onValueChange: () => {} }, host)],
+        },
+        buildSnapshotExpression({ allScreens: true, maxNodes: 200 })
+      );
 
-    expect(answer.nodes.find((node) => node.testID === 'reminders')).toMatchObject({
-      handlers: ['onValueChange'],
-      value: true,
-    });
-  });
+      expect(answer.nodes.find((node) => node.testID === 'reminders')).toMatchObject({
+        handlers: ['onValueChange'],
+        value,
+      });
+    }
+  );
 });
 
 describe('the projections', () => {
@@ -957,6 +1025,15 @@ describe('the projections', () => {
       handlerOn: 'Pressable',
       disabled: false,
     });
+  });
+
+  it(`names the handler of an element that a tap cannot drive, such as an input`, () => {
+    const answer = against<TreeAnswer>(
+      { name: 'TextInput', props: { testID: 'title', onChangeText: () => {} } },
+      buildTreeExpression({ full: false, allScreens: true, testID: 'title', maxNodes: 200 })
+    );
+
+    expect(answer.matches).toMatchObject([{ handler: 'onChangeText', handlerOn: 'TextInput' }]);
   });
 
   it(`reports no match for a testID the screen does not carry`, () => {
