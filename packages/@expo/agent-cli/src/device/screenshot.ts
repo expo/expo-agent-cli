@@ -20,7 +20,7 @@ import fs from 'fs';
 import path from 'path';
 
 import type { DeviceBackend } from '../navigate/device';
-import { quoteArgument } from '../utils/consent';
+import { shellLine, shellWord } from '../utils/shellLine';
 import { resolveSpawnTarget } from '../utils/windowsShim';
 import { resolveAdb, type AdbResolution } from './adb';
 import {
@@ -63,7 +63,7 @@ export interface BuildScreenshotCommandParams {
    * A screenshot on a machine with the SDK installed and nothing on `PATH` used to report
    * `"adb" could not be run` and hand back no picture (F49); this is what stops that.
    */
-  adb?: AdbResolution;
+  adb?: Pick<AdbResolution, 'bin'>;
 }
 
 /**
@@ -91,12 +91,26 @@ export function buildScreenshotCommand({
     bin,
     args,
     output: 'stdout',
-    display: `${shellLine([bin, ...args])} > ${quoteArgument(filePath)}`,
+    display: `${shellLine([bin, ...args])} > ${shellWord(filePath)}`,
   };
 }
 
-function shellLine(argv: string[]): string {
-  return argv.map(quoteArgument).join(' ');
+/** The line that takes `screen.png` by hand, on the device that a command used. */
+export function screenshotLine({
+  backend,
+  platform,
+  deviceId,
+  adbPath,
+}: {
+  backend: DeviceBackend;
+  platform: ScreenshotPlatform;
+  deviceId: string;
+  adbPath: string;
+}): string {
+  const filePath = 'screen.png';
+  return backend === 'cloud'
+    ? cloudExecCommand(buildCloudScreenshotArgs({ filePath }))
+    : buildScreenshotCommand({ platform, deviceId, filePath, adb: { bin: adbPath } }).display;
 }
 
 export interface ScreenshotResult {

@@ -1,7 +1,7 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Choice
 import type { LastDevRequest } from '../dev/lastRequest';
 import { PROGRAM_PREFIX } from '../programName';
-import { quoteArgument } from '../utils/consent';
+import { quoteArgument } from '../utils/shellLine';
 import { isPlatformFlag } from './platformFlags';
 import type { PlanPlatform } from './types';
 

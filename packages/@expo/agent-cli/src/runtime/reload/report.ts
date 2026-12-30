@@ -37,10 +37,10 @@ function explainCloudRelaunchRefusal(report: ReloadResultJson): string[] {
   if (failed == null) {
     return [];
   }
-  const appId = /relaunched (\S+)/.exec(failed.reason)?.[1] ?? 'the app';
+  const appId = /relaunched (\S+)/.exec(failed.reason)?.[1] ?? '<app-id>';
   return [
     `Whether the app is still on the screen is not known: the relaunch verb terminates the app before it launches it, so a refusal may have left the session with nothing running — and the controller does not say which half it got to.`,
-    `To put it back by hand, run "${cloudExecCommand(['open', appId === 'the app' ? '<app-id>' : appId, '--platform', report.platform ?? 'ios'])}" — opening the application id rather than a deep link avoids the "Open in Expo Go?" dialog that nothing can answer on a cloud device. "${easCommandPrefix()} simulator:stop --id ${report.deviceId ?? '<session-id>'}" ends the session and its billing.`,
+    `To put it back by hand, run "${cloudExecCommand(['open'])} ${appId} --platform ${report.platform ?? 'ios'}" — opening the application id rather than a deep link avoids the "Open in Expo Go?" dialog that nothing can answer on a cloud device. "${easCommandPrefix()} simulator:stop --id ${report.deviceId ?? '<session-id>'}" ends the session and its billing.`,
   ];
 }
 

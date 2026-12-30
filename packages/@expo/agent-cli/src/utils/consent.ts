@@ -13,33 +13,10 @@
 // options, which is the only form guaranteed to hold flags this command never learned to name.
 
 import { PROGRAM_PREFIX } from '../programName';
+import { quoteArgument } from './shellLine';
 
 /** The flag, and the short form the parsers accept for it. */
 const YES_FLAGS = new Set(['--yes', '-y']);
-
-/**
- * Characters that make a shell do something other than pass the word through.
- *
- * Kept deliberately wide: the cost of quoting a word that did not need it is an extra pair of
- * quotes in a line that still runs, and the cost of missing one is a line that runs *something
- * else*.
- */
-const NEEDS_QUOTING = /[^\w@%+=:,./-]/;
-
-/** Characters that a shell still acts on inside double quotes. */
-const ACTIVE_IN_DOUBLE_QUOTES = /["$`\\!]/;
-
-/** One argument, as a shell would have to be given it to arrive unchanged. */
-export function quoteArgument(argument: string): string {
-  if (argument !== '' && !NEEDS_QUOTING.test(argument)) {
-    return argument;
-  }
-  // Easier to read than '\'' around each single quote, which every `adb shell` value has.
-  if (argument.includes("'") && !ACTIVE_IN_DOUBLE_QUOTES.test(argument)) {
-    return `"${argument}"`;
-  }
-  return `'${argument.replace(/'/g, `'\\''`)}'`;
-}
 
 /**
  * The command that runs what this run stopped short of: the caller's own invocation, plus `--yes`.

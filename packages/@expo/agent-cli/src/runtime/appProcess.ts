@@ -11,7 +11,6 @@
 import { resolveAdb, type AdbResolution } from '../device/adb';
 import {
   buildCloudStopAppArgs,
-  cloudExecArgs,
   cloudExecCommand,
   readControllerError,
   stopAppOnCloudSimulatorAsync,
@@ -57,17 +56,7 @@ export function buildStopAppCommand({
   deviceId,
   appId,
   adb,
-  backend,
-  projectRoot,
-}: StopAppParams): StopAppCommand {
-  if (backend === 'cloud') {
-    const verb = buildCloudStopAppArgs({ appId });
-    return {
-      bin: 'eas',
-      args: cloudExecArgs(verb),
-      display: cloudExecCommand(verb, projectRoot),
-    };
-  }
+}: Omit<StopAppParams, 'backend' | 'projectRoot'>): StopAppCommand {
   const command: StopAppCommand =
     platform === 'ios'
       ? { bin: 'xcrun', args: ['simctl', 'terminate', deviceId, appId], display: '' }
@@ -214,10 +203,9 @@ async function probeAndroidProcessAsync(
  * here (llp/0005 §Cloud simulator).
  */
 async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult> {
-  const { display } = buildStopAppCommand(params);
   if (params.projectRoot == null) {
     return {
-      command: display,
+      command: cloudExecCommand(buildCloudStopAppArgs({ appId: params.appId })),
       ok: false,
       wasRunning: null,
       reason:
@@ -240,7 +228,7 @@ async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult
   }
   if (result.spawnError) {
     return {
-      command: display,
+      command: result.command,
       ok: false,
       wasRunning: null,
       reason: `could not run "${result.command}": ${result.spawnError}; ${EAS_RUNNER_RECOVERY}`,
@@ -251,7 +239,7 @@ async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult
     // than a guess about the argv.
     const controller = readControllerError(`${result.stderr}\n${result.stdout}`);
     return {
-      command: display,
+      command: result.command,
       ok: false,
       wasRunning: null,
       reason: controller
@@ -259,7 +247,7 @@ async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult
         : result.stderr.trim() || result.stdout.trim() || `exit code ${result.exitCode}`,
     };
   }
-  return { command: display, ok: true, wasRunning: null, reason: null };
+  return { command: result.command, ok: true, wasRunning: null, reason: null };
 }
 
 /** Whether the controller's close only ran out of time waiting for the app to go. */

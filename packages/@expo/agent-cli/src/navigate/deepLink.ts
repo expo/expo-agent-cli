@@ -8,13 +8,7 @@ import path from 'path';
 
 import { adbNotRunnableError, resolveAdb, type AdbResolution } from '../device/adb';
 import { approveSchemeForUrlAsync } from '../device/approveScheme';
-import {
-  buildCloudOpenUrlArgs,
-  cloudExecArgs,
-  cloudExecCommand,
-  easCliMissingError,
-  openUrlOnCloudSimulatorAsync,
-} from '../device/cloudSimulator';
+import { easCliMissingError, openUrlOnCloudSimulatorAsync } from '../device/cloudSimulator';
 import { PROGRAM_PREFIX } from '../programName';
 import {
   configOf,
@@ -23,7 +17,7 @@ import {
   type ProjectExpoConfig,
 } from '../project/appConfig';
 import { hostPlatform } from '../smoke/suggest';
-import { quoteArgument } from '../utils/consent';
+import { shellLine } from '../utils/shellLine';
 import { CommandError } from '../utils/errors';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import type { DeviceBackend } from './device';
@@ -368,6 +362,9 @@ export interface BuildOpenUrlCommandParams {
    * still opens the link (F49).
    */
   adb?: AdbResolution;
+}
+
+export interface OpenUrlParams extends BuildOpenUrlCommandParams {
   /**
    * Which device layer this link is opened on. Defaults to the local one for the platform.
    *
@@ -383,7 +380,7 @@ export interface BuildOpenUrlCommandParams {
 }
 
 /**
- * Build the device command that opens a URL.
+ * Build the local device command that opens a URL.
  *
  * iOS uses `xcrun simctl openurl`. Android uses an ACTION_VIEW intent through `adb shell am
  * start` — unless {@link BuildOpenUrlCommandParams.launchActivity} names an activity, and then the
@@ -396,18 +393,8 @@ export function buildOpenUrlCommand({
   url,
   appId,
   adb,
-  backend,
-  projectRoot,
   launchActivity,
 }: BuildOpenUrlCommandParams): OpenUrlCommand {
-  if (backend === 'cloud') {
-    const verb = buildCloudOpenUrlArgs({ url, platform });
-    return {
-      bin: 'eas',
-      args: cloudExecArgs(verb),
-      display: cloudExecCommand(verb, projectRoot),
-    };
-  }
   const command: OpenUrlCommand =
     platform === 'ios'
       ? { bin: 'xcrun', args: ['simctl', 'openurl', deviceId, url], display: '' }
@@ -435,7 +422,7 @@ export function buildOpenUrlCommand({
         };
   // The Android values already hold the quotes for the device shell. The reader's shell removes one
   // pair, so the printed line needs its own.
-  command.display = [command.bin, ...command.args].map(quoteArgument).join(' ');
+  command.display = shellLine([command.bin, ...command.args]);
   return command;
 }
 
@@ -452,11 +439,7 @@ export interface OpenUrlResult {
  * Never throws for a non-zero exit code; the caller reports the device output. A device tool that
  * is not installed is a `CommandError`, because there is nothing the output can say about it.
  */
-export async function openUrlOnDeviceAsync(
-  params: BuildOpenUrlCommandParams
-): Promise<OpenUrlResult> {
-  const { bin, args, display } = buildOpenUrlCommand(params);
-
+export async function openUrlOnDeviceAsync(params: OpenUrlParams): Promise<OpenUrlResult> {
   if (params.backend === 'cloud') {
     if (params.projectRoot == null) {
       throw new CommandError(
@@ -476,7 +459,7 @@ export async function openUrlOnDeviceAsync(
       throw easCliMissingError();
     }
     return {
-      command: display,
+      command: result.command,
       stdout: result.stdout,
       stderr: result.stderr,
       exitCode: result.exitCode,
@@ -503,6 +486,7 @@ export async function openUrlOnDeviceAsync(
     });
   }
 
+  const { bin, args, display } = buildOpenUrlCommand(params);
   const { stdout, stderr, exitCode, spawnError } = await spawnCaptureAsync(bin, args);
 
   if (spawnError) {
@@ -524,7 +508,7 @@ export async function openUrlOnDeviceAsync(
   return { command: display, stdout, stderr, exitCode };
 }
 
-/** Quote a value for a POSIX shell, including the shell that `adb shell` starts on the device. */
+/** Quote a value for the shell that `adb shell` starts on the device. */
 export function quoteForDeviceShell(value: string): string {
   return `'${value.split("'").join(`'\\''`)}'`;
 }

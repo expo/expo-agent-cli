@@ -28,7 +28,7 @@ import type { OutcomeExitCode } from '../exitCodes';
 import { PROGRAM_PREFIX } from '../programName';
 
 import type { Command } from '../types';
-import { quoteArgument } from '../utils/consent';
+import { shellLine } from '../utils/shellLine';
 import { easCliInvocation } from '../utils/easCli';
 import { getExpoHomeDirectory } from '../utils/expoHome';
 import { type Invoker } from '../utils/invoker';
@@ -210,15 +210,7 @@ export function sessionFilePath(): string {
  * not, and `bunx eas-cli` is a line that can be pasted.
  */
 export function authCliLabel({ command, prefixArgs, runner }: AuthCli): string {
-  const argv = [runner ?? command, ...prefixArgs];
-  if (process.platform === 'win32') {
-    // PowerShell requires its call operator for a quoted executable.
-    const words = argv.map((arg) =>
-      /^[\w./\\:-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "''")}'`
-    );
-    return (words[0] === argv[0] ? '' : '& ') + words.join(' ');
-  }
-  return argv.map(quoteArgument).join(' ');
+  return shellLine([runner ?? command, ...prefixArgs]);
 }
 
 /**

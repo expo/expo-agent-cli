@@ -295,7 +295,7 @@ An EAS session belongs to the worktree that started it. The registry records whi
 
 - Every cloud device verb carries the selected session id to execution. `eas simulator:exec` loads `.env.eas-simulator` and starts a local guard with that environment. The guard starts the controller only when the loaded `EAS_SIMULATOR_SESSION_ID` equals the selected id. Else it exits 20, starts nothing, and the run refuses `CLOUD_SESSION_MISMATCH` with both ids (`selectedSessionId`, `loadedSessionId`) and the How line `dev:stop --eas`.
 - The guard checks the environment the controller gets, so a dotenv another run replaces during the command cannot change the session.
-- The screenshot never throws: a mismatch is its reason for no picture. A report's `command` is the logical `eas simulator:exec npx agent-device@latest …`, not the guard.
+- The screenshot never throws: a mismatch is its reason for no picture. A report's `command` is the logical `simulator:exec npx agent-device@latest …` after the resolved EAS CLI runner, quoted for a shell, not the guard.
 
 ### Session discovery
 

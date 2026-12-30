@@ -44,7 +44,7 @@ import path from 'path';
 
 import { classifySubprocessFailure } from '../needsHuman/detect';
 import { PROGRAM_PREFIX } from '../programName';
-import { quoteArgument } from '../utils/consent';
+import { shellLine } from '../utils/shellLine';
 import {
   easCliArgs,
   easCliLabel,
@@ -100,14 +100,9 @@ export function cloudExecArgs(controllerArgv: string[]): string[] {
   return ['simulator:exec', 'npx', AGENT_DEVICE_SPEC, ...controllerArgv];
 }
 
-/**
- * The same command as one line for a shell. Every argument is quoted: a path can hold a space, and
- * a deep link can hold `&`.
- */
+/** The same command as one line for the shell of the reader. */
 export function cloudExecCommand(controllerArgv: string[], projectRoot?: string): string {
-  return [easCommandPrefix(projectRoot), ...cloudExecArgs(controllerArgv).map(quoteArgument)].join(
-    ' '
-  );
+  return `${easCommandPrefix(projectRoot)} ${shellLine(cloudExecArgs(controllerArgv))}`;
 }
 
 /**
@@ -796,7 +791,7 @@ async function runEasAsync(
     // How a person would reproduce the step. The runner and the package spec, not a bare `eas`:
     // that used to be the honest short form of a resolved binary, and is now the name of a command
     // the machine may not have (`src/utils/easCli.ts`).
-    command: [easCliLabel(cli), ...display.map(quoteArgument)].join(' '),
+    command: `${easCliLabel(cli)} ${shellLine(display)}`,
     stdout,
     stderr,
     exitCode,

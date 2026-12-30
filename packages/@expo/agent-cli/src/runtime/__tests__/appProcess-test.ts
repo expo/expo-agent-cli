@@ -1,7 +1,6 @@
 import { vol } from 'memfs';
 import path from 'path';
 
-import { cloudExecCommand } from '../../device/cloudSimulator';
 import { buildStopAppCommand, looksLikeNotRunning, stopAppOnDeviceAsync } from '../appProcess';
 import { mockSpawnAlways, mockSpawnQueue } from '../../utils/__tests__/fakeSpawn';
 
@@ -129,16 +128,6 @@ describe('stopping the app on a cloud simulator session', () => {
     backend: 'cloud' as const,
     projectRoot: '/project',
   };
-
-  // The named app, and nothing that would stop the billed machine.
-  it(`closes the named app through the session controller`, () => {
-    const command = buildStopAppCommand(cloudParams);
-
-    expect(command.display).toBe(cloudExecCommand(['close', 'host.exp.Exponent'], '/project'));
-    expect(command.display).not.toContain('--shutdown');
-    expect(command.display).not.toContain('simctl');
-    expect(command.display).not.toContain('adb');
-  });
 
   it(`reports the verb as having run when the controller closed the app`, async () => {
     cloudProject();

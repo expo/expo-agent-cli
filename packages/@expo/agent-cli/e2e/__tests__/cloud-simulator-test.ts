@@ -137,7 +137,11 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
 
-    const result = await navigateCloud(projectRoot);
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['navigate', '/notes?id=1&tab=2', '--eas', '--scheme', 'myapp', '--no-wait-attach', '--json'],
+      { reject: false }
+    );
 
     expect(result.exitCode).toBe(0);
 
@@ -164,19 +168,19 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
       'npx',
       'agent-device@latest',
       'open',
-      'myapp://notes',
+      'myapp://notes?id=1&tab=2',
       '--platform',
       'ios',
     ]);
 
-    const report = JSON.parse(result.stdout);
-    expect(report).toMatchObject({
+    expect(JSON.parse(result.stdout)).toMatchObject({
       deviceBackend: 'cloud',
       platform: 'ios',
       deviceId: 'sess-e2e',
-      url: 'myapp://notes',
+      url: 'myapp://notes?id=1&tab=2',
+      command:
+        "npx --yes eas-cli simulator:exec npx agent-device@latest open 'myapp://notes?id=1&tab=2' --platform ios",
     });
-    expect(report.command).toContain('simulator:exec');
   });
 
   // A session is created for one platform and keeps it: the URL shape and the attach check both
