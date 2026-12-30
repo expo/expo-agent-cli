@@ -161,7 +161,7 @@ const PRELUDE = `
    */
   function walkAll(visit) {
     for (var ri = 0; ri < roots.length; ri++) {
-      var stack = [{ f: roots[ri].current, d: 0, unfocused: false, screen: null }];
+      var stack = [{ f: roots[ri].current, d: 0, unfocused: false, screen: null, owner: null }];
       while (stack.length) {
         var e = stack.pop();
         var unfocused = e.unfocused;
@@ -177,11 +177,16 @@ const PRELUDE = `
             focusedScreenDepth = e.d;
           }
         }
-        visit(e.f, e.d, unfocused, screen);
+        visit(e.f, e.d, unfocused, screen, e.owner);
+        // Passed down rather than read up from \`return\`, which can reach a stale parent.
+        var ownID = testIDOf(e.f);
+        var owner = ownID != null ? ownID : e.owner;
         var kids = [];
         for (var c = e.f.child; c; c = c.sibling) kids.push(c);
         for (var i = kids.length - 1; i >= 0; i--) {
-          stack.push({ f: kids[i], d: e.d + 1, unfocused: unfocused, screen: screen });
+          stack.push({
+            f: kids[i], d: e.d + 1, unfocused: unfocused, screen: screen, owner: owner
+          });
         }
       }
     }
@@ -507,6 +512,8 @@ export interface TreeExpressionOptions {
   testID: string | null;
   /** How many nodes to report before truncating. */
   maxNodes: number | null;
+  /** Name the element that contains each untagged node, as `within`. Off by default. */
+  owners?: boolean;
 }
 
 /**
@@ -520,16 +527,18 @@ export function buildTreeExpression({
   allScreens,
   testID,
   maxNodes,
+  owners = false,
 }: TreeExpressionOptions): string {
   return `(function () {${PRELUDE}
   var FULL = ${literal(full)};
   var ALL_SCREENS = ${literal(allScreens)};
   var TARGET = ${literal(testID)};
   var MAX = ${literal(maxNodes)};
+  var OWNERS = ${literal(owners)};
 
   var raw = [];
-  walkAll(function (f, d, unfocused, screen) {
-    raw.push({ f: f, d: d, u: unfocused, s: screen });
+  walkAll(function (f, d, unfocused, screen, owner) {
+    raw.push({ f: f, d: d, u: unfocused, s: screen, o: owner });
   });
 
   // A focus filter is only applied when focus was *established*. Where it was not, the honest
@@ -551,6 +560,7 @@ export function buildTreeExpression({
       // is (F69). Every fiber below it is part of the row that fiber produced.
       if (id != null && insideSameElement(entry.f, id)) continue;
       var node = projectElement(entry);
+      if (OWNERS && id == null && entry.o != null) node.within = entry.o;
       if (keep(node, FULL)) nodes.push(node);
     }
   } else {
@@ -625,7 +635,13 @@ export function buildTreeExpression({
  * Compare the complete projection. The report limits the diff after both walks.
  */
 export function buildSnapshotExpression({ allScreens }: { allScreens: boolean }): string {
-  return buildTreeExpression({ full: true, allScreens, testID: null, maxNodes: null });
+  return buildTreeExpression({
+    full: true,
+    allScreens,
+    testID: null,
+    maxNodes: null,
+    owners: true,
+  });
 }
 
 export interface CallExpressionOptions {

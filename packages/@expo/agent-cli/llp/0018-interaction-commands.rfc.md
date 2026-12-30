@@ -87,7 +87,7 @@ this section.
 
 ## Eight shipped decisions
 
-1. `--max-nodes` defaults to 200. A flag alone is not a bound, because the size of an
+1. `--max-nodes` defaults to 200 for a tree. A flag alone is not a bound, because the size of an
    unbounded report is a property of the app. The spike's full projection of one screen
    was 12 KB, and 241 KB with 300 more list rows. 200 is far above what a normal screen
    produces and still bounds the pathological one. A run that hits it says
@@ -175,23 +175,29 @@ A pre-scan of the caller's argv catches `--index` and `--max-nodes` values match
 ## What `--verify` claims
 
 It compares the full projection before and after the tap, including nodes beyond the
-tree listing limit. Tagged nodes are paired by testID and by occurrence for repeated
-testIDs. Untagged text is compared by content, component and screen, with one entry per
-occurrence. Changed untagged text appears as an addition and a removal. A change of the
-boolean `value` of a switch is reported for both.
+tree listing limit. Tagged nodes are paired by testID, and by occurrence for repeated
+testIDs. An untagged text belongs to the nearest tagged element that contains it. It is
+compared by content, component, screen and that element, with one entry per occurrence.
+Changed untagged text appears as an addition and a removal, and each entry names the
+element as `within`. Thus a check mark that moves to another option names both options.
+A change of the boolean `value` of a switch is in `changedValue`.
 
 `reordered: true` means that nodes in both walks changed their relative order, for example
-after a sort. Text output says "Row order changed." The field is absent in every other case,
-and it does not say which node moved. An insertion or a removal alone is not a reorder. A
-repeated entry whose count changed is not compared, because the walks cannot show which
-occurrence stayed.
+after a sort. Text output says "Row order changed." The field does not say which node
+moved. An insertion or a removal alone is not a reorder. A repeated entry whose count
+changed is not compared, because the walks cannot show which occurrence stayed. Rows that
+carry their text on one repeated testID, or a testID made from their position, are the same
+elements after a sort, so a sort of them is reported as text changes. A mark that moves
+between rows with no testID is reported as a reorder, because nothing tells the rows apart.
 
-`changed: false` means the walks found no difference. The handler may still have made
-a network call or changed something outside this projection.
+`changed: false` means that no element, text, switch value or row order changed. The handler may still
+have changed another prop, such as `disabled`, made a network call, or changed something
+outside this projection.
 
 `--max-nodes` limits the number of diff entries shown and defaults to 20 for tap
-verification. A size limit also applies to the reported details. Text and JSON report
-how many entries were omitted, and `changed` includes those entries.
+verification. A size limit also applies to the reported details. The entries shown are
+taken from each kind of change in turn. Text and JSON report how many entries were
+omitted, and `changed` includes those entries.
 
 Without `--verify`, the only claim is that the handler was called. Nothing reports an
 effect it did not observe.

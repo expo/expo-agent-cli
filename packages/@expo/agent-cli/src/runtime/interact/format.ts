@@ -113,6 +113,9 @@ function nodeLine(node: TreeNodeJson): string {
   if (node.placeholder != null) {
     parts.push(`placeholder=${JSON.stringify(node.placeholder)}`);
   }
+  if (node.within != null) {
+    parts.push(`in=${node.within}`);
+  }
   if (node.screen != null) {
     parts.push(`screen=${node.screen}`);
   }
@@ -288,7 +291,7 @@ function candidateBlock(report: RuntimeTapJson | RuntimeTypeJson): string {
 function verifyLines(verify: TapVerifyJson): string[] {
   if (!verify.changed) {
     return [
-      `Verified after ${verify.waitedMs}ms: nothing in the component tree changed. The handler ran; whatever it did is not visible in the component tree — it may have been a network call, a navigation this walk cannot see, or nothing at all.`,
+      `Verified after ${verify.waitedMs}ms: no element, text, switch value or row order changed. The handler ran; whatever it did is not in this comparison — it may have been a change to another prop, such as disabled, a network call, a navigation this walk cannot see, or nothing at all.`,
     ];
   }
   const lines = [`Verified after ${verify.waitedMs}ms, and the screen changed:`];
@@ -589,10 +592,12 @@ const MAX_VERIFY_DETAIL_BYTES = 8 * 1024;
  * What makes a node of one walk the same node in the other.
  *
  * Untagged text can move as rows mount and unmount, so its content identifies it, not its position.
+ * The element that contains it is a part of the identity: a "✓" that moves to another option is a
+ * change of both options, not a row that moved.
  */
 function identityOf(node: TreeNodeJson): string {
   return node.testID == null
-    ? JSON.stringify(['untagged', node.component, node.screen, node.text])
+    ? JSON.stringify(['untagged', node.component, node.screen, node.within, node.text])
     : JSON.stringify(['testID', node.testID]);
 }
 
@@ -669,38 +674,37 @@ export function diffSnapshots(
 
   const reordered = isReordered(before, after);
   const total = added.length + removed.length + changedText.length + changedValue.length;
+  const shown: Pick<TapVerifyJson, 'added' | 'removed' | 'changedText' | 'changedValue'> = {
+    added: [],
+    removed: [],
+    changedText: [],
+    changedValue: [],
+  };
   let shownCount = 0;
   let bytesLeft = MAX_VERIFY_DETAIL_BYTES;
-  const sample = <T>(changes: T[]): T[] => {
-    const shown: T[] = [];
-    for (const change of changes) {
-      if (shownCount >= maxChanges) break;
-      // The report nests each entry six spaces in, followed by a comma and newline.
-      const encoded = JSON.stringify(change, null, 2);
-      const bytes = Buffer.byteLength(encoded) + 6 * encoded.split('\n').length + 2;
-      if (bytes > bytesLeft) continue;
-      shown.push(change);
-      shownCount++;
-      bytesLeft -= bytes;
-    }
-    return shown;
+  const show = <T>(change: T | undefined, list: T[]) => {
+    if (change === undefined || shownCount >= maxChanges) return;
+    // The report nests each entry six spaces in, followed by a comma and newline.
+    const encoded = JSON.stringify(change, null, 2);
+    const bytes = Buffer.byteLength(encoded) + 6 * encoded.split('\n').length + 2;
+    if (bytes > bytesLeft) return;
+    list.push(change);
+    shownCount++;
+    bytesLeft -= bytes;
   };
+  // One of each kind in turn, so that a bulk change of one kind does not hide the others.
+  for (let i = 0; i < total && shownCount < maxChanges; i++) {
+    show(changedValue[i], shown.changedValue);
+    show(changedText[i], shown.changedText);
+    show(added[i], shown.added);
+    show(removed[i], shown.removed);
+  }
 
-  // Show explicit value and text updates first, then the smaller of the two lists so that bulk additions
-  // or removals don't bury a small change of the other kind.
-  const valueSample = sample(changedValue);
-  const textSample = sample(changedText);
-  const [smaller, larger] = added.length <= removed.length ? [added, removed] : [removed, added];
-  const smallerSample = sample(smaller);
-  const largerSample = sample(larger);
   return {
     waitedMs,
     changed: total > 0 || reordered,
     ...(reordered ? { reordered } : {}),
     omittedChanges: total - shownCount,
-    added: smaller === added ? smallerSample : largerSample,
-    removed: smaller === removed ? smallerSample : largerSample,
-    changedText: textSample,
-    changedValue: valueSample,
+    ...shown,
   };
 }

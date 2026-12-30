@@ -48,7 +48,7 @@ Preconditions:
 - On the Android emulator, a reload can exceed the 8 seconds that `runtime:reload` waits for the app's dev-server connection to come back. The command then reports `method: "device"`: it stopped and relaunched the app. The exit code is still `0`, but the relaunch is a cold start. Record which method the proof saw. A proof of the dev-server reload needs `method: "dev-server"`.
 - Seen on Android right after `dev-start`: the reload reported `method: "device"`, then `runtime:errors` exited `22` with `NO_APP_CONNECTED` and `runtime:tree` did not see the app for more than 4 minutes. A later `smoke` passed. On a settled emulator the same reload was `method: "dev-server"` in 2 seconds. Report the first result, then run the cycle again.
 - On iOS, every reload reported `method: "dev-server"` in under one second.
-- `runtime:tap` calls the prop. It does not touch the screen. `runtime:tap --verify` reports `nothing in the component tree changed` for a handler that changes nothing in the component tree.
+- `runtime:tap` calls the prop. It does not touch the screen. `runtime:tap --verify` reports `no element, text, switch value or row order changed` for a handler that changes none of them.
 - `runtime:eval` of an expression that throws exits `20` and prints the error in the untrusted block.
 - `runtime:errors` reads a window that opens when the command starts. An error thrown before it is not there. Reproduce the error while a longer window listens: `--duration 4000`.
 - The app resumes on the route it was launched with after a reload. Run `navigate` again when the recipe needs another screen.

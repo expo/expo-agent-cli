@@ -117,6 +117,7 @@ interface TreeAnswer {
     host: boolean;
     accessibilityRole: string | null;
     screen: string | null;
+    within?: string;
   }[];
   matched: number;
   matches: {
@@ -917,6 +918,38 @@ describe('the projections', () => {
     const answer = against<TreeAnswer>(root, buildSnapshotExpression({ allScreens: true }));
 
     expect(answer.nodes.at(-1)).toMatchObject({ text: 'a new note' });
+  });
+
+  it(`names the element that contains an untagged text, only for --verify`, () => {
+    const text = (children: string): FiberSpec => ({ name: 'RCTText', props: { children } });
+    const root: FiberSpec = {
+      name: 'Root',
+      props: {},
+      children: [
+        {
+          name: 'View',
+          props: { testID: 'row' },
+          children: [{ name: 'View', props: {}, children: [text('inside')] }],
+        },
+        // A sibling container that the projection drops: its text is not inside `row`.
+        { name: 'View', props: {}, children: [text('outside')] },
+      ],
+    };
+    const owners = (expression: string) =>
+      against<TreeAnswer>(root, expression).nodes.map((node) => [node.text, node.within]);
+
+    expect(owners(buildSnapshotExpression({ allScreens: true }))).toEqual([
+      [null, undefined],
+      ['inside', 'row'],
+      ['outside', undefined],
+    ]);
+    expect(
+      owners(buildTreeExpression({ full: true, allScreens: true, testID: null, maxNodes: 200 }))
+    ).toEqual([
+      [null, undefined],
+      ['inside', undefined],
+      ['outside', undefined],
+    ]);
   });
 });
 

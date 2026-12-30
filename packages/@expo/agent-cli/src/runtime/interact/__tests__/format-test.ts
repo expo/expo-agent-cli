@@ -310,6 +310,7 @@ describe(formatTap, () => {
           added: [],
           removed: [],
           changedText: [],
+          changedValue: [],
         },
       })
     );
@@ -333,7 +334,7 @@ describe(formatTap, () => {
       })
     );
 
-    expect(output).toMatch(/nothing.*chang|no.*chang/i);
+    expect(output).toContain('no element, text, switch value or row order changed');
   });
 });
 
@@ -602,15 +603,22 @@ describe(diffSnapshots, () => {
     const texts = (...values: string[]) =>
       values.map((text) => node({ testID: null, component: 'RCTText', text }));
     const tagged = (...ids: string[]) => ids.map((testID) => node({ testID }));
-    const brew = (id: string, method: string) => [
-      node({ testID: id }),
-      ...texts(method, '15 g · 250 g', '★★★'),
+    const inside = (within: string, ...values: string[]) => [
+      node({ testID: within }),
+      ...texts(...values).map((text) => ({ ...text, within })),
     ];
+    const brew = (id: string, method: string) => inside(id, method, '15 g · 250 g', '★★★');
     const chips = texts('All', 'V60', 'French press');
 
     it.each([
       ['untagged rows sorted', texts('Bravo', 'Alpha'), texts('Alpha', 'Bravo'), 0],
       ['tagged rows sorted', tagged('b', 'a'), tagged('a', 'b'), 0],
+      [
+        'rows that share one testID sorted',
+        [...inside('row', 'B'), ...inside('row', 'A')],
+        [...inside('row', 'A'), ...inside('row', 'B')],
+        0,
+      ],
       ['a sort that also adds a row', texts('B', 'A'), texts('A', 'New', 'B'), 1],
     ])(`reports %s as reordered`, (_, before, after, edits) => {
       const diff = diffSnapshots(before, after, 1000);
@@ -643,6 +651,40 @@ describe(diffSnapshots, () => {
       expect(diff).not.toHaveProperty('reordered');
       expect(diff.changedText).toEqual([]);
     });
+  });
+
+  it(`names the elements that a mark moved between, and not a row reorder`, () => {
+    const option = (testID: string) => node({ testID });
+    const mark = (within: string) =>
+      node({ testID: null, component: 'RCTText', text: '✓', handlers: [], within });
+    const verify = diffSnapshots(
+      [option('light'), mark('light'), option('dark')],
+      [option('light'), option('dark'), mark('dark')],
+      1000
+    );
+
+    expect(verify).toEqual({
+      waitedMs: 1000,
+      changed: true,
+      omittedChanges: 0,
+      added: [mark('dark')],
+      removed: [mark('light')],
+      changedText: [],
+      changedValue: [],
+    });
+    const output = formatTap(tap({ verify }));
+    expect(output).toMatch(/\+ RCTText .*in=dark/);
+    expect(output).toMatch(/- RCTText .*in=light/);
+  });
+
+  it(`shows a part of each kind of change when the limit hides some`, () => {
+    const rows = (prefix: string) =>
+      Array.from({ length: 30 }, (_, i) => node({ testID: `${prefix}-${i}` }));
+    const diff = diffSnapshots(rows('old'), rows('new'), 1000, 10);
+
+    expect(diff.added).toHaveLength(5);
+    expect(diff.removed).toHaveLength(5);
+    expect(diff.omittedChanges).toBe(50);
   });
 
   it(`counts a change that is too large to show even with a raised row limit`, () => {
