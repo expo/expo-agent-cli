@@ -180,6 +180,12 @@ testIDs. Untagged text is compared by content, component and screen, with one en
 occurrence. Changed untagged text appears as an addition and a removal. A change of the
 boolean `value` of a switch is reported for both.
 
+`reordered: true` means that nodes in both walks changed their relative order, for example
+after a sort. Text output says "Row order changed." The field is absent in every other case,
+and it does not say which node moved. An insertion or a removal alone is not a reorder. A
+repeated entry whose count changed is not compared, because the walks cannot show which
+occurrence stayed.
+
 `changed: false` means the walks found no difference. The handler may still have made
 a network call or changed something outside this projection.
 

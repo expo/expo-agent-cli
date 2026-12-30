@@ -172,6 +172,8 @@ export interface TapVerifyJson {
   waitedMs: number;
   /** Whether the walks found any changes, including omitted ones. */
   changed: boolean;
+  /** Present when nodes that both walks have changed their relative order. */
+  reordered?: true;
   /** Number of changes omitted from the arrays to keep the report short. */
   omittedChanges: number;
   /** Nodes the second walk had and the first did not. */

@@ -299,6 +299,25 @@ describe(formatTap, () => {
     expect(output).toContain('3 more change(s) omitted');
   });
 
+  it(`says a tap that only sorted rows changed the row order`, () => {
+    const output = formatTap(
+      tap({
+        verify: {
+          waitedMs: 1000,
+          changed: true,
+          reordered: true,
+          omittedChanges: 0,
+          added: [],
+          removed: [],
+          changedText: [],
+        },
+      })
+    );
+
+    expect(output).toContain('the screen changed');
+    expect(output).toContain('Row order changed.');
+  });
+
   it(`says --verify saw nothing change, which is a real answer`, () => {
     const output = formatTap(
       tap({
@@ -577,6 +596,53 @@ describe(diffSnapshots, () => {
     expect(diff.added).toEqual([second]);
     expect(diff.removed).toEqual([first]);
     expect(diff.changedText).toEqual([]);
+  });
+
+  describe('row order', () => {
+    const texts = (...values: string[]) =>
+      values.map((text) => node({ testID: null, component: 'RCTText', text }));
+    const tagged = (...ids: string[]) => ids.map((testID) => node({ testID }));
+    const brew = (id: string, method: string) => [
+      node({ testID: id }),
+      ...texts(method, '15 g · 250 g', '★★★'),
+    ];
+    const chips = texts('All', 'V60', 'French press');
+
+    it.each([
+      ['untagged rows sorted', texts('Bravo', 'Alpha'), texts('Alpha', 'Bravo'), 0],
+      ['tagged rows sorted', tagged('b', 'a'), tagged('a', 'b'), 0],
+      ['a sort that also adds a row', texts('B', 'A'), texts('A', 'New', 'B'), 1],
+    ])(`reports %s as reordered`, (_, before, after, edits) => {
+      const diff = diffSnapshots(before, after, 1000);
+
+      expect(diff).toMatchObject({ changed: true, reordered: true, changedText: [] });
+      expect(diff.added.length + diff.removed.length).toBe(edits);
+    });
+
+    it.each([
+      ['a row inserted first', texts('A', 'B'), texts('New', 'A', 'B')],
+      // Every row repeats its texts, and a filter chip repeats one of them too.
+      [
+        'a filter that keeps the middle row',
+        [
+          ...chips,
+          ...brew('r1', 'French press'),
+          ...brew('r2', 'French press'),
+          ...brew('r3', 'V60'),
+        ],
+        [...chips, ...brew('r2', 'French press')],
+      ],
+      [
+        'a screen change between layouts that share testIDs',
+        [node({ testID: 'title', screen: 'list' }), node({ testID: 'back', screen: 'list' })],
+        [node({ testID: 'back', screen: 'detail' }), node({ testID: 'title', screen: 'detail' })],
+      ],
+    ])(`does not report %s as reordered`, (_, before, after) => {
+      const diff = diffSnapshots(before, after, 1000);
+
+      expect(diff).not.toHaveProperty('reordered');
+      expect(diff.changedText).toEqual([]);
+    });
   });
 
   it(`counts a change that is too large to show even with a raised row limit`, () => {

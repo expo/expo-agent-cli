@@ -306,6 +306,9 @@ function verifyLines(verify: TapVerifyJson): string[] {
   for (const change of verify.changedValue) {
     lines.push(`  ~ ${change.key}: value ${change.before} -> ${change.after}`);
   }
+  if (verify.reordered) {
+    lines.push(`  Row order changed.`);
+  }
   if (verify.omittedChanges > 0) {
     lines.push(`  ${verify.omittedChanges} more change(s) omitted from the report.`);
   }
@@ -582,6 +585,39 @@ export function explainBundleRefusal(
 /** Bound the change details in JSON even when a single row contains a long string. */
 const MAX_VERIFY_DETAIL_BYTES = 8 * 1024;
 
+/**
+ * What makes a node of one walk the same node in the other.
+ *
+ * Untagged text can move as rows mount and unmount, so its content identifies it, not its position.
+ */
+function identityOf(node: TreeNodeJson): string {
+  return node.testID == null
+    ? JSON.stringify(['untagged', node.component, node.screen, node.text])
+    : JSON.stringify(['testID', node.testID]);
+}
+
+/**
+ * Whether the nodes that both walks have are in a different order.
+ *
+ * Only an identity with the same count in both walks is compared. A filter that removes the first
+ * of two rows with the same text leaves no way to tell which of the two stayed, and pairing them by
+ * occurrence would report a move that did not happen.
+ */
+function isReordered(before: TreeNodeJson[], after: TreeNodeJson[]): boolean {
+  const identities = (nodes: TreeNodeJson[]) =>
+    nodes.map((node) => JSON.stringify([node.screen, identityOf(node)]));
+  const count = (ids: string[]) => {
+    const counts = new Map<string, number>();
+    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return counts;
+  };
+  const [first, second] = [identities(before), identities(after)];
+  const [firstCounts, secondCounts] = [count(first), count(second)];
+  const isComparable = (id: string) => firstCounts.get(id) === secondCounts.get(id);
+  const secondOrder = second.filter(isComparable);
+  return first.filter(isComparable).some((id, i) => id !== secondOrder[i]);
+}
+
 /** Compare the full walks, then select which changes to show. */
 export function diffSnapshots(
   before: TreeNodeJson[],
@@ -593,12 +629,7 @@ export function diffSnapshots(
     const seen = new Map<string, number>();
     const out = new Map<string, { node: TreeNodeJson; label: string }>();
     for (const node of nodes) {
-      // Untagged text can move as rows mount and unmount. Count occurrences of each text on
-      // its screen instead of pairing it with whatever is now at the same position.
-      const base =
-        node.testID == null
-          ? JSON.stringify(['untagged', node.component, node.screen, node.text])
-          : JSON.stringify(['testID', node.testID]);
+      const base = identityOf(node);
       const ordinal = seen.get(base) ?? 0;
       seen.set(base, ordinal + 1);
       const label = node.testID ?? `@${node.component}`;
@@ -636,6 +667,7 @@ export function diffSnapshots(
     }
   }
 
+  const reordered = isReordered(before, after);
   const total = added.length + removed.length + changedText.length + changedValue.length;
   let shownCount = 0;
   let bytesLeft = MAX_VERIFY_DETAIL_BYTES;
@@ -663,7 +695,8 @@ export function diffSnapshots(
   const largerSample = sample(larger);
   return {
     waitedMs,
-    changed: total > 0,
+    changed: total > 0 || reordered,
+    ...(reordered ? { reordered } : {}),
     omittedChanges: total - shownCount,
     added: smaller === added ? smallerSample : largerSample,
     removed: smaller === removed ? smallerSample : largerSample,
