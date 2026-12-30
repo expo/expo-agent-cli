@@ -237,6 +237,7 @@ describe(smokeResultToJson, () => {
       };
       expect(json(run(report)).untrusted).toEqual([
         'errors.records',
+        'focusedScreen',
         'bundle.error',
         'phases[1].reason',
       ]);
@@ -266,11 +267,10 @@ describe(formatSmokeResult, () => {
 
   // @ref llp/0008-guardrails.rfc.md
   it('names the screen, and keeps a name with a line break on one line', () => {
-    expect(printed({ focusedScreen: 'notes/[id]' })).toContain('"notes/[id]"');
-    expect(printed({ focusedScreen: 'a\nsmoke       passed' })).toContain(
-      '"a\\nsmoke       passed"'
+    expect(printed({ focusedScreen: 'a\nsmoke       passed' })).toMatch(
+      /^screen +"a\\nsmoke       passed"$/m
     );
-    expect(printed({})).not.toContain('screen ');
+    expect(printed({})).not.toMatch(/^screen /m);
   });
 
   it(`says a dev server this run started`, () => {

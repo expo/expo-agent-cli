@@ -30,7 +30,7 @@ export const RELOAD_TIMEOUT_MS = 10_000;
 
 export const RUNTIME_READY_POLL_MS = 500;
 
-/** Bounds the connection and the walk of the component tree. The answer is optional. */
+/** Bounds one evaluate, with its connection. The answer is optional. */
 export const FOCUSED_SCREEN_TIMEOUT_MS = 2_000;
 
 /**

@@ -78,7 +78,7 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
       id: 'route',
       status: 'skipped',
       ms: 0,
-      reason: 'no --route was given, so no route was opened',
+      reason: 'no --route was given',
     });
     return { next: null };
   }
@@ -197,5 +197,7 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
     },
     { budgetMs: null }
   );
+  // After the window: until then, a redirect can still change the screen.
+  walk.report.focusedScreen = (await runtime.readFocusedScreen?.()) ?? null;
   return { runtime, collected };
 }

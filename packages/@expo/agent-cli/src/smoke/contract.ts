@@ -72,6 +72,8 @@ export interface SmokeEvaluateResult {
    */
   unsupported: boolean;
   reason: string | null;
+  /** Asks the app that answered. Never rejects: a screen that cannot be read is null. */
+  readFocusedScreen?: () => Promise<string | null>;
 }
 
 /**
@@ -197,8 +199,6 @@ export interface SmokeDeps {
     reason: string | null;
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
-  /** Never rejects: a screen that cannot be read is null, and does not change the verdict. */
-  readFocusedScreen(devServerUrl: string): Promise<string | null>;
   readNativeCrashes(
     run: Pick<SmokeRun, 'devServerUrl' | 'deviceId' | 'observation'>,
     since: number

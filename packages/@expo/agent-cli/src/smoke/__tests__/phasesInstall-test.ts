@@ -140,7 +140,7 @@ describe(`${runSmokePhasesAsync.name} and installing the app`, () => {
     );
 
     expect(reasonOf(run, 'app')).toContain('device disappeared');
-    expect(reasonOf(run, 'route')).toBe('no --route was given, so no route was opened');
+    expect(reasonOf(run, 'route')).toContain('no --route');
   });
 
   it('skips the route when iOS refuses to open the replacement and Metro still lists the old app', async () => {

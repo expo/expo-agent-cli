@@ -196,11 +196,13 @@ async function evaluate(
       };
     }
     const app = client.selectedApp;
+    const answered = client;
     return {
       ok: true,
       observation: app && { ...app, answeredAt: Date.now() },
       unsupported: false,
       reason: null,
+      readFocusedScreen: () => readFocusedScreen(answered),
     };
   } catch (error: unknown) {
     // Expo Go Android: no CDP debugger, so the error window will report nothing either.
@@ -221,18 +223,9 @@ async function evaluate(
   }
 }
 
-async function readFocusedScreen(
-  ctx: SmokeDepsContext,
-  devServerUrl: string
-): ReturnType<SmokeDeps['readFocusedScreen']> {
+/** The client keeps the target that it chose, so this needs no second selection. */
+async function readFocusedScreen(client: CdpClient): Promise<string | null> {
   try {
-    const { targetSelection, deviceInventory } = await ctx.targetSelectionAsync(devServerUrl);
-    const client = new CdpClient({
-      metroUrl: devServerUrl,
-      targetSelection,
-      deviceInventory,
-      signal: AbortSignal.timeout(FOCUSED_SCREEN_TIMEOUT_MS),
-    });
     const { value } = await client.evaluateAsync(FOCUSED_SCREEN_EXPRESSION, {
       awaitPromise: false,
       timeoutMs: FOCUSED_SCREEN_TIMEOUT_MS,
@@ -326,7 +319,6 @@ export function createAppDeps(ctx: SmokeDepsContext) {
     checkAppFitsProject: (devServerUrl) => checkAppFitsProject(ctx, devServerUrl),
     reloadApp: (devServerUrl, timeoutMs) => reloadApp(ctx, devServerUrl, timeoutMs),
     evaluate: (devServerUrl) => evaluate(ctx, devServerUrl),
-    readFocusedScreen: (devServerUrl) => readFocusedScreen(ctx, devServerUrl),
     collectErrors: (devServerUrl, windowMs) => collectErrors(ctx, devServerUrl, windowMs),
   } satisfies Partial<SmokeDeps>;
 }

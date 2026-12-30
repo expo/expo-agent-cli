@@ -28,8 +28,7 @@ export function smokeResultToJson(
 ): SmokeResultJson {
   const failing = run.errors.filter(isFailingRecord).length;
   const readErrors = run.windowMs != null || run.errors.length > 0;
-  const untrusted = ['errors.records'];
-  if (run.focusedScreen != null) untrusted.push('focusedScreen');
+  const untrusted = ['errors.records', 'focusedScreen'];
   const failedBundlePhase = run.phases.findIndex(isFailedBundlePhase);
   if (failedBundlePhase !== -1) {
     untrusted.push('bundle.error', `phases[${failedBundlePhase}].reason`);
