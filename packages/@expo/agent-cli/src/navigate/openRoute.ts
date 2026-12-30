@@ -207,7 +207,8 @@ export interface AttachCheck {
   /** Whether this run looked at all. False when the caller asked for no wait. */
   checked: boolean;
   /**
-   * An app on this platform holds a debugger target on this dev server.
+   * The app holds a debugger target on this dev server: the app that `--app-id` names, or any app
+   * on this device without the flag.
    *
    * Null exactly when {@link checked} is false. **Never assumed**: a link that was delivered and an
    * app that is running are different facts, and reporting the first as the second is F50.
@@ -215,7 +216,7 @@ export interface AttachCheck {
   confirmed: boolean | null;
   /** How long the wait took, in milliseconds. */
   waitedMs: number;
-  /** How many debugger targets this platform had when the wait ended. */
+  /** How many debugger targets the app had when the wait ended. */
   targets: number;
   /**
    * Whether the runtime that a read command reads answered that a JavaScript bundle ran. Null when
@@ -304,7 +305,8 @@ export async function openRouteAsync(
   const reads = await scopedAppReaderAsync(
     devServerUrl,
     targetSelectionOf({ flags: { platform: null, eas: false }, device }),
-    null
+    null,
+    appId ?? null
   );
   const resolved = finalizeRouteUrl(facts, reads.decisionTargets);
   debugEvent('url_resolved', { url: resolved.url, resolution: resolved.resolution });
@@ -808,7 +810,7 @@ async function confirmAttachAsync({
         ? loaded === false
           ? `the ${device.platform} app is attached to ${devServerUrl}, and its runtime ran no JavaScript bundle in ${waitedMs}ms`
           : null
-        : `no ${device.platform} app registered a debugger target on ${devServerUrl} within ${waitedMs}ms${attachRecoveryText(recovery).reason}${alert?.accepted ? ', including after the system dialog this link raised was accepted' : ''}`,
+        : `no ${options.appId ?? device.platform} app registered a debugger target on ${devServerUrl} within ${waitedMs}ms${attachRecoveryText(recovery).reason}${alert?.accepted ? ', including after the system dialog this link raised was accepted' : ''}`,
   };
 }
 

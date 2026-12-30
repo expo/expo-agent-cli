@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { devClientConnectUrl } from '../../src/navigate/connectUrl';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
+import { EXPO_GO_APP_ID } from '../../src/runtime/appId';
 import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import {
   installStubEasAsync,
@@ -34,7 +35,8 @@ type Scenario = {
   platform: 'ios' | 'android';
   /** Flags after the route, besides the ones every row passes. */
   flags?: string[];
-  initial: 'own' | 'other' | 'empty';
+  /** `expo-go` is an Expo Go on the device that this run opens. */
+  initial: 'own' | 'other' | 'expo-go' | 'empty';
   neverAttaches?: boolean;
   /**
    * What `pidof` answers when the recovery asks: the app runs (the default), the app does not run,
@@ -121,6 +123,28 @@ const scenarios: Scenario[] = [
     initial: 'other',
     neverAttaches: true,
     otherModelApp: true,
+  },
+  {
+    name: '--app-id names the build, bound Android emulator, only Expo Go attached',
+    backend: 'local-android',
+    platform: 'android',
+    flags: ['--app-id', APP_ID],
+    initial: 'expo-go',
+  },
+  {
+    name: '--app-id names the build, bound Android emulator, only Expo Go ever attaches',
+    backend: 'local-android',
+    platform: 'android',
+    flags: ['--app-id', APP_ID],
+    initial: 'expo-go',
+    neverAttaches: true,
+  },
+  {
+    name: '--ios, --app-id names the build, bound simulator, only Expo Go attached',
+    backend: 'local-ios',
+    platform: 'ios',
+    flags: ['--ios', '--app-id', APP_ID],
+    initial: 'expo-go',
   },
   {
     name: 'no flag, bound Android emulator beside a twin that reverses the port too',
@@ -318,8 +342,13 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
     appId: 'host.exp.exponent',
     deviceName: 'Pixel 9 - 15 - API 35',
   });
+  const expoGo = makeTarget({
+    id: 'expo-go',
+    appId: EXPO_GO_APP_ID[scenario.platform],
+    deviceName: own.deviceName,
+  });
   const initial = [
-    ...(scenario.initial === 'empty' ? [] : scenario.initial === 'own' ? [own] : [other]),
+    ...{ own: [own], other: [other], 'expo-go': [expoGo], empty: [] }[scenario.initial],
     ...(scenario.otherModelApp ? [otherModel] : []),
   ];
   let launcher = '';
@@ -336,7 +365,9 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
           : []
         : device.opens().includes(launcher)
           ? scenario.neverAttaches
-            ? [other, ...(scenario.otherModelApp ? [otherModel] : [])]
+            ? scenario.initial === 'expo-go'
+              ? initial
+              : [other, ...(scenario.otherModelApp ? [otherModel] : [])]
             : [...initial, own]
           : initial;
     },
@@ -418,7 +449,9 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
     if (ownAttached) expect(report.launch).toBeNull();
     else expect(report.launch).toMatchObject({ url: launcher, attached: !stuck });
     if (scenario.neverAttaches && scenario.platform === 'android') {
-      expect(result.stderr).toContain('no android app connected');
+      const named = scenario.flags?.includes('--app-id') === true;
+      expect(result.stderr).toContain(`no ${named ? APP_ID : 'android'} app connected`);
+      expect(result.stderr.includes(`--app-id names ${APP_ID}`)).toBe(named);
       expect(result.stderr).toContain('accepted the intent and nothing more');
       expect(result.stderr).toContain(
         scenario.reopenFails
