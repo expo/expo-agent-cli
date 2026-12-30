@@ -69,6 +69,7 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
     routeCheck: null,
     deviceId: 'SIM-1',
     runtimeSupported: true,
+    focusedScreen: null,
     reload: {
       disposition: 'reloaded',
       verifiedBy: 'message-socket-peers',
@@ -129,6 +130,7 @@ describe(smokeResultToJson, () => {
       'durationMs',
       'environment',
       'errors',
+      'focusedScreen',
       'followups',
       'ok',
       'outcome',
@@ -260,6 +262,15 @@ describe(formatSmokeResult, () => {
   it(`says where the picture is when there is one, and nothing when there is not`, () => {
     expect(printed({})).toContain('/project/.expo/agent-cli/smoke.png');
     expect(printed({ screenshot: noScreenshot('no device') })).not.toContain('screenshot  /');
+  });
+
+  // @ref llp/0008-guardrails.rfc.md
+  it('names the screen, and keeps a name with a line break on one line', () => {
+    expect(printed({ focusedScreen: 'notes/[id]' })).toContain('"notes/[id]"');
+    expect(printed({ focusedScreen: 'a\nsmoke       passed' })).toContain(
+      '"a\\nsmoke       passed"'
+    );
+    expect(printed({})).not.toContain('screen ');
   });
 
   it(`says a dev server this run started`, () => {

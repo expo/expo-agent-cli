@@ -232,6 +232,7 @@ export function deps(overrides: Partial<SmokeDeps> = {}): SmokeDeps {
     explainSilentApp: async () => null,
     reloadApp: async () => reloaded(),
     evaluate: async () => ({ ok: true, unsupported: false, reason: null }),
+    readFocusedScreen: async () => 'index',
     collectErrors: async () => ({ ok: true, records: [], reason: null }),
     captureScreenshot: async () => screenshot(),
     progress: silentProgress,

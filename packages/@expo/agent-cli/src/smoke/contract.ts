@@ -197,6 +197,8 @@ export interface SmokeDeps {
     reason: string | null;
   }>;
   evaluate(devServerUrl: string): Promise<SmokeEvaluateResult>;
+  /** Never rejects: a screen that cannot be read is null, and does not change the verdict. */
+  readFocusedScreen(devServerUrl: string): Promise<string | null>;
   readNativeCrashes(
     run: Pick<SmokeRun, 'devServerUrl' | 'deviceId' | 'observation'>,
     since: number
@@ -229,6 +231,7 @@ export interface SmokeRun {
   deviceId: string | null;
   deviceBackend: DeviceBackend | null;
   runtimeSupported: boolean | null;
+  focusedScreen: string | null;
   observation?: RuntimeAppObservation;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reload: SmokeReloadJson;

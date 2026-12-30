@@ -132,6 +132,8 @@ export interface SmokeResultJson {
   /** `local-ios`, `local-android` or `cloud`: says what kind of id `deviceId` is. */
   deviceBackend: string | null;
   runtimeSupported: boolean | null;
+  /** What the navigator has in focus after the error window, as in `runtime:tree`. Null when unread. */
+  focusedScreen: string | null;
   reload: SmokeReloadJson;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;

@@ -8,6 +8,7 @@ import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoa
 import { NO_BUNDLE_STATES } from '../../runtime/appLoadedText';
 import { CdpClient, isMethodNotFoundError } from '../../runtime/cdpClient';
 import { probeDevServerAsync } from '../../runtime/devServer';
+import { FOCUSED_SCREEN_EXPRESSION } from '../../runtime/interact/expression';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
@@ -17,6 +18,7 @@ import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
 import type { SmokeAppFit, SmokeDeps } from '../contract';
+import { FOCUSED_SCREEN_TIMEOUT_MS } from '../timeouts';
 import { expoGoVersionMismatch } from './device';
 import type { SmokeDepsContext } from './shared';
 
@@ -219,6 +221,28 @@ async function evaluate(
   }
 }
 
+async function readFocusedScreen(
+  ctx: SmokeDepsContext,
+  devServerUrl: string
+): ReturnType<SmokeDeps['readFocusedScreen']> {
+  try {
+    const { targetSelection, deviceInventory } = await ctx.targetSelectionAsync(devServerUrl);
+    const client = new CdpClient({
+      metroUrl: devServerUrl,
+      targetSelection,
+      deviceInventory,
+      signal: AbortSignal.timeout(FOCUSED_SCREEN_TIMEOUT_MS),
+    });
+    const { value } = await client.evaluateAsync(FOCUSED_SCREEN_EXPRESSION, {
+      awaitPromise: false,
+      timeoutMs: FOCUSED_SCREEN_TIMEOUT_MS,
+    });
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 async function collectErrors(
   ctx: SmokeDepsContext,
   devServerUrl: string,
@@ -302,6 +326,7 @@ export function createAppDeps(ctx: SmokeDepsContext) {
     checkAppFitsProject: (devServerUrl) => checkAppFitsProject(ctx, devServerUrl),
     reloadApp: (devServerUrl, timeoutMs) => reloadApp(ctx, devServerUrl, timeoutMs),
     evaluate: (devServerUrl) => evaluate(ctx, devServerUrl),
+    readFocusedScreen: (devServerUrl) => readFocusedScreen(ctx, devServerUrl),
     collectErrors: (devServerUrl, windowMs) => collectErrors(ctx, devServerUrl, windowMs),
   } satisfies Partial<SmokeDeps>;
 }

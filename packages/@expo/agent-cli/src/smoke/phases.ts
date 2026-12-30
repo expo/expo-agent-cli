@@ -225,6 +225,8 @@ async function runPhasesAsync(
   const routed = await routeStep(walk);
   if ('stop' in routed) return routed.stop;
   const { runtime, collected } = await runtimeAndErrorsStep(walk);
+  // After the window: until then, a redirect can still change the screen.
+  const focusedScreen = runtime.ok ? await deps.readFocusedScreen(walk.report.devServerUrl) : null;
 
   // `passed` needs a readable runtime, a window of the code on disk (@ref ./walk/reads §reloadStep)
   // and an app that fits. An error the app reported wins over all of them.
@@ -252,6 +254,7 @@ async function runPhasesAsync(
   return stopWithPicture(walk, outcome, 'project', {
     observation,
     runtimeSupported: runtime.unsupported ? false : runtime.ok ? true : null,
+    focusedScreen,
     appMismatch,
     appMismatchKind,
     windowMs: options.windowMs,

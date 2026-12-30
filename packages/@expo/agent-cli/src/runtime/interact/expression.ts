@@ -442,6 +442,12 @@ export interface TreeExpressionOptions {
   maxNodes: number;
 }
 
+/** The name of the focused screen, by the rule of `runtime:tree`. Not a string when there is none. */
+export const FOCUSED_SCREEN_EXPRESSION = `(function () {${PRELUDE}
+  walkAll(function () {});
+  return focusedScreen;
+})()`;
+
 /**
  * The `runtime:tree` expression: what is on the screen, and what a tap on it would find.
  *

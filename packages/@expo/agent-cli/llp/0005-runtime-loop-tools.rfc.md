@@ -533,6 +533,8 @@ The `errors` phase fails on a record with `isError: true` or `source: "exception
 
 The screenshot is a PNG. On iOS `simctl` writes the file. On Android `adb exec-out screencap -p` writes it to stdout. Rejected: `adb shell`, which rewrites `\n` as `\r\n` and corrupts the image. Success is the first eight bytes matching the PNG signature, because `adb exec-out` can exit 0 with a sentence on stdout. A missing screenshot never decides the run. With no app attached, the `screenshot` row says what the picture shows (§Loading the app is not navigating it).
 
+After the window, a run with a readable runtime reads the name of the focused screen, by the rule of `runtime:tree` ([[0018-interaction-commands]]). `focusedScreen` holds the name, which is the navigator's state and not a reading of the pixels. So a caller can see which screen a verdict is about, also after a reload that changed the screen, or a route link that the app did not follow. The read has 2 s and never decides the run: a screen that it cannot read is `null` (`smoke-focused-screen-test.ts`). Rejected: a comparison of the screens before and after the reload. It needs a debugger read before each reload, and Expo Router 59 keeps the open route.
+
 ### Which platform is the caller's to say
 
 `smoke` requires `--ios`, `--android` or `--platform ios|android`, with no default. Each question of the gate is about a device: which bundle is built, which debugger targets count, which tool takes the picture. Rejected: a default from the host. A Mac with only an Android emulator would get an iOS run, and the report would hide the guess.
