@@ -78,7 +78,7 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
       id: 'route',
       status: 'skipped',
       ms: 0,
-      reason: 'no --route was given, so the app was read where it already was',
+      reason: 'no --route was given, so no route was opened',
     });
     return { next: null };
   }
