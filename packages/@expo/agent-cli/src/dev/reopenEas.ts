@@ -1,17 +1,19 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import type { DevServerLockInfo } from '../devLock';
 import { readLastBuildRecord } from '../plan/lastBuild';
+import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import { probeProjectStateAsync } from '../project/probe';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync } from './openAppEas';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
+import { staleSessionAsync } from './sessionApp';
 
 /** Null when the run opens nothing. Throws the refusal of the open. */
 export async function reopenEasAsync(
   projectRoot: string,
   options: DevOptions,
-  devServerUrl: string,
+  lock: DevServerLockInfo,
   tunnelUrl: string | null
 ): Promise<{ sessionId: string | null; staleTargetIds: string[] } | null> {
   const platform = easOpenPlatform(options);
@@ -34,11 +36,12 @@ export async function reopenEasAsync(
   const result = await openAppOnEasAsync(projectRoot, {
     platform,
     expoGo,
-    devServerUrl,
+    devServerUrl: lock.url,
     buildId: plan.easBuild?.id ?? null,
     fingerprintCache: options.fingerprintCache,
     keepSession: true,
     readStaleTargets: options.waitReady,
+    staleSession: await staleSessionAsync(projectRoot, options, lock, platform, expoGo),
   });
   if (result.refusal) throw result.refusal;
   if (!result.opened) throw reopenFailedError(platform, result.sessionId, result.reason);

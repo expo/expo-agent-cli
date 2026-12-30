@@ -13,7 +13,7 @@ import {
 } from './registry';
 import { WRITE_LOCK_WAIT_MS } from './release';
 import { defaultTools } from './tools';
-import type { Binding, BoundDevice, DevicePlatform, DeviceTools } from './types';
+import type { Binding, BoundDevice, DevicePlatform, DeviceTools, SessionApp } from './types';
 
 export type CloudDevice = Extract<BoundDevice, { backend: 'cloud' }>;
 export type CloudBinding = Binding & { device: CloudDevice };
@@ -152,12 +152,14 @@ export async function acquireCloudBindingAsync(
     platform,
     id,
     origin,
+    app,
     start,
     tools = defaultTools(),
   }: {
     platform: DevicePlatform;
     id: string;
     origin: 'started' | 'dotenv';
+    app?: SessionApp;
     /** Only a run that started the session: when it began, and the id the dotenv names now. */
     start?: { at: Date; dotenvId: () => string | null };
     tools?: DeviceTools;
@@ -176,7 +178,7 @@ export async function acquireCloudBindingAsync(
         : {
             version: 1,
             projectRoot: canonicalizeExistingPath(projectRoot),
-            device: { backend: 'cloud', platform, id, origin },
+            device: { backend: 'cloud', platform, id, origin, ...(app && { app }) },
             ...lease,
           };
     const raced =

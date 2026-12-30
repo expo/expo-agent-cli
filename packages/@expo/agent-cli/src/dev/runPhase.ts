@@ -82,8 +82,8 @@ export const RUN_PHASE: Record<
   },
 };
 
-export function restartCommand(devCommand: string): string {
-  return `${PROGRAM_PREFIX} dev:stop && ${devCommand}`;
+export function restartCommand(devCommand: string, eas = false): string {
+  return `${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''} && ${devCommand}`;
 }
 
 /**
@@ -119,10 +119,27 @@ function storedBuildRow(devCommand: string): RunPhase & { command: string; resta
   };
 }
 
+/** The `serving` row when the app on the EAS session is older than the project. */
+function staleSessionRow(devCommand: string): RunPhase & { command: string; restarts: true } {
+  const command = restartCommand(devCommand, true);
+  return {
+    ...RUN_PHASE.serving,
+    restarts: true,
+    command,
+    does: 'This stops the dev server and the EAS Simulator session, then starts both with an app that matches the project.',
+    why: () =>
+      'the native fingerprint of this project changed after the EAS Simulator session installed its app, and a session keeps the app it started with. A change to the app config, a native package or a package.json script can move it.',
+    how: () =>
+      `run "${command}". It stops the dev server and ends the session, then starts a session with a matching build. When EAS has no matching build, it makes one, which takes many minutes. To keep the session, undo the change and run this command again.`,
+  };
+}
+
 export function runningRow(
   { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
-  devCommand: string
+  devCommand: string,
+  eas = false
 ): RunPhase & { restarts?: true } {
   if (phase !== 'serving' || rebuild === 'none') return RUN_PHASE[phase];
+  if (eas) return staleSessionRow(devCommand);
   return rebuild === 'stored' ? storedBuildRow(devCommand) : rebuildRow(devCommand);
 }

@@ -9,6 +9,7 @@ import {
 } from '../deviceBinding/cloud';
 import { releaseStartedSessionAsync } from '../deviceBinding/cloudRelease';
 import { cloudStopCommand } from '../deviceBinding/cleanup';
+import type { SessionApp } from '../deviceBinding/types';
 
 import {
   isLive,
@@ -26,7 +27,7 @@ import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
-import { easCliArgs, easCliLabel, resolveEasCli } from '../utils/easCli';
+import { easCliArgs, easCliLabel, easCommandPrefix, resolveEasCli } from '../utils/easCli';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { ensureGitExcludedAsync } from '../utils/gitExclude';
 import { easFailureReason } from '../utils/easFailure';
@@ -34,7 +35,7 @@ import type { CommandError } from '../utils/errors';
 import { firstLine } from '../utils/text';
 import { fetchAdvertisedUrlAsync } from './advertisedUrl';
 import { event } from './events';
-import { easCommandPrefix } from '../utils/easCli';
+import { sessionAppAsync } from './sessionApp';
 
 export const EAS_TUNNEL_WAIT_MS = 120_000;
 
@@ -49,6 +50,10 @@ export interface EnsureEasSessionOptions {
   devServerUrl: string;
   /** Null for Expo Go. For a development build, null makes a new session look up the build. */
   buildId: string | null;
+  /** The native project `buildId` was made from, when the project can have changed since. */
+  buildFingerprint?: string | null;
+  /** A session that must not be reused, because its app is older than the project. */
+  staleSession?: { id: string; refusal: CommandError } | null;
   /** Whether that lookup may read the per-platform fingerprint out of the project's record. */
   fingerprintCache?: boolean;
   stillWanted?: () => boolean;
@@ -67,6 +72,8 @@ export interface EnsureEasSessionReport {
   tunnelHost: string | null;
   openUrl: string | null;
   sessionUrl: string | null;
+  /** What this run started the session with. */
+  app?: SessionApp;
   /** Null exactly when {@link ok} is true. */
   reason: string | null;
   refusal?: CommandError;
@@ -158,6 +165,7 @@ export async function ensureEasSessionAsync(
         platform: options.platform,
         id: session.sessionId,
         origin: session.started ? 'started' : 'dotenv',
+        app: session.app,
         start: session.started
           ? { at: startedAt, dotenvId: () => readCloudSessionIdSync(projectRoot) }
           : undefined,
@@ -291,6 +299,7 @@ async function ensureSessionAsync(
     reason,
     ...partial,
   });
+  const refused = (refusal: CommandError) => failed(firstLine(refusal.message), { refusal });
 
   // Probe before the tunnel wait: a reused session needs no URL from here, and a dev server with
   // no tunnel yet must not cost two minutes to find a session that was already up.
@@ -323,6 +332,7 @@ async function ensureSessionAsync(
   if (claim.renewed && !(isLive(probe) && probe.session.id === claim.renewed.id))
     await restoreRenewedLeaseAsync(claim.renewed);
   if (probe.state === 'active' && probe.session.platform === platform) {
+    if (options.staleSession?.id === probe.session.id) return refused(options.staleSession.refusal);
     event('open_app_eas_session_reused', { platform, sessionId: probe.session.id });
     return {
       ok: true,
@@ -342,12 +352,13 @@ async function ensureSessionAsync(
     );
   const other = otherPlatformSession(probe, platform);
   if (other) {
-    const refusal = otherPlatformSessionError(other.platform, {
-      wanted: platform,
-      sessionId: other.sessionId,
-      devServerRunning: true,
-    });
-    return failed(firstLine(refusal.message), { refusal });
+    return refused(
+      otherPlatformSessionError(other.platform, {
+        wanted: platform,
+        sessionId: other.sessionId,
+        devServerRunning: true,
+      })
+    );
   }
   if (!stillWanted()) {
     return failed('the dev server stopped before a session was started');
@@ -370,6 +381,9 @@ async function ensureSessionAsync(
         `no EAS build to install on a new session: nothing named a finished "${EAS_SIMULATOR_PROFILE}" build of this project for ${platform}. Build one with "${easCommandPrefix()} build --platform ${platform} --profile ${EAS_SIMULATOR_PROFILE}" and run this again.`
     );
   }
+
+  // Before the waits below, so an edit made during them is a later project than the recorded one.
+  const sessionApp = await sessionAppAsync(projectRoot, options);
 
   const tunnelHost = await waitForTunnelHostAsync(options, stillWanted);
   event('open_app_eas_tunnel', { platform, host: tunnelHost });
@@ -442,6 +456,7 @@ async function ensureSessionAsync(
         openUrl,
         sessionId,
         sessionUrl,
+        app: sessionApp,
         started: sessionId != null,
       }
     );
@@ -453,6 +468,7 @@ async function ensureSessionAsync(
     tunnelHost,
     openUrl,
     sessionUrl,
+    app: sessionApp,
     reason: null,
   };
 }

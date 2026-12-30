@@ -19,7 +19,7 @@ import { event as devEvent } from './events';
 import { buildsBeforeServing, resolveBuildPlatform, withPortArg } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
 import { prepareBuildLog } from './logFile';
-import { easRunLifecycle } from './openAppEas';
+import { easRunLifecycle, type SessionBuild } from './openAppEas';
 import {
   defaultMetroPort,
   detectPortCollision,
@@ -67,11 +67,11 @@ export class DevServerStepRunner {
   async runAsync(
     step: PlanStep,
     args: string[],
-    easBuildId: string | null,
+    easBuild: SessionBuild,
     scope: RunScope
   ): Promise<{ args: string[]; result: DevServerRun }> {
     const runAttempt = (stepArgs: string[]) =>
-      this.runAttemptAsync(step, stepArgs, easBuildId, scope);
+      this.runAttemptAsync(step, stepArgs, easBuild, scope);
     const first = await runAttempt(args);
     // @ref llp/0010-agent-conventions.rfc.md §Needs-human protocol
     // `expo run:*` can exit 0 after skipping its dev server.
@@ -110,7 +110,7 @@ export class DevServerStepRunner {
   private async runAttemptAsync(
     step: PlanStep,
     args: string[],
-    easBuildId: string | null,
+    easBuild: SessionBuild,
     { lock, steps }: RunScope
   ): Promise<DevServerAttempt> {
     const { projectRoot, plan, options, acquired, output } = this;
@@ -153,7 +153,7 @@ export class DevServerStepRunner {
               this.openAttempted = true;
               if (eas) {
                 lock.apply({ type: 'eas-open-started' });
-                eas.open({ devServerUrl: url, stillWanted, buildId: easBuildId });
+                eas.open({ devServerUrl: url, stillWanted, ...easBuild });
                 void eas.finished.then(() => lock.apply({ type: 'eas-open-returned' }));
               } else {
                 void openAppForRunAsync(

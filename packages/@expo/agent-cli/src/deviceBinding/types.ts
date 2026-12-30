@@ -29,7 +29,16 @@ export type BoundDevice =
       id: string;
       origin: 'started' | 'dotenv';
       tag?: string;
+      /** Absent for a session this CLI did not start, and when the project could not be hashed. */
+      app?: SessionApp;
     };
+
+/**
+ * The app a session was started with: Expo Go, or a development build and this CLI's own hash of
+ * the native project it was made from. The hash of the EAS build can differ, because EAS evaluates
+ * the app config with the environment of the build profile.
+ */
+export type SessionApp = 'expo-go' | { fingerprint: string };
 
 export interface Binding {
   version: 1;
@@ -175,7 +184,10 @@ function isBoundDevice(value: unknown): value is BoundDevice {
       return (
         (device.platform === 'ios' || device.platform === 'android') &&
         typeof device.id === 'string' &&
-        (device.origin === 'started' || device.origin === 'dotenv')
+        (device.origin === 'started' || device.origin === 'dotenv') &&
+        (device.app === undefined ||
+          device.app === 'expo-go' ||
+          typeof (device.app as { fingerprint?: unknown } | null)?.fingerprint === 'string')
       );
     default:
       return false;
