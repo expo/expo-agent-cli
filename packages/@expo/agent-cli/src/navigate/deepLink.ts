@@ -11,6 +11,7 @@ import { approveSchemeForUrlAsync } from '../device/approveScheme';
 import {
   buildCloudOpenUrlArgs,
   cloudExecArgs,
+  cloudExecCommand,
   easCliMissingError,
   openUrlOnCloudSimulatorAsync,
 } from '../device/cloudSimulator';
@@ -395,11 +396,16 @@ export function buildOpenUrlCommand({
   appId,
   adb,
   backend,
+  projectRoot,
   launchActivity,
 }: BuildOpenUrlCommandParams): OpenUrlCommand {
   if (backend === 'cloud') {
-    const args = cloudExecArgs(buildCloudOpenUrlArgs({ url, platform }));
-    return { bin: 'eas', args, display: ['eas', ...args].join(' ') };
+    const verb = buildCloudOpenUrlArgs({ url, platform });
+    return {
+      bin: 'eas',
+      args: cloudExecArgs(verb),
+      display: cloudExecCommand(verb, projectRoot),
+    };
   }
   const command: OpenUrlCommand =
     platform === 'ios'

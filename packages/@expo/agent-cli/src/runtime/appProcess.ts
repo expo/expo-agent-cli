@@ -12,6 +12,7 @@ import { resolveAdb, type AdbResolution } from '../device/adb';
 import {
   buildCloudStopAppArgs,
   cloudExecArgs,
+  cloudExecCommand,
   readControllerError,
   stopAppOnCloudSimulatorAsync,
 } from '../device/cloudSimulator';
@@ -57,10 +58,15 @@ export function buildStopAppCommand({
   appId,
   adb,
   backend,
+  projectRoot,
 }: StopAppParams): StopAppCommand {
   if (backend === 'cloud') {
-    const args = cloudExecArgs(buildCloudStopAppArgs({ appId }));
-    return { bin: 'eas', args, display: ['eas', ...args].join(' ') };
+    const verb = buildCloudStopAppArgs({ appId });
+    return {
+      bin: 'eas',
+      args: cloudExecArgs(verb),
+      display: cloudExecCommand(verb, projectRoot),
+    };
   }
   const command: StopAppCommand =
     platform === 'ios'

@@ -673,7 +673,7 @@ describe('@expo/agent-cli runtime:stop --eas', () => {
       deviceBackend: 'cloud',
       deviceId: 'sess-e2e',
       bundleId: 'host.exp.Exponent',
-      command: 'eas simulator:exec npx agent-device@latest close host.exp.Exponent',
+      command: 'npx --yes eas-cli simulator:exec npx agent-device@latest close host.exp.Exponent',
     });
     // The live finding, held at the process boundary: `close` reports success for any id, so this
     // command must not claim the app it named had been running (llp/0005 §Cloud simulator).
