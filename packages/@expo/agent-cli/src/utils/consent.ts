@@ -26,10 +26,17 @@ const YES_FLAGS = new Set(['--yes', '-y']);
  */
 const NEEDS_QUOTING = /[^\w@%+=:,./-]/;
 
+/** Characters that a shell still acts on inside double quotes. */
+const ACTIVE_IN_DOUBLE_QUOTES = /["$`\\!]/;
+
 /** One argument, as a shell would have to be given it to arrive unchanged. */
 export function quoteArgument(argument: string): string {
   if (argument !== '' && !NEEDS_QUOTING.test(argument)) {
     return argument;
+  }
+  // Easier to read than '\'' around each single quote, which every `adb shell` value has.
+  if (argument.includes("'") && !ACTIVE_IN_DOUBLE_QUOTES.test(argument)) {
+    return `"${argument}"`;
   }
   return `'${argument.replace(/'/g, `'\\''`)}'`;
 }

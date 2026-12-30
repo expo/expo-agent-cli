@@ -23,6 +23,7 @@ import {
   type ProjectExpoConfig,
 } from '../project/appConfig';
 import { hostPlatform } from '../smoke/suggest';
+import { quoteArgument } from '../utils/consent';
 import { CommandError } from '../utils/errors';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import type { DeviceBackend } from './device';
@@ -432,10 +433,9 @@ export function buildOpenUrlCommand({
           ],
           display: '',
         };
-  // xcrun receives raw arguments, but the displayed iOS command is replayed through a shell.
-  const displayArgs =
-    platform === 'ios' ? [...command.args.slice(0, -1), quoteForDeviceShell(url)] : command.args;
-  command.display = [command.bin, ...displayArgs].join(' ');
+  // The Android values already hold the quotes for the device shell. The reader's shell removes one
+  // pair, so the printed line needs its own.
+  command.display = [command.bin, ...command.args].map(quoteArgument).join(' ');
   return command;
 }
 

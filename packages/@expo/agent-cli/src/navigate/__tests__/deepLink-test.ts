@@ -605,7 +605,7 @@ describe(buildOpenUrlCommand, () => {
 
     expect(command.bin).toBe('xcrun');
     expect(command.args).toEqual(['simctl', 'openurl', 'ABCD-1234', 'demoapp://profile/42']);
-    expect(command.display).toBe("xcrun simctl openurl ABCD-1234 'demoapp://profile/42'");
+    expect(command.display).toBe('xcrun simctl openurl ABCD-1234 demoapp://profile/42');
   });
 
   it.skipIf(process.platform === 'win32')(

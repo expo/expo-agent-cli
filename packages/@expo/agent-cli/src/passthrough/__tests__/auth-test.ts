@@ -284,7 +284,7 @@ describe(authCliLabel, () => {
       command: "/Ada's tools/eas",
       prefixArgs: [],
     };
-    expect(authCliLabel(cli)).toBe(String.raw`'/Ada'\''s tools/eas'`);
+    expect(authCliLabel(cli)).toBe(`"/Ada's tools/eas"`);
     mockPlatform('win32');
     expect(authCliLabel(cli)).toBe("& '/Ada''s tools/eas'");
   });

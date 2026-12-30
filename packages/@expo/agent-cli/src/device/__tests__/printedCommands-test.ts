@@ -39,6 +39,21 @@ describe.skipIf(process.platform === 'win32')('a printed device command, run in 
     expect(received.slice(received.indexOf('simulator:exec'))).toEqual(args);
   });
 
+  // `adb shell` joins its arguments into one line for the shell on the device, so two shells read it.
+  it.each([URL, "exp://h/--/item?name=o'brien&tab=2"])('gives the device shell %s', (url) => {
+    const { args, display } = buildOpenUrlCommand({
+      platform: 'android',
+      deviceId: 'emulator-5554',
+      url,
+      launchActivity: 'com.example.demo/.Main$Launcher',
+    });
+    const received = replay(display);
+    expect(received).toEqual(args);
+    const onDevice = replay(`adb ${received.slice(received.indexOf('am')).join(' ')}`);
+    expect(onDevice).toContain(url);
+    expect(onDevice).toContain('com.example.demo/.Main$Launcher');
+  });
+
   it('gives simctl the same path', () => {
     const { args, display } = buildScreenshotCommand({
       platform: 'ios',
