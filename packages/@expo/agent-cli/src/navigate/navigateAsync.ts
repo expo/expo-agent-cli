@@ -181,7 +181,7 @@ export interface NavigateResultJson {
  * reachable without one.
  *
  * The dev server is *found* the same way every other runtime-facing command finds it — the
- * project's lock, then its start log, then a port scan — and not assumed to be on 8081. This
+ * project's lock, then 8081, then a port scan — and not assumed to be on 8081. This
  * command drives a device, so a wrong dev server does not produce a wrong reading: it loads
  * another project's app onto the user's simulator and reports success.
  *
