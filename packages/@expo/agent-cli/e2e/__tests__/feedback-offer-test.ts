@@ -1,16 +1,12 @@
 // @ref llp/0029-feedback.rfc.md §Feedback offers
-import { defaultAgents } from 'agent-cli-detector';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { startStubDevServerAsync } from '../stubDevServer';
-import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
+import { executeAgentCliAsync, expoHomeOf, NO_AGENT, setupFixtureAsync } from '../utils';
 
 const OFFER = /^Feedback {8}/m;
-const NO_AGENT = Object.fromEntries(
-  defaultAgents.flatMap((agent) => (agent.env ?? []).map(({ name }) => [name, undefined]))
-);
 
 /** A Claude Code session with telemetry on. EXPO_OFFLINE keeps telemetry off the network. */
 function agentEnv(sessionId: string, overrides: Record<string, string | undefined> = {}) {

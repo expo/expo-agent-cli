@@ -187,9 +187,12 @@ output, and the local `LOG_EVENTS` stream are not uploaded. Help and version req
 Delivery runs in a detached worker with a three-second deadline; commands never wait for a network
 response. Set `EXPO_NO_TELEMETRY=1` or `EXPO_OFFLINE=1` to disable it.
 
-The same worker reads the latest version of this package from the npm registry. When your version is
-older, a command prints one `Version` line on stderr, once per agent session, or once per directory
-per day. `--version` always prints it. The settings that disable telemetry also stop this check.
+For each of these events, the same worker also reads the latest version of this package from
+`registry.npmjs.org`, and not from a registry that you configured. That request has no identifier and
+no data about the command or the project. When your version is older, a command prints one `Version`
+line on stderr. Each newer version gives the line once per agent session, or once per directory per
+day when there is no session ID. `--version` always prints it. The settings that disable telemetry
+also stop the request, but a version that was saved before still gives the line.
 
 ## Status
 

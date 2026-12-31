@@ -18,10 +18,10 @@ export async function saveLatestVersionAsync(): Promise<void> {
     // The path that `npm dist-tag ls` reads: 46 bytes, against 246 kB for the package document.
     const response = await fetch(`https://registry.npmjs.org/-/package/${PROGRAM_NAME}/dist-tags`);
     const { latest } = (await response.json()) as { latest?: string };
-    if (semver.valid(latest)) {
+    if (latest && semver.valid(latest)) {
       const file = latestVersionFile();
       await fs.promises.mkdir(path.dirname(file), { recursive: true });
-      await writeFileAtomicAsync(file, latest!);
+      await writeFileAtomicAsync(file, latest);
     }
   } catch {
     // No network or no writable home: the last saved version stays.

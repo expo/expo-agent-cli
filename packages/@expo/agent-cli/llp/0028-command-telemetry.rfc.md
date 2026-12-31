@@ -79,14 +79,17 @@ its own version with the npm dist-tag `latest`, and one stderr line gives both v
 | Compare and print      | The command process, from the file    | At the end of a command, and for `--version`              |
 
 - The command process makes no request for the notice, and never waits for one.
+- The worker sends one GET to `registry.npmjs.org`, and not to a registry that the user configured.
+  The request has no identifier and no data about the command or the project. It has no retry, and
+  the deadline of the worker ends it.
 - A session gets the line once for each pair of versions. The scope is the one of
   [[0029-feedback]] §Feedback offers, and it applies without a detected agent too. When the home
   is not writable, the line repeats. Commands that end at the same time can repeat it too.
 - `--version` always prints the line, on stderr. It starts no worker, so it knows only what an
   earlier command saved.
 - The line never hides a recovery. It comes before an error report. A command that returns a failed
-  outcome, or forwards a failure, has printed its own last line, so the next command gives the
-  notice.
+  outcome, or forwards a failure, has printed its own last line, and a crash can end the process
+  before the notice. Then the next command gives it.
 - stderr is not part of a `--json` result. A caller that merges the streams can lose the line in a
   pipe, or read it as a part of the JSON. `--version` is the command that answers each time.
 - Internal relaunches print nothing.

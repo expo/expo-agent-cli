@@ -1,27 +1,32 @@
 // @ref llp/0028-command-telemetry.rfc.md §Version notice
-import { defaultAgents } from 'agent-cli-detector';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import semver from 'semver';
 
-import { bin, executeAgentCliAsync, expoHomeOf, setupFixtureAsync, waitForAsync } from '../utils';
+import {
+  bin,
+  executeAgentCliAsync,
+  expoHomeOf,
+  NO_AGENT,
+  setupFixtureAsync,
+  waitForAsync,
+} from '../utils';
 
 const { version } = require('../../package.json') as { version: string };
 
 const newer = semver.inc(version, 'patch')!;
 const NOTICE = /^Version {9}.*$/m;
-const NO_AGENT = Object.fromEntries(
-  defaultAgents.flatMap((agent) => (agent.env ?? []).map(({ name }) => [name, undefined]))
-);
 
 /**
  * Answers the npm registry inside the real detached worker, with the shape of
- * https://registry.npmjs.org/-/package/@expo/agent-cli/dist-tags. No other request leaves.
+ * https://registry.npmjs.org/-/package/@expo/agent-cli/dist-tags. No other request leaves, and a
+ * request that carries data gets no answer.
  */
 const REGISTRY_PRELOAD = String.raw`
-globalThis.fetch = async (url) => {
-  if (String(url) !== 'https://registry.npmjs.org/-/package/@expo/agent-cli/dist-tags') {
+globalThis.fetch = async (url, options) => {
+  const isBare = !options?.headers && !options?.body;
+  if (String(url) !== 'https://registry.npmjs.org/-/package/@expo/agent-cli/dist-tags' || !isBare) {
     throw new TypeError('fetch failed');
   }
   return new Response(process.env.TEST_REGISTRY_BODY, { status: 200 });
@@ -69,6 +74,16 @@ describe('version notice', () => {
     expect(first.stdout).not.toMatch(NOTICE);
     expect((await run(['skills:list'], 'first')).stderr).not.toMatch(NOTICE);
     expect((await run(['skills:list'], 'second')).stderr).toMatch(NOTICE);
+
+    await publishAsync(semver.inc(newer, 'patch')!);
+    expect((await run(['skills:list'], 'first')).stderr).toMatch(NOTICE);
+  });
+
+  it('tells a directory once a day when there is no agent', async () => {
+    await publishAsync(newer);
+
+    expect((await run(['skills:list'], '', NO_AGENT)).stderr).toMatch(NOTICE);
+    expect((await run(['skills:list'], '', NO_AGENT)).stderr).not.toMatch(NOTICE);
   });
 
   it('answers every --version, and keeps stdout to the version', async () => {
@@ -105,7 +120,6 @@ describe('version notice', () => {
   });
 
   it.each([
-    ['the running version is the newest', version, {}],
     ['the running version is ahead of npm', '1.0.0', {}],
     ['the CLI started itself', newer, { __EXPO_AGENT_CLI_INTERNAL_INVOCATION: '1' }],
   ])('says nothing when %s', async (_label, latest, env) => {

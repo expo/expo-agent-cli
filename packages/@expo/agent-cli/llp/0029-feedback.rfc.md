@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Draft
-**Systems:** `src/feedback/`; command registry
+**Systems:** `src/feedback/`; `src/utils/oncePerSession.ts`; command registry
 **Date:** 2026-09-29
 **Related:** [[0001-agentic-cli-on-expo-cli]], [[0006-agent-native-cli-surface]], [[0024-cli-ui]]
 
@@ -101,6 +101,7 @@ model is Claude Code's session survey: sampled, capped, and with its own opt-out
 - Missing or unreadable offer history can cause an extra offer.
 
 `e2e/__tests__/feedback-offer-test.ts` covers agent detection, caps, placement, and opt-outs.
+`version-notice-test.ts` covers the `/dev/null` rule, which both lines share.
 
 Rejected: an entry in `Suggested next:`. Follow-ups are state-aware next steps (`llp/0009`), and
 under `--json` they are part of the result object. An offer on every run: agents learn to skip a
