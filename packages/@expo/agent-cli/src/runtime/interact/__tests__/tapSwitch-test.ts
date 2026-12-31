@@ -1,5 +1,5 @@
 import { buildSnapshotExpression, buildTapExpression, buildTreeExpression } from '../expression';
-import { diffSnapshots } from '../format';
+import { diffSnapshots } from '../verifyDiff';
 import type { RuntimeTapJson, RuntimeTreeJson } from '../types';
 import { against, type FiberSpec } from './fiberTree';
 
@@ -300,14 +300,42 @@ describe('a tap on a switch', () => {
       ]);
     });
 
-    it(`does not pair a switch with the switch of a removed row`, () => {
-      const diff = diffOf(
-        [control(true), control(false), control(false)],
-        [control(false), control(false)]
-      );
+    const labelled = (label: string, value: boolean): FiberSpec[] => [
+      { name: 'RCTText', props: { children: label } },
+      control(value),
+    ];
 
-      expect(diff.changedValue).toEqual([]);
-      expect(diff.removed).toMatchObject([{ component: 'Switch', value: true }]);
+    it.each([
+      {
+        change: 'a removed row',
+        before: [...labelled('Wi-Fi', true), ...labelled('NFC', false), ...labelled('GPS', false)],
+        after: [...labelled('NFC', false), ...labelled('GPS', false)],
+        expected: {
+          added: [],
+          removed: [{ text: 'Wi-Fi' }, { component: 'Switch', value: true }],
+          changedValue: [],
+          reordered: false,
+        },
+      },
+      {
+        change: 'a toggle that shows another row',
+        before: labelled('Alerts', false),
+        after: [...labelled('Alerts', true), ...labelled('Sound', false)],
+        expected: {
+          added: [{ text: 'Sound' }, { component: 'Switch', value: false }],
+          removed: [],
+          changedValue: [{ key: '@Switch', before: false, after: true }],
+          reordered: false,
+        },
+      },
+      {
+        change: 'a sort',
+        before: [...labelled('Wi-Fi', true), ...labelled('NFC', false)],
+        after: [...labelled('NFC', false), ...labelled('Wi-Fi', true)],
+        expected: { added: [], removed: [], changedValue: [], reordered: true },
+      },
+    ])(`uses the labels to pair the switches after $change`, ({ before, after, expected }) => {
+      expect(diffOf(before, after)).toMatchObject(expected);
     });
   });
 });

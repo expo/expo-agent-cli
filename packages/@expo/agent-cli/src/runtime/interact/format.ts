@@ -1,6 +1,6 @@
 // @ref llp/0008-guardrails.rfc.md §Untrusted-content marking
 // @ref llp/0018-interaction-commands.rfc.md
-// Rendering for the interaction commands, and the diff `--verify` reports.
+// Rendering for the interaction commands.
 //
 // Everything these commands print about the app came *from* the app: a component name is whatever
 // the developer called their component, a testID is a string in their JSX, and the text of a node is
@@ -16,7 +16,6 @@ import { smokeCommand, statedSmokePlatform } from '../../smoke/suggest';
 import type { BundleCheckJson } from '../bundleCheck';
 import { describeManifestFailure } from '../manifestFailure';
 import { wrapUntrustedAppOutput } from '../untrusted';
-import { DEFAULT_MAX_VERIFY_CHANGES } from './resolveOptions';
 import { easTouchRoute, touchRoute, type TouchTarget } from './touchRoute';
 import type {
   RuntimeTapJson,
@@ -311,7 +310,7 @@ function verifyLines(verify: TapVerifyJson): string[] {
     lines.push(`  ~ ${change.key}${where}: value ${change.before} -> ${change.after}`);
   }
   if (verify.reordered) {
-    lines.push(`  Row order changed.`);
+    lines.push(`  Order changed: rows moved, or texts traded places.`);
   }
   if (verify.omittedChanges > 0) {
     lines.push(
@@ -585,147 +584,5 @@ export function explainBundleRefusal(
       ...(error?.snippet ? [error.snippet] : []),
     ].join('\n'),
     suggestedCommand: `${PROGRAM_PREFIX} runtime:reload`,
-  };
-}
-
-/** Bound the change details in JSON even when a single row contains a long string. */
-const MIN_VERIFY_DETAIL_BYTES = 8 * 1024;
-/** Room for one change of a usual size, so that a higher change limit does show more changes. */
-const VERIFY_BYTES_PER_CHANGE = 512;
-
-/**
- * What makes a node of one walk the same node in the other.
- *
- * Untagged text can move as rows mount and unmount, so its content identifies it, not its position.
- * The element that contains it is a part of the identity: a "✓" that moves to another option is a
- * change of both options, not a row that moved.
- */
-function identityOf(node: TreeNodeJson): string {
-  return node.testID == null
-    ? JSON.stringify(['untagged', node.component, node.screen, node.within, node.text])
-    : JSON.stringify(['testID', node.testID]);
-}
-
-/** Whether an identity has the same number of nodes in both walks. */
-function sameCountIn(first: string[], second: string[]): (id: string) => boolean {
-  const count = (ids: string[]) => {
-    const counts = new Map<string, number>();
-    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
-    return counts;
-  };
-  const [firstCounts, secondCounts] = [count(first), count(second)];
-  return (id) => firstCounts.get(id) === secondCounts.get(id);
-}
-
-/**
- * Whether the nodes that both walks have are in a different order.
- *
- * Only an identity with the same count in both walks is compared. A filter that removes the first
- * of two rows with the same text leaves no way to tell which of the two stayed, and pairing them by
- * occurrence would report a move that did not happen.
- */
-function isReordered(before: TreeNodeJson[], after: TreeNodeJson[]): boolean {
-  const identities = (nodes: TreeNodeJson[]) =>
-    nodes.map((node) => JSON.stringify([node.screen, identityOf(node)]));
-  const [first, second] = [identities(before), identities(after)];
-  const isComparable = sameCountIn(first, second);
-  const secondOrder = second.filter(isComparable);
-  return first.filter(isComparable).some((id, i) => id !== secondOrder[i]);
-}
-
-/** Compare the full walks, then select which changes to show. */
-export function diffSnapshots(
-  before: TreeNodeJson[],
-  after: TreeNodeJson[],
-  waitedMs: number,
-  maxChanges = DEFAULT_MAX_VERIFY_CHANGES
-): TapVerifyJson {
-  const hasSameCount = sameCountIn(before.map(identityOf), after.map(identityOf));
-  const keyed = (nodes: TreeNodeJson[]) => {
-    const seen = new Map<string, number>();
-    const out = new Map<string, { node: TreeNodeJson; label: string }>();
-    for (const node of nodes) {
-      const identity = identityOf(node);
-      // An unequal count hides which untagged switch left, so its value tells the switches apart.
-      const base =
-        node.testID != null || hasSameCount(identity)
-          ? identity
-          : JSON.stringify([identity, node.value]);
-      const ordinal = seen.get(base) ?? 0;
-      seen.set(base, ordinal + 1);
-      const label = node.testID ?? `@${node.component}`;
-      out.set(JSON.stringify([base, ordinal]), {
-        node,
-        label: ordinal === 0 ? label : `${label}#${ordinal}`,
-      });
-    }
-    return out;
-  };
-
-  const first = keyed(before);
-  const second = keyed(after);
-  const added: TreeNodeJson[] = [];
-  const removed: TreeNodeJson[] = [];
-  const changedText: TapVerifyJson['changedText'] = [];
-  const changedValue: TapVerifyJson['changedValue'] = [];
-
-  for (const [key, { node, label }] of second) {
-    const was = first.get(key)?.node;
-    if (!was) {
-      added.push(node);
-    } else {
-      if (was.text !== node.text) {
-        changedText.push({ key: label, before: was.text, after: node.text });
-      }
-      if (was.value !== node.value) {
-        changedValue.push({
-          key: label,
-          within: node.within ?? null,
-          before: was.value,
-          after: node.value,
-        });
-      }
-    }
-  }
-  for (const [key, { node }] of first) {
-    if (!second.has(key)) {
-      removed.push(node);
-    }
-  }
-
-  const reordered = isReordered(before, after);
-  const total = added.length + removed.length + changedText.length + changedValue.length;
-  const shown: Pick<TapVerifyJson, 'added' | 'removed' | 'changedText' | 'changedValue'> = {
-    added: [],
-    removed: [],
-    changedText: [],
-    changedValue: [],
-  };
-  let shownCount = 0;
-  let bytesLeft = Math.max(MIN_VERIFY_DETAIL_BYTES, maxChanges * VERIFY_BYTES_PER_CHANGE);
-  const show = <T>(change: T | undefined, list: T[]) => {
-    if (change === undefined || shownCount >= maxChanges) return;
-    // The report nests each entry six spaces in, followed by a comma and newline.
-    const encoded = JSON.stringify(change, null, 2);
-    const bytes = Buffer.byteLength(encoded) + 6 * encoded.split('\n').length + 2;
-    if (bytes > bytesLeft) return;
-    list.push(change);
-    shownCount++;
-    bytesLeft -= bytes;
-  };
-  // One of each kind in turn, so that a bulk change of one kind does not hide the others.
-  for (let i = 0; i < total && shownCount < maxChanges; i++) {
-    show(changedValue[i], shown.changedValue);
-    show(changedText[i], shown.changedText);
-    show(added[i], shown.added);
-    show(removed[i], shown.removed);
-  }
-
-  return {
-    waitedMs,
-    changed: total > 0 || reordered,
-    reordered,
-    omittedChanges: total - shownCount,
-    ...shown,
   };
 }

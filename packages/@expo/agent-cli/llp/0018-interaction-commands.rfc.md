@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Active
-**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
+**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `verifyDiff.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
 **Author:** Tuft agent (implementation of the [[0014-interaction-spike]] spike, for Kudo)
 **Date:** 2026-08-26 · finalized 2026-08-28
 **Revised:** 2026-08-30
@@ -175,25 +175,40 @@ A pre-scan of the caller's argv catches `--index` and `--max-nodes` values match
 ## What `--verify` claims
 
 It compares the full projection before and after the tap, including nodes beyond the
-tree listing limit. Tagged nodes are paired by testID, and by occurrence for repeated
-testIDs. An untagged text belongs to the nearest tagged element that contains it. It is
-compared by content, component, screen and that element, with one entry per occurrence.
-Changed untagged text appears as an addition and a removal, and each entry names the
-element as `within`. Thus a check mark that moves to another option names both options.
+tree listing limit.
 
-A change of the boolean `value` of a switch is in `changedValue`. The entry of a switch with
-no testID also has `within`. Such switches are paired by occurrence only when their number is
-the same in both walks. Otherwise the value is a part of the comparison, so a removed row does
-not look like a toggle of the row below it (test: "does not pair a switch with the switch of a
-removed row").
+A node with a testID is found again by that testID, and by occurrence for a repeated one.
+Its text and its boolean `value` are compared, in `changedText` and `changedValue`.
 
-`reordered: true` means that nodes in both walks changed their relative order, for example
-after a sort. Text output says "Row order changed." The field does not say which node
-moved. An insertion or a removal alone is not a reorder. A repeated entry whose count
-changed is not compared, because the walks cannot show which occurrence stayed. Rows that
-carry their text on one repeated testID, or a testID made from their position, are the same
-elements after a sort, so a sort of them is reported as text changes. A mark that moves
-between rows with no testID is reported as a reorder, because nothing tells the rows apart.
+A node with no testID is not found again: its text is a value, and the new value of one text
+can be the old value of another. Such nodes are compared as a sequence, inside the nearest
+tagged element that contains them. That element is `within` in the report.
+
+| The nodes in one element  | The report                                                    |
+| ------------------------- | ------------------------------------------------------------- |
+| Same texts, same order    | Nothing, or the switches whose value changed                  |
+| Same texts, another order | `reordered: true`                                             |
+| Other texts               | The texts that are out of sequence, as additions and removals |
+
+Thus a check mark that moves to another option names both options, and a quantity that
+changes does not look like a row that moved (tests: "names the elements that a mark moved
+between", "names the old and the new texts of").
+
+`reordered: true` means that the same elements or texts are in a different order. Text output
+says "Order changed: rows moved, or texts traded places.", because the two walks are the same
+for both. The field does not say which node moved. An insertion or a removal alone is not a
+reorder.
+
+Limits of the comparison:
+
+- Rows that carry their text on one repeated testID, or a testID made from their position,
+  are the same elements after a sort, so a sort of them is reported as text changes.
+- A sort of rows with no testID, together with another change in the same element, is
+  reported as additions and removals.
+- When one element has thousands of untagged nodes that differ, a text that only moved in it
+  is not reported (test: "counts the changes of a list that is too long to align").
+- When a testID holds a state, such as `card-open`, the new testID is a new element. Its
+  content is reported as added, and the content of the old one as removed.
 
 `changed: false` means that no element, text, switch value or row order changed. The
 handler may still have changed another prop, such as `disabled`, made a network call, or

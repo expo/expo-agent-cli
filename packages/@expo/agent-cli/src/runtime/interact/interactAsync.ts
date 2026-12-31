@@ -49,7 +49,6 @@ import {
   buildTypeExpression,
 } from './expression';
 import {
-  diffSnapshots,
   explainBundleRefusal,
   explainTapFailure,
   explainTypeFailure,
@@ -68,6 +67,7 @@ import type {
   TreeMatchJson,
   TreeNodeJson,
 } from './types';
+import { diffSnapshots } from './verifyDiff';
 import type { OutcomeExitCode } from '../../exitCodes';
 
 /**
