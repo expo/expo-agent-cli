@@ -112,7 +112,7 @@ Each bundle is unpacked into `.tmp-<pid>/`. Then one top-level entry at a time i
 - A holder on this host is asked whether it is alive. A dead holder's lock is replaced at once: a sync stopped with Ctrl-C, or killed by a closed pipe, releases nothing [observed — a sync piped into a failing `jq` left its lock, and the next sync waited]. A live holder keeps the lock however long its download takes.
 - Only a holder this host cannot ask, on another machine that shares the directory or in an unreadable file, ages out after ten minutes.
 - A run deletes an abandoned lock only if the file still holds what it read, so two runs that found the same dead holder do not both take the lock. Node has no OS file locks, so a window of one read and one delete remains. A second run waits, then reads `manifest.json` again. It then usually has nothing to download, because the digests match.
-- Windows can refuse the create with `EPERM` while another run uses the lock [observed — two syncs at the same time in the `tier0-windows` CI job]. A sync tries again for one second. Then it reports that the directory is not writable.
+- Windows refuses to create or delete a file with `EPERM` while another run deletes that file [documented for `CreateFile`; the create error was observed with two syncs at the same time in the `tier0-windows` CI job]. A sync tries again for one second, and reads the holder again before each delete. Then it fails, because a directory that is not writable gives the same error. The “when a call on the lock fails with EPERM” cache tests enforce this.
 
 ### Retention
 

@@ -27,7 +27,7 @@ export const VERSION_RETENTION_MS = 60 * 24 * 60 * 60_000;
 const USED_AT_REFRESH_MS = 24 * 60 * 60_000;
 /** Far below the 256 open files a macOS shell allows by default. */
 const READ_CONCURRENCY = 32;
-/** How long Windows can refuse to create `.lock` before the directory counts as not writable. */
+/** How long Windows can refuse a call on `.lock` before the directory counts as not writable. */
 const WINDOWS_LOCK_RETRY_MS = 1000;
 
 export interface ManifestBundle {
@@ -135,13 +135,13 @@ export async function acquireDocsLockAsync(
   let waited = false;
 
   for (;;) {
-    if (await createLockFileAsync(dir, file, token, Date.now() + WINDOWS_LOCK_RETRY_MS)) {
+    if (await createLockFileAsync(dir, file, token, retryWindowsDeleteAsync)) {
       return heldLock(file, token, waited);
     }
     const stat = await fs.promises.stat(file).catch(() => null);
     const holder = await fs.promises.readFile(file, 'utf8').catch(() => null);
     if (stat && holder != null && isLockAbandoned(holder, Date.now() - stat.mtimeMs, staleMs)) {
-      await reclaimLockAsync(file, holder);
+      await retryWindowsDeleteAsync(() => reclaimLockAsync(file, holder));
       continue;
     }
     if (!waited) {
@@ -163,15 +163,33 @@ function lockToken(): string {
   return `${process.pid} ${os.hostname()} ${crypto.randomUUID()}`;
 }
 
+/**
+ * Windows answers EPERM to a create or a delete of a file that another run is deleting. A directory
+ * that is not writable answers the same, so the retry has a limit.
+ */
+async function retryWindowsDeleteAsync<T>(call: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + WINDOWS_LOCK_RETRY_MS;
+  for (;;) {
+    try {
+      return await call();
+    } catch (error: any) {
+      if (process.platform !== 'win32' || error.code !== 'EPERM' || Date.now() >= deadline) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 /** Whether the exclusive create took the lock. Another holder returns false. */
 async function createLockFileAsync(
   dir: string,
   file: string,
   token: string,
-  retryUntil = 0
+  retryAsync: typeof retryWindowsDeleteAsync = (call) => call()
 ): Promise<boolean> {
   try {
-    const handle = await fs.promises.open(file, 'wx');
+    const handle = await retryAsync(() => fs.promises.open(file, 'wx'));
     try {
       await handle.writeFile(token);
     } finally {
@@ -181,16 +199,6 @@ async function createLockFileAsync(
   } catch (error: any) {
     if (error.code === 'EEXIST') {
       return false;
-    }
-    // Windows also answers EPERM while another run deletes the file.
-    if (
-      process.platform === 'win32' &&
-      error.code === 'EPERM' &&
-      error.syscall === 'open' &&
-      Date.now() < retryUntil
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return createLockFileAsync(dir, file, token, retryUntil);
     }
     throw new CommandError(
       'DOCS_CACHE_UNWRITABLE',

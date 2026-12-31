@@ -330,12 +330,9 @@ describe(acquireDocsLockAsync, () => {
     await lock.release();
   });
 
-  describe('when the create fails with EPERM', () => {
+  describe('when a call on the lock fails with EPERM', () => {
     const eperm = () =>
-      Object.assign(new Error('EPERM: operation not permitted'), {
-        code: 'EPERM',
-        syscall: 'open',
-      });
+      Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
     const realPlatform = process.platform;
     const setPlatform = (value: NodeJS.Platform) =>
       Object.defineProperty(process, 'platform', { value, configurable: true });
@@ -352,6 +349,35 @@ describe(acquireDocsLockAsync, () => {
       const lock = await acquireDocsLockAsync(makeTempDir());
 
       expect(lock.waited).toBe(false);
+      await lock.release();
+    });
+
+    it('leaves the new lock on Windows when another run replaced the same dead one', async () => {
+      setPlatform('win32');
+      const dir = makeTempDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, LOCK_FILE);
+      fs.writeFileSync(file, `424242 ${os.hostname()} killed-run`);
+      vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 424242) throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+        return true;
+      });
+      const otherRun = `${process.pid} ${os.hostname()} other-run`;
+      vi.spyOn(fs.promises, 'rm').mockImplementationOnce(async () => {
+        fs.writeFileSync(file, otherRun);
+        throw eperm();
+      });
+      let holderDuringWait: string | undefined;
+
+      const lock = await acquireDocsLockAsync(dir, {
+        pollMs: 10,
+        onWait: () => {
+          holderDuringWait = fs.readFileSync(file, 'utf8');
+          fs.rmSync(file);
+        },
+      });
+
+      expect(holderDuringWait).toBe(otherRun);
       await lock.release();
     });
 
