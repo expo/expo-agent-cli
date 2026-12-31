@@ -36,6 +36,8 @@ export interface SmokeStartResult {
   started: boolean;
   /** A spawned child keeps the cleanup even when it lost the lock: only this run stops it. */
   spawned?: boolean;
+  /** Set when nothing was started, because the app on the EAS session does not match. */
+  appFit?: SmokeAppFit;
 }
 
 /** Never a throw: a failed install is a result. */
@@ -109,6 +111,8 @@ export interface SmokeAppFit {
   expoGoPlace?: ExpoGoPlace;
   /** A finding worth printing that decides nothing. */
   note: string | null;
+  /** The mismatch is about the app on an EAS session. */
+  onSession?: boolean;
 }
 
 export interface SmokeErrorsResult {
@@ -248,6 +252,8 @@ export interface SmokeRun {
   appMismatchKind: SmokeAppMismatchKind | null;
   /** @see SmokeAppFit.expoGoPlace. Not in the output. */
   expoGoPlace?: ExpoGoPlace;
+  /** Not in the output. @see SmokeAppFit.onSession */
+  mismatchOnSession?: boolean;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildAttempted: boolean;
   nativeCrashCheck?: NativeCrashCheck;

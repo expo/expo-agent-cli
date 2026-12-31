@@ -284,6 +284,11 @@ describe(buildSmokeFollowUps, () => {
       { ...mismatch('stale-build'), serverStopped: true },
       ['dev --ios --detach --wait-ready', 'status'],
     ],
+    [
+      'an EAS session with an app from before a native change',
+      { ...mismatch('stale-build'), onSession: true, port: '9377', savedDevArgs: ['--eas'] },
+      ['dev:stop --eas && dev --ios --eas --port 9377 --detach --wait-ready'],
+    ],
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     [
       'a build that failed',

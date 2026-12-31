@@ -22,6 +22,7 @@ import { firstLine } from '../../utils/text';
 import type { SmokeDeps, SmokeReleaseResult } from '../contract';
 import { reconnectEasDevCommand, smokeCommand } from '../suggest';
 import { whatAndHow } from './reasons';
+import { sessionAppMismatchAsync } from './sessionFit';
 import { deviceBoundByStart, START_DEV_SERVER_ARGV, startPortArgs } from './startArgs';
 import type { SmokeDepsContext } from './shared';
 
@@ -99,6 +100,9 @@ async function startDevServer(
       `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`
     );
   }
+  // Asked before the start, so that a session with an old app costs no build.
+  const appFit = useEas ? await sessionAppMismatchAsync(ctx) : null;
+  if (appFit) return { ...startFailed(appFit.mismatch), appFit };
   if (target.buildLocation != null) {
     const where = target.buildLocation.runsOn;
     event('smoke_building', { platform: options.platform, where });
@@ -173,7 +177,7 @@ async function startDevServer(
   };
 }
 
-function startFailed(reason: string) {
+function startFailed(reason: string | null) {
   return { ok: false, devServerUrl: null, built: false, started: false, reason };
 }
 

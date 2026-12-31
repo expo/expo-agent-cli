@@ -9,8 +9,18 @@ export function staleBuildFollowUps(
   platform: 'ios' | 'android',
   /** The saved request's flags and the port, so the re-run takes the route the server took. */
   devArgs: readonly string[],
-  serverStopped: boolean
+  { serverStopped, onSession = false }: { serverStopped: boolean; onSession?: boolean }
 ): FollowUp[] {
+  if (onSession) {
+    const eas = ['--eas', ...devArgs.filter((arg) => arg !== '--eas' && arg !== '--local')];
+    return [
+      {
+        id: 'dev-rebuild',
+        command: restartCommand(rerunDevCommand(platform, eas), { eas: true }),
+        why: 'The EAS Simulator session keeps the app it started with, and this project needs another one. This ends the session and starts one with a matching app.',
+      },
+    ];
+  }
   const dev = rerunDevCommand(platform, devArgs);
   return [
     {

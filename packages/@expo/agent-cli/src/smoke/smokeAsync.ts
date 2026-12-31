@@ -118,6 +118,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     savedDevArgs: savedRequestArgs(request?.platform === options.platform ? request : null),
     // Only `--eas`: never suggest a billed session the caller did not ask for (llp/0005 §Cloud simulator).
     cloud: run.cloudRoute === 'required',
+    onSession: run.mismatchOnSession,
   });
 }
 
@@ -153,6 +154,10 @@ function explainNextStep(
   if (culprit?.id === 'reload' && others.length > 0 && run.runtimeSupported !== false) {
     // @ref llp/0005 §The app under test is the code on disk
     return `The broadcast also went to the app on ${others.join(' and ')}, so the command socket cannot prove which app reloaded. Run ${others.map((platform) => `"${[PROGRAM_PREFIX, 'runtime:stop', `--${platform}`, ...startPortArgs(options.devServerUrl)].join(' ')}"`).join(' and ')}, then run this gate again.`;
+  }
+  if (run.mismatchOnSession) {
+    // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
+    return 'A session keeps its app, so looking again reads the same app. Run the first "Suggested next:" command, which ends the session and starts one with a matching app, then run this gate again.';
   }
   if (run.appMismatchKind === 'stale-build') {
     // @ref llp/0005 §The app under test is the build of the project on disk

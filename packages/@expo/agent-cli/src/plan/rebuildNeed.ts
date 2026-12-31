@@ -34,10 +34,12 @@ export function rebuildNeed(plan: RebuildPlan | null, installed: CheckStatus | n
  */
 export function sessionRebuildNeed(
   app: SessionApp,
-  project: { expoGo: boolean; fingerprint: string | null }
+  /** `expoGo` is null when the run did not resolve its target. Then only fingerprints compare. */
+  project: { expoGo: boolean | null; fingerprint: string | null }
 ): RebuildNeed {
-  if (project.expoGo) return 'none';
-  if (app === 'expo-go') return 'proven';
+  const onExpoGo = app === 'expo-go';
+  if (project.expoGo != null && project.expoGo !== onExpoGo) return 'proven';
+  if (onExpoGo) return 'none';
   return project.fingerprint == null || app.fingerprint === project.fingerprint ? 'none' : 'proven';
 }
 

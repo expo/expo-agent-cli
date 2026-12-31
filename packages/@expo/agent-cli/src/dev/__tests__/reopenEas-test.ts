@@ -80,7 +80,6 @@ it.each([
       fingerprintCache: true,
       keepSession: true,
       readStaleTargets,
-      staleSession: null,
     });
   }
 );

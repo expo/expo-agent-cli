@@ -299,7 +299,7 @@ it.each([
   ['ios', 8780],
   ['android', 8781],
 ] as const)(
-  'refuses to reopen an %s session whose app is older than the project, and reuses it after a revert',
+  'refuses an %s session whose app is older than the project, and reuses it after a revert',
   async (platform, port) => {
     const root = await project('dev-client-fresh-app');
     const configPath = path.join(root, 'app.json');
@@ -341,35 +341,38 @@ it.each([
     expect(JSON.parse(building.stdout)).toMatchObject({ phase: 'building' });
     expect(await waitForAsync(() => stubEasCommands(root).includes('build'), 20_000)).toBe(true);
     fs.writeFileSync(configPath, editedConfig);
-    const started = await dev('--wait-ready');
-    expect(started.exitCode, started.stdout).toBe(0);
+
+    const expectRefused = async (code: string, ...flags: string[]) => {
+      const before = stubEasCommands(root).length;
+      const refused = await dev(...flags);
+      expect(refused.exitCode, refused.stdout).toBe(20);
+      expect(JSON.parse(refused.stdout).error).toMatchObject({
+        code,
+        message: expect.stringContaining('keeps the app it started with'),
+        suggestedCommand: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${[...args, ...flags].join(' ')}`,
+      });
+      return stubEasCommands(root).slice(before);
+    };
+    const readsOnly = (commands: string[]) =>
+      commands.filter((name) => !['build:list', 'simulator:list', 'simulator:get'].includes(name));
+
+    // Follows the first run until that run bound its session.
+    await expectRefused('DEV_SERVER_RUNNING', '--wait-ready');
     if (platform === 'android') {
-      // `--wait-ready` can return before the first run sends its own open to a new Android session.
+      // The first run sends its own open to a new Android session after it bound the session.
       const opened = () => stubEasCommands(root).includes('simulator:exec');
       expect(await waitForAsync(opened, 15_000)).toBe(true);
     }
+    const { device } = readBinding(root, platform);
+    const sessionId = device.backend === 'cloud' && device.id;
 
-    const binding = readBinding(root, platform);
-    const before = stubEasCommands(root).length;
-    const stale = await dev();
-    expect(stale.exitCode, stale.stdout).toBe(20);
-    expect(JSON.parse(stale.stdout).error).toMatchObject({
-      code: 'DEV_SERVER_RUNNING',
-      message: expect.stringContaining('after the EAS Simulator session installed its app'),
-      suggestedCommand: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${args.join(' ')}`,
-      data: { rebuild: 'proven' },
-    });
-    expect(readBinding(root, platform).device).toEqual(binding.device);
-    expect(
-      stubEasCommands(root)
-        .slice(before)
-        .filter((command) => !['build:list', 'simulator:list', 'simulator:get'].includes(command))
-    ).toEqual([]);
+    expect(readsOnly(await expectRefused('DEV_SERVER_RUNNING'))).toEqual([]);
+    expect(readBinding(root, platform).device).toEqual(device);
     // The plan judges the session by the same record as the refusal.
     const restart = args.filter((arg) => arg !== '--detach').join(' ');
     expect(await planAsync()).toEqual({
       steps: ['eas build', 'expo start'],
-      rebuild: JSON.parse(stale.stdout).error.data.rebuild,
+      rebuild: 'proven',
       next: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${restart} --detach --wait-ready`,
     });
     // With the session gone, a run needs a build for a new one, and no build matches.
@@ -414,7 +417,75 @@ it.each([
     expect(JSON.parse(fresh.stdout)).toMatchObject({
       alreadyRunning: true,
       pid: JSON.parse(building.stdout).pid,
-      eas: { sessionId: binding.device.backend === 'cloud' && binding.device.id },
+      eas: { sessionId },
+    });
+
+    // A plain stop keeps the session, so a new run must refuse before it pays for a build.
+    await executeAgentCliAsync(root, ['dev:stop', '--json'], { env });
+    fs.writeFileSync(configPath, editedConfig);
+    expect(readsOnly(await expectRefused('DEVICE_UNAVAILABLE', '--wait-ready'))).toEqual([]);
+    const before = stubEasCommands(root).length;
+    const smoke = await executeAgentCliAsync(root, ['smoke', `--${platform}`, '--eas', '--json'], {
+      env,
+      reject: false,
+    });
+    expect(smoke.exitCode, smoke.stdout).toBe(22);
+    const report = JSON.parse(smoke.stdout);
+    expect(report).toMatchObject({ outcome: 'inconclusive', appMismatchKind: 'stale-build' });
+    expect(report.followups.map((followup: { command: string }) => followup.command)).toEqual([
+      expect.stringMatching(new RegExp(`dev:stop --eas && .* dev --${platform} --eas`)),
+    ]);
+    expect(readsOnly(stubEasCommands(root).slice(before))).toEqual([]);
+    expect(readBinding(root, platform).device).toEqual(device);
+
+    // An ended session is not reused, so its old app stops nothing.
+    list([{ id: String(sessionId), platform: platform.toUpperCase(), status: 'STOPPED' }]);
+    const replaced = await dev();
+    expect(replaced.exitCode, replaced.stdout).toBe(0);
+    expect(JSON.parse(replaced.stdout)).toMatchObject({ phase: 'building' });
+  }
+);
+
+it.each([
+  ['ios', 8817],
+  ['android', 8818],
+] as const)(
+  'refuses an %s Expo Go session that the project outgrew while the session started',
+  async (platform, port) => {
+    const root = await project();
+    const env = {
+      ...envFor(root, platform),
+      STUB_SIM_START_DELAY_MS: '8000',
+      STUB_EXPO_DEV_SERVER_PORT: String(port),
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '90000',
+      STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example',
+    };
+    const args = ['dev', `--${platform}`, '--eas', '--detach', '--json'];
+    await executeAgentCliAsync(root, args, { env });
+    expect(await waitForAsync(() => stubEasCommands(root).includes('simulator'), 20_000)).toBe(
+      true
+    );
+    const manifest = path.join(root, 'package.json');
+    const packageJson = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    packageJson.dependencies['expo-dev-client'] = '6.0.0';
+    fs.writeFileSync(manifest, JSON.stringify(packageJson));
+    const installed = path.join('node_modules', 'expo-dev-client');
+    fs.cpSync(
+      path.join(import.meta.dirname, '../fixtures/dev-client-fresh-app', installed),
+      path.join(root, installed),
+      { recursive: true }
+    );
+
+    const refused = await executeAgentCliAsync(root, [...args, '--wait-ready'], {
+      env,
+      reject: false,
+    });
+    expect(refused.exitCode, refused.stdout).toBe(20);
+    expect(readBinding(root, platform).device).toMatchObject({ app: 'expo-go' });
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      code: 'DEV_SERVER_RUNNING',
+      suggestedCommand: expect.stringContaining('dev:stop --eas && '),
     });
   }
 );

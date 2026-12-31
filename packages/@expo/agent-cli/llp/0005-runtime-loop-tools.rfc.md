@@ -592,11 +592,11 @@ The phase is the first rung of `runtime:reload` only, in the same process (§How
 
 ### The app under test is the build of the project on disk
 
-The `reload` phase puts the JavaScript back on the code on disk. It cannot do that for the native side: a development build from before a native change still answers, and every reading is then about the old build. So when the plan must build and the installed app carries another fingerprint (`proven` in [[0004-smart-start-and-project-state]] §A native change beside a running dev server), the `app` row is `inconclusive` and the run cannot pass: exit 22, `appMismatchKind: "stale-build"`. An error that the app reported still makes the run `failed`.
+The `reload` phase puts the JavaScript back on the code on disk. It cannot do that for the native side: a development build from before a native change still answers, and every reading is then about the old build. So when the plan must build and the installed app carries another fingerprint (`proven` in [[0004-smart-start-and-project-state]] §A native change beside a running dev server), the `app` row is `inconclusive` and the run cannot pass: exit 22, `appMismatchKind: "stale-build"`. On an EAS session, the app that the session recorded gives the same verdict, and the one follow-up is `dev:stop --eas && dev --<platform> --eas` ([[0035-one-device-per-worktree]] §Preserved sessions). An error that the app reported still makes the run `failed`.
 
 The first follow-up is `dev:stop && dev --<platform> --detach --wait-ready`, or the `dev` alone when this run stopped the server that it started. The `dev` keeps the backend and target flags of the last `dev` request for the platform, so a server that `--local` started is not replaced by a run on the config's EAS route. It is never `smoke` again: the same build would answer.
 
-Only a proven need blocks the pass. A build record that is behind a current app decides nothing, and a device that cannot say what it has decides nothing. The app is asked only when the plan builds and the run reads the device bound to this worktree, and never on an EAS session.
+Only a proven need blocks the pass. A build record that is behind a current app decides nothing, and a device that cannot say what it has decides nothing. The app is asked only when the plan builds and the run reads the device bound to this worktree. An EAS session is not asked: its binding answers.
 
 ### Expo Go is only a target for a project that fits in it
 

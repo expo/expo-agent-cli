@@ -7,7 +7,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync } from './openAppEas';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
-import { staleSessionAsync } from './sessionApp';
+import { assertSessionAppAsync } from './sessionApp';
 
 /** Null when the run opens nothing. Throws the refusal of the open. */
 export async function reopenEasAsync(
@@ -33,6 +33,7 @@ export async function reopenEasAsync(
     fingerprintCache: options.fingerprintCache,
   });
   const expoGo = plan.target === 'expo-go';
+  await assertSessionAppAsync(projectRoot, options, { expoGo, lock });
   const result = await openAppOnEasAsync(projectRoot, {
     platform,
     expoGo,
@@ -41,7 +42,6 @@ export async function reopenEasAsync(
     fingerprintCache: options.fingerprintCache,
     keepSession: true,
     readStaleTargets: options.waitReady,
-    staleSession: await staleSessionAsync(projectRoot, options, lock, platform, expoGo),
   });
   if (result.refusal) throw result.refusal;
   if (!result.opened) throw reopenFailedError(platform, result.sessionId, result.reason);

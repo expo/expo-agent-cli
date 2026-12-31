@@ -88,6 +88,7 @@
 //   with --help` on stdout, `Error: simulator command failed.` on stderr, exit 1 [observed —
 //   eas-cli 25.0.0, a misspelled flag, 2026-10-30]. eas-cli 27.0.0 and later write the reason to
 //   stderr instead
+// - STUB_SIM_START_DELAY_MS: how long the start takes; a real one takes minutes
 // - STUB_SIM_START_ID: the id of the session it creates (default `sess-e2e-started`). A ready
 //   session writes the full dotenv, `--json` or not (index.js 354-358); `--json` prints the object
 //   the real command prints. A started session is **remembered** in `stub-eas-sessions.json` under

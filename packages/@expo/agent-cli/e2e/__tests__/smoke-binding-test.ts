@@ -3,7 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { installStubEasAsync, writeCloudBindingAsync } from '../stubEas';
+import {
+  installStubEasAsync,
+  writeCloudBindingAsync,
+  writeCloudSessionFileAsync,
+} from '../stubEas';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import {
@@ -23,6 +27,7 @@ import {
   installStubXcrunAsync,
   killBoundEmulatorsAsync,
 } from './installedAppStubs';
+import { EXPO_GO_APP_ID } from '../../src/runtime/appId';
 import { attachArgs, devClientFixtureAsync, writeAgentCliConfigAsync } from './smokeFixtures';
 
 it.each([
@@ -274,6 +279,93 @@ it.each([
       );
       expect(result.exitCode, result.all).toBe(exitCode);
       expect(JSON.parse(result.stdout).appMismatchKind).toBe(kind);
+    } finally {
+      await server.close();
+    }
+  }
+);
+
+const SESSION_DEVICE = { ios: 'iPhone 17 Pro', android: 'sdk_gphone64_arm64 - 15 - API 35' };
+
+// The session keeps the app it started with, so its binding answers for the installed app.
+it.each([
+  ['ios', 'the project fingerprint', EMBEDDED_HASH, null],
+  ['android', 'the project fingerprint', EMBEDDED_HASH, null],
+  ['ios', 'the project fingerprint, after a run with --go', EMBEDDED_HASH, null],
+  ['android', 'the project fingerprint, after a run with --go', EMBEDDED_HASH, null],
+  ['ios', 'another fingerprint', 'before-a-native-change', 'stale-build'],
+  ['android', 'another fingerprint', 'before-a-native-change', 'stale-build'],
+  ['ios', 'another fingerprint, and whose app does not attach', 'before', 'stale-build'],
+  ['android', 'another fingerprint, and whose app does not attach', 'before', 'stale-build'],
+  ['ios', 'Expo Go, before the project had expo-dev-client', 'expo-go', 'stale-build'],
+  ['android', 'Expo Go, before the project had expo-dev-client', 'expo-go', 'stale-build'],
+] as const)(
+  'smoke judges an %s EAS session that started with %s',
+  async (platform, name, started, kind) => {
+    const appId = started !== 'expo-go' ? 'dev.example.app' : EXPO_GO_APP_ID[platform];
+    const root = await devClientFixtureAsync({ [platform]: 'dev.example.app' });
+    await installStubFingerprintAsync(root);
+    await installStubEasAsync(root);
+    await installStubXcrunAsync(root, { simulators: [] });
+    const adb = await installStubAdbAsync(root, appId, { attached: false });
+    await writeCloudBindingAsync(expoHomeOf(root), root, {
+      id: 'sess-e2e',
+      platform,
+      app: started === 'expo-go' ? started : { fingerprint: started },
+    });
+    await writeCloudSessionFileAsync(root, 'sess-e2e');
+    if (name.includes('--go')) {
+      // The plan ignores `--go` for this project, so the saved flag is not the app that it wants.
+      await fs.promises.writeFile(
+        path.join(root, '.expo', 'agent-cli-last-dev.json'),
+        JSON.stringify({
+          version: 1,
+          platform,
+          port: 8081,
+          buildBackend: 'eas',
+          runTarget: 'expo-go',
+        })
+      );
+    }
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: name.includes('does not attach')
+        ? []
+        : [runtimeTarget('session', { deviceName: SESSION_DEVICE[platform], appId })],
+      inspectorEvaluate: () => 1,
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        [
+          'smoke',
+          `--${platform}`,
+          '--eas',
+          ...attachArgs(server.url).filter((arg) => arg !== '--no-followups'),
+          '--no-start',
+          '--no-reload',
+          '--timeout',
+          '8s',
+        ],
+        {
+          reject: false,
+          env: {
+            ...adb.env,
+            STUB_FINGERPRINT_HASH: EMBEDDED_HASH,
+            STUB_SIM_PLATFORM: platform.toUpperCase(),
+          },
+        }
+      );
+      expect(result.exitCode, result.all).toBe(kind ? 22 : 0);
+      const report = JSON.parse(result.stdout);
+      expect(report.appMismatchKind).toBe(kind);
+      const commands = report.followups.map((followup: { command: string }) => followup.command);
+      const restart = expect.stringMatching(
+        new RegExp(`dev:stop --eas && .* dev --${platform} --eas`)
+      );
+      expect(commands).toEqual(
+        kind === 'stale-build' ? [restart] : expect.not.arrayContaining([restart])
+      );
     } finally {
       await server.close();
     }
