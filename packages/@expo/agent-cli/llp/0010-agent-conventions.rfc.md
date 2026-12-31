@@ -71,6 +71,24 @@ A bare `install` in an Expo app with a declared package that does not resolve ru
 | install exits `0`, a package still unresolved       | `DEPENDENCIES_NOT_INSTALLED`, names the command run   |
 | any other `install` form while a package is missing | `DEPENDENCIES_NOT_INSTALLED`, `Try:` the bare install |
 
+### A failed install leaves package.json as it was
+
+With npm, `expo install` writes the new ranges to `package.json` and then runs npm. When npm fails, no package is installed, and the declared range stops each later command. An agent then follows `Try:` to a bare `install`, which asks npm for the same range again.
+
+So `install` undoes each change to `package.json` that npm did not install. The npm lockfile is the record: npm writes there the ranges of the project that it installed. With `package-lock=false` it writes none, and then `node_modules` decides. npm writes `node_modules/.package-lock.json` at the end of each install that it completes, so a run that did not write that file installed nothing. The exit code cannot show this, because a signal also gives `0`.
+
+| The run                                                        | `package.json` after it                                                |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| npm fails                                                      | as before the command                                                  |
+| npm installs `expo`, then fails in its next run                | keeps the new `expo`, and no other change                              |
+| npm installs, then a later step fails, such as a `postinstall` | keeps the new entries: the packages are there                          |
+| a signal stops it (exit `0`, §Forwarded codes)                 | as before the command, and `installed: false` when that undid a change |
+| another `install` changes the file at the same time            | keeps the new packages of that `install`                               |
+| `--check` with no prompt                                       | no change                                                              |
+| bun, pnpm or yarn does the install                             | what that manager left. It writes last                                 |
+
+A comparison of the whole lockfile cannot replace this rule, because the second row changes the lockfile and still leaves a broken entry. The right place for the fix is `@expo/package-manager`, which can give the versions to npm in place of the edit. A project runs the version of its own SDK, so this rule stays until the oldest supported SDK has that change.
+
 ### The fourth: `typecheck`
 
 `typecheck` runs the project's own compiler and uses the outcome band.
@@ -302,6 +320,7 @@ Unit tests cover the constants and resolution rules; the built bin against stub 
 | §Exit codes                                          | `__tests__/exitCodes-test.ts`, `utils/__tests__/errors-test.ts`                                                                                                                                                                                                                                                                   |
 | §An empty target list is inconclusive                | `runtime/__tests__/preflight-test.ts`; e2e `runtime-preflight-test.ts`                                                                                                                                                                                                                                                            |
 | §Forwarded codes, and the exception                  | e2e `wrapper-test.ts`, `install-bootstrap-test.ts`, `doctor-test.ts`                                                                                                                                                                                                                                                              |
+| §A failed install leaves package.json as it was      | `install/__tests__/npmManifest-test.ts`; e2e `install-npm-test.ts`                                                                                                                                                                                                                                                                |
 | §The fourth: `typecheck`                             | `typecheck/__tests__/checkAsync-test.ts`, `parseTscOutput-test.ts`, `typecheckAsync-test.ts`; e2e `typecheck-test.ts`                                                                                                                                                                                                             |
 | §Other gates, in brief                               | `status/__tests__/assert-test.ts`; `runtime/__tests__/bundleCheck-test.ts`, `stopAsync-test.ts`; `dev/__tests__/stopAsync-test.ts`; e2e `runtime-test.ts`, `status-test.ts`, `stop-test.ts`, `runtime-reload-test.ts`, `smoke-test.ts`                                                                                            |
 | §Needs-human protocol                                | `needsHuman/__tests__/registry-test.ts`, `detect-test.ts`, `preflight-test.ts`, `promptShape-test.ts`; `utils/__tests__/subprocess-test.ts`, `expoCli-test.ts`, `wrapperCrash-test.ts`, `errors-test.ts`; `dev/__tests__/portCollision-test.ts`, `detachAsync-test.ts`; e2e `dev-test.ts`, `dev-detach-test.ts`, `deploy-test.ts` |

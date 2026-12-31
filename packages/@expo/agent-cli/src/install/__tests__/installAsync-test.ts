@@ -40,6 +40,7 @@ beforeEach(() => {
   // A project whose dependencies are installed: `installAsync` runs `expo install` only then.
   vol.reset();
   vol.fromJSON({
+    [path.join(projectRoot, 'package.json')]: '{"dependencies":{"expo":"1.0.0"}}',
     [path.join(projectRoot, 'node_modules', 'expo', 'package.json')]: '{"name":"expo"}',
   });
   // `clearMocks` empties the call log but keeps implementations, so every mock whose *answer*
@@ -396,6 +397,21 @@ describe(installAsync, () => {
     ).resolves.toBe(1);
 
     expect(printed(Log.error)).toContain(`"expo-camera" is not in this project's package.json`);
+  });
+
+  it(`should change no file in a check, also when another install writes package.json`, async () => {
+    const manifest = '{"dependencies":{"expo":"1.0.0","expo-camera":"1.0.1"}}';
+    vi.mocked(spawnExpoAsync).mockImplementation(async () => {
+      vol.fromJSON({ [path.join(projectRoot, 'package.json')]: manifest });
+      return {
+        cli: { command: 'expo', args: [] },
+        result: { exitCode: 0, stdout: '', stderr: '' },
+      };
+    });
+
+    await installAsync(projectRoot, resolveInstallPlan(['--check', 'expo-camera', '--json']));
+
+    expect(vol.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).toBe(manifest);
   });
 
   it(`should stay quiet about a check that passed`, async () => {
