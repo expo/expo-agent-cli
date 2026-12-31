@@ -117,7 +117,7 @@ Run the command a user runs, through `run`. Do not call a function from `src/` a
 node $V cleanup
 ```
 
-1. Runs `dev:stop --release` in the app. That command signals only the process that the project's own dev-server lock names. It shuts down the simulator that this checkout created and ends the emulator that this checkout started. Then it does the same clean of device bindings as `dev`, for all projects on the machine: it shuts down a simulator, or ends an emulator, whose binding expired, and deletes the simulator of a worktree that no longer exists.
+1. Runs `dev:stop --release` in the app. That command signals only the process that the project's own dev-server lock names. It deletes the simulator that this checkout created and ends the emulator that this checkout started. Then it does the same clean of device bindings as `dev`, for all projects on the machine: it ends an emulator whose binding expired, and deletes the simulator of a worktree that no longer exists. The next `dev` makes a new simulator and installs the build of the build cache.
 2. Copies screenshots and the log to the evidence directory.
 3. Compares the uncommitted state of the app, file content included, with the state at `launch`. When they differ, cleanup exits `125` and lists the changed files, and the run stays open. Cleanup never changes the app: undo a recipe edit yourself, then run cleanup again.
 4. Ends the run.

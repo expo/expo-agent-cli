@@ -37,8 +37,10 @@ export interface SimulatorEntry {
  *
  * Exported because it is the half of the iOS path that can be wrong without any simulator being
  * involved, and pinning it needs no Xcode.
+ *
+ * Null for output that is not such a list: callers must not infer absence from it.
  */
-export function parseSimulators(stdout: string): SimulatorEntry[] {
+export function parseSimulators(stdout: string): SimulatorEntry[] | null {
   let parsed: {
     devices?: Record<
       string,
@@ -50,19 +52,21 @@ export function parseSimulators(stdout: string): SimulatorEntry[] {
         lastBootedAt?: string;
       }[]
     >;
-  };
+  } | null;
   try {
     parsed = JSON.parse(stdout);
   } catch {
-    return [];
+    return null;
   }
+  if (parsed?.devices == null || typeof parsed.devices !== 'object') return null;
 
   const simulators: SimulatorEntry[] = [];
-  for (const [runtime, devices] of Object.entries(parsed.devices ?? {})) {
+  for (const [runtime, devices] of Object.entries(parsed.devices)) {
     const version = runtime.match(/\.iOS-([\d-]+)$/)?.[1];
-    if (version == null || !Array.isArray(devices)) {
+    if (version == null) {
       continue;
     }
+    if (!Array.isArray(devices)) return null;
     for (const device of devices) {
       if (device?.udid) {
         simulators.push({
@@ -75,8 +79,8 @@ export function parseSimulators(stdout: string): SimulatorEntry[] {
           // for a device whose runtime is gone.
           isAvailable: device.isAvailable !== false,
           // `simctl` omits the key entirely for a device that has never been booted, which is
-          // exactly the device this must not choose.
-          lastBootedAt: Date.parse(device.lastBootedAt ?? '') || 0,
+          // exactly the device this must not choose. NaN: a date that this cannot read.
+          lastBootedAt: device.lastBootedAt == null ? 0 : Date.parse(device.lastBootedAt),
         });
       }
     }

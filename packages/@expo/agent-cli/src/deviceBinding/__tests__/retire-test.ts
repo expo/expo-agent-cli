@@ -1,0 +1,233 @@
+// @ref llp/0035-one-device-per-worktree.rfc.md §Retire
+// `e2e/__tests__/device-lifecycle-test.ts` has the runs with no failure.
+import fs from 'fs';
+import { vol } from 'memfs';
+
+import { acquireDeviceAsync, releaseWorktreeDevicesAsync } from '..';
+import { deleteUnusedSimulatorsAsync, reapDevicesAsync } from '../reap';
+import { bindingPathFor, listBindingFiles, readBindingFile } from '../registry';
+import { bindingFor, fakeTools, writeBinding, type FakeTools } from './fakeTools';
+import { mockPlatform } from '../../utils/__tests__/mockPlatform';
+import { printed } from '../../utils/__tests__/printed';
+
+const ROOT = '/work/app';
+const OTHER = '/work/other';
+const THIRD = '/work/third';
+const NAME = 'agent-cli 0000';
+const DAY_MS = 86_400_000;
+const slot = (root = ROOT) => bindingPathFor(root, 'ios', 'local-ios');
+const sim = (overrides = {}) => ({
+  udid: 'OLD',
+  name: NAME,
+  state: 'Shutdown' as const,
+  ...overrides,
+});
+const releaseAsync = (tools: FakeTools) =>
+  releaseWorktreeDevicesAsync(ROOT, { tools, createdSimulator: 'delete' });
+const deletes = (tools: FakeTools) => tools.calls.filter(([command]) => command === 'delete');
+
+const idle = (tools: FakeTools, days: number) => ({
+  expiresAt: new Date(tools.now().getTime() - days * DAY_MS).toISOString(),
+});
+
+/** Answer one `simctl` command with a failure. */
+function failing(tools: FakeTools, command: string, result = {}) {
+  const { simctl } = tools;
+  tools.simctl = async (args, options) =>
+    args[0] === command
+      ? { stdout: '', stderr: `${command} failed`, exitCode: 1, ...result }
+      : simctl(args, options);
+  return () => (tools.simctl = simctl);
+}
+
+beforeEach(() => {
+  mockPlatform('darwin');
+  vol.reset();
+  for (const root of [ROOT, OTHER, THIRD]) fs.mkdirSync(root, { recursive: true });
+});
+
+it.each([
+  ['whose name changed', { name: 'My demo phone' }, {}, 'left in place'],
+  ['that the user named', {}, { origin: 'explicit' as const }, null],
+])('a release never touches a simulator %s', async (_case, listed, binding, reason) => {
+  const tools = fakeTools({ simulators: [sim({ state: 'Booted', ...listed })] });
+  writeBinding(slot(), bindingFor(ROOT, 'OLD', binding));
+
+  const released = await releaseAsync(tools);
+
+  expect(released).toMatchObject([{ id: 'OLD', released: true, shutDown: false }]);
+  expect(released[0]!.reason).toEqual(reason && expect.stringContaining(reason));
+  expect(tools.simulators).toMatchObject([{ udid: 'OLD', state: 'Booted' }]);
+  expect(listBindingFiles('ios', 'local-ios')).toEqual(reason ? [] : [slot()]);
+});
+
+it.each([
+  ['the list fails', 'list', {}],
+  ['the list does not answer', 'list', { exitCode: null }],
+  ['the list does not parse', 'list', { stdout: 'CoreSimulator is starting', exitCode: 0 }],
+  ['the shutdown fails', 'shutdown', {}],
+  ['the delete fails', 'delete', {}],
+])(
+  'when %s, the simulator and its record stay, and a later reap deletes both',
+  async (_case, command, result) => {
+    const tools = fakeTools({ simulators: [sim({ state: 'Booted' })] });
+    writeBinding(slot(), bindingFor(ROOT, 'OLD'));
+    const restore = failing(tools, command, result);
+
+    expect(await releaseAsync(tools)).toMatchObject([{ id: 'OLD', released: false }]);
+    expect(tools.simulators).toHaveLength(1);
+    // The worktree is free at once: its next device is not the one that waits for its delete.
+    expect(readBindingFile(slot())).toEqual({ kind: 'none' });
+    const [retired] = listBindingFiles('ios', 'local-ios').map(readBindingFile);
+    // An older CLI would take a live lease for a device in use.
+    expect(retired).toMatchObject({ binding: { expiresAt: tools.now().toISOString() } });
+
+    restore();
+    // This run does not try again. The next one does.
+    expect((await reapDevicesAsync(OTHER, { tools })).reports).toEqual([]);
+    vi.resetModules();
+    const nextRun = await import('../reap');
+    const { reports } = await nextRun.reapDevicesAsync(OTHER, { tools });
+    expect(reports).toMatchObject([{ id: 'OLD', released: true, reason: 'retired' }]);
+    expect(tools.simulators).toEqual([]);
+    expect(listBindingFiles('ios', 'local-ios')).toEqual([]);
+  }
+);
+
+it.each([
+  ['deletes one', 8, {}, {}, []],
+  ['deletes one whose runtime is gone', 8, { isAvailable: false }, {}, []],
+  ['keeps one that was used later', 6, {}, {}, ['OLD']],
+  ['keeps one that was booted later', 8, { lastBootedAt: '2026-10-07T10:00:00Z' }, {}, ['OLD']],
+  ['keeps one whose boot date is unclear', 8, { lastBootedAt: 'yesterday at noon' }, {}, ['OLD']],
+  ['only shuts down one that runs', 8, { state: 'Booted' }, {}, ['OLD']],
+  ['keeps one that the user named', 8, {}, { origin: 'explicit' as const }, ['OLD']],
+])(
+  "the 7 day limit of another worktree's idle simulator: %s",
+  async (_case, days, listed, binding, left) => {
+    const stderr = vi.spyOn(console, 'error');
+    // A second idle simulator, because the CLI asks `simctl` only when one record is past the limit.
+    const tools = fakeTools({ simulators: [sim(listed), sim({ udid: 'IDLE' })] });
+    writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', { ...idle(tools, days), ...binding }));
+    writeBinding(slot(THIRD), bindingFor(THIRD, 'IDLE', idle(tools, 8)));
+
+    await deleteUnusedSimulatorsAsync(ROOT, { tools });
+
+    expect(tools.simulators.map(({ udid }) => udid)).toEqual(left);
+    expect(tools.simulators.every(({ state }) => state === 'Shutdown')).toBe(true);
+    expect(readBindingFile(slot(OTHER)).kind).toBe(left.length > 0 ? 'binding' : 'none');
+    expect(
+      printed(stderr).includes(
+        `Deleted simulator ${NAME}: its worktree ${OTHER} did not use it for 7 days.`
+      )
+    ).toBe(left.length === 0);
+  }
+);
+
+it('keeps an idle simulator that a person boots while the CLI deletes another one', async () => {
+  const tools = fakeTools({ simulators: [sim(), sim({ udid: 'IDLE' })] });
+  const slots = { OLD: slot(OTHER), IDLE: slot(THIRD) };
+  const bindings = {
+    OLD: bindingFor(OTHER, 'OLD', idle(tools, 8)),
+    IDLE: bindingFor(THIRD, 'IDLE', idle(tools, 8)),
+  };
+  for (const udid of ['OLD', 'IDLE'] as const) writeBinding(slots[udid], bindings[udid]);
+  const { simctl } = tools;
+  tools.simctl = async (args, options) => {
+    const result = await simctl(args, options);
+    if (args[0] === 'delete') tools.simulators[0]!.state = 'Booted';
+    return result;
+  };
+
+  await deleteUnusedSimulatorsAsync(ROOT, { tools });
+
+  expect(tools.simulators).toMatchObject([{ state: 'Booted' }]);
+  const left = tools.simulators[0]!.udid as 'OLD' | 'IDLE';
+  expect(listBindingFiles('ios', 'local-ios')).toEqual([slots[left]]);
+  expect(readBindingFile(slots[left])).toEqual({ kind: 'binding', binding: bindings[left] });
+});
+
+it.each([
+  ['fails', {}],
+  ['does not answer', { exitCode: null }],
+  ['does not parse', { stdout: 'CoreSimulator is starting', exitCode: 0 }],
+])('a device list that %s changes no record, and is asked once', async (_case, result) => {
+  const tools = fakeTools({ simulators: [sim()] });
+  const binding = bindingFor(OTHER, 'OLD', idle(tools, 8));
+  writeBinding(slot(OTHER), binding);
+  writeBinding(slot(THIRD), bindingFor(THIRD, 'GONE'));
+  fs.rmSync(THIRD, { recursive: true });
+  let lists = 0;
+  tools.simctl = async () => {
+    lists += 1;
+    return { stdout: '', stderr: 'list failed', exitCode: 1, ...result };
+  };
+
+  await deleteUnusedSimulatorsAsync(ROOT, { tools });
+
+  expect(lists).toBe(1);
+  expect(listBindingFiles('ios', 'local-ios').sort()).toEqual([slot(OTHER), slot(THIRD)].sort());
+  expect(readBindingFile(slot(OTHER))).toEqual({ kind: 'binding', binding });
+});
+
+it('--device cannot name a simulator that waits for its delete', async () => {
+  const tools = fakeTools({ simulators: [sim()] });
+  writeBinding(slot(), bindingFor(ROOT, 'OLD'));
+  failing(tools, 'delete');
+  await releaseAsync(tools);
+
+  await expect(
+    acquireDeviceAsync(ROOT, 'ios', { tools, explicit: { query: 'OLD', rerun: ['--ios'] } })
+  ).rejects.toThrow('No device uniquely matches "OLD"');
+});
+
+// A detached child acquires with a time limit and no reader, and a refusal can name the simulator.
+it('an acquire deletes nothing by age', async () => {
+  const tools = fakeTools({ simulators: [sim()] });
+  writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', { expiresAt: '2026-09-01T00:00:00Z' }));
+
+  await acquireDeviceAsync(ROOT, 'ios', { tools });
+
+  expect(deletes(tools)).toEqual([]);
+});
+
+it('a simulator that another run deleted first is reported as gone, not as deleted', async () => {
+  const tools = fakeTools({ simulators: [sim()] });
+  writeBinding(slot(), bindingFor(ROOT, 'OLD'));
+  failing(tools, 'delete', { stderr: 'Invalid device: OLD', exitCode: 148 });
+
+  expect(await releaseAsync(tools)).toMatchObject([
+    { released: true, shutDown: false, reason: 'simctl does not list it any more' },
+  ]);
+  expect(listBindingFiles('ios', 'local-ios')).toEqual([]);
+});
+
+describe('an own simulator whose iOS runtime is gone', () => {
+  it('is deleted when dev makes the new one, so no two simulators have one name', async () => {
+    const tools = fakeTools({ simulators: [sim({ udid: 'NO-RUNTIME', isAvailable: false })] });
+    writeBinding(slot(), bindingFor(ROOT, 'NO-RUNTIME'));
+
+    await acquireDeviceAsync(ROOT, 'ios', { tools });
+
+    expect(tools.simulators.map(({ udid }) => udid)).toEqual(['CREATED-1']);
+    expect(listBindingFiles('ios', 'local-ios')).toEqual([slot()]);
+  });
+
+  it.each([
+    ['no runtime is installed', { runtime: false }, null],
+    ['the create fails', {}, 'create'],
+  ])('keeps its record when %s', async (_case, options, fails) => {
+    const tools = fakeTools({
+      simulators: [sim({ udid: 'NO-RUNTIME', isAvailable: false })],
+      ...options,
+    });
+    const binding = bindingFor(ROOT, 'NO-RUNTIME');
+    writeBinding(slot(), binding);
+    if (fails) failing(tools, fails);
+
+    await expect(acquireDeviceAsync(ROOT, 'ios', { tools })).rejects.toThrow();
+
+    expect(readBindingFile(slot())).toEqual({ kind: 'binding', binding });
+    expect(deletes(tools)).toEqual([]);
+  });
+});

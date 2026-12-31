@@ -31,6 +31,9 @@ export interface ResolvedStartPlan {
   acquired: AcquireResult | null;
 }
 
+/** `new-device`: a `--plan` binds nothing, and its run makes a device, which never has the app. */
+export type DeviceAnswer = AcquireResult | 'new-device' | null;
+
 export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
   /** Where a flag on this command line asked the build to run, or null when none did. */
   requestedBackend?: BuildBackend | null;
@@ -52,7 +55,7 @@ export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
    * platform without `--eas`, and before the `--no-open` exit, because the install step must be
    * pinned whether or not this run opens the app. Null means the run bound nothing.
    */
-  acquireDevice?: (draft: StartPlan) => Promise<AcquireResult | null>;
+  acquireDevice?: (draft: StartPlan) => Promise<DeviceAnswer>;
   /**
    * Injected by tests, and by `status`: whether EAS has a
    * finished simulator build of this fingerprint. A rejection says why EAS could not be asked, and
@@ -214,17 +217,21 @@ async function resolveServingDraftAsync(
   ) {
     return { plan: draft, acquired: null };
   }
-  const acquired = (await acquireDevice?.(draft)) ?? null;
+  const answer = (await acquireDevice?.(draft)) ?? null;
+  const acquired = answer === 'new-device' ? null : answer;
   if (draft.target === 'expo-go' || planOptions.open === false) {
     return { plan: draft, acquired };
   }
   if ((requestedBackend ?? settingsBuildBackend(settings, requested)) === 'eas') {
     return { plan: draft, acquired };
   }
-  const { presence } = await probeAppPresence(projectRoot, requested, {
-    device: acquired?.device ?? null,
-    action: acquired?.action ?? null,
-  });
+  const { presence } =
+    answer === 'new-device'
+      ? { presence: 'missing' as const }
+      : await probeAppPresence(projectRoot, requested, {
+          device: acquired?.device ?? null,
+          action: acquired?.action ?? null,
+        });
   if (presence === 'missing') {
     // The install needs the local toolchain even when nothing compiles — `expo run:ios` runs
     // through Xcode either way — so a machine without it keeps the serve-only plan rather than

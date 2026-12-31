@@ -1,5 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
+import { IDLE_LIMIT_DAYS } from '../deviceBinding/types';
 import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
@@ -10,7 +11,8 @@ export const devStopHelp: CommandHelp = {
   command: 'dev:stop',
   usage: `${PROGRAM_PREFIX} dev:stop`,
   options: [
-    `--release             Release this worktree’s devices after its dev server stops`,
+    `--release             Also delete this worktree’s simulator and end its emulator`,
+    `--ios, --android      With --release, let go of the device of this platform only`,
     `--eas                 Also end this project's EAS Simulator session (bills until stopped)`,
     `--port <port>         Look at this port when no lock answers for the project`,
     `--signal <signal>     SIGTERM (default), SIGINT, or SIGKILL`,
@@ -26,8 +28,8 @@ export const devStopHelp: CommandHelp = {
       gets: 'this project’s dev server is signalled and gone; exit 0 if none was running',
     },
     {
-      run: `${PROGRAM_PREFIX} dev:stop --json`,
-      gets: 'the same as one object: pid, port, url, stopped',
+      run: `${PROGRAM_PREFIX} dev:stop --release`,
+      gets: 'the end of a session: the dev server is gone, and so are the devices dev made here',
     },
     {
       run: `${PROGRAM_PREFIX} dev:stop --port 8081 --force`,
@@ -67,9 +69,10 @@ export const devStopHelp: CommandHelp = {
     ],
   },
   notes: [
-    `Devices stay bound by default. --release parks created simulators and ends spawned emulators.`,
-    `On macOS, --release also lists each simulator named "agent-cli" that stays, and why. For one`,
-    `that no worktree uses, it prints the "xcrun simctl delete" command and deletes nothing.`,
+    `Devices stay bound by default. --release deletes the simulator that dev made for this worktree,`,
+    `with its app data, and ends the emulator. It never deletes a device that dev did not make.`,
+    `dev also deletes a simulator that its worktree did not use for ${IDLE_LIMIT_DAYS} days. For one that no worktree`,
+    `binds, --release on macOS prints the "xcrun simctl delete" command and deletes nothing.`,
     `${PROGRAM_PREFIX} stop is this same command. It stops the DEV SERVER; stopping the app`,
     `on the device is "${PROGRAM_PREFIX} runtime:stop", which is a different thing to stop.`,
     `It signals the process named by this project's dev-server lock, so there is no port to`,

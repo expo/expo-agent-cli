@@ -11,6 +11,7 @@ import {
 } from './registry';
 import {
   deviceIdOf,
+  IDLE_LIMIT_DAYS,
   type Binding,
   type BindingBackend,
   type DevicePlatform,
@@ -29,6 +30,20 @@ export function leaseFrom(now: Date): { boundAt: string; expiresAt: string } {
 
 export function isExpired(binding: Binding, now: Date): boolean {
   return !(Date.parse(binding.expiresAt) > now.getTime());
+}
+
+export function pastIdleLimit(lastUse: number, now: Date): boolean {
+  return now.getTime() - lastUse > IDLE_LIMIT_DAYS * 86_400_000;
+}
+
+/** Only `dev` renews the lease. A boot is a use too, by `start` or by a person. */
+export function isIdle(
+  binding: Binding,
+  listed: { state: string; lastBootedAt: number },
+  now: Date
+): boolean {
+  const lastUse = Math.max(Date.parse(binding.expiresAt), listed.lastBootedAt);
+  return listed.state === 'Shutdown' && pastIdleLimit(lastUse, now);
 }
 
 /** Expired, or the root is deleted (RFC Decision 6). */

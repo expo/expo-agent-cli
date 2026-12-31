@@ -12,6 +12,7 @@ import {
 } from '../deviceBinding';
 import { isExplicitChoiceRefusal } from '../deviceBinding/errors';
 import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
+import { deleteUnusedSimulatorsAsync } from '../deviceBinding/reap';
 import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
@@ -22,7 +23,7 @@ import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { decideStartPlan, describeExpoGo } from '../plan/decide';
 import { emitStartPlan } from '../plan/emit';
 import { rerunDevCommand } from '../plan/rerun';
-import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import { resolveStartPlanAsync, type DeviceAnswer } from '../plan/resolveAsync';
 import { selectRunTarget } from '../plan/runTarget';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
@@ -76,6 +77,16 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   }
   if (options.mode !== 'plan' && options.deviceBackend === 'eas') {
     await assertEasProjectConfiguredAsync(projectRoot);
+  }
+
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Idle limit — `--device` can name an idle simulator.
+  if (
+    options.mode !== 'plan' &&
+    !options.detachedChild &&
+    options.device === undefined &&
+    boundPlatform(options) === 'ios'
+  ) {
+    await deleteUnusedSimulatorsAsync(projectRoot);
   }
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — before the probe, which the
@@ -157,7 +168,7 @@ async function planOrRunAsync(
     // A plan that stops binds nothing, so it says nothing about a device.
     if (!implicitEas && !stopped) {
       if (bindsHere) {
-        acquired = await acquireDevice(plan);
+        acquired = boundDevice(await acquireDevice(plan));
       }
       plan = await withPlannedDevice(projectRoot, plan, acquired, options);
     }
@@ -181,7 +192,7 @@ async function planOrRunAsync(
 
   plan = await replaceUntrackedDevServerAsync(projectRoot, plan, orphan, options);
   if (bindsHere) {
-    acquired = await acquireDevice(plan);
+    acquired = boundDevice(await acquireDevice(plan));
   }
   if (acquired) {
     plan = withDevice(plan, deviceIdOf(acquired.device));
@@ -301,7 +312,7 @@ async function resolveDevPlanAsync(
   projectRoot: string,
   state: ProjectState,
   options: DevOptions,
-  acquireDevice: (draft: StartPlan) => Promise<AcquireResult | null>
+  acquireDevice: (draft: StartPlan) => Promise<DeviceAnswer>
 ) {
   const { plan: resolvedPlan, acquired: boundEarly } = await resolveStartPlanAsync(
     projectRoot,
@@ -387,7 +398,7 @@ function deviceCallbackFor(
   options: DevOptions,
   lock: DevServerLockInfo | null,
   claimedPort: number | null // a killed run's dev server's port, busy until this run replaces it
-): (draft: StartPlan) => Promise<AcquireResult | null> {
+): (draft: StartPlan) => Promise<DeviceAnswer> {
   return async (draft) => {
     if (lock) {
       return null;
@@ -448,14 +459,23 @@ function deviceNotBindableError(options: DevOptions): CommandError {
   return error;
 }
 
-/** `--plan`'s read of the own binding: the device as `reused` when it is up or down, else null. */
+function boundDevice(answer: DeviceAnswer): AcquireResult | null {
+  return answer === 'new-device' ? null : answer;
+}
+
+/** `--plan`'s read of the own binding: the device as `reused` when it is up or down. */
 async function inspectOwnDeviceAsync(
   projectRoot: string,
   platform: DevicePlatform
-): Promise<AcquireResult | null> {
-  const inspection = await inspectBindingAsync(projectRoot, platform, localBackendOf(platform));
-  return inspection.binding && (inspection.state === 'up' || inspection.state === 'not-up')
-    ? { device: inspection.binding.device, justBooted: false, action: 'reused' }
+): Promise<DeviceAnswer> {
+  const { binding, state, cause } = await inspectBindingAsync(
+    projectRoot,
+    platform,
+    localBackendOf(platform)
+  );
+  if (state === 'none' || cause === 'device-gone') return 'new-device';
+  return binding && (state === 'up' || state === 'not-up')
+    ? { device: binding.device, justBooted: false, action: 'reused' }
     : null;
 }
 

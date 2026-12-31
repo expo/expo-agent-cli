@@ -9,9 +9,9 @@ import {
   bindingPathFor,
   readBindingFile,
   withRegistryLockAsync,
+  WRITE_LOCK_WAIT_MS,
   writeBindingFile,
 } from './registry';
-import { WRITE_LOCK_WAIT_MS } from './release';
 import { defaultTools } from './tools';
 import type { Binding, BoundDevice, DevicePlatform, DeviceTools, SessionApp } from './types';
 

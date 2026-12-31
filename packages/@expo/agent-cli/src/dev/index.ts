@@ -1,3 +1,4 @@
+import { IDLE_LIMIT_DAYS } from '../deviceBinding/types';
 import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
@@ -65,9 +66,9 @@ export const devRunHelp: CommandHelp = {
   },
   notes: [
     `One command, whatever the project needs: the plan decides whether to prebuild, build, or just`,
-    `serve. The platform flag is required; once the dev server is up, the app is opened on that`,
-    `platform's simulator bound to this worktree, with Expo Go installed when missing. --no-open skips that step.`,
-    `This command blocks until the dev server stops. --detach starts the same server and exits.`,
+    `serve. Once the dev server is up, the app is opened on that platform's simulator bound to this`,
+    `worktree, with Expo Go installed when missing. This command blocks until the dev server stops.`,
+    `--ios first deletes the simulators it made that no worktree used for ${IDLE_LIMIT_DAYS} days, and names each.`,
     `A build runs in one of two places, and the plan picks before it prints. A local build`,
     `(expo prebuild + expo run:ios/run:android) needs Xcode or the Android SDK on this machine.`,
     `A cloud build (eas build) runs on EAS and needs an Expo account; when this machine cannot build,`,

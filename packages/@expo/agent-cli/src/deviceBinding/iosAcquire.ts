@@ -8,10 +8,10 @@ import {
   bindingPathFor,
   digestForRoot,
   readBindingFile,
-  removeBindingFile,
   writeBindingFile,
   type BindingRead,
 } from './registry';
+import { retireBinding } from './retire';
 import { deviceIdOf, type Binding, type DeviceTools, type AcquireAction } from './types';
 
 /** Lease renewals and renames do not invalidate a device inventory. */
@@ -33,9 +33,6 @@ export async function bindIosSectionAsync(
   }
   const own = read.kind === 'binding' ? read.binding : null;
   const choice = chooseIosDevice({ own, inventory, digest: digestForRoot(projectRoot) });
-  if (own != null && choice.kind !== 'reuse') {
-    removeBindingFile(file);
-  }
   if (choice.kind === 'refuse') {
     throw deviceUnavailableError(choice.reason, { platform: 'ios' });
   }
@@ -52,6 +49,14 @@ export async function bindIosSectionAsync(
     projectRoot: canonicalizeExistingPath(projectRoot),
     ...lease,
   };
+  // The own simulator is still on disk when only its runtime is gone. Nothing can boot it again.
+  if (
+    own?.device.backend === 'local-ios' &&
+    own.device.origin === 'created' &&
+    inventory.simulators.some((listed) => listed.udid === deviceIdOf(own.device))
+  ) {
+    retireBinding(file, own, tools);
+  }
   writeBindingFile(file, created);
   return { binding: created, wasBooted: false, action: 'created' };
 }

@@ -69,6 +69,32 @@ describe('device lifecycle across two worktrees', () => {
       : [];
   }
 
+  function writeCreatedBinding(options: {
+    udid: string;
+    name: string;
+    root: string;
+    expiresIn: number;
+  }): void {
+    const { udid, name, root, expiresIn } = options;
+    const binding: Binding = {
+      version: 1,
+      device: { backend: 'local-ios', platform: 'ios', udid, name, origin: 'created' },
+      projectRoot: root,
+      boundAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + expiresIn).toISOString(),
+    };
+    const directory = path.join(expoHome, 'agent-cli', 'bindings');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, `${digestOf(root)}-ios-local-ios.json`),
+      JSON.stringify(binding)
+    );
+  }
+
+  function simulators(): { udid: string; name: string; state: string }[] {
+    return JSON.parse(fs.readFileSync(path.join(machine, '.xcrun-simulators.json'), 'utf8'));
+  }
+
   /** `dev --ios` in a new project; the device its build step was pinned to, and its root. */
   async function devAsync(): Promise<{ projectRoot: string; runDevice: string | undefined }> {
     const projectRoot = await setupFixtureAsync('dev-client-fresh-app');
@@ -87,7 +113,7 @@ describe('device lifecycle across two worktrees', () => {
 
   // Off macOS the toolchain probe settles iOS as impossible, so the plan never runs `expo run:ios`.
   it.skipIf(process.platform !== 'darwin')(
-    'creates one simulator per worktree, keeps it on stop, and parks it on release',
+    'creates one simulator per worktree, keeps it on stop, and deletes it on release',
     async () => {
       const first = await devAsync();
       const second = await devAsync();
@@ -142,35 +168,33 @@ describe('device lifecycle across two worktrees', () => {
       const kept = await executeAgentCliAsync(projects[0]!, ['dev:stop', '--json'], {
         env: envFor(projects[0]!),
       });
-      expect(JSON.parse(kept.stdout).devices).toEqual([
-        expect.objectContaining({ id: first.runDevice, released: null }),
-      ]);
-      expect(readXcrun().some((args) => args[1] === 'shutdown')).toBe(false);
-      const stopped = await executeAgentCliAsync(
-        projects[0]!,
-        ['dev:stop', '--release', '--json'],
-        {
-          env: envFor(projects[0]!),
-        }
+      const [device] = JSON.parse(kept.stdout).devices;
+      expect(device).toMatchObject({ id: first.runDevice, released: null });
+      expect(simulators()).toContainEqual(
+        expect.objectContaining({ udid: first.runDevice, state: 'Booted' })
       );
-      // This CLI booted the simulator, so the stop shuts it down before it gives the binding back.
-      expect(JSON.parse(stopped.stdout).devices).toEqual([
-        expect.objectContaining({
-          id: first.runDevice,
-          backend: 'local-ios',
-          platform: 'ios',
-          released: true,
-          shutDown: true,
-          reason: null,
-        }),
+
+      // The caller runs the command that the reason names.
+      const command = /use npx @expo\/agent-cli (.+) to delete it$/.exec(device.reason)![1]!;
+      const stopped = await executeAgentCliAsync(projects[0]!, command.split(' '), {
+        env: envFor(projects[0]!),
+      });
+      expect(stopped.stdout).toContain(
+        `Released ${device.name}: deleted; the next "npx @expo/agent-cli dev" creates a new one`
+      );
+      expect(simulators().map(({ udid }) => udid)).toEqual([
+        ...SIMULATORS.map(({ udid }) => udid),
+        second.runDevice,
       ]);
-      expect(readXcrun().filter((args) => args[0] === 'simctl' && args[1] === 'shutdown')).toEqual([
-        ['simctl', 'shutdown', first.runDevice],
-      ]);
-      expect(bindings()).toHaveLength(2);
       expect(
-        Date.parse(bindings().find((b) => b.projectRoot === first.projectRoot)!.expiresAt)
-      ).toBeLessThanOrEqual(Date.now());
+        readXcrun()
+          .filter(([, verb]) => verb === 'shutdown' || verb === 'delete')
+          .map((args) => args.slice(1))
+      ).toEqual([
+        ['shutdown', first.runDevice],
+        ['delete', first.runDevice],
+      ]);
+      expect(bindings().map((binding) => binding.projectRoot)).toEqual([second.projectRoot]);
     }
   );
 
@@ -207,6 +231,32 @@ describe('device lifecycle across two worktrees', () => {
     expect(reused.stdout).toContain(`Device       ${name} (${udid}) · created`);
   });
 
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Idle limit
+  it.skipIf(process.platform !== 'darwin').each([
+    { name: 'deletes it and says so in the foreground', flags: [], deleted: true },
+    { name: 'deletes it and says so when it detaches', flags: ['--detach'], deleted: true },
+    { name: 'keeps the one that --device names', flags: ['--device', 'SIM-IDLE'], deleted: false },
+    { name: 'keeps it for a --plan', flags: ['--plan'], deleted: false },
+  ])("dev beside another worktree's idle simulator $name", async ({ flags, deleted }) => {
+    const idle = { udid: 'SIM-IDLE', name: 'agent-cli 0b7d41c2' };
+    const root = path.join(canonicalRoot(machine), 'idle-worktree');
+    fs.mkdirSync(root);
+    await installStubXcrunAsync(machine, { simulators: [idle] });
+    writeCreatedBinding({ ...idle, root, expiresIn: -8 * 24 * 3_600_000 });
+    const projectRoot = await setupFixtureAsync('go-app');
+    projects.push(projectRoot);
+
+    const { stderr } = await executeAgentCliAsync(
+      projectRoot,
+      ['dev', '--ios', '--no-open', ...flags],
+      { env: { ...envFor(projectRoot), STUB_EXPO_DEV_SERVER_PORT: '8397' }, reject: false }
+    );
+
+    const line = `Deleted simulator ${idle.name}: its worktree ${root} did not use it for 7 days.`;
+    expect(stderr.includes(line), stderr).toBe(deleted);
+    expect(simulators().some(({ udid }) => udid === idle.udid)).toBe(!deleted);
+  });
+
   // @ref llp/0035-one-device-per-worktree.rfc.md §Reap
   // @ref llp/0035-one-device-per-worktree.rfc.md §Simulator report
   it.skipIf(process.platform !== 'darwin')(
@@ -237,27 +287,13 @@ describe('device lifecycle across two worktrees', () => {
         // The same name as a bound simulator: the udid decides, never the name.
         { udid: 'SIM-LOOSE-2', name: 'agent-cli 91d0b3f2' },
       ];
-      const directory = path.join(expoHome, 'agent-cli', 'bindings');
-      /** The whole machine again: the first run deletes one simulator and parks another. */
+      /** The whole machine again: the first run deletes two simulators. */
       async function seedAsync() {
         await installStubXcrunAsync(machine, {
           simulators: [...bound, ...loose, { udid: 'SIM-HUMAN', name: 'iPhone 17' }],
         });
-        await fs.promises.mkdir(directory, { recursive: true });
         for (const root of [roots.busy, roots.idle]) fs.mkdirSync(root, { recursive: true });
-        for (const { udid, name, root, expiresIn } of bound) {
-          const binding: Binding = {
-            version: 1,
-            device: { backend: 'local-ios', platform: 'ios', udid, name, origin: 'created' },
-            projectRoot: root,
-            boundAt: new Date().toISOString(),
-            expiresAt: new Date(Date.now() + expiresIn).toISOString(),
-          };
-          fs.writeFileSync(
-            path.join(directory, `${digestOf(root)}-ios-local-ios.json`),
-            JSON.stringify(binding)
-          );
-        }
+        bound.forEach(writeCreatedBinding);
       }
       const env = envFor(projectRoot);
 
@@ -269,12 +305,9 @@ describe('device lifecycle across two worktrees', () => {
       );
       const lines = text.stdout.split('\n');
       const first = lines.findIndex((line) => line.startsWith('Simulators'));
-      expect(lines.slice(first, first + 8)).toEqual([
-        'Simulators: 5 named "agent-cli" remain. 3 bound to a worktree, 2 bound to no worktree',
-        '  Not deleted. A worktree binds each of these. After a worktree no longer exists, "npx @expo/agent-cli dev:stop --release" deletes the simulator that the CLI made for it:',
-        `    agent-cli 0b7d41c2  ${roots.idle}  idle for at least 203 hours`,
-        `    ${bound[0]!.name}  ${own}  idle`,
-        `    agent-cli 91d0b3f2  ${roots.busy}  used in the last hour`,
+      expect(lines.slice(first, first + 5)).toEqual([
+        'Simulators: 4 named "agent-cli" remain. 2 bound to a worktree, 2 bound to no worktree',
+        '  "npx @expo/agent-cli dev --ios" deletes a bound simulator when its worktree no longer exists or did not use it for 7 days.',
         '  Not deleted. No worktree uses these, and the CLI does not delete them. To delete them, run:',
         '    xcrun simctl delete SIM-LOOSE-1',
         '    xcrun simctl delete SIM-LOOSE-2',
@@ -302,7 +335,6 @@ describe('device lifecycle across two worktrees', () => {
         error: null,
         unreadableFiles: [],
         verdicts: [
-          { ...named, kind: 'parked', udid: 'SIM-OWN', projectRoot: own, idleHours: 0 },
           { ...named, kind: 'in-use', udid: 'SIM-BUSY', projectRoot: roots.busy },
           { ...named, kind: 'parked', udid: 'SIM-IDLE', projectRoot: roots.idle, idleHours: 203 },
           ...loose.map(({ udid }) => ({
@@ -313,12 +345,16 @@ describe('device lifecycle across two worktrees', () => {
           })),
         ],
       });
-      // The CLI deletes only the simulator of the deleted worktree, once in each of the two runs.
-      expect(readXcrun().filter((args) => args[1] === 'delete')).toEqual([
-        ['simctl', 'delete', 'SIM-DELETED'],
-        ['simctl', 'delete', 'SIM-DELETED'],
+      const deleted = ['SIM-OWN', 'SIM-DELETED'];
+      expect(readXcrun().flatMap(([, verb, udid]) => (verb === 'delete' ? [udid] : []))).toEqual([
+        ...deleted,
+        ...deleted,
       ]);
-      expect(bindings().map((binding) => binding.projectRoot)).not.toContain(roots.deleted);
+      expect(
+        bindings()
+          .map((binding) => binding.projectRoot)
+          .sort()
+      ).toEqual([roots.busy, roots.idle].sort());
     }
   );
 });

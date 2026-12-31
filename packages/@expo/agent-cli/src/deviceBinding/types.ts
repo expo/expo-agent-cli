@@ -4,6 +4,12 @@
 import type { CommandError } from '../utils/errors';
 import type { Runner } from '../utils/spawnCapture';
 
+/**
+ * How long a parked simulator waits for its worktree. Shorter than the 14 days of the build store
+ * (llp/0040), so a worktree that comes back later can still have its build there.
+ */
+export const IDLE_LIMIT_DAYS = 7;
+
 export type DevicePlatform = 'ios' | 'android';
 export type BindingBackend = 'local-ios' | 'local-android' | 'cloud';
 

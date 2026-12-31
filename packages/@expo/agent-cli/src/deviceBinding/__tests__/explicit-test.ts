@@ -17,7 +17,7 @@ const named = (query: string, rerun = ['--ios']) => ({ query, rerun });
 
 it('device-over-own-created-deletes, while explicit-never-shut-down', async () => {
   const tools = fakeTools({
-    simulators: [human, { udid: 'OLD', name: 'agent-cli old', state: 'Booted' }],
+    simulators: [human, { udid: 'OLD', name: 'agent-cli 0000', state: 'Booted' }],
   });
   writeBinding(file(), bindingFor(ROOT, 'OLD'));
   expect(
@@ -143,7 +143,11 @@ it('will not orphan an own spawned emulator when asked to use another serial', a
   writeBinding(file, binding);
   await expect(
     acquireDeviceAsync(ROOT, 'android', { explicit: named('emulator-5556'), tools })
-  ).rejects.toMatchObject({ data: { reason: 'own-explicit-over-owned' }, exitCode: 1 });
+  ).rejects.toMatchObject({
+    data: { reason: 'own-explicit-over-owned' },
+    exitCode: 1,
+    message: expect.stringContaining('dev:stop --release --android'),
+  });
   expect(readBindingFile(file)).toEqual({ kind: 'binding', binding });
   expect(tools.killed).toEqual([]);
 });

@@ -1,5 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 
+import { releaseCommand } from '../deviceBinding/manualStep';
 import { PROGRAM_PREFIX } from '../programName';
 import { parseArgsOrThrow, resolveDuration, strayArgumentError } from '../utils/args';
 import { CommandError } from '../utils/errors';
@@ -17,8 +18,9 @@ export interface DevStopOptions {
    * @ref llp/0027-everything-on-eas.rfc.md §dev:stop
    */
   eas: boolean;
-  release?: boolean;
-  /** Internal: smoke releases only the platform it used. */
+  /** `--release` deletes the created simulator. Internal: smoke parks it for its next run. */
+  release: false | 'delete' | 'park';
+  /** The one platform to release, or both when it is absent. */
   platform?: 'ios' | 'android';
   /** Port to look at when no lock answers, or null to look at none (llp/0005 §Stopping the app rejects 8081). */
   port: number | null;
@@ -36,6 +38,8 @@ export interface DevStopOptions {
 const DEV_STOP_ARGS = {
   '--eas': Boolean,
   '--release': Boolean,
+  '--ios': Boolean,
+  '--android': Boolean,
   '--port': String,
   '--signal': String,
   '--force': Boolean,
@@ -45,7 +49,10 @@ const DEV_STOP_ARGS = {
   '-p': '--port',
 };
 
-/** @throws {CommandError} `BAD_ARGS` for an unusable port, signal, timeout, or a positional argument. */
+/**
+ * @throws {CommandError} `BAD_ARGS` for an unusable port, signal or timeout, a platform with no
+ * `--release`, or a positional argument.
+ */
 export function resolveDevStopOptions(argv: string[]): DevStopOptions {
   const args = parseArgsOrThrow(DEV_STOP_ARGS, argv, 'dev:stop');
 
@@ -64,9 +71,18 @@ export function resolveDevStopOptions(argv: string[]): DevStopOptions {
     );
   }
 
+  const [platform, second] = (['ios', 'android'] as const).filter((it) => args[`--${it}`]);
+  if (platform && !args['--release']) {
+    throw new CommandError(
+      'BAD_ARGS',
+      `--${platform} chooses the device that --release lets go of, and --release is absent.\nHow: run "${releaseCommand(second ? undefined : platform)}".`
+    );
+  }
+
   return {
     eas: !!args['--eas'],
-    release: !!args['--release'],
+    release: args['--release'] ? 'delete' : false,
+    ...(platform && !second ? { platform } : {}),
     port: args['--port'] == null ? null : parsePort(args['--port']),
     signal,
     force: !!args['--force'],

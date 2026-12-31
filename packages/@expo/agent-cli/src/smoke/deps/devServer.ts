@@ -202,7 +202,7 @@ async function stopDevServer(
     projectRoot,
     {
       ...resolveDevStopOptions(['--no-followups']),
-      release,
+      release: release && 'park',
       platform: options.platform,
     },
     {
@@ -220,11 +220,13 @@ async function stopDevServer(
     reason: serverStopped ? null : (stopped?.detail ?? 'the dev server did not stop'),
     // A refused release leaves each kept row without a reason; dev:stop's refusal is that reason.
     devices: release
-      ? stopped?.devices?.map((device) =>
-          device.released || device.reason != null || stopped.deviceError == null
-            ? device
-            : { ...device, reason: whatAndHow(stopped.deviceError) }
-        )
+      ? stopped?.devices
+          ?.filter((device) => device.platform === options.platform)
+          .map((device) =>
+            device.released || device.reason != null || stopped.deviceError == null
+              ? device
+              : { ...device, reason: whatAndHow(stopped.deviceError) }
+          )
       : undefined,
   };
 }

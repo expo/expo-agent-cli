@@ -45,6 +45,7 @@ const lock = lockInfo;
 function options(overrides: Partial<DevStopOptions> = {}): DevStopOptions {
   return {
     eas: false,
+    release: false,
     port: null,
     signal: 'SIGTERM',
     force: false,

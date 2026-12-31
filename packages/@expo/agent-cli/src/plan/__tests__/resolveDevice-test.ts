@@ -135,6 +135,20 @@ describe('the device the resolver binds', () => {
     expect(acquired).toBeNull();
   });
 
+  it(`plans the install of a --plan whose run makes a new device, and asks no device`, async () => {
+    const probeAppPresence = vi.fn(async () => ({ presence: 'unknown' as const }));
+    const { state: project, lastBuild } = freshDevClient();
+
+    const { plan, acquired } = await resolveStartPlanAsync(projectRoot, project, {
+      ...options({ acquireDevice: async () => 'new-device', probeAppPresence }),
+      lastBuild,
+    });
+
+    expect(probeAppPresence).not.toHaveBeenCalled();
+    expect(acquired).toBeNull();
+    expect(plan.steps.map(({ id }) => id)).toEqual(['install', 'start']);
+  });
+
   // created-device-plans-install
   it(`hands the probe the bound device and its action, and plans the install it answers`, async () => {
     const probeAppPresence = vi.fn(async () => ({

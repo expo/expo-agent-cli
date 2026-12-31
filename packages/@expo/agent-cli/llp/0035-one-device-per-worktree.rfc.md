@@ -5,7 +5,7 @@
 **Systems:** device binding (`src/deviceBinding/`); local device boot and selection (`src/device/`, `src/navigate/device.ts`, `src/installedApp/`); `dev` and `dev:stop` (`src/dev/`); `smoke`'s device phases (`src/smoke/`); the Metro runner (`src/start/startAsync.ts`); `status`; EAS session selection and the guard (`src/device/cloudSimulator.ts`, `src/device/cloudCommand.ts`), the EAS open (`src/dev/openAppEas.ts`, `src/dev/easSession.ts`); the dev-server lock (`src/devLock/`); the e2e stub `e2e/stubs/eas.js` and the `adb` and `emulator` stubs that `e2e/__tests__/installedAppStubs.ts` writes
 **Author:** Vojtech Novak (drafted with Claude)
 **Date:** 2026-10-08
-**Revised:** 2026-12-16
+**Revised:** 2026-12-31
 **Related:** [[0004-smart-start-and-project-state]], [[0005-runtime-loop-tools]], [[0010-agent-conventions]] (exit codes), [[0021-honest-reports]], [[0026-dev-owns-the-open]], [[0027-everything-on-eas]], [[0025-dev-requires-platform]], [[0022-live-tier]]
 
 ## Summary
@@ -21,7 +21,7 @@ Decision [confirmed — Vojtech, 2026-09-30]: **each worktree gets its own devic
 
 | Device                    | Origin     | Who makes it            | The CLI may                     | Let go             |
 | ------------------------- | ---------- | ----------------------- | ------------------------------- | ------------------ |
-| iOS simulator             | `created`  | `dev`, `smoke`          | boot, shut down, park, delete   | park and shut down |
+| iOS simulator             | `created`  | `dev`, `smoke`          | boot, shut down, park, delete   | delete, or park    |
 | Android emulator instance | `spawned`  | `dev`, `smoke`          | kill the instance it spawned    | kill               |
 | A device the user named   | `explicit` | `dev --device`          | boot, never shut down or delete | park               |
 | EAS session               | `started`  | `dev --eas`, `smoke`    | stop                            | stop the session   |
@@ -48,6 +48,7 @@ The claimants of a device decide where its ownership record lives. Only processe
 - **Registry**: the directory `<expo home>/agent-cli/bindings` and its lock. **Binding**: one JSON file in it per worktree, platform and backend. **Backend**: `local-ios`, `local-android` or `cloud`.
 - **Lease**: the binding's `expiresAt`. **Live**: not past. **Expired**: past. **Stale**: expired, or the root is deleted (Decision 6).
 - **Park**: set a binding's `expiresAt` to now and keep the file.
+- **Retire**: take a created simulator's record out of its worktree's slot, then delete the simulator, then the record (§Retire).
 - **Inventory**: what the platform tool lists: `simctl list devices -j`, or `adb devices -l` and `emulator -list-avds`. Every `adb devices` output goes through `src/device/adbDeviceList.ts`, an unchanged copy of Expo CLI's parser, so agent-cli and `expo run:android` read the same serials, states and models.
 - **Section**: one hold of the registry lock.
 - **Let go**: what happens to a binding's device when its worktree, or a reap, is done with it (§Records).
@@ -65,62 +66,88 @@ The claimants of a device decide where its ownership record lives. Only processe
    **Why.** One source of truth. Metro renews the lease on a timer, so a long Fast Refresh session never expires, and a crashed agent's binding is stale within 60 min. A pid would add a second source and a pid-reuse risk (Risk 8 is the one case it would catch).
 4. **Only `dev` (with its EAS open) and `smoke` allocate. Every other verb reads the binding**, with one device-tool subprocess per binding and no network call before the EAS rung.
    **Why.** The hottest verb must not pay for the rarest decision.
-5. **A parked simulator is an expired `created` binding, not a second record.** A living worktree gets it back on the next `dev`; a deleted worktree's simulator is deleted by the next reap.
-   **Why.** One record type cannot disagree with itself, and the worktree that paid for the native build keeps it. Nothing takes another worktree's simulator: `simctl create` is cheap, and the app on it is a foreign build anyway.
+5. **A parked simulator is an expired `created` binding, not a second record, and it has an end.** A living worktree gets it back on the next `dev`. After 7 days with no use, the CLI deletes it (§Idle limit). A deleted worktree's simulator is deleted by the next reap.
+   **Why.** One record type cannot disagree with itself. A simulator with an app uses about 2 GB [observed — 28 parked simulators used 59.2 GB, 2026-12]. The native build is not lost with it: the store of [[0040-shared-local-development-builds]] keeps the build for 14 days, so the next `dev` installs it on a new simulator. A project without `expo-dev-client` has no stored build and compiles. The limit is half of that time. At 14 days, each worktree that comes back would compile. What is lost is the data that the app wrote on the simulator, such as a login. Nothing takes another worktree's simulator: `simctl create` is cheap, and the app on it is a foreign build anyway.
 6. **A deleted worktree's bindings are stale at once.** Deleted means `lstat` of the root fails with `ENOENT`.
    **Why.** Its simulator should not hold RAM for 60 min. A parent check cannot tell a removed monorepo worktree from an unmounted volume, so there is none (Risk 13).
 7. **Every registry write runs under one machine-wide lock, with tmp+rename. The lock also covers `simctl create` and the emulator spawn, and no other device call.**
    **Why.** A create under the lock ties the new device to its binding in one section, so two `dev` runs in one worktree never make two devices. A read verb never waits on a boot or a shutdown. The races that remain each cost one rerun of `dev` (§Risks).
-8. **`dev:stop` keeps the worktree's devices; `dev:stop --release` lets go of them now.**
-   **Why.** The restart follow-up is `dev:stop && dev --detach`, and a killed read-only instance costs a cold boot and a reinstall. The lease reclaims a stopped worktree's device within 60 min anyway.
+8. **`dev:stop` keeps the worktree's devices; `dev:stop --release` ends them: it deletes the created simulator and kills the spawned instance.** `smoke` and a failed boot park the simulator.
+   **Why.** The restart follow-up is `dev:stop && dev --detach`, and a killed read-only instance costs a cold boot and a reinstall. `--release` is the end of a session, so nothing stays on the disk. A gate runs many times a day, and a new simulator for each run costs a first boot and an install.
 9. **Decided, not open.** `start --ios` keeps Expo CLI's device choice, because `dev` is the verb that binds. `dev --no-open` still binds, because the build step must be pinned. Local devices come before an EAS session, because a session bills by the minute.
 
 ## Invariant
 
-A created simulator boots, shuts down or is deleted, and a spawned emulator is killed, only after a section that wrote or removed its binding for that action. A child whose binding was never written is killed through its own process handle.
+A created simulator boots, shuts down or is deleted, and a spawned emulator is killed, only after a section that wrote, retired or removed its binding for that action. A child whose binding was never written is killed through its own process handle.
 
 The inventory is read before the lock and may be seconds stale. iOS acquisition records the binding identity, `(backend, device id)` or none, before it reads the inventory, and checks it again under the lock. A changed identity writes no own binding and retries outside the lock (the section's reap still runs); lease and name changes do not count. After three attempts it refuses `DEVICE_UNAVAILABLE` reason `binding-changed`, exit 22.
 
 ## Contracts every verb honors
 
-| #   | Rule                                                                                                                                                                                         | Test                                                                            |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| 1   | Only `dev` (with its EAS open) and `smoke` write a device into a binding. A read verb changes only `expiresAt`.                                                                              | `src/deviceBinding/__tests__/inspect-test.ts`, `cloudRung-test.ts`              |
-| 2   | A read verb reads its binding and never lists devices to choose one; it spawns one device-tool subprocess per binding it inspects, plus `ps` for the instance check of a `spawned` instance. | `src/deviceBinding/__tests__/inspect-test.ts`                                   |
-| 3   | No code outside `src/deviceBinding/` lists devices to select one. `status --device` lists to filter and binds nothing.                                                                       | the filter: `src/installedApp/__tests__/android-test.ts`; the rest: code review |
-| 4   | Every binding write runs under the lock.                                                                                                                                                     | `src/deviceBinding/__tests__/registry-test.ts`, `acquire-test.ts`               |
-| 5   | A `created` simulator is never deleted while a binding names it. A simulator no binding names is never touched.                                                                              | `src/deviceBinding/__tests__/reap-test.ts`, `explicit-test.ts`                  |
-| 6   | A recorded emulator pid is killed only after its file is removed, and only while the instance check holds. Never `emu kill` by serial.                                                       | `src/deviceBinding/__tests__/android-test.ts`, `reap-test.ts`                   |
-| 7   | `explicit` devices are booted at most, never shut down or deleted.                                                                                                                           | `src/deviceBinding/__tests__/explicit-test.ts`, `lifecycle-test.ts`             |
-| 8   | Every process that runs Metro or a build step on a bound device renews the lease, and on a lost lease writes nothing for that binding.                                                       | `src/deviceBinding/__tests__/lifecycle-test.ts`                                 |
-| 9   | The EAS probe considers only sessions this worktree bound and the dotenv session.                                                                                                            | `src/device/__tests__/cloudSimulator-test.ts`                                   |
-| 10  | `src/deviceBinding/` imports nothing from `navigate`, `smoke`, `dev` or `installedApp`.                                                                                                      | `src/deviceBinding/__tests__/boundary-test.ts`                                  |
+| #   | Rule                                                                                                                                                                                         | Test                                                                             |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| 1   | Only `dev` (with its EAS open) and `smoke` write a device into a binding. A read verb changes only `expiresAt`.                                                                              | `src/deviceBinding/__tests__/inspect-test.ts`, `cloudRung-test.ts`               |
+| 2   | A read verb reads its binding and never lists devices to choose one; it spawns one device-tool subprocess per binding it inspects, plus `ps` for the instance check of a `spawned` instance. | `src/deviceBinding/__tests__/inspect-test.ts`                                    |
+| 3   | No code outside `src/deviceBinding/` lists devices to select one. `status --device` lists to filter and binds nothing.                                                                       | the filter: `src/installedApp/__tests__/android-test.ts`; the rest: code review  |
+| 4   | Every binding write runs under the lock, except the removal of a retired record, which nothing else writes.                                                                                  | `src/deviceBinding/__tests__/registry-test.ts`, `acquire-test.ts`                |
+| 5   | A `created` simulator is deleted only after its record left the worktree's slot, and only under the recorded udid and name. A simulator no record names is never touched.                    | `src/deviceBinding/__tests__/retire-test.ts`, `reap-test.ts`, `explicit-test.ts` |
+| 6   | A recorded emulator pid is killed only after its file is removed, and only while the instance check holds. Never `emu kill` by serial.                                                       | `src/deviceBinding/__tests__/android-test.ts`, `reap-test.ts`                    |
+| 7   | `explicit` devices are booted at most, never shut down or deleted.                                                                                                                           | `src/deviceBinding/__tests__/explicit-test.ts`, `lifecycle-test.ts`              |
+| 8   | Every process that runs Metro or a build step on a bound device renews the lease, and on a lost lease writes nothing for that binding.                                                       | `src/deviceBinding/__tests__/lifecycle-test.ts`                                  |
+| 9   | The EAS probe considers only sessions this worktree bound and the dotenv session.                                                                                                            | `src/device/__tests__/cloudSimulator-test.ts`                                    |
+| 10  | `src/deviceBinding/` imports nothing from `navigate`, `smoke`, `dev` or `installedApp`.                                                                                                      | `src/deviceBinding/__tests__/boundary-test.ts`                                   |
 
 ## Records
 
-One file per worktree, platform and backend, named `<digest>-<platform>-<backend>.json`, so a worktree has at most four. Code that acts on an existing file uses the root stored in it, never a recomputed digest, because a deleted worktree's canonical path can change. `dev` at a moved path gets a new device. A binding stores the device, the root, `boundAt` (the session-cap clock; a cloud reuse keeps it) and `expiresAt`. The binding of a session that this CLI started also stores the app it started with (§Preserved sessions).
+One file per worktree, platform and backend, named `<digest>-<platform>-<backend>.json`, so a worktree has at most four. This file is the worktree's slot. A retired simulator has a file of its own (§Retire). Code that acts on an existing file uses the root stored in it, never a recomputed digest, because a deleted worktree's canonical path can change. `dev` at a moved path gets a new device. A binding stores the device, the root, `boundAt` (the session-cap clock; a cloud reuse keeps it) and `expiresAt`. The binding of a session that this CLI started also stores the app it started with (§Preserved sessions).
 
-**States.** A binding file is absent, `unreadable`, live or expired; stale is derived (Glossary). Acquire and the cloud bind write a live file. A renew keeps a live file live and writes nothing for a lost one (§Lease); the one exception is the EAS open's provisional renew (§Session binding). Local release and the reap apply the let-go table below: release parks own `created` and `explicit` bindings, a reap parks other worktrees' `created` ones, and every other row removes the file. A failed device action writes back the file it removed, unchanged, unless another binding took the file; a failed Android release kill writes it back expired. An `unreadable` file refuses the verbs that read it, and its How line removes it. A device no binding names is never touched by a later run, except a session the dotenv names, which `dev:stop --eas` stops. A run stops a session it started and could not bind, or lost to a concurrent start, itself (§Session binding), unless it keeps it (§Entry points, Cloud release). Other such devices come from, for example, a leaked create (Risk 4), a start that died before it returned an id (§Session start), a rebind that replaced a session id (§Not built), or a failed delete, kill or stop whose file another binding took (Risk 15); the failure names the device.
+**States.** A binding file is absent, `unreadable`, live or expired; stale is derived (Glossary). Acquire and the cloud bind write a live file. A renew keeps a live file live and writes nothing for a lost one (§Lease); the one exception is the EAS open's provisional renew (§Session binding). Local release and the reap apply the let-go table below. A failed device action writes back the file it removed, unchanged, unless another binding took the file; a failed Android release kill writes it back expired. A retired simulator needs no write-back, because its file goes last. An `unreadable` file refuses the verbs that read it, and its How line removes it. A device no binding names is never touched by a later run, except a session the dotenv names, which `dev:stop --eas` stops. A run stops a session it started and could not bind, or lost to a concurrent start, itself (§Session binding), unless it keeps it (§Entry points, Cloud release). Other such devices come from, for example, a leaked create (Risk 4), a start that died before it returned an id (§Session start), a rebind that replaced a session id (§Not built), or a failed kill or stop whose file another binding took (Risk 15); the failure names the device.
 
 Let go, one rule per binding, first match. The file action runs under the lock, the device action after it. "Reap needs" is the inventory a reap must hold to act on the row; `dev:stop` and the cloud bind hold none.
 
-| Binding                                                                   | Let go                                                                           | Reap needs                                   |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------- |
-| local, device not listed or unavailable; `spawned` whose instance is gone | remove the file                                                                  | iOS inventory for iOS; nothing for `spawned` |
-| `created`, root deleted                                                   | remove the file, then `simctl delete` ("not found" is success)                   | nothing                                      |
-| `created`                                                                 | park, then `simctl shutdown` (skipped when the reap's inventory says `Shutdown`) | iOS inventory                                |
-| `spawned`                                                                 | remove the file, then kill the pid while the instance check holds                | nothing                                      |
-| `explicit`, root deleted                                                  | remove the file                                                                  | nothing                                      |
-| `explicit`                                                                | park; a reap leaves it                                                           | —                                            |
-| `cloud` `started`, `boundAt` past the session cap                         | remove the file                                                                  | nothing                                      |
-| `cloud` `started`                                                         | remove the file, then stop the session                                           | nothing                                      |
-| `cloud` `dotenv`                                                          | remove the file; the reap never stops it                                         | nothing                                      |
+| Binding                                                                                      | Let go                                                            | Reap needs                                   |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
+| local, device not listed; `explicit` simulator unavailable; `spawned` whose instance is gone | remove the file                                                   | iOS inventory for iOS; nothing for `spawned` |
+| `created`, root deleted                                                                      | retire                                                            | nothing                                      |
+| `created`, retired before                                                                    | retire again                                                      | nothing                                      |
+| `created`, by `dev:stop --release`                                                           | retire                                                            | —                                            |
+| `created`, still running                                                                     | park, then `simctl shutdown`                                      | iOS inventory                                |
+| `created`, shut down, past the idle limit, at the start of `dev --ios`                       | retire                                                            | iOS inventory                                |
+| `created`, by `smoke` or a failed boot                                                       | park, then `simctl shutdown`                                      | —                                            |
+| `spawned`                                                                                    | remove the file, then kill the pid while the instance check holds | nothing                                      |
+| `explicit`, root deleted                                                                     | remove the file                                                   | nothing                                      |
+| `explicit`                                                                                   | park; a reap leaves it                                            | —                                            |
+| `cloud` `started`, `boundAt` past the session cap                                            | remove the file                                                   | nothing                                      |
+| `cloud` `started`                                                                            | remove the file, then stop the session                            | nothing                                      |
+| `cloud` `dotenv`                                                                             | remove the file; the reap never stops it                          | nothing                                      |
 
 - **Instance check.** The pid is alive and, where `ps` exists, its arguments name `-avd <avd>` and `-ports <port>,<port+1>`. Never the binary name: the `emulator` launcher execs `qemu-system-<arch>`, so the pid stays and the name does not. A failed check means the instance already exited; nothing is signalled.
 - **Explicit Android.** Release does not ask `adb` about an `explicit` serial, because `adb` does not list a phone that is off.
 - **Session stop.** A `started` session stops under the binding's root, or under the caller's root when that root is deleted, because eas-cli reads the project and account from its directory. A failed stop is reported with the session id; the idle timeout or the session cap ends it.
 - **Parsing.** A foreign file with an unknown version, backend or origin is skipped. An own file that does not parse is `unreadable` (§Output and errors).
 - **Names.** A created simulator is named `agent-cli <first 8 chars of the digest>`. Names are never identity.
+
+### Retire
+
+The CLI deletes a simulator in one way. The record is the only proof that this CLI made the simulator, so the record goes last.
+
+1. Under the lock, the record moves out of the worktree's slot to `<udid>-ios-local-ios.json`, expired. The worktree can bind a new device at once.
+2. After the section, `simctl` lists the devices again. A simulator that is not listed has nothing to delete. A simulator with another name than the record belongs to a person now: the CLI leaves it in place. An idle simulator that runs or was booted since goes back to its worktree's slot (§Idle limit). A list that fails, does not answer or does not parse proves nothing.
+3. A simulator that is not `Shutdown` is shut down. Then it is deleted.
+4. The record is removed.
+
+A failure or a kill at any step keeps the record, and the reap of each later run starts again at step 2. One run tries each delete once, so a `simctl` that hangs costs it one time limit. A `--device` that names a retired simulator finds no device. An older CLI on the same machine reads the moved record as an expired binding, so it keeps the simulator while the worktree exists.
+
+`dev` also retires its own simulator when `simctl` lists it as unavailable, because its iOS runtime is gone and nothing can boot it. It does so after the new simulator exists, so a refusal or a failed create loses nothing, and one worktree never has two simulators with one name. Tests: `retire-test.ts`, and `e2e/__tests__/simctl-release-test.ts` with the real `simctl`.
+
+### Idle limit
+
+- **The limit is 7 days with no use.** Use is a live lease or a boot. Only `dev` renews a lease, so the last boot that `simctl` lists also counts: a person or `start` can use the simulator without a lease. A simulator that runs is never past the limit; the reap shuts it down first.
+- **Only the start of `dev --ios` applies it**, before it spawns or binds anything. There the user reads each line, and no time limit of a detached run counts. An acquire never deletes by age: it can run in a detached child, and a refusal can name the simulator that the caller asked for. For the same reason a `dev` with `--device` skips the limit.
+- **The last list decides.** Other deletes can run for minutes between the first list and this one, so the list just before the delete checks the use again (§Retire step 2). A boot date that does not parse counts as a use.
+- **It asks `simctl` only when a record needs it**: the root is deleted, the simulator is retired, or the lease ended more than 7 days ago. Then it does the whole reap, so a detached `dev` prints the simulator of a deleted worktree too. When the first list fails, it changes nothing.
+
+Tests: `retire-test.ts` and `e2e/__tests__/device-lifecycle-test.ts`.
 
 ## Lease
 
@@ -140,7 +167,7 @@ Let go, one rule per binding, first match. The file action runs under the lock, 
 
 The choice is a pure function of the own binding, the other worktrees' bindings (each marked stale or not), the inventory and `--device`.
 
-- **Reuse.** The own binding, live or expired, whose device is present (iOS: listed and available; `spawned`: the instance check; `explicit` Android: serial listed). An own binding whose device is gone is removed in the section, and allocation goes on.
+- **Reuse.** The own binding, live or expired, whose device is present (iOS: listed and available; `spawned`: the instance check; `explicit` Android: serial listed). An own binding whose device is gone is replaced in the section, and allocation goes on (§Retire).
 - **iOS create.** The newest available iOS runtime that lists a mainstream iPhone, with its highest-numbered `iPhone <n> Pro`, else `iPhone <n>`, else `iPhone <n> Pro Max`. Only when no runtime has one does the newest runtime's first iPhone apply (Risk 14). None: `no-ios-runtime`.
 - **Android spawn.** The first AVD of `emulator -list-avds` (none: `no-avd`) on the first free even console port in 5554..5584. A port is busy when `adb` lists its `emulator-NNNN` serial in any state, a live Android binding holds it, or a binding's emulator pid is alive. None free: `no-free-port`, naming each serial and its worktree.
 - **`--device`.** It matches a simulator by name or udid, and an Android device by serial or by the `model:` of `adb devices -l`, case-insensitive. `expo run:android` names a phone by that model. Instances of one AVD share a model, so a model that two devices list refuses and names their serials.
@@ -149,7 +176,7 @@ The choice is a pure function of the own binding, the other worktrees' bindings 
   - `--device` whose one match is the own bound device reuses that binding, origin unchanged, before the rules below.
   - Another worktree's `created` or `spawned` binding, live or stale, or its `explicit` binding that is not stale: `explicit-bound`. Another worktree's stale `explicit` binding is removed and the device is bound here, because a named device belongs to whoever names it now.
   - The own binding is a `spawned` instance that passes the instance check, and `--device` names another device: `own-explicit-over-owned`, because one file per platform cannot hold both, and the instance would be orphaned.
-  - The own binding is `created`: the `explicit` binding replaces its file in the section, the simulator is deleted after it, and the deletion is reported on stderr. The user named a device, so the replacement is what they asked for.
+  - The own binding is `created`: the simulator is retired in the section, the `explicit` binding takes the slot, and the deletion is reported on stderr. The user named a device, so the replacement is what they asked for.
   - With `--device`, Android reads only `adb devices -l` and skips `emulator -list-avds`: a USB device needs no emulator package.
   - `--device` is refused (`BAD_ARGS`) with `--eas`, and on a run that binds no local device (`--web`, `AGENT_CLI_NO_DEVICE`, a host that cannot run the platform's device).
   - `dev --plan --device` previews the choice without writes or boots: the device it binds, the expired foreign binding it takes, the own simulator it deletes, or "Will refuse — <reason>" with that How command, while the plan exits 0. Only a choice refusal prints so; a tool error, a timeout or an unreadable binding fails the plan as it fails the run.
@@ -188,33 +215,33 @@ The choice is a pure function of the own binding, the other worktrees' bindings 
 
 ## Reap
 
-Runs inside acquire, the cloud bind and `dev:stop`, on other worktrees' stale bindings, after the section's own write. Each caller takes only the rows of §Records its inventory can decide. Each reaped device is reported on stderr and in JSON with reason `expired`, `deleted-worktree`, `device-gone` or `session-cap`, and the event `cli:device_binding_reaped`. A failed device action's JSON `error` ends with the manual step: `xcrun simctl delete <udid>`, `xcrun simctl shutdown <udid>`, `kill <pid>` or `eas simulator:stop --id <id>`. `dev:stop` reports the first such error as `deviceError` and exits 20; acquire prints it and goes on.
+Runs inside acquire, the cloud bind and `dev:stop`, and at the start of `dev --ios` (§Idle limit), on other worktrees' stale bindings, after the section's own write. Each caller takes only the rows of §Records its inventory can decide. Each reaped device is reported on stderr and in JSON with reason `expired`, `deleted-worktree`, `idle` (§Idle limit), `retired`, `device-gone`, `renamed` or `session-cap`, and the event `cli:device_binding_reaped`. A failed device action's JSON `error` ends with the manual step: `xcrun simctl delete <udid>`, `xcrun simctl shutdown <udid>`, `kill <pid>` or `eas simulator:stop --id <id>`. `dev:stop` reports the first such error as `deviceError` and exits 20; acquire prints it and goes on. A simulator of another worktree is the exception: its record stays and each later reap tries again, so `dev:stop` prints the error and does not fail.
 
-A reap reports device cleanup only (`devServerCleanup: 'not-checked'`). A deleted worktree's CLI or Metro processes may remain, and its output says so, once for each worktree; a device binding is no evidence about who owns a server. The stderr line of a deleted worktree's device names the device kind and the worktree: "Deleted simulator <name>: its worktree <path> no longer exists." A late last-build write does not recreate a deleted worktree.
+A reap reports device cleanup only (`devServerCleanup: 'not-checked'`). A deleted worktree's CLI or Metro processes may remain, and its output says so, once for each worktree; a device binding is no evidence about who owns a server. The stderr line of a deleted worktree's device names the device kind and the worktree: "Deleted simulator <name>: its worktree <path> no longer exists." A delete for another reason ends "did not use it for 7 days" or "no longer uses it". A late last-build write does not recreate a deleted worktree.
 
 ## Simulator report
 
-A reap deletes only the simulator of a deleted worktree, so a machine with many worktrees keeps many `agent-cli …` simulators. `dev:stop --release` on macOS says why each of them is still there. The report runs after the reap and changes nothing: it deletes no simulator and writes no binding. The reap itself says what it deleted (§Reap).
+A leaked create (Risk 4) has no record, so no reap deletes it. `dev:stop --release` on macOS prints the command that does, and says how many other `agent-cli …` simulators a worktree still binds. The report runs after the reap and changes nothing: it deletes no simulator and writes no binding. The reap itself says what it deleted (§Reap).
 
 A listed simulator gets a verdict when its name is a created name. A binding matches by udid, never by name.
 
-| Verdict         | When                                                                    | Text group           | The row says                                                                               |
-| --------------- | ----------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------ |
-| `worktree-gone` | a binding names it, and the root is deleted                             | bound to a worktree  | the worktree, and that it is gone                                                          |
-| `in-use`        | a binding names it, the root exists, the lease is live                  | bound to a worktree  | the worktree, and that the last use was in the last hour                                   |
-| `parked`        | a binding of any origin names it, the root exists, the lease is expired | bound to a worktree  | the worktree, and the whole hours since the lease ended, as a lower limit of the idle time |
-| `unbound`       | no local iOS binding of any origin names it                             | bound to no worktree | the command `xcrun simctl delete <udid>`                                                   |
+| Verdict         | When                                                                    | The text says                            |
+| --------------- | ----------------------------------------------------------------------- | ---------------------------------------- |
+| `worktree-gone` | a binding names it, and the root is deleted                             | counted as bound to a worktree           |
+| `in-use`        | a binding names it, the root exists, the lease is live                  | counted as bound to a worktree           |
+| `parked`        | a binding of any origin names it, the root exists, the lease is expired | counted as bound to a worktree           |
+| `unbound`       | no local iOS binding of any origin names it                             | the command `xcrun simctl delete <udid>` |
 
-- **Two text groups.** The text has one group for all simulators that a binding names. Its heading says that a worktree binds each of them and when the reap deletes one, and each row gives its own reason. The JSON keeps the four verdicts.
+- **Two text groups.** The simulators that a binding names are one count, with the sentence that says when `dev` deletes them, because the user has nothing to do for them. Each `unbound` simulator has a row. The JSON keeps the four verdicts, with the worktree and the idle hours.
 - **Each Expo home counts.** `EXPO_STAGING` and `EXPO_LOCAL` select a different registry, and all registries bind the simulators of one machine. The report reads the local iOS bindings of each registry. The lock covers only the registry of the run.
 - **An unreadable binding file can name any simulator.** While one exists, an `unbound` verdict has no delete command, and `unreadableFiles` names the file.
 - **A report that cannot run is not a failed stop.** When `simctl` fails or does not answer, the lock is not taken in the read wait, or a registry directory cannot be listed, the report has no verdicts and `error` says why. `error` has no other use. `deviceError` and the exit code do not change.
-- **Each simulator has its own row.** The text report has no cap. One delete command names one udid, because `simctl delete` with one invalid udid deletes none of the others [observed — exit 148 "Invalid device", 2026-12-16].
+- **Each `unbound` simulator has its own row.** The text report has no cap. One delete command names one udid, because `simctl delete` with one invalid udid deletes none of the others [observed — exit 148 "Invalid device", 2026-12-16].
 - A run that prints no `dev:stop` report (smoke's cleanup), a plain `dev:stop`, a host that is not macOS, and `AGENT_CLI_NO_DEVICE=1` make no report: `simulators` is `null`.
 
 ## Output and errors
 
-- `dev:stop` JSON always has `devices`: what `--release` let go of, or, on a plain stop, the kept bindings with `released: null`. `false` is a release that failed.
+- `dev:stop` JSON always has `devices`: what `--release` let go of, or, on a plain stop, the kept bindings with `released: null`. `false` is a release that failed. The `reason` of a kept device names the command that lets go of it: `dev:stop --release` with the platform of the device, so that it never deletes a simulator to free an emulator, or `dev:stop --eas` for a session. A release of one platform also lists what it kept of the other. After a refused release the `reason` is `null`, because `deviceError` says why.
 - `dev:stop --json` always has `simulators`: `{ verdicts, unreadableFiles, error }` for a `--release` on macOS, else `null` (§Simulator report).
 - `status --json` has `binding`, one entry per readable file of the worktree (an unreadable file has none) (`platform`, `backend`, `id`, `name`, `origin`, `state`, `expiresAt`), cloud bindings unprobed.
 - A `DEVICE_UNAVAILABLE`, `DEVICE_REGISTRY_LOCKED` or `NO_BOUND_DEVICE` error from the detached child reaches the agent unchanged: code, exit, data and How line.
@@ -229,11 +256,11 @@ A listed simulator gets a verdict when its name is a created name. A binding mat
 | `DEVICE_UNAVAILABLE`     | `unreadable`              | 7    | `rm -f '<path>'`, then the same command                                                                         |
 | `DEVICE_UNAVAILABLE`     | `no-ios-runtime`          | 7    | `xcodebuild -downloadPlatform iOS`                                                                              |
 | `DEVICE_UNAVAILABLE`     | `no-avd`                  | 7    | create one in Android Studio's Device Manager                                                                   |
-| `DEVICE_UNAVAILABLE`     | `no-free-port`            | 20   | `<cli> dev:stop --release` in one of the listed worktrees                                                       |
+| `DEVICE_UNAVAILABLE`     | `no-free-port`            | 20   | `<cli> dev:stop --release --android` in one of the listed worktrees                                             |
 | `DEVICE_UNAVAILABLE`     | `explicit-bound`          | 20   | the caller's `dev` without `--device`                                                                           |
 | `DEVICE_UNAVAILABLE`     | `explicit-not-found`      | 1    | the same command with `--device <first match>`; none: `xcrun simctl list devices available` or `adb devices -l` |
 | `DEVICE_UNAVAILABLE`     | `explicit-not-ready`      | 7    | allow USB debugging or reconnect, then the same command                                                         |
-| `DEVICE_UNAVAILABLE`     | `own-explicit-over-owned` | 1    | `<cli> dev:stop --release`                                                                                      |
+| `DEVICE_UNAVAILABLE`     | `own-explicit-over-owned` | 1    | `<cli> dev:stop --release --android`                                                                            |
 | `DEVICE_UNAVAILABLE`     | `create-timeout`          | 22   | run the command again                                                                                           |
 | `DEVICE_UNAVAILABLE`     | `binding-changed` (iOS)   | 22   | run the command again                                                                                           |
 | `DEVICE_UNAVAILABLE`     | `spawn-failed`            | 22   | run the command again                                                                                           |
@@ -248,7 +275,7 @@ A listed simulator gets a verdict when its name is a created name. A binding mat
 - A building draft acquires after the `--plan` return and after the refusals (the EAS route and project checks), so no simulator is made for a run that then refuses.
 - The probe answers `missing` without asking on a device the run just created or spawned, because a fresh device never has the app. On iOS a `Shutdown` simulator's apps are read off its disk.
 - Every `run` and `install` step of the plan is pinned to the bound device (`--device <udid or serial>`, replacing any `--device` there). The local open uses the same device and does not select or boot again.
-- With this project's live dev-server lock, a plan inspects no binding and pins nothing. `dev --plan` never acquires. It reports the own binding as reused when it is `up` or `not-up`; otherwise it leaves the steps unpinned and adds "will reuse or create a simulator" (Android: "start an emulator instance").
+- With this project's live dev-server lock, a plan inspects no binding and pins nothing. `dev --plan` never acquires. It reports the own binding as reused when it is `up` or `not-up`. With no binding, or with a device that is gone, it plans the install that a new device needs. Otherwise it leaves the steps unpinned. In both cases it adds "will reuse or create a simulator" (Android: "start an emulator instance").
 - `dev --detach`: the child acquires and never releases on exit. Its `DEVICE_*`, `NO_BOUND_DEVICE` and `DEV_SERVER_RUNNING` failures reach the parent unchanged. A detached `dev` prints one `Device <name> (<id>) · <origin>` line, where the origin is how the device came to be bound; `--json` has it under `device`, or `null`.
 
 ## Android boot
@@ -261,8 +288,8 @@ A listed simulator gets a verdict when its name is a created name. A binding mat
 
 ## Release
 
-- **Release** lets go of the own local bindings, or one platform's. Under the lock it acts only when the file still holds the binding it read: the same root, `boundAt` and device, and for a `spawned` instance the same AVD, port and pid. A renewed `expiresAt` is the same binding. So stale inventory, an earlier cleanup or a replacement binding never loses its file or its device. Release never reaps. A failed Android kill of a `spawned` instance that still runs leaves its `reason` ending with the manual step `kill <pid>`, and `dev:stop` shows that step in `deviceError`, as the reap does (§Reap).
-- A plain `dev:stop` (Decision 8) reports the devices as kept. Every `dev:stop`, with or without `--release`, runs the reap once, whatever the stop outcome; release itself never reaps. Under `AGENT_CLI_NO_DEVICE=1`, no `dev:stop` releases, reports a local binding, reports simulators or reaps; `dev:stop --eas` still stops the sessions.
+- **Release** lets go of the own local bindings, or one platform's (`dev:stop --release --ios` or `--android`; the platform flags are refused without `--release`). A How line that must free an emulator names `--android`, so it never deletes a simulator. Under the lock it acts only when the file still holds the binding it read: the same root, `boundAt` and device, and for a `spawned` instance the same AVD, port and pid. A renewed `expiresAt` is the same binding. So stale inventory, an earlier cleanup or a replacement binding never loses its file or its device. Release never reaps. A failed Android kill of a `spawned` instance that still runs leaves its `reason` ending with the manual step `kill <pid>`, and `dev:stop` shows that step in `deviceError`, as the reap does (§Reap).
+- A plain `dev:stop` (Decision 8) reports the devices as kept, each with the command that lets go of it. Every `dev:stop`, with or without `--release`, runs the reap once, whatever the stop outcome; release itself never reaps. Under `AGENT_CLI_NO_DEVICE=1`, no `dev:stop` releases, reports a local binding, reports simulators or reaps; `dev:stop --eas` still stops the sessions.
 - `dev:stop --release` lets go of the local bindings only when this worktree's own server stopped or is absent. It checks the own dev-server lock again first: a remaining or replacement server keeps the devices, and so does a dev server that answers on `--port` but holds no lock of this worktree, because a missing lock proves nothing. A listener on `--port` that is not an Expo dev server does not keep them. A `finishing` lock ([[0004-smart-start-and-project-state]]) counts as no server.
 - A refused stop reports the listener's measured state; what it cannot identify is `null`.
 
@@ -340,7 +367,7 @@ An EAS session belongs to the worktree that started it. The registry records whi
 
 ## Not built
 
-The agent's pid in the binding; a take of another worktree's simulator; a cap on parked simulators; allocation from any free booted device; capacity from CPUs and RAM; mtime touch, lock token or heartbeat; a lock-free write path; dev-lock socket liveness; a writable first emulator; `emu kill` by serial; `--device` on `navigate`; a "still booting" inspect state; a stop of the old session when the cloud id changes; deleting `.env.eas-simulator` on `dev:stop --eas` (the registry lock does not cover eas-cli's write of it).
+The agent's pid in the binding; a take of another worktree's simulator; a cap on the number of parked simulators; a command that only prunes simulators; allocation from any free booted device; capacity from CPUs and RAM; mtime touch, lock token or heartbeat; a lock-free write path; dev-lock socket liveness; a writable first emulator; `emu kill` by serial; `--device` on `navigate`; a "still booting" inspect state; a stop of the old session when the cloud id changes; deleting `.env.eas-simulator` on `dev:stop --eas` (the registry lock does not cover eas-cli's write of it).
 
 ## EAS facts
 
@@ -362,14 +389,14 @@ Each accepted race costs one rerun of `dev`, never a lost build or a touched hum
 5. `smoke` on a development-build project compiles onto the worktree's simulator, not onto one that already has the app.
 6. After a plain `dev:stop`, a cloud binding expires in 60 min unless a verb renews it; another worktree's reap then stops a `started` session. A session of another EAS account cannot be stopped from this machine.
 7. A different emulator that takes an `explicit` serial reads as `up`; Contract 7 keeps it unharmed. An instance answers `get-state` before `sys.boot_completed`, so a read verb can reach it seconds early.
-8. `dev:stop --release` during a build step of the same worktree finds no server and shuts down the simulator under the build. The next verb reports `gone` and the agent reruns `dev`.
+8. A build that this CLI did not start (`expo run:ios` by hand) holds no dev-server lock, so `dev:stop --release` deletes the simulator under it.
 9. A simulator left `Booted` stays up until its lease expires and a reap with an iOS inventory parks it. After `git worktree move`, the next reap deletes the old path's simulator while its Metro may still run.
 10. Shutdowns run after the section, so a reap can shut down a simulator that a later section reused in the same seconds; that `dev` fails and is rerun.
 11. A sleep over 60 min with a server that `start` runs loses the device.
-12. Without a cap, each living worktree keeps one parked simulator with its build on disk until the worktree is removed.
+12. Each living worktree can keep one parked simulator for 7 days. Many new worktrees in one week still use much disk space, unless their sessions end with `dev:stop --release`.
 13. A worktree created at a deleted worktree's path inherits its bindings, devices and session. The bindings of an unmounted volume are stale, so its simulator is deleted and its emulator killed.
 14. The newest iOS runtime may list only a device no app renders on [observed — iOS 27.1 lists only iPhone Duo, 2026-10-08]; the choice prefers a mainstream iPhone across runtimes.
-15. A device whose delete, kill or stop failed after another binding took its file keeps running with no file. The failure names the device and nothing retries.
+15. An emulator or a session whose kill or stop failed after another binding took its file keeps running with no file. The failure names the device and nothing retries.
 16. Two EAS opens at once on two platforms can each bind a session. The guard drives only the one the dotenv names; the other bills until `dev:stop --eas`, which stops every cloud binding of the worktree, or until its idle timeout.
 
 ## Open questions

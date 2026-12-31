@@ -1,6 +1,7 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Records
 import { PROGRAM_PREFIX } from '../programName';
-import { isStale } from './lease';
+import { isExpired, isStale } from './lease';
+import { releaseCommand } from './manualStep';
 import { bindingPathFor, listBindingFiles, readBindingFile } from './registry';
 import {
   deviceIdOf,
@@ -34,15 +35,13 @@ export function deviceReport(binding: Binding): ReleasedDevice {
   };
 }
 
-export function keptDevices(projectRoot: string, platform?: DevicePlatform): ReleasedDevice[] {
-  return ownBindingFiles(projectRoot)
-    .filter((entry) => !platform || entry.platform === platform)
-    .flatMap(({ file }) => {
-      const read = readBindingFile(file);
-      return read.kind === 'binding'
-        ? [{ ...deviceReport(read.binding), released: null, reason: backendReason(read.binding) }]
-        : [];
-    });
+export function keptDevices(projectRoot: string): ReleasedDevice[] {
+  return ownBindingFiles(projectRoot).flatMap(({ file }) => {
+    const read = readBindingFile(file);
+    return read.kind === 'binding'
+      ? [{ ...deviceReport(read.binding), released: null, reason: keptReason(read.binding) }]
+      : [];
+  });
 }
 
 export function unreadableBindingFiles(projectRoot: string, platform?: DevicePlatform) {
@@ -54,10 +53,22 @@ export function unreadableBindingFiles(projectRoot: string, platform?: DevicePla
   );
 }
 
-function backendReason(binding: Binding): string | null {
-  return binding.device.backend === 'cloud'
-    ? `recorded, not checked; use ${PROGRAM_PREFIX} dev:stop --eas to stop it`
-    : null;
+/** The command that lets go of a kept device, or null for a named device that is already let go. */
+function keptReason(binding: Binding): string | null {
+  const { device } = binding;
+  if (device.backend === 'cloud')
+    return `recorded, not checked; use ${PROGRAM_PREFIX} dev:stop --eas to stop it`;
+  const explicit =
+    device.backend === 'local-ios'
+      ? device.origin === 'explicit'
+      : device.origin.kind === 'explicit';
+  if (explicit && isExpired(binding, new Date())) return null;
+  const effect = explicit
+    ? 'let another worktree use it'
+    : device.backend === 'local-ios'
+      ? 'delete it'
+      : 'end it';
+  return `still bound to this worktree; use ${releaseCommand(device.platform)} to ${effect}`;
 }
 
 /** A live local iOS binding, keyed the way a booted simulator is reported: by udid. */

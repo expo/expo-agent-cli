@@ -31,7 +31,8 @@ export {
   inspectBindingCachedAsync,
   useBoundDeviceAsync,
 } from './inspect';
-export { releaseWorktreeDevicesAsync, WRITE_LOCK_WAIT_MS } from './release';
+export { WRITE_LOCK_WAIT_MS } from './registry';
+export { releaseWorktreeDevicesAsync } from './release';
 export { findBoundDeviceAsync, type BoundDeviceSearch } from './rungs';
 export { defaultTools } from './tools';
 export { deviceIdOf, deviceNameOf, localBackendOf } from './types';
@@ -133,7 +134,7 @@ async function acquireAndroidAsync(
     explicit !== undefined,
     forceAvds
   );
-  const section = await acquireSectionAsync(projectRoot, tools, async (actions) => {
+  const section = await acquireSectionAsync(projectRoot, tools, async () => {
     if (explicit === undefined) {
       if (!isCurrent()) return null;
       return bindAndroidSectionAsync(projectRoot, { inventory, tools });
@@ -145,15 +146,7 @@ async function acquireAndroidAsync(
       origin: { kind: 'explicit' as const },
     }));
     return {
-      ...bindExplicitSection(
-        projectRoot,
-        'android',
-        candidates,
-        explicit,
-        tools,
-        actions,
-        inventory
-      ),
+      ...bindExplicitSection(projectRoot, 'android', candidates, explicit, tools, inventory),
       handle: null,
     };
   });
@@ -202,7 +195,7 @@ async function bindIosAsync(projectRoot: string, { tools, explicit }: SectionOpt
     const bound = await acquireSectionAsync(
       projectRoot,
       tools,
-      async (actions) => {
+      async () => {
         const read = readBindingFile(file);
         if (read.kind === 'unreadable') {
           throw deviceUnavailableError('unreadable', { platform: 'ios', path: file });
@@ -218,14 +211,7 @@ async function bindIosAsync(projectRoot: string, { tools, explicit }: SectionOpt
             name: sim.name,
             origin: 'explicit' as const,
           }));
-        const result = bindExplicitSection(
-          projectRoot,
-          'ios',
-          candidates,
-          explicit,
-          tools,
-          actions
-        );
+        const result = bindExplicitSection(projectRoot, 'ios', candidates, explicit, tools);
         return {
           ...result,
           wasBooted: inventory.simulators.some(
