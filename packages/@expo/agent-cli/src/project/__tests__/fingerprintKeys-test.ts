@@ -325,6 +325,69 @@ describe(buildFingerprintKeyManifestAsync, () => {
   });
 });
 
+describe('local native modules', () => {
+  const swiftFile = `${projectRoot}/modules/@scope/foo/ios/FooModule.swift`;
+
+  beforeEach(() => {
+    vol.fromJSON({ [`${projectRoot}/package.json`]: '{"name":"app"}' });
+  });
+
+  it('move the key when a module is added, and when a nested native file changes', async () => {
+    const without = await buildFingerprintKeyManifestAsync(projectRoot);
+    vol.fromJSON({ [swiftFile]: 'one' });
+    const added = await buildFingerprintKeyManifestAsync(projectRoot);
+    vol.writeFileSync(swiftFile, 'two and then some');
+    const edited = await buildFingerprintKeyManifestAsync(projectRoot);
+
+    expect(manifestsMatch(without, added)).toBe(false);
+    expect(manifestsMatch(added, edited)).toBe(false);
+  });
+
+  it.each([
+    'android/build/out.jar',
+    'android/.gradle/lock',
+    'ios/Pods/Pod.h',
+    'node_modules/a/b.js',
+  ])('do not move the key for %s, which is not a source of the module', async (file) => {
+    vol.fromJSON({ [swiftFile]: 'one' });
+    const before = await buildFingerprintKeyManifestAsync(projectRoot);
+    vol.fromJSON({ [`${projectRoot}/modules/@scope/foo/${file}`]: 'generated' });
+
+    expect(manifestsMatch(before, await buildFingerprintKeyManifestAsync(projectRoot))).toBe(true);
+  });
+
+  it('turn the cache off when there are too many files to stamp', async () => {
+    vol.fromJSON(
+      Object.fromEntries(
+        Array.from({ length: 501 }, (_, i) => [`${projectRoot}/modules/foo/ios/${i}.swift`, ''])
+      )
+    );
+
+    const manifest = await buildFingerprintKeyManifestAsync(projectRoot);
+
+    expect(manifest.cacheable).toBe(false);
+    expect(manifest.uncovered.join('\n')).toContain('modules/');
+  });
+
+  it('move the key when a file of a linked module changes', async () => {
+    vol.fromJSON({ '/shared/foo/ios/FooModule.swift': 'one' });
+    vol.mkdirSync(`${projectRoot}/modules`);
+    vol.symlinkSync('/shared/foo', `${projectRoot}/modules/foo`);
+    const before = await buildFingerprintKeyManifestAsync(projectRoot);
+    vol.writeFileSync('/shared/foo/ios/FooModule.swift', 'two and then some');
+
+    expect(manifestsMatch(before, await buildFingerprintKeyManifestAsync(projectRoot))).toBe(false);
+  });
+
+  it('do not include a directory in modules/ that has no native code', async () => {
+    vol.fromJSON({ [`${projectRoot}/modules/auth/Login.tsx`]: 'export default null;' });
+
+    expect(Object.keys((await buildFingerprintKeyManifestAsync(projectRoot)).files)).toEqual([
+      'package.json',
+    ]);
+  });
+});
+
 // @ref llp/0023-fingerprint-caching.rfc.md §The native directories are not pinned
 //
 // `ios/` and `android/` are deliberately outside the key [decided, 2026-08-27]. That makes a

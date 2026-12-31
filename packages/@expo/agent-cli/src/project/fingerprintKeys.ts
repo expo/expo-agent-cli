@@ -21,6 +21,8 @@
 import fs from 'fs';
 import path from 'path';
 
+import { LOCAL_MODULES_DIR, hasNativeCode, inspectPackageAsync } from './nativeCode';
+
 /**
  * What one manifest entry is, in the words a report uses.
  *
@@ -134,6 +136,13 @@ const UNPINNED_NATIVE_DIRECTORIES = ['ios', 'android'];
  */
 const MAX_EXTERNAL_FILES = 64;
 
+/** How many files of local native modules are stamped before the cache is refused for the project. */
+const MAX_LOCAL_MODULE_FILES = 500;
+
+/** Directories inside a local module that `@expo/fingerprint` ignores: installed or generated files. */
+const LOCAL_MODULE_SKIPPED_DIRECTORY =
+  /\/(node_modules|android\/(app\/)?(build|\.cxx|\.gradle)|ios\/(build|Pods))$/;
+
 /** What a cached fingerprint is revalidated against. */
 export interface FingerprintKeyManifest {
   /**
@@ -183,6 +192,18 @@ export async function buildFingerprintKeyManifestAsync(
   }
   for (const patch of await listPatchFilesAsync(projectRoot)) {
     candidates.add(patch);
+  }
+
+  const localModuleFiles = await listLocalModuleFilesAsync(projectRoot);
+  if (localModuleFiles) {
+    for (const file of localModuleFiles) {
+      candidates.add(file);
+    }
+  } else {
+    cacheable = false;
+    uncovered.push(
+      `the local native modules in ${LOCAL_MODULES_DIR}/, which hold more than the ${MAX_LOCAL_MODULE_FILES} files this cache will stat on every run`
+    );
   }
 
   const external = await readStaticConfigAssetsAsync(projectRoot);
@@ -296,6 +317,52 @@ async function listPatchFilesAsync(projectRoot: string): Promise<string[]> {
     return [];
   }
   return entries.map((entry) => path.join(directory, entry));
+}
+
+/**
+ * The files of the local native modules, or null when there are too many to stamp.
+ *
+ * Autolinking links these modules with no change to `package.json` or a lockfile, so no other
+ * pinned file moves when one is added or edited. A directory without native code is not a module,
+ * and stays out of the key like any other JavaScript.
+ */
+async function listLocalModuleFilesAsync(projectRoot: string): Promise<string[] | null> {
+  const files: string[] = [];
+  const pending = await listLocalModuleRootsAsync(path.join(projectRoot, LOCAL_MODULES_DIR));
+  for (const directory of pending) {
+    for (const entry of await readDirectoryAsync(directory)) {
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (!LOCAL_MODULE_SKIPPED_DIRECTORY.test(manifestKey(projectRoot, absolute))) {
+          pending.push(absolute);
+        }
+      } else if (entry.isFile()) {
+        files.push(absolute);
+        if (files.length > MAX_LOCAL_MODULE_FILES) {
+          return null;
+        }
+      }
+    }
+  }
+  return files;
+}
+
+/** The directories autolinking looks for a local module in: each child, and each child of a scope. */
+async function listLocalModuleRootsAsync(modulesRoot: string): Promise<string[]> {
+  const roots: string[] = [];
+  for (const { name } of await readDirectoryAsync(modulesRoot)) {
+    const candidate = path.join(modulesRoot, name);
+    if (name.startsWith('@')) {
+      roots.push(...(await listLocalModuleRootsAsync(candidate)));
+    } else if (hasNativeCode(await inspectPackageAsync(candidate))) {
+      roots.push(candidate);
+    }
+  }
+  return roots;
+}
+
+async function readDirectoryAsync(directory: string): Promise<fs.Dirent[]> {
+  return await fs.promises.readdir(directory, { withFileTypes: true }).catch(() => []);
 }
 
 /**

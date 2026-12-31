@@ -69,6 +69,8 @@ The fingerprint's own settings: `.fingerprintignore`, `fingerprint.config.js`, `
 
 `patches/`, file by file, for `patch-package`.
 
+`modules/`, file by file, for local native modules. Autolinking links them with no change to `package.json` or a lockfile, so no other pinned file moves. A directory without native code is left out, and so are build output, `Pods/` and `node_modules/` inside a module. Over 500 files the project is not cached. Only the default directory is read: modules under a custom `nativeModulesDir` are bounded by the TTL.
+
 The asset files a static config points at: icons, adaptive icons, splash images, fonts, and the iOS and Android `googleServicesFile`. These are separate sources of the fingerprint (`expoConfigExternalFile`), so changing an icon moves the hash and leaves `app.json` alone. They are read statically and never evaluated, and capped at 64 files. Over the cap the project is not cached, rather than cached without them.
 
 A referenced path may be a directory. Since SDK 57 `ios.icon` is `./assets/expo.icon`, an icon bundle. A directory is expanded into its files, four levels deep, under the same 64-file cap. A config-referenced path that exists and cannot be stamped is named in `uncovered`. A path that is merely absent is deliberately not named, because its absence is the pinned "no". A dangling symlink counts as present, because what it points at can be replaced without this key noticing.
