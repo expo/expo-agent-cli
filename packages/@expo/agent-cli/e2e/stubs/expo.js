@@ -66,6 +66,7 @@
 //   milliseconds late, which is what a dev server that has never bundled does while it transforms
 //   the dependency graph. The knob a test needs to prove that a first compile is not charged to
 //   the window `smoke --timeout` bounds.
+// - STUB_EXPO_WEB_PAGE: with STUB_EXPO_LISTEN, the HTML that `GET /` answers a browser
 // - STUB_EXPO_LISTEN: `start` (and `run:ios`/`run:android`, which serve too) binds the port it
 //   reports, answers the manifest and the entry
 //   bundle, answers `GET /json/list` with an empty
@@ -459,6 +460,11 @@ function listen(port) {
         },
         Number(process.env.STUB_EXPO_BUNDLE_DELAY_MS || 0)
       ).unref();
+      return;
+    }
+    if (route === '/' && process.env.STUB_EXPO_WEB_PAGE) {
+      response.writeHead(200, { 'Content-Type': 'text/html' });
+      response.end(process.env.STUB_EXPO_WEB_PAGE);
       return;
     }
     if (route !== '/status') {

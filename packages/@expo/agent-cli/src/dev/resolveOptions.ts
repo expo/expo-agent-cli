@@ -355,14 +355,12 @@ function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandE
     );
   }
   const command = rerunDevCommand(example, argv);
-  // The smoke example needs a device platform, which `web` is not.
-  const smokeExample = example === 'web' ? 'ios' : example;
   const error = new CommandError(
     'BAD_ARGS',
     [
       `--wait-ready only means something with --detach, and --detach was not passed.`,
       `Why: without --detach this command runs the dev server in the foreground and does not return until it stops, so there is no moment at which it could report that the bundler is ready.`,
-      `How: pass both ("${command}"), or check a dev server that is already running with "${PROGRAM_PREFIX} smoke --${smokeExample}".`,
+      `How: pass both ("${command}"), or check a dev server that is already running with "${PROGRAM_PREFIX} smoke --${example}".`,
     ].join('\n')
   );
   error.suggestedCommand = command;

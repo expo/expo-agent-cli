@@ -166,7 +166,7 @@ describe('rule 5 — a required option is present', () => {
   it(`catches a bare smoke, which needs a platform now`, () => {
     const [problem] = check(`error.suggestedCommand = 'npx @expo/agent-cli smoke';`);
     expect(problem?.rule).toBe('missing-required-option');
-    expect(problem?.why).toContain('needs one of --ios or --android or --platform');
+    expect(problem?.why).toContain('needs one of --ios or --android or --web or --platform');
   });
 
   it(`passes smoke with any one of the platform flags`, () => {

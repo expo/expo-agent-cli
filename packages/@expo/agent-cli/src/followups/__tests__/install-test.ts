@@ -9,7 +9,7 @@ function ids(followups: { id: string }[]): string[] {
 
 function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactReport {
   return {
-    packageName: 'expo-sqlite',
+    packageName: 'plain-js',
     impact: 'js-only',
     expoGoBundled: false,
     action: 'reload',
@@ -22,12 +22,23 @@ describe(buildInstallFollowUps, () => {
   it('combines stopping Metro and building while preserving the other follow-ups', () => {
     const input = {
       reports: [report({ impact: 'native-module', action: 'prebuild-and-build' })],
-      packagesWithSkills: ['expo-sqlite'],
+      packagesWithSkills: ['plain-js'],
       metroRunning: true,
     };
     const followups = buildInstallFollowUps(input);
     expect(ids(followups)).toEqual(['dev', 'skills-show', 'typecheck']);
     expect(followups[0]?.command).toBe(restartCommand(devCommand(hostPlatform())));
+  });
+
+  it('names the web setup and the web check for expo-sqlite', () => {
+    const followups = buildInstallFollowUps({
+      reports: [report({ packageName: 'expo-sqlite' })],
+      packagesWithSkills: ['expo-sqlite'],
+    });
+    expect(followups.find(({ id }) => id === 'sqlite-web-metro')).toMatchObject({
+      command: 'npx @expo/agent-cli smoke --web',
+      why: expect.stringContaining('/sdk/sqlite/#web-setup'),
+    });
   });
 
   it(`should offer nothing when nothing was classified`, () => {

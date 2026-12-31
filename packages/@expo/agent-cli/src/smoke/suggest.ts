@@ -5,7 +5,7 @@ import { readProjectNativeDirsAsync } from '../project/nativeCode';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 
-export function smokeCommand(platform: NativePlatform): string {
+export function smokeCommand(platform: PlanPlatform): string {
   return `${PROGRAM_PREFIX} smoke --${platform}`;
 }
 

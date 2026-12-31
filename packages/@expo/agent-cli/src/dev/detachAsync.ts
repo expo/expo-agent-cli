@@ -36,9 +36,7 @@ import { devicesDisabled, hostBindsPlatform, localBackendOf } from '../deviceBin
 import { SIMCTL_CALL_TIMEOUT_MS } from '../deviceBinding/ios';
 import { readBindingSummaryAsync, type BindingSummary } from '../deviceBinding/summary';
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
-import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
-import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import { SHARED_BUILD_TIMEOUT_CODE, SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
@@ -148,7 +146,6 @@ interface DetachContext {
   onSharedBuildWait: () => void;
   onRunning: OnRunning;
   preserveEasRequest: boolean;
-  smokePlatform: NativePlatform;
   onSpawn: ((pid: number) => void) | null;
 }
 
@@ -183,8 +180,6 @@ export async function devDetachAsync(
   if (running && !followsRunning(onRunning, options, running)) {
     throw await devServerRunningStopAsync(projectRoot, running, options);
   }
-  const smokePlatform =
-    statedSmokePlatform(options.platform) ?? (await defaultSmokePlatformAsync(projectRoot));
   let reportedSharedWait = false;
   function onSharedBuildWait() {
     if (!printLogPath || reportedSharedWait) return;
@@ -197,7 +192,6 @@ export async function devDetachAsync(
     options,
     startedAt,
     readyBy: startedAt + (options.timeoutMs ?? options.detachTimeoutMs),
-    smokePlatform,
     print,
     printLogPath,
     onRunning,
@@ -282,14 +276,14 @@ async function reportBuildingRunAsync(
   lock: DevServerLockInfo,
   alreadyRunning: boolean
 ): Promise<DetachedRun> {
-  const { projectRoot, options, startedAt, print, smokePlatform } = context;
+  const { projectRoot, options, startedAt, print } = context;
   return reportDetached(projectRoot, options, {
     lock,
     alreadyRunning,
     app: null,
     startedAt,
     print,
-    smokePlatform,
+    smokePlatform: options.platform,
     eas: detachEas(projectRoot, options),
     ready: null,
     projectRootMatched: null,
@@ -302,7 +296,7 @@ async function reuseRunningAsync(
   context: DetachContext,
   running: DevServerLockInfo
 ): Promise<DetachedRun> {
-  const { projectRoot, options, startedAt, print, smokePlatform } = context;
+  const { projectRoot, options, startedAt, print } = context;
   if (running.phase === 'finishing')
     throw await devServerRunningStopAsync(projectRoot, running, options);
   const runningPid = running.pid;
@@ -371,7 +365,7 @@ async function reuseRunningAsync(
     print,
     tunnelUrl,
     device,
-    smokePlatform,
+    smokePlatform: options.platform,
   });
 }
 
@@ -589,7 +583,7 @@ async function reportNamedChildAsync(
   easPlatform: 'ios' | 'android' | null,
   keptSessionId: string | null
 ): Promise<DetachedRun> {
-  const { projectRoot, options, startedAt, print, smokePlatform } = context;
+  const { projectRoot, options, startedAt, print } = context;
   const { hasExited } = child;
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, false);
   // A run that ended in its build holds no lock any more, and its log says why.
@@ -655,7 +649,7 @@ async function reportNamedChildAsync(
     tunnelUrl,
     device,
     log,
-    smokePlatform,
+    smokePlatform: options.platform,
   });
 }
 

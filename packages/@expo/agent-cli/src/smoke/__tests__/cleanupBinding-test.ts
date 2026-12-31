@@ -10,7 +10,7 @@ import { devDetachAsync } from '../../dev/detachAsync';
 import { devStopAsync } from '../../dev/stopAsync';
 import { readDevServerLockAsync } from '../../devLock';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import { buildSmokeDeps } from '../smokeAsync';
 
 const { spawn } = await vi.importActual<typeof import('child_process')>('child_process');

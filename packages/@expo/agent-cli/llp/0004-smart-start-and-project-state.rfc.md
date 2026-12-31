@@ -328,7 +328,7 @@ When no lock answers and no untracked server is found, `dev:stop --json` reports
 
 **One dev server per project.** A live lock of this project stops a foreground `dev` and a local `dev --detach` with `DEV_SERVER_RUNNING`, exit 20. A second server could not hold the lock, so `status` and `dev:stop` could not see it. The stop runs after the command's own refusals (`BAD_ARGS`, `NOT_EXPO_APP`) and before the port probe and the device: a stopped run binds no device and records no last request ([[0035-one-device-per-worktree]] §Lifecycle output). Beside a `serving` server, a local run reads its plan first, because the Next command depends on it (§A native change beside a running dev server); every other stop reads the lock only. The error carries `{ port, pid, phase, rebuild }` as `error.data`. Its wording and its How follow the phase, by the Phase table of §Dev-server lock.
 
-The How never names the `dev` that just stopped; `dev:stop`, then the same command, is the other way out. The smoke platform is a device platform: a `--web` caller gets the project's default.
+The How never names the `dev` that just stopped; `dev:stop`, then the same command, is the other way out. The smoke platform is the platform of the run.
 
 Under `--plan` the probe and the resolver still run. The plan lists the steps of a restart when it must build (§A native change beside a running dev server), and no steps otherwise. A reason says why the run stops. `devServerPort` is `{ port, movedFrom: null, state: 'running', phase, rebuild }`, the plan says nothing about a device, and its one follow-up names the next command. The plain `start` wrapper allows a second server and reports `cli:dev_lock_skipped`.
 
