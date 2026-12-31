@@ -114,7 +114,7 @@ Names that are not in this table are not in v1.
 
 ### Naming rule
 
-A command sharing a name with an `expo` command behaves like that command. A capability only `@expo/agent-cli` has gets a verb of its own. The `expo` commands `@expo/agent-cli` does not wrap are forwarded to the project's `expo` CLI verbatim. [confirmed, Kudo, 2026-08-22] The launcher is a superset of `expo`, so an agent that knows `expo` is never wrong about `@expo/agent-cli`.
+A command sharing a name with an `expo` command behaves like that command. A capability only `@expo/agent-cli` has gets a verb of its own. The `expo` commands `@expo/agent-cli` does not wrap are forwarded to the project's `expo` CLI verbatim. [confirmed, Kudo, 2026-08-22] The launcher is a superset of `expo`, so an agent that knows `expo` is never wrong about `@expo/agent-cli`. The same holds for an `expo` command line that names its command: a leading word `expo` is dropped, so `@expo/agent-cli expo prebuild` is `@expo/agent-cli prebuild` and `@expo/agent-cli expo install` is this CLI's `install`. `@expo/agent-cli expo` alone prints the listing and starts no dev server (e2e `wrapper-test`). No command, group or alias takes the name `expo`.
 
 ### Fixed forwarded list
 

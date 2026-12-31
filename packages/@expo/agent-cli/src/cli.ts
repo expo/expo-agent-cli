@@ -38,6 +38,9 @@ if (boolish('EXPO_DEBUG', false) || /(^|[,\s])expo(:|\*|$)/.test(process.env.DEB
 
 const { version } = require('../package.json') as { version: string };
 
+// `npx @expo/agent-cli -- <command>` passes its own `--` on.
+const rawArgv = process.argv.slice(process.argv[2] === '--' ? 3 : 2);
+
 const args = arg(
   {
     // Types
@@ -49,27 +52,30 @@ const args = arg(
     '-h': '--help',
   },
   {
+    argv: rawArgv,
     permissive: true,
   }
 );
 
-// Check if we are running `npx @expo/agent-cli <command>` or `npx @expo/agent-cli`.
-const subcommand = args._[0] ?? null;
+// Check if we are running `npx @expo/agent-cli <command>` or `npx @expo/agent-cli`. A caller that
+// puts this CLI in front of an `expo` command line gets that command (llp/0006 §Naming rule).
+const words = args._[0] === 'expo' ? args._.slice(1) : args._;
+const subcommand = words[0] ?? null;
 
 // Command arguments come from the raw argv, not from `args._`: `arg` drops the `--` separator,
 // and `install`/`start` forward everything after it to the package manager.
-const rawArgv = process.argv.slice(2);
 const commandArgs = subcommand == null ? [] : rawArgv.slice(rawArgv.indexOf(subcommand) + 1);
 
 // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope — the error path is one
 // function shared by every command, and it runs after (often instead of) the command's own
 // argument parsing, so the launcher answers "was JSON asked for" once, from the raw argv.
-setJsonRequested(argvRequestsJson(commandArgs));
+const json = argvRequestsJson(rawArgv);
+setJsonRequested(json);
 
 // @ref llp/0024-cli-ui.rfc.md §Colors are for humans — decided once, for the whole process, before
 // any command builds a string. A `--json` run and a piped run print no escape sequences at all.
 configureColor({
-  json: argvRequestsJson(rawArgv),
+  json,
   isTty: process.stdout.isTTY === true,
 });
 
@@ -159,7 +165,7 @@ if (args['--version']) {
  * error envelope).
  */
 function logErrorListing(text: string): void {
-  if (argvRequestsJson(commandArgs)) {
+  if (json) {
     Log.error(text);
   } else {
     Log.log(text);

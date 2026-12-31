@@ -1,4 +1,5 @@
 import {
+  allCommandNames,
   flagsWithoutActionMessage,
   flagsWithoutActionSuggestion,
   suggestCommandNames,
@@ -233,6 +234,11 @@ describe(resolveCommand, () => {
       group: 'skills',
       action: 'nope',
     });
+  });
+
+  // `cli.ts` drops a leading `expo`, so a command with that name could not run (llp/0006).
+  it('gives the name `expo` to no command', () => {
+    expect(allCommandNames()).not.toContain('expo');
   });
 
   it('forwards every command of the fixed expo set', () => {
