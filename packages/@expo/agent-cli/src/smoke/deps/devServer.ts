@@ -64,6 +64,21 @@ async function stopChildAsync(pid: number): Promise<SmokeReleaseResult> {
 // A dev server that is up answers fast.
 const DISCOVERY_TIMEOUT_MS = 800;
 
+/** A run without `--eas` starts no server for the session of the last `dev`. It says what to do. */
+async function lastSessionStopAsync(
+  ctx: SmokeDepsContext
+): ReturnType<SmokeDeps['startDevServer']> {
+  const { projectRoot, options } = ctx;
+  const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
+  if (refusal) return startFailed(whatAndHow(refusal.message));
+  const appFit = await sessionAppMismatchAsync(ctx);
+  if (appFit) return { ...startFailed(appFit.mismatch), appFit };
+  const port = startPortArgs(options.devServerUrl)[1] ?? null;
+  return startFailed(
+    `the last dev opened the ${options.platform} app on EAS and its dev server is stopped. Run "${reconnectEasDevCommand(options.platform, port)}" to reconnect, then retry smoke`
+  );
+}
+
 // llp/0004 §Daemonization
 async function startDevServer(
   ctx: SmokeDepsContext,
@@ -77,19 +92,7 @@ async function startDevServer(
     if (expired) return startFailed(expired);
   }
   if (!useEas && lastDevSession(projectRoot, options.platform)) {
-    const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
-    if (refusal) {
-      return startFailed(whatAndHow(refusal.message));
-    }
-    const appFit = await sessionAppMismatchAsync(ctx);
-    if (appFit) return { ...startFailed(appFit.mismatch), appFit };
-    const reconnect = reconnectEasDevCommand(
-      options.platform,
-      startPortArgs(options.devServerUrl)[1] ?? null
-    );
-    return startFailed(
-      `the last dev opened the ${options.platform} app on EAS and its dev server is stopped. Run "${reconnect}" to reconnect, then retry smoke`
-    );
+    return await lastSessionStopAsync(ctx);
   }
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
   // It says so before it starts: a silent twenty-minute build looks hung.
