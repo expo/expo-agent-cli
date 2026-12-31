@@ -1091,7 +1091,7 @@ describe('@expo/agent-cli dev', () => {
       const followups = JSON.parse(result.stdout).followups as { id: string; command: string }[];
       expect(followups.map((followup) => followup.id)).toEqual([
         'web-url',
-        'web-typecheck',
+        'web-smoke',
         'deploy-web',
       ]);
       expect(followups[0]!.command).toBe('http://localhost:8124');

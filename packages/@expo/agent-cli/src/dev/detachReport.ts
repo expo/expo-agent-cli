@@ -4,7 +4,7 @@ import type { BindingSummary } from '../deviceBinding/summary';
 import { event as cliEvent } from '../events';
 import { followUpsEnabled, reportFollowUps, type FollowUp } from '../followups';
 import * as Log from '../log';
-import type { NativePlatform, PlanPlatform } from '../plan/types';
+import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { smokeCommand } from '../smoke/suggest';
 import { parseDetachedChildPort } from './childVerdict';
@@ -114,7 +114,7 @@ export function reportDetached(
     tunnelUrl: string | null;
     device: BindingSummary | null;
     /** The platform the `smoke` follow-up names. */
-    smokePlatform: NativePlatform;
+    smokePlatform: PlanPlatform;
     /** Reuse the caller’s full log read to avoid reading compiler output twice. */
     log?: DetachedLogRead | null;
   }
@@ -236,7 +236,7 @@ function printHumanReport(report: DevDetachResultJson, platform: PlanPlatform): 
 /** @ref llp/0009-smart-followups.rfc.md §Examples per command */
 export function detachFollowUps(
   report: DevDetachResultJson,
-  smokePlatform: NativePlatform,
+  smokePlatform: PlanPlatform,
   eas: DetachEas | null = null
 ): FollowUp[] {
   // On an EAS device run, the gate drives the session and the stop ends it (llp/0027 §Stop hints).
@@ -247,6 +247,12 @@ export function detachFollowUps(
       id: 'smoke',
       command: `${smokeCommand(smokePlatform)}${onEas}`,
       why: 'The dev server is up, but nothing has said whether its bundler finished, whether this project compiles, or whether the app comes up on it.',
+    });
+  } else if (report.ready && smokePlatform === 'web') {
+    followups.push({
+      id: 'smoke',
+      command: smokeCommand(smokePlatform),
+      why: 'The dev server answers, but that does not show that the web app loads. This opens it in a headless browser.',
     });
   }
   if (report.logFile) {

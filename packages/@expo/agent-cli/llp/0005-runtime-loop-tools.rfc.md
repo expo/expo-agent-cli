@@ -529,7 +529,7 @@ When no dev server answers, `smoke` runs `dev --<platform> --detach --wait-ready
 
 Each row's `status` in `--json` is `ok`, `failed`, `inconclusive` or `skipped`; the human report prints `unknown` for `inconclusive`. A phase before `runtime` that gets `failed` or `inconclusive` in the last column ends the run with that outcome. An app mismatch, an `unproved` reload and a `bundle` with no answer do not end the run: the reads still run, and the `bundle` row does not block `passed` (`phasesChecks-test.ts` "is inconclusive for a bundle the dev server said nothing about"). A run that reaches the reads is `failed` on an error in the window. Else it is `passed` when the runtime evaluated `1`, the error window was read, the reload is not `unproved` and the app fits the project. Else it is `inconclusive` (§Android).
 
-`smoke --platform web` is `BAD_ARGS`, exit 1, with `suggestedCommand` set to `typecheck`. The later phases read the inspector's list of React Native runtimes, and a browser never registers in it. Rejected: exit 22 for web, because looking again never makes a browser answer.
+`smoke --web` is a different check: it reads a browser, not the inspector's list of React Native runtimes. [[0041-web-smoke]] has its contracts.
 
 The `errors` phase fails on a record with `isError: true` or `source: "exception"`. React Native reports an uncaught error through the console path as one string with its stack frames, and the collector sets `isError` when it finds frames. So `console.error(new Error(…))` fails the gate too, and plain `console.error` text does not.
 
@@ -539,9 +539,9 @@ After the window, a run with a readable runtime asks the same app for the name o
 
 ### Which platform is the caller's to say
 
-`smoke` requires `--ios`, `--android` or `--platform ios|android`, with no default. Each question of the gate is about a device: which bundle is built, which debugger targets count, which tool takes the picture. Rejected: a default from the host. A Mac with only an Android emulator would get an iOS run, and the report would hide the guess.
+`smoke` requires `--ios`, `--android`, `--web` or `--platform <platform>`, with no default. Each question of the native gate is about a device: which bundle is built, which debugger targets count, which tool takes the picture. Rejected: a default from the host. A Mac with only an Android emulator would get an iOS run, and the report would hide the guess.
 
-A missing platform is `BAD_ARGS`, exit 1, with `suggestedCommand` set to `smoke --ios` and one line: `Missing platform. Usage: … smoke --ios|--android, for example: … smoke --ios`. Rejected: the What/Why/How form ([[0006-agent-native-cli-surface]] §Errors are prompts) for a flag that is visibly missing. Two platform flags that disagree are `BAD_ARGS` too.
+A missing platform is `BAD_ARGS`, exit 1, with `suggestedCommand` set to `smoke --ios` and one line: `Missing platform. Usage: … smoke --ios|--android|--web, for example: … smoke --ios`. Rejected: the What/Why/How form ([[0006-agent-native-cli-surface]] §Errors are prompts) for a flag that is visibly missing. Two platform flags that disagree are `BAD_ARGS` too.
 
 Every command this CLI prints that runs `smoke` names a platform:
 

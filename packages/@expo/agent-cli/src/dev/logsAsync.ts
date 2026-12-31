@@ -9,14 +9,9 @@ import type { DevBuildStep } from '../devLock/types';
 import { event as cliEvent } from '../events';
 import { followUpsEnabled, reportFollowUps, type FollowUp } from '../followups';
 import * as Log from '../log';
-import type { NativePlatform } from '../plan/types';
+import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
-import {
-  defaultSmokePlatformAsync,
-  devCommand,
-  smokeCommand,
-  statedSmokePlatform,
-} from '../smoke/suggest';
+import { defaultSmokePlatformAsync, devCommand, smokeCommand } from '../smoke/suggest';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
 import {
@@ -63,7 +58,7 @@ export async function devLogsAsync(
   const smokePlatform =
     lock?.easPlatform ??
     lock?.localOpenPlatform ??
-    statedSmokePlatform(readLastDevRequest(projectRoot)?.platform) ??
+    readLastDevRequest(projectRoot)?.platform ??
     (await defaultSmokePlatformAsync(projectRoot));
   const read = readDetachedLogSync(projectRoot, options.tail);
   let devRun: DevLogsResultJson['devRun'] = null;
@@ -173,7 +168,7 @@ function reachLine(report: DevLogsResultJson): string | null {
 /** @ref llp/0009-smart-followups.rfc.md §Examples per command */
 function buildFollowUps(
   report: DevLogsResultJson,
-  smokePlatform: NativePlatform,
+  smokePlatform: PlanPlatform,
   localOpenPlatform: NativePlatform | null | undefined
 ): FollowUp[] {
   // A local --wait-ready can follow only a build that opens its app on that platform.
@@ -208,7 +203,7 @@ function buildFollowUps(
 function noLogError(
   projectRoot: string,
   serverRunning: boolean,
-  smokePlatform: NativePlatform
+  smokePlatform: PlanPlatform
 ): CommandError {
   const logFile = detachedLogPath(projectRoot);
   const error = new CommandError(

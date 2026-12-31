@@ -66,6 +66,7 @@
 //   milliseconds late, which is what a dev server that has never bundled does while it transforms
 //   the dependency graph. The knob a test needs to prove that a first compile is not charged to
 //   the window `smoke --timeout` bounds.
+// - STUB_EXPO_WEB_PAGE: with STUB_EXPO_LISTEN, the HTML that `GET /` answers a browser
 // - STUB_EXPO_LISTEN: `start` (and `run:ios`/`run:android`, which serve too) binds the port it
 //   reports, answers the manifest and the entry
 //   bundle, answers `GET /json/list` with an empty
@@ -97,13 +98,19 @@ const devServerPort = process.env.STUB_EXPO_DEV_SERVER_PORT
   ? Number(process.env.STUB_EXPO_DEV_SERVER_PORT)
   : null;
 
+// `browser` tells whether Expo CLI would open the user's browser (`none` opens nothing).
 // `ci` and `isTTY` are recorded because the wrapper's needs-human protocol is *about* them:
 // a captured step is told `CI=1`, the dev-server step deliberately is not, and both rely on
 // stdout never being a TTY (llp/0010 §Needs-human protocol, layer 2).
 fs.appendFileSync(
   logPath,
-  JSON.stringify({ args, cwd, ci: process.env.CI ?? null, isTTY: Boolean(process.stdout.isTTY) }) +
-    '\n'
+  JSON.stringify({
+    args,
+    cwd,
+    ci: process.env.CI ?? null,
+    browser: process.env.BROWSER ?? null,
+    isTTY: Boolean(process.stdout.isTTY),
+  }) + '\n'
 );
 
 function emit(event) {
@@ -459,6 +466,11 @@ function listen(port) {
         },
         Number(process.env.STUB_EXPO_BUNDLE_DELAY_MS || 0)
       ).unref();
+      return;
+    }
+    if (route === '/' && process.env.STUB_EXPO_WEB_PAGE) {
+      response.writeHead(200, { 'Content-Type': 'text/html' });
+      response.end(process.env.STUB_EXPO_WEB_PAGE);
       return;
     }
     if (route !== '/status') {

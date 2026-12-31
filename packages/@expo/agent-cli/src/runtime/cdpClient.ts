@@ -193,6 +193,8 @@ interface CdpConnectionOptions {
   /** Cancels discovery (including its response body) and closes the owned session. */
   signal?: AbortSignal;
   createWebSocket?: (url: string) => WebSocket;
+  /** Receives the events of the session, and of the targets attached to it by `sessionId`. */
+  onEvent?: (method: string, params: unknown, sessionId?: string) => void;
   /**
    * Talk only to an app this scope reads.
    *
@@ -237,6 +239,16 @@ export type CdpClientOptions = CdpConnectionOptions & (CdpDiscoveryOptions | Cdp
 
 /** How often the target list is re-read while {@link CdpDiscoveryOptions.targetRetryMs} runs. */
 const TARGET_RETRY_POLL_MS = 250;
+
+/** A response has an `id`, and an event has a `method`. */
+interface CdpMessage {
+  id?: number;
+  method?: string;
+  params?: unknown;
+  sessionId?: string;
+  result?: unknown;
+  error?: { message?: string; code?: number };
+}
 
 export class CdpClient {
   private discoveredTarget?: CdpTarget;
@@ -355,7 +367,7 @@ export class CdpClient {
   async openSessionAsync(): Promise<CdpSession> {
     const ws = await this.createWebSocketAsync();
     const url = this.getWebSocketDebuggerUrl();
-    const signal = this.options.signal;
+    const { signal, onEvent } = this.options;
     const pending = new Map<
       number,
       { resolve: (result: unknown) => void; reject: (e: any) => void }
@@ -397,7 +409,7 @@ export class CdpClient {
 
     ws.on('message', (data) => {
       debugEvent('cdp_message', { url, message: data.toString() });
-      let message: { id?: number; result?: unknown; error?: { message?: string; code?: number } };
+      let message: CdpMessage;
       try {
         message = JSON.parse(data.toString());
       } catch (error) {
@@ -405,6 +417,7 @@ export class CdpClient {
         ws.close();
         return;
       }
+      if (message.method) onEvent?.(message.method, message.params, message.sessionId);
       const handlers = message.id == null ? undefined : pending.get(message.id);
       if (!handlers) {
         return;
@@ -423,7 +436,7 @@ export class CdpClient {
     });
 
     return {
-      async sendAsync(method, params, timeoutMs) {
+      async sendAsync(method, params, timeoutMs, sessionId) {
         if (closedWith) {
           throw closedWith;
         }
@@ -436,7 +449,7 @@ export class CdpClient {
         const answer = new Promise<unknown>((resolve, reject) => {
           pending.set(id, { resolve, reject });
         });
-        ws.send(JSON.stringify({ id, method, params }));
+        ws.send(JSON.stringify({ id, method, params, sessionId }));
         try {
           return await withDeadline(answer, Math.max(1, deadline - Date.now()), method, timeoutMs);
         } finally {
@@ -484,7 +497,13 @@ export class CdpClient {
 
 /** One debugger connection, with the request/response bookkeeping done. */
 export interface CdpSession {
-  sendAsync(method: string, params: object, timeoutMs: number): Promise<unknown>;
+  /** `sessionId` names an attached target, such as a worker. */
+  sendAsync(
+    method: string,
+    params: object,
+    timeoutMs: number,
+    sessionId?: string
+  ): Promise<unknown>;
   /** The connection dropped or was closed: every request on it fails from now on. */
   readonly closed: boolean;
   close(): void;

@@ -102,6 +102,9 @@ jobs:
         working-directory: packages/@expo/agent-cli
       - name: 🧪 E2E Test shard ${{ matrix.shard }}/3
         run: bun run test:e2e -- --shard=${{ matrix.shard }}/3
+        env:
+          # The runner images have Chrome, so smoke-web-test opens real pages.
+          AGENT_CLI_LIVE_WEB: '1'
         working-directory: packages/@expo/agent-cli
 
   # The iOS half of the installed-app check only runs where `hostPlatforms()` asks for iOS: macOS.

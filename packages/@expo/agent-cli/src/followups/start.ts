@@ -177,11 +177,7 @@ export function buildStartFollowUps(input: StartFollowUpInput): FollowUp[] {
  */
 function webFollowUps(input: StartFollowUpInput): FollowUp[] {
   const site: FollowUp = input.webUrl
-    ? {
-        id: 'web-url',
-        command: input.webUrl,
-        why: 'Open this URL in a browser to use the app; the dev server serves it and reloads on every edit.',
-      }
+    ? webUrlFollowUp(input.webUrl)
     : {
         id: 'dev-server-port-unknown',
         command: `${PROGRAM_PREFIX} status --json`,
@@ -191,9 +187,9 @@ function webFollowUps(input: StartFollowUpInput): FollowUp[] {
   return [
     site,
     {
-      id: 'web-typecheck',
-      command: `${PROGRAM_PREFIX} typecheck`,
-      why: "Runs this project's own compiler and exits 20 with the file and line of every error, which is the check the browser tab cannot give you.",
+      id: 'web-smoke',
+      command: smokeCommand('web'),
+      why: 'Loads the page in a headless browser and exits 20 when the server, the bundle or a script fails.',
     },
     {
       id: 'deploy-web',
@@ -201,6 +197,14 @@ function webFollowUps(input: StartFollowUpInput): FollowUp[] {
       why: 'Exports the web bundle and deploys it to EAS Hosting, which is where a web build ships.',
     },
   ];
+}
+
+function webUrlFollowUp(url: string): FollowUp {
+  return {
+    id: 'web-url',
+    command: url,
+    why: 'Open this URL in a browser to use the app; the dev server serves it and reloads on every edit.',
+  };
 }
 
 /** How to reach the dev server from a phone, which is the one thing a terminal cannot show. */
@@ -319,20 +323,19 @@ export function buildStartPlanFollowUps(
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a plan that stops on this
   // project's running dev server has one follow-up: the restart when the plan builds, else the
   // server when it answers, `status` until it does, never the command that would stop in the same
-  // place. The smoke example needs a device platform, which `--web` is not: a web caller gets the
-  // project's default by the rule the run's error uses.
+  // place. Web also gets the URL, which no device shows.
   if (plan.devServerPort?.state === 'running') {
     const { port } = plan.devServerPort;
-    const smokePlatform =
-      requestedPlatform === 'ios' || requestedPlatform === 'android'
-        ? requestedPlatform
-        : defaultSmokePlatform(state.nativeDirs);
+    const smokePlatform = requestedPlatform ?? defaultSmokePlatform(state.nativeDirs);
     const row = runningRow(
       plan.devServerPort,
       rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv),
       { eas }
     );
     return [
+      ...(requestedPlatform === 'web' && plan.devServerPort.phase === 'serving'
+        ? [webUrlFollowUp(`http://localhost:${port}`)]
+        : []),
       {
         id: row.restarts ? 'dev-server-restart' : 'dev-server-running',
         command: row.command ?? `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`,

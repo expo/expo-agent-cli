@@ -324,6 +324,12 @@ describe(detachFollowUps, () => {
     expect(detachFollowUps(report({ ready: true }), 'ios').map((f) => f.id)).not.toContain('smoke');
   });
 
+  // @ref llp/0041-web-smoke.rfc.md
+  it(`keeps the smoke rung for web, because a ready bundler does not show that the page loads`, () => {
+    const [first] = detachFollowUps(report({ ready: true }), 'web');
+    expect(first).toMatchObject({ id: 'smoke', command: 'npx @expo/agent-cli smoke --web' });
+  });
+
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend
   it(`names --eas on the gate and the stop of a run whose device is on EAS`, () => {
     const followups = detachFollowUps(report({ ready: null }), 'ios', { sessionId: null });

@@ -447,12 +447,11 @@ describe(devAsync, () => {
       }
     });
 
-    it(`should suggest a device platform to a --web caller`, async () => {
-      mockPlatform('linux');
+    it(`should suggest the web check to a --web caller`, async () => {
       mockRunning();
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--web']))).rejects.toMatchObject({
-        suggestedCommand: 'npx @expo/agent-cli smoke --android',
+        suggestedCommand: 'npx @expo/agent-cli smoke --web',
       });
     });
   });

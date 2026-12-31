@@ -171,7 +171,7 @@ Flags beat `package.json`. `package.json` beats detection. Unknown keys are erro
 - `smoke` reloads an app that is already running before it reads it, because that app is holding the bundle from before your edit. A reload it cannot prove is exit 22, never a pass. Pass `--no-reload` to read the app where it is.
 - `smoke` makes sure the simulator has the Expo Go your SDK ships, for a project that runs in Expo Go and is not set to `dev-build`. Missing, older or newer all get replaced with the right release, the way `expo start` does. Under `--no-start` nothing is installed, and a wrong version is reported instead of a pass.
 - `smoke` checks that the app that answered is one your project can actually run. Expo Go holding a project whose native code its runtime does not have, or an Expo Go from a different SDK release line, is exit 22, and the first suggested command leaves Expo Go — never a pass. An Expo Go an update behind on the same line is reported and does not fail the run.
-- `smoke` does not run on web. A browser is not in the debugger target list.
+- `smoke --web` opens one route in headless Chrome or Chromium. It fails on an HTTP error, a script that did not load, an uncaught error of the page or a worker, or a server of another project. It takes no screenshot. When no dev server runs, it starts one and leaves it running; `dev:stop` stops it. If the browser is not in a standard location, set `EXPO_AGENT_CLI_CHROME` to its path. Its `--json` object has `ok`, `outcome`, `platform`, `devServerUrl`, `route`, `started`, `page` (`url`, `status`, `scripts`), `errors`, `untrusted` and `followups`.
 - A cloud simulator needs a tunnelled dev server. Localhost is refused.
 
 The rest of the limits live in each command's `--help`.

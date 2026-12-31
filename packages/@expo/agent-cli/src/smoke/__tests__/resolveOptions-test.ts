@@ -9,6 +9,7 @@ import {
 } from '../resolveOptions';
 import { START_DEV_SERVER_ARGV, startPortArgs } from '../deps/startArgs';
 import { parseAgentCliSettings } from '../../settings/parse';
+import { resolveNativeSmokeOptions } from './nativeOptions';
 
 function thrown(argv: string[]): any {
   try {
@@ -55,6 +56,10 @@ describe(resolveSmokeOptions, () => {
     [['--ios', '--window', '5s'], { windowMs: 5_000 }],
     [['--ios', '--port', '8210'], { devServerUrl: 'http://127.0.0.1:8210' }],
     [['--ios', '--dev-server-url', 'http://host:9000'], { devServerUrl: 'http://host:9000' }],
+    [['--web'], { platform: 'web', route: '/', timeoutMs: DEFAULT_SMOKE_START_TIMEOUT_MS }],
+    [['--platform', 'web', '--no-screenshot'], { platform: 'web' }],
+    [['--web', '--route', '/a?b=1#c'], { route: '/a?b=1#c' }],
+    [['--web', '--route', 'explore'], { route: '/explore' }],
   ])(`reads %j`, (argv, expected) => {
     expect(resolveSmokeOptions(argv)).toMatchObject(expected);
   });
@@ -66,33 +71,34 @@ describe(resolveSmokeOptions, () => {
     // A window of zero catches nothing and would report that as evidence.
     [['--ios', '--window', '0'], /window/],
     [['--ios', '--port', '8210', '--dev-server-url', 'http://host:9000'], /both name a dev server/],
-    [['--ios', '--android'], /two devices/],
-    [['--ios', '--platform', 'android'], /two devices/],
+    [['--ios', '--android'], /two platforms/],
+    [['--ios', '--platform', 'android'], /two platforms/],
+    [['--web', '--android'], /two platforms/],
+    [['--web', '--eas'], /--eas needs a device/],
+    [['--web', '--screenshot', '/tmp/a.png'], /--screenshot needs a device/],
+    [['--web', '--no-reload'], /--no-reload needs a device/],
+    // `new URL('//host', base)` changes the origin, and the check must stay on the dev server.
+    [['--web', '--route', '//example.com/a'], /not a route of this project/],
+    [['--web', '--route', 'myapp://notes'], /not a route of this project/],
     [['--platform', 'windows'], /not a platform/],
     [['--ios', '--bogus'], /--bogus/],
     // @ref llp/0010-agent-conventions.rfc.md §Registry rules. The hint must run as written.
     [['--ios', '/notes'], /smoke --ios --route \/notes/],
     [['--android', '/notes'], /smoke --android --route \/notes/],
-    [['/notes'], /smoke --ios\|--android --route \/notes/],
+    [['--web', '/notes'], /smoke --web --route \/notes/],
+    [['/notes'], /smoke --ios\|--android\|--web --route \/notes/],
   ])(`refuses %j`, (argv, message) => {
     expect(() => resolveSmokeOptions(argv)).toThrow(message);
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
-  // @ref llp/0010-agent-conventions.rfc.md §Exit codes. Web registers no debugger target.
-  it.each([
-    [
-      [],
-      'Missing platform. Usage: npx @expo/agent-cli smoke --ios|--android, for example: npx @expo/agent-cli smoke --ios',
-      'npx @expo/agent-cli smoke --ios',
-    ],
-    [
-      ['--platform', 'web'],
-      expect.stringContaining('cannot be smoke-tested'),
-      'npx @expo/agent-cli typecheck',
-    ],
-  ])(`refuses %j and names the command to run instead`, (argv, message, suggestedCommand) => {
-    expect(thrown(argv)).toMatchObject({ code: 'BAD_ARGS', message, suggestedCommand });
+  it(`refuses a run with no platform and names a command to run instead`, () => {
+    expect(thrown([])).toMatchObject({
+      code: 'BAD_ARGS',
+      message:
+        'Missing platform. Usage: npx @expo/agent-cli smoke --ios|--android|--web, for example: npx @expo/agent-cli smoke --ios',
+      suggestedCommand: 'npx @expo/agent-cli smoke --ios',
+    });
   });
 });
 
@@ -138,6 +144,6 @@ it.each([
   ['the run named --eas', ['--ios', '--eas'], { deviceBackend: 'eas' }, { configuredEas: false }],
 ])(`reads the configured device backend when %s`, (_, argv, config, expected) => {
   expect(
-    withConfiguredDevice(resolveSmokeOptions(argv), parseAgentCliSettings(config, 'config'))
+    withConfiguredDevice(resolveNativeSmokeOptions(argv), parseAgentCliSettings(config, 'config'))
   ).toMatchObject(expected);
 });

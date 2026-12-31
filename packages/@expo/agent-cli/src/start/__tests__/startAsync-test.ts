@@ -197,7 +197,7 @@ describe(startAsync, () => {
     await settleFollowUps();
 
     expect(printed(Log.log)).toContain('http://localhost:8134');
-    expect(printed(Log.log)).toContain('npx @expo/agent-cli typecheck');
+    expect(printed(Log.log)).toContain('npx @expo/agent-cli smoke --web');
     expect(printed(Log.log)).toContain('npx @expo/agent-cli deploy --web');
     expect(printed(Log.log)).not.toContain('npx --yes eas-cli build');
 

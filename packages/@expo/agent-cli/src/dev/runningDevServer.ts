@@ -17,12 +17,12 @@ import { devicesDisabled, hostBindsPlatform } from '../deviceBinding';
 import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
-import type { NativePlatform, RebuildNeed } from '../plan/types';
+import type { PlanPlatform, RebuildNeed } from '../plan/types';
 import { probeProjectStateAsync } from '../project/probe';
 import type { RunningDevServerPhase, StartPlan } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
-import { defaultSmokePlatformAsync, smokeCommand } from '../smoke/suggest';
+import { smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { WAITS_BESIDE_PLANNING_RUN } from './childVerdict';
@@ -93,8 +93,7 @@ async function settleRebuildNeedAsync(
 }
 
 /**
- * The stop for a run, with its smoke platform resolved: a `--web` caller gets the project's default.
- * Beside a server that serves it reads the plan, and still binds no device and records no request.
+ * The stop for a run. Beside a server that serves it reads the plan, and still binds no device and records no request.
  */
 export async function devServerRunningStopAsync(
   projectRoot: string,
@@ -122,9 +121,7 @@ export async function devServerRunningStopAsync(
       return readRebuildNeedAsync(projectRoot, options.platform, localPlan, options);
     },
   });
-  const smokePlatform =
-    options.platform === 'web' ? await defaultSmokePlatformAsync(projectRoot) : options.platform;
-  return devServerRunningError(running, smokePlatform, {
+  return devServerRunningError(running, options.platform, {
     eas,
     devCommand: rerunDevCommand(options.platform, options.callerArgv),
   });
@@ -156,7 +153,7 @@ export function devServerRunningReason(
  */
 export function devServerRunningError(
   running: RunningDevServer,
-  smokePlatform: NativePlatform,
+  smokePlatform: PlanPlatform,
   {
     eas = false,
     devCommand = `${PROGRAM_PREFIX} dev --${smokePlatform} --detach --wait-ready`,

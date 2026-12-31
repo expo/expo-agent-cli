@@ -7,11 +7,11 @@ import { SMOKE_ALWAYS_PHASE_IDS, SMOKE_CONDITIONAL_PHASE_IDS } from './types';
 
 export const smokeHelp: CommandHelp = {
   command: 'smoke',
-  usage: `${PROGRAM_PREFIX} smoke --ios|--android`,
+  usage: `${PROGRAM_PREFIX} smoke --ios|--android|--web`,
   options: [
     `--route <route>            Open this route before the error window`,
-    `--ios, --android           Platform to drive. Required: nothing here is guessed from the host`,
-    `--platform <ios|android>   The same, spelled the way --json reports it`,
+    `--ios, --android, --web    Platform to check. Required: nothing here is guessed from the host`,
+    `--platform <platform>      The same, spelled the way --json reports it`,
     `--eas                      Drive this project's EAS Simulator session; start one when none is up`,
     `--start                    Start what is missing. The default; this only says it out loud`,
     `--no-start                 Read what is already running, and fail when nothing is`,
@@ -37,8 +37,8 @@ export const smokeHelp: CommandHelp = {
       gets: 'the same on that route, as one object with a phase-by-phase record',
     },
     {
-      run: `${PROGRAM_PREFIX} smoke --ios --no-start --window 5s`,
-      gets: 'the same against the dev server you already have, watching five seconds for errors',
+      run: `${PROGRAM_PREFIX} smoke --web --route /explore`,
+      gets: 'that route in a headless browser: its HTTP status, its scripts and its errors',
     },
   ],
   next: ['runtime:errors', 'runtime:reload', 'typecheck'],
@@ -84,7 +84,7 @@ export const smokeHelp: CommandHelp = {
     `It builds the development build when the project has none, and says so before it waits.`,
     `A runtime with no debugger never passes: Expo Go for Android reports an empty window — 22.`,
     `The window is a window: an error thrown before it opened is not in it. --window buys more.`,
-    `web is not a platform here — a browser registers no debugger target. Use typecheck instead.`,
+    `--web loads the route in headless Chrome (EXPO_AGENT_CLI_CHROME) and leaves the server it starts up.`,
     DURATION_HELP_NOTE,
   ],
 };
@@ -120,6 +120,10 @@ export const agentCliSmoke: Command = async (argv) => {
     const resolved = resolveSmokeOptions(argv ?? []);
     const projectRoot = findUpExpoAppRootOrAssert(process.cwd());
     assertDependenciesInstalledSync(projectRoot);
+    if (resolved.platform === 'web') {
+      const { smokeWebAsync } = require('./web') as typeof import('./web');
+      return await smokeWebAsync(projectRoot, resolved);
+    }
     const options = withConfiguredDevice(resolved, readAgentCliSettings(projectRoot).settings);
 
     const { smokeAsync } = require('./smokeAsync') as typeof import('./smokeAsync');

@@ -129,9 +129,9 @@ describe(buildStartFollowUps, () => {
     it(`should lead with the site URL and the web bundle check`, () => {
       const followups = buildStartFollowUps({ ...web, webUrl: 'http://localhost:8134' });
 
-      expect(ids(followups)).toEqual(['web-url', 'web-typecheck', 'deploy-web']);
+      expect(ids(followups)).toEqual(['web-url', 'web-smoke', 'deploy-web']);
       expect(followups[0]!.command).toBe('http://localhost:8134');
-      expect(followups[1]!.command).toBe('npx @expo/agent-cli typecheck');
+      expect(followups[1]!.command).toBe('npx @expo/agent-cli smoke --web');
     });
 
     it(`should offer the deploy that ships a web build, not a native cloud build`, () => {
@@ -146,7 +146,7 @@ describe(buildStartFollowUps, () => {
     it(`should name no URL when nothing reported a port`, () => {
       const followups = buildStartFollowUps({ ...web, webUrl: null });
 
-      expect(ids(followups)).toEqual(['dev-server-port-unknown', 'web-typecheck', 'deploy-web']);
+      expect(ids(followups)).toEqual(['dev-server-port-unknown', 'web-smoke', 'deploy-web']);
       expect(followups.some((followup) => followup.command.startsWith('http://localhost'))).toBe(
         false
       );
@@ -180,30 +180,27 @@ describe(buildStartFollowUps, () => {
 
 describe(buildStartPlanFollowUps, () => {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // The same two the run's error suggests: the server when it answers, `status` until it does. A
-  // `--web` caller gets the project's default device platform by the rule the run's error uses: a
-  // single checked-in native folder, whatever the host.
+  // The same two the run's error suggests: the server when it answers, `status` until it does.
   it.each([
-    ['serving', 'ios', { ios: false, android: false }, 'npx @expo/agent-cli smoke --ios'],
-    ['serving', 'android', { ios: false, android: false }, 'npx @expo/agent-cli smoke --android'],
-    ['serving', 'web', { ios: false, android: true }, 'npx @expo/agent-cli smoke --android'],
-    ['serving', 'web', { ios: true, android: false }, 'npx @expo/agent-cli smoke --ios'],
-    ['starting', 'ios', { ios: false, android: false }, 'npx @expo/agent-cli status'],
+    ['serving', 'ios', ['npx @expo/agent-cli smoke --ios']],
+    ['serving', 'android', ['npx @expo/agent-cli smoke --android']],
+    ['serving', 'web', ['http://localhost:8081', 'npx @expo/agent-cli smoke --web']],
+    ['starting', 'ios', ['npx @expo/agent-cli status']],
+    ['starting', 'web', ['npx @expo/agent-cli status']],
   ] as const)(
-    `offers the running dev server, not the plan, when the plan stopped on one (%s, %s, %o)`,
-    (phase, platform, nativeDirs, command) => {
+    `offers the running dev server, not the plan, when the plan stopped on one (%s, %s)`,
+    (phase, platform, commands) => {
       const followups = buildStartPlanFollowUps(
         mockPlan({
           steps: [],
           devServerPort: { port: 8081, movedFrom: null, state: 'running', phase, rebuild: 'none' },
         }),
-        createProjectState({ nativeDirs }),
+        createProjectState(),
         platform
       );
 
-      expect(ids(followups)).toEqual(['dev-server-running']);
-      expect(followups[0]!.command).toBe(command);
-      expect(followups[0]!.why).toContain('port 8081');
+      expect(followups.map(({ command }) => command)).toEqual(commands);
+      expect(followups.at(-1)!.why).toContain('port 8081');
     }
   );
 

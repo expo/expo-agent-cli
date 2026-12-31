@@ -66,6 +66,14 @@ export function buildInstallFollowUps({
     });
   }
 
+  if (reports.some((report) => report.packageName === 'expo-sqlite')) {
+    followups.push({
+      id: 'sqlite-web-metro',
+      command: `${PROGRAM_PREFIX} smoke --web`,
+      why: 'If this app runs on web, expo-sqlite needs a Metro config for its .wasm file and response headers: https://docs.expo.dev/versions/latest/sdk/sqlite/#web-setup. This checks the result.',
+    });
+  }
+
   if (packagesWithSkills.length === 1) {
     followups.push({
       id: 'skills-show',

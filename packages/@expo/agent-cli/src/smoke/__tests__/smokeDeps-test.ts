@@ -32,7 +32,7 @@ import {
 import { resolveEasCli } from '../../utils/easCli';
 import { spawnCaptureAsync } from '../../utils/spawnCapture';
 import { ensureGitExcludedAsync } from '../../utils/gitExclude';
-import { resolveSmokeOptions } from '../resolveOptions';
+import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
 import { deviceBoundByStart } from '../deps/startArgs';
 import { buildSmokeDeps, cleanupLeft } from '../smokeAsync';

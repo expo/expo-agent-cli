@@ -68,7 +68,6 @@ A suggestion is a command the reader runs ([[0009-smart-followups]]). Follow-ups
 ## Costs of this surface
 
 - A wait that only needs the bundler is a whole `smoke` run. A CI job with no device has no cheaper gate than `typecheck`.
-- `web` has no bundle gate. `smoke --platform web` is refused.
 - The tagged code is unverified. A command that returns must be connected again to the tree as it is then.
 
 ## Testing

@@ -2,6 +2,7 @@
 // @ref llp/0010-agent-conventions.rfc.md §Registry rules
 
 import type { CloudPreference } from '../navigate/device';
+import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { resolveDevServerTarget } from '../runtime/devServer';
 import { parseArgsOrThrow, resolveDuration, strayArgumentError } from '../utils/args';
@@ -53,11 +54,21 @@ export interface SmokeOptions {
   followups: boolean;
 }
 
+/** Web reads a browser and no device, so the options of a device are not here. */
+export interface WebSmokeOptions extends Pick<
+  SmokeOptions,
+  'bootstrap' | 'windowMs' | 'timeoutMs' | 'devServerUrl' | 'routeCheck' | 'json' | 'followups'
+> {
+  platform: 'web';
+  route: string;
+}
+
 const SMOKE_ARGS = {
   '--route': String,
   '--platform': String,
   '--ios': Boolean,
   '--android': Boolean,
+  '--web': Boolean,
   '--eas': Boolean,
   // The default, still accepted because people write it.
   '--start': Boolean,
@@ -91,13 +102,13 @@ export function withConfiguredDevice(
   };
 }
 
-export function resolveSmokeOptions(argv: string[]): SmokeOptions {
+export function resolveSmokeOptions(argv: string[]): SmokeOptions | WebSmokeOptions {
   const args = parseArgsOrThrow(SMOKE_ARGS, argv, 'smoke');
 
   // @ref llp/0010-agent-conventions.rfc.md §Registry rules. A bare word is a caller who meant --route.
   // The platform is read leniently so the hint is a command line that works.
   if (args._.length > 0) {
-    const named = namedPlatform(args) ?? 'ios|--android';
+    const named = namedPlatform(args) ?? 'ios|--android|--web';
     throw strayArgumentError('smoke', args._, {
       hint: `to open a route before the error window, pass it as a flag: ${PROGRAM_PREFIX} smoke --${named} --route ${args._[0]}`,
     });
@@ -140,11 +151,8 @@ export function resolveSmokeOptions(argv: string[]): SmokeOptions {
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §The run brings its own environment
   const bootstrap = !args['--no-start'];
-  return {
-    route: args['--route'] ? String(args['--route']) : null,
-    platform,
-    cloud: args['--eas'] ? 'required' : 'fallback',
-    configuredEas: false,
+  const route = args['--route'] ? String(args['--route']) : null;
+  const shared = {
     bootstrap,
     windowMs: resolveDuration(args['--window'], '--window', DEFAULT_SMOKE_WINDOW_MS, {
       // An empty zero-length window would read as evidence.
@@ -156,14 +164,42 @@ export function resolveSmokeOptions(argv: string[]): SmokeOptions {
       bootstrap ? DEFAULT_SMOKE_START_TIMEOUT_MS : DEFAULT_SMOKE_TIMEOUT_MS,
       { allowZero: false }
     ),
-    screenshotPath: args['--screenshot'] ? String(args['--screenshot']) : null,
-    screenshot: !args['--no-screenshot'],
     devServerUrl: resolveDevServerTarget(args['--dev-server-url'], args['--port'], 'smoke'),
     routeCheck: !args['--no-route-check'],
-    reload: !args['--no-reload'],
     json: !!args['--json'],
     followups: !args['--no-followups'],
   };
+  if (platform === 'web') {
+    for (const flag of ['--eas', '--screenshot', '--reload', '--no-reload'] as const) {
+      if (args[flag]) {
+        throw new CommandError('BAD_ARGS', `${flag} needs a device, and smoke --web has none.`);
+      }
+    }
+    return { ...shared, platform, route: resolveWebRoute(route ?? '/') };
+  }
+  return {
+    ...shared,
+    route,
+    platform,
+    cloud: args['--eas'] ? 'required' : 'fallback',
+    configuredEas: false,
+    screenshotPath: args['--screenshot'] ? String(args['--screenshot']) : null,
+    screenshot: !args['--no-screenshot'],
+    reload: !args['--no-reload'],
+  };
+}
+
+/** The path, query and fragment of a route. A route that names another origin is refused. */
+function resolveWebRoute(route: string): string {
+  const base = 'http://localhost';
+  const url = URL.canParse(route, base) ? new URL(route, base) : null;
+  if (url?.origin !== base) {
+    throw new CommandError(
+      'BAD_ARGS',
+      `--route ${route} is not a route of this project. Pass a path, such as /explore. To name the server, pass --dev-server-url.`
+    );
+  }
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function namedPlatform(args: { [flag: string]: unknown }): string | null {
@@ -173,63 +209,53 @@ function namedPlatform(args: { [flag: string]: unknown }): string | null {
   if (args['--android']) {
     return 'android';
   }
+  if (args['--web']) {
+    return 'web';
+  }
   const named = args['--platform'] == null ? null : String(args['--platform']);
-  return named === 'ios' || named === 'android' ? named : null;
+  return isPlanPlatform(named) ? named : null;
 }
 
-/**
- * @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
- * Web is refused: a browser registers no debugger target, so a pass would be only a bundle check
- * (llp/0010 §An empty target list is inconclusive).
- */
-function resolveSmokePlatform(args: { [flag: string]: unknown }): SmokeOptions['platform'] {
+function isPlanPlatform(value: string | null): value is PlanPlatform {
+  return value === 'ios' || value === 'android' || value === 'web';
+}
+
+function resolveSmokePlatform(args: { [flag: string]: unknown }): PlanPlatform {
   const named = args['--platform'] == null ? null : String(args['--platform']);
-  const flagged = args['--ios'] ? 'ios' : args['--android'] ? 'android' : null;
+  const [flagged, second] = (['ios', 'android', 'web'] as const).filter((it) => args[`--${it}`]);
 
-  if (args['--ios'] && args['--android']) {
+  if (flagged && second) {
     throw new CommandError(
       'BAD_ARGS',
-      `--ios and --android name two devices, and this command drives one. Run it twice, once per platform.`
+      `--${flagged} and --${second} name two platforms, and this command checks one. Run it twice, once per platform.`
     );
   }
 
-  if (named === 'web') {
-    const error = new CommandError(
-      'BAD_ARGS',
-      [
-        `--platform web cannot be smoke-tested, so nothing ran.`,
-        `Why: every phase of this command after the bundle check reads the running app through the dev server's debugger, and that list holds React Native runtimes only — a browser running the web bundle never registers one, whether or not the page is open. A pass here would mean "the web bundle compiles" while the word "smoke" promises that the app runs.`,
-        `How: run "${PROGRAM_PREFIX} typecheck", which is the part of this that web can answer without a device — it proves this project's own compiler is happy with it. For a runtime gate, run this command with --ios or --android.`,
-      ].join('\n')
-    );
-    error.suggestedCommand = `${PROGRAM_PREFIX} typecheck`;
-    throw error;
-  }
-
-  if (named != null && named !== 'ios' && named !== 'android') {
+  if (named != null && !isPlanPlatform(named)) {
     throw new CommandError(
       'BAD_ARGS',
-      `--platform ${named} is not a platform this command can drive. Pass ios or android — the two with a device tool and a debuggable runtime.`
+      `--platform ${named} is not a platform this command can drive. Pass ios, android or web.`
     );
   }
 
-  if (named != null && flagged != null && named !== flagged) {
+  if (named != null && flagged && named !== flagged) {
     throw new CommandError(
       'BAD_ARGS',
-      `--${flagged} and --platform ${named} name two devices, and this command drives one. Pass one of them.`
+      `--${flagged} and --platform ${named} name two platforms, and this command checks one. Pass one of them.`
     );
   }
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
   // The host does not say which device the caller means.
-  if (named == null && flagged == null) {
+  const platform = named ?? flagged;
+  if (platform == null) {
     const error = new CommandError(
       'BAD_ARGS',
-      `Missing platform. Usage: ${PROGRAM_PREFIX} smoke --ios|--android, for example: ${PROGRAM_PREFIX} smoke --ios`
+      `Missing platform. Usage: ${PROGRAM_PREFIX} smoke --ios|--android|--web, for example: ${PROGRAM_PREFIX} smoke --ios`
     );
     error.suggestedCommand = `${PROGRAM_PREFIX} smoke --ios`;
     throw error;
   }
 
-  return (named ?? flagged) as SmokeOptions['platform'];
+  return platform;
 }
