@@ -560,9 +560,7 @@ describe('a tap on a switch', () => {
       expect(result.exitCode).toBe(20);
       expect(JSON.parse(result.stdout)).toMatchObject({ reason: 'no-handler', toggledTo: null });
       expect(result.stderr).toContain('has no onPress and no switch');
-      expect(result.stderr).toContain(
-        'Try: npx agent-device@latest open host.exp.Exponent --foreground'
-      );
+      expect(result.stderr).toMatch(/^Try: npx agent-device@latest open host\.exp\.Exponent$/m);
       expect(result.stderr).toContain('press @eN --settle');
       expect(result.stderr).toMatch(
         /simulator:exec npx agent-device@latest open host\.exp\.Exponent/

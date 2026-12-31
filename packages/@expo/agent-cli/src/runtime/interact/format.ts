@@ -501,7 +501,7 @@ function explainNoTapHandler(report: RuntimeTapJson, touch: TouchTarget): Intera
       : device?.backend === 'local-android'
         ? ` --serial ${device.serial}`
         : '';
-  const open = `${runner} open ${touch.appId ?? '<app-id>'} --foreground${selector}`;
+  const open = `${runner} open ${touch.appId ?? '<app-id>'}${selector}`;
   const listed = report.candidates
     .map(
       (candidate) =>
@@ -510,7 +510,7 @@ function explainNoTapHandler(report: RuntimeTapJson, touch: TouchTarget): Intera
     .join(', ');
   const elsewhere =
     device == null
-      ? ` With several devices booted, add --udid <udid> or --serial <serial>. On an EAS session, run "${eas} ${local} open ${touch.appId ?? '<app-id>'} --foreground" and "${eas} ${local} press @eN --settle".`
+      ? ` With several devices booted, add --udid <udid> or --serial <serial>. On an EAS session, run "${eas} ${local} open ${touch.appId ?? '<app-id>'}" and "${eas} ${local} press @eN --settle".`
       : '';
   return {
     message: [
