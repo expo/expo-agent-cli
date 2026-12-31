@@ -14,6 +14,9 @@ import {
   type InstalledFingerprintResult,
 } from './installedFingerprint';
 
+/** ENOENT: what `simctl get_app_container` exits with when the simulator does not have the app. */
+const APP_NOT_FOUND_EXIT_CODE = 2;
+
 export interface IosSimulatorReaderDependencies {
   /** Injected for tests. */
   spawnCaptureAsync?: typeof spawnCaptureAsync;
@@ -84,10 +87,16 @@ async function readSimulatorAsync(
   if (container.spawnError) {
     throw container.spawnError;
   }
-  // `get_app_container` exits non-zero for an app the simulator has not got.
-  const containerPath = container.exitCode === 0 ? container.stdout.trim() : '';
-  if (!containerPath) {
+  if (container.exitCode === APP_NOT_FOUND_EXIT_CODE) {
     return { status: 'app-not-installed', appId, device };
+  }
+  const containerPath = container.stdout.trim();
+  if (container.exitCode !== 0 || !containerPath) {
+    const reason =
+      container.exitCode == null
+        ? 'timed out'
+        : container.stderr.trim() || `exit code ${container.exitCode}`;
+    throw new Error(`"xcrun simctl get_app_container" failed on ${device.name}: ${reason}`);
   }
 
   for (const candidate of fingerprintCandidatePaths(containerPath)) {

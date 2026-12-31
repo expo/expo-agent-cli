@@ -71,6 +71,22 @@ describe(readSimulatorsAsync, () => {
     });
   });
 
+  // Observed on a real simctl: 2 for a missing app, 53 for a simulator that is shut down, 148 for an
+  // unknown one. A null exit code is a timeout.
+  it.each([
+    { exitCode: 53, stderr: 'Software caused connection abort', message: /connection abort/ },
+    { exitCode: null, stderr: '', message: /timed out/ },
+  ])(
+    `rejects when simctl fails with exit code $exitCode`,
+    async ({ exitCode, stderr, message }) => {
+      const spawnCaptureAsync = async () => ({ stdout: '', stderr, exitCode });
+
+      await expect(
+        readSimulatorsAsync([device(phone)], APP_ID, 'x', { spawnCaptureAsync })
+      ).rejects.toThrow(message);
+    }
+  );
+
   it(`answers no-embedded-fingerprint when neither candidate file exists`, async () => {
     const fake = fakeSimctl([phone], {});
 

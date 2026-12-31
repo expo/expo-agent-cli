@@ -511,7 +511,7 @@ export async function installStubXcrunAsync(
       `  process.exit(0);`,
       `}`,
       `if (args[1] === 'get_app_container') {`,
-      `  if (${expoGoMissing} && !find(args[2])?.expoGoInstalled) process.exit(1);`,
+      `  if (${expoGoMissing} && !find(args[2])?.expoGoInstalled) process.exit(2);`,
       `  process.stdout.write(${JSON.stringify(container)} + '\\n');`,
       `  process.exit(0);`,
       `}`,
