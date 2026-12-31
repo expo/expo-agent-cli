@@ -643,6 +643,21 @@ describe('@expo/agent-cli status', () => {
       expect(spawns(projectRoot)).toEqual(['all']);
     });
 
+    it('recomputes after a local native module is added', async () => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      await reportInAsync(projectRoot);
+      clearStubFingerprintInvocations(projectRoot);
+
+      const androidDir = path.join(projectRoot, 'modules', 'foo', 'android');
+      await fs.promises.mkdir(androidDir, { recursive: true });
+      await fs.promises.writeFile(path.join(androidDir, 'build.gradle'), '');
+
+      const report = await reportInAsync(projectRoot);
+
+      expect(spawns(projectRoot)).toEqual(['all']);
+      expect(report.freshness?.hashSource.source).toBe('computed');
+    });
+
     it('still answers from the record after a file no sentinel names is touched', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
       await reportInAsync(projectRoot);

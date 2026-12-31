@@ -69,7 +69,7 @@ The fingerprint's own settings: `.fingerprintignore`, `fingerprint.config.js`, `
 
 `patches/`, file by file, for `patch-package`.
 
-`modules/`, file by file, for local native modules. Autolinking links them with no change to `package.json` or a lockfile, so no other pinned file moves. A directory without native code is left out, and so are build output, `Pods/` and `node_modules/` inside a module. Over 500 files the project is not cached. Only the default directory is read: modules under a custom `nativeModulesDir` are bounded by the TTL.
+`modules/`, file by file, for local native modules. Autolinking links them with no change to `package.json` or a lockfile, so no other pinned file moves. A directory without native code is left out, and so are build output, `Pods/`, `node_modules/` and `.git/` inside a module. A linked module is followed, and so is a linked `ios/` or `android/` at its root. Over 5000 files the project is not cached: a scan of that size adds about 40 ms to a cached `status`, and a refused cache adds about a second. Only the default directory is read. Modules that `nativeModulesDir` or `searchPaths` name elsewhere are bounded by the TTL, and the manifest names those directories in `uncovered`.
 
 The asset files a static config points at: icons, adaptive icons, splash images, fonts, and the iOS and Android `googleServicesFile`. These are separate sources of the fingerprint (`expoConfigExternalFile`), so changing an icon moves the hash and leaves `app.json` alone. They are read statically and never evaluated, and capped at 64 files. Over the cap the project is not cached, rather than cached without them.
 
@@ -101,6 +101,8 @@ A native edit is invisible to the key. Edit `ios/AppDelegate.swift` and the next
 | The record is missing, corrupt, or from another schema version  | recompute                                                           |
 | A completed `@expo/agent-cli dev` plan step                     | recompute. The record is dropped outright                           |
 | A completed `@expo/agent-cli install`                           | recompute. The record is left in place and the key misses by itself |
+| A file of a native module in `modules/` changes                 | recompute, also for its JavaScript, which may not move the hash     |
+| A native module in a custom autolinking directory changes       | hit, bounded by the TTL only                                        |
 | A file no sentinel names (`src/**`, `index.js`) changes         | hit                                                                 |
 | Anything under `ios/` or `android/` changes                     | hit, bounded by the TTL only                                        |
 | A prebuild run outside `@expo/agent-cli dev`                    | hit, bounded by the TTL only                                        |
@@ -115,11 +117,12 @@ Three writes finish at once. Writes are queued per project within the process an
 
 ## What the stamps miss
 
-Three things can be true of a project without the key noticing. They are what the TTL is sized against.
+Four things can be true of a project without the key noticing. They are what the TTL is sized against.
 
-1. A native edit. `ios/` and `android/` are outside the key. This is the largest of the three, and the one `@expo/agent-cli dev` short-circuits for its own prebuild.
+1. A native edit. `ios/` and `android/` are outside the key. This is the largest of the four, and the one `@expo/agent-cli dev` short-circuits for its own prebuild.
 2. An edit that preserved a pinned file's size and modification time. Rare, not impossible, and a stamp cannot see it where a content hash could.
 3. What a dynamic config evaluates to. `app.config.js` and `app.config.ts` are evaluated. They can read `process.env`, the date, or another file. Pinning the environment was considered and rejected: the set of variables a config might read is unbounded. A project with a dynamic config carries that in `uncovered`.
+4. An edit of a native module in another directory that the autolinking options name. The project carries that directory in `uncovered`.
 
 The mitigations are the same three for all of them. The manifest names what it did not cover. The report says the answer came from a record, and by what check. And the record expires.
 
@@ -161,8 +164,8 @@ Measured before `--explain` was removed. On a real SDK 57 Expo Router app, a war
 
 ## Proof
 
-Unit, `src/project/__tests__/`: stamp match and mismatch including the two limits (same-size rewrite is a match, a touch without a change is a miss); the walk up to a hoisted lockfile; config-referenced files including directories; the silent-vanish class in both directions; native directories absent from the key; the invalidation matrix; the TTL; concurrent writes; the memo never crossing the cache-allowed boundary. `devAsync-test.ts` asserts both caches dropped after a completed plan step.
+Unit, `src/project/__tests__/`: stamp match and mismatch including the two limits (same-size rewrite is a match, a touch without a change is a miss); the walk up to a hoisted lockfile; config-referenced files including directories; the silent-vanish class in both directions; native directories absent from the key; local native modules, their cap and the directories left out; the invalidation matrix; the TTL; concurrent writes; the memo never crossing the cache-allowed boundary. `devAsync-test.ts` asserts both caches dropped after a completed plan step.
 
-E2E, `e2e/__tests__/status-impact-test.ts`: the stub `fingerprint` bin records every invocation. A memo hit, a cache hit, and a recomputation all print the same hash. A run of an unlinked project spawns one. A linked project spawns three, at once. The next run spawns none and says `cache`. Touching `app.json` or adding a lockfile spawns again. Touching `index.js` does not. A nested native edit is not seen and the report names the gap.
+E2E, `e2e/__tests__/status-impact-test.ts`: the stub `fingerprint` bin records every invocation. A memo hit, a cache hit, and a recomputation all print the same hash. A run of an unlinked project spawns one. A linked project spawns three, at once. The next run spawns none and says `cache`. Touching `app.json`, adding a lockfile or adding a local native module spawns again. Touching `index.js` does not. A nested native edit is not seen and the report names the gap.
 
 Several tests had to alter a file's length rather than only its bytes. An in-memory filesystem can write twice inside one millisecond, so a same-length rewrite moves neither half of the stamp.

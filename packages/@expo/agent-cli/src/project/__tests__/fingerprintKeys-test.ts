@@ -332,22 +332,26 @@ describe('local native modules', () => {
     vol.fromJSON({ [`${projectRoot}/package.json`]: '{"name":"app"}' });
   });
 
-  it('move the key when a module is added, and when a nested native file changes', async () => {
-    const without = await buildFingerprintKeyManifestAsync(projectRoot);
-    vol.fromJSON({ [swiftFile]: 'one' });
-    const added = await buildFingerprintKeyManifestAsync(projectRoot);
-    vol.writeFileSync(swiftFile, 'two and then some');
-    const edited = await buildFingerprintKeyManifestAsync(projectRoot);
+  it.each([swiftFile, `${projectRoot}/modules/foo/android/src/main/java/FooModule.kt`])(
+    'move the key when %s is added, and when it changes',
+    async (file) => {
+      const without = await buildFingerprintKeyManifestAsync(projectRoot);
+      vol.fromJSON({ [file]: 'one' });
+      const added = await buildFingerprintKeyManifestAsync(projectRoot);
+      vol.writeFileSync(file, 'two and then some');
+      const edited = await buildFingerprintKeyManifestAsync(projectRoot);
 
-    expect(manifestsMatch(without, added)).toBe(false);
-    expect(manifestsMatch(added, edited)).toBe(false);
-  });
+      expect(manifestsMatch(without, added)).toBe(false);
+      expect(manifestsMatch(added, edited)).toBe(false);
+    }
+  );
 
   it.each([
     'android/build/out.jar',
     'android/.gradle/lock',
     'ios/Pods/Pod.h',
     'node_modules/a/b.js',
+    '.git/index',
   ])('do not move the key for %s, which is not a source of the module', async (file) => {
     vol.fromJSON({ [swiftFile]: 'one' });
     const before = await buildFingerprintKeyManifestAsync(projectRoot);
@@ -356,17 +360,20 @@ describe('local native modules', () => {
     expect(manifestsMatch(before, await buildFingerprintKeyManifestAsync(projectRoot))).toBe(true);
   });
 
-  it('turn the cache off when there are too many files to stamp', async () => {
+  it.each([
+    { length: 5000, cacheable: true },
+    { length: 5001, cacheable: false },
+  ])('of $length files leave the project cacheable: $cacheable', async ({ length, cacheable }) => {
     vol.fromJSON(
       Object.fromEntries(
-        Array.from({ length: 501 }, (_, i) => [`${projectRoot}/modules/foo/ios/${i}.swift`, ''])
+        Array.from({ length }, (_, i) => [`${projectRoot}/modules/foo/ios/${i}.swift`, ''])
       )
     );
 
     const manifest = await buildFingerprintKeyManifestAsync(projectRoot);
 
-    expect(manifest.cacheable).toBe(false);
-    expect(manifest.uncovered.join('\n')).toContain('modules/');
+    expect(manifest.cacheable).toBe(cacheable);
+    expect(manifest.uncovered.join('\n').includes('modules/, which hold more')).toBe(!cacheable);
   });
 
   it('move the key when a file of a linked module changes', async () => {
@@ -377,6 +384,49 @@ describe('local native modules', () => {
     vol.writeFileSync('/shared/foo/ios/FooModule.swift', 'two and then some');
 
     expect(manifestsMatch(before, await buildFingerprintKeyManifestAsync(projectRoot))).toBe(false);
+  });
+
+  it.each(['ios', 'android'])('move the key when a file of a linked %s/ changes', async (name) => {
+    vol.fromJSON({
+      [`${projectRoot}/modules/foo/expo-module.config.json`]: '{}',
+      '/shared/native/Foo': 'one',
+    });
+    vol.symlinkSync('/shared/native', `${projectRoot}/modules/foo/${name}`);
+    const before = await buildFingerprintKeyManifestAsync(projectRoot);
+    vol.writeFileSync('/shared/native/Foo', 'two and then some');
+
+    expect(manifestsMatch(before, await buildFingerprintKeyManifestAsync(projectRoot))).toBe(false);
+  });
+
+  it('follow a linked android/ once when it points back at its module', async () => {
+    vol.fromJSON({ [`${projectRoot}/modules/foo/expo-module.config.json`]: '{}' });
+    vol.symlinkSync(`${projectRoot}/modules/foo`, `${projectRoot}/modules/foo/android`);
+
+    expect(Object.keys((await buildFingerprintKeyManifestAsync(projectRoot)).files).sort()).toEqual(
+      [
+        'modules/foo/android/expo-module.config.json',
+        'modules/foo/expo-module.config.json',
+        'package.json',
+      ]
+    );
+  });
+
+  it.each([
+    [{ nativeModulesDir: './native' }, true],
+    [{ android: { nativeModulesDir: './native' } }, true],
+    [{ ios: { nativeModulesDir: './native' } }, true],
+    [{ apple: { nativeModulesDir: './native' } }, true],
+    [{ searchPaths: ['../../node_modules', './native'] }, true],
+    [{ searchPaths: ['../../node_modules'] }, false],
+    [{ nativeModulesDir: './modules' }, false],
+  ])('outside modules/ are named as uncovered for %j: %s', async (autolinking, named) => {
+    vol.fromJSON({ [`${projectRoot}/package.json`]: JSON.stringify({ expo: { autolinking } }) });
+
+    const { uncovered } = await buildFingerprintKeyManifestAsync(projectRoot);
+
+    expect(uncovered.filter((entry) => entry.includes('autolinking options'))).toEqual(
+      named ? [expect.stringContaining('the native modules in ./native, which')] : []
+    );
   });
 
   it('do not include a directory in modules/ that has no native code', async () => {
