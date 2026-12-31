@@ -37,7 +37,7 @@ export interface SmokeFollowUpInput {
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
   /** @see SmokeAppFit.expoGoPlace */
-  expoGoPlace?: ExpoGoPlace;
+  expoGoPlace: ExpoGoPlace | undefined;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */

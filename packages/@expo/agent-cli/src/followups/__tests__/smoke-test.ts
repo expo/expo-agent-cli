@@ -23,6 +23,7 @@ function input(overrides: Partial<SmokeFollowUpInput> = {}): SmokeFollowUpInput 
     reloadDisposition: 'reloaded',
     appMismatch: null,
     appMismatchKind: null,
+    expoGoPlace: undefined,
     buildAttempted: false,
     serverStopped: false,
     deviceReleased: false,
@@ -219,6 +220,7 @@ describe(buildSmokeFollowUps, () => {
       'a project Expo Go cannot run',
       {
         ...mismatch('expo-go-incompatible'),
+        expoGoPlace: 'bound-device',
         argv: ['--ios', '--route', '/a b', '--port', '8092'],
         port: '8092',
       },
@@ -235,8 +237,22 @@ describe(buildSmokeFollowUps, () => {
     ],
     [
       'a project Expo Go cannot run, after this run released its device and stopped its server',
-      { ...mismatch('expo-go-incompatible'), deviceReleased: true, serverStopped: true },
-      ['dev --ios --detach --wait-ready', 'status', shot],
+      {
+        ...mismatch('expo-go-incompatible'),
+        expoGoPlace: 'bound-device',
+        deviceReleased: true,
+        serverStopped: true,
+      },
+      ['dev --ios --local --detach --wait-ready', 'status', shot],
+    ],
+    [
+      'a project Expo Go cannot run, on an unbound device after a local dev',
+      {
+        ...mismatch('expo-go-incompatible'),
+        expoGoPlace: 'unbound-device',
+        savedDevArgs: ['--local', '--go'],
+      },
+      ['dev:stop && dev --ios --local --detach --wait-ready', 'status', shot],
     ],
     // @ref llp/0005-runtime-loop-tools.rfc.md §The Expo Go on the device is not the Expo Go the SDK wants
     // The re-run is the install, so it drops --no-start, the flag that forbids it.
