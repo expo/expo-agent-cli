@@ -321,6 +321,16 @@ it.each([
     const args = ['dev', `--${platform}`, '--eas', '--detach', '--json', '--no-fingerprint-cache'];
     const dev = (...flags: string[]) =>
       executeAgentCliAsync(root, [...args, ...flags], { env, reject: false });
+    const planAsync = async (...flags: string[]) => {
+      const planArgs = args.filter((arg) => arg !== '--detach');
+      const planned = await executeAgentCliAsync(root, [...planArgs, '--plan', ...flags], { env });
+      const { steps, devServerPort, followups } = JSON.parse(planned.stdout);
+      return {
+        steps: steps.map(({ argv }: { argv: string[] }) => argv.slice(0, 2).join(' ')),
+        rebuild: devServerPort.rebuild,
+        next: followups[0].command,
+      };
+    };
 
     const building = await dev();
     expect(JSON.parse(building.stdout)).toMatchObject({ phase: 'building' });
@@ -350,14 +360,82 @@ it.each([
         .slice(before)
         .filter((command) => !['build:list', 'simulator:list', 'simulator:get'].includes(command))
     ).toEqual([]);
+    // The plan judges the session by the same record as the refusal.
+    const restart = args.filter((arg) => arg !== '--detach').join(' ');
+    expect(await planAsync()).toEqual({
+      steps: ['eas build', 'expo start'],
+      rebuild: JSON.parse(stale.stdout).error.data.rebuild,
+      next: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${restart} --detach --wait-ready`,
+    });
+    // With the session gone, a run needs a build for a new one, and no build matches.
+    const store = fs.readFileSync(env.STUB_SIM_STORE, 'utf8');
+    fs.writeFileSync(env.STUB_SIM_STORE, '[]');
+    expect(await planAsync()).toMatchObject({
+      steps: ['eas build', 'expo start'],
+      rebuild: 'likely',
+    });
+    fs.writeFileSync(env.STUB_SIM_STORE, store);
+    // A run that opens nothing leaves the session alone.
+    const reusesServer = {
+      steps: [],
+      rebuild: 'none',
+      next: `npx @expo/agent-cli smoke --${platform} --eas`,
+    };
+    expect(await planAsync('--no-open')).toEqual(reusesServer);
 
     fs.writeFileSync(configPath, builtConfig);
+    // No EAS build matches the fingerprint here either, and the app is current.
+    expect(await planAsync()).toEqual(reusesServer);
     const fresh = await dev();
     expect(fresh.exitCode, fresh.stdout).toBe(0);
     expect(JSON.parse(fresh.stdout)).toMatchObject({
       alreadyRunning: true,
       pid: JSON.parse(building.stdout).pid,
       eas: { sessionId: binding.device.backend === 'cloud' && binding.device.id },
+    });
+  }
+);
+
+// The tunnel never comes up here, so the child's session start stays in progress.
+it.each(['ios', 'android'] as const)(
+  'a plan beside an %s session start in progress suggests no restart',
+  async (platform) => {
+    const root = await project('dev-client-fresh-app');
+    // Not the fingerprint of the build that the fixture records.
+    const fingerprintHash = 'feedfacefeedfacefeedfacefeedfacefeedface';
+    const env = {
+      ...envFor(root, platform),
+      STUB_FINGERPRINT_HASH: fingerprintHash,
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '60000',
+      STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example',
+      STUB_EXPO_TUNNEL_DELAY_MS: '60000',
+    };
+    const builds = JSON.stringify([
+      {
+        id: 'matching-build',
+        platform: platform.toUpperCase(),
+        status: 'FINISHED',
+        fingerprintHash,
+        buildProfile: 'development-simulator',
+      },
+    ]);
+    const started = await executeAgentCliAsync(
+      root,
+      ['dev', `--${platform}`, '--eas', '--detach', '--json'],
+      { env: { ...env, STUB_EAS_BUILDS: builds } }
+    );
+    expect(started.exitCode, started.stderr).toBe(0);
+
+    // The build list has no match for this call, as with a profile that changes the fingerprint.
+    const planned = await executeAgentCliAsync(
+      root,
+      ['dev', `--${platform}`, '--eas', '--plan', '--json'],
+      { env }
+    );
+    expect(JSON.parse(planned.stdout)).toMatchObject({
+      steps: [],
+      devServerPort: { phase: 'serving', rebuild: 'none' },
     });
   }
 );

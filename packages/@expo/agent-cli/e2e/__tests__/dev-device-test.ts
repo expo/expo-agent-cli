@@ -147,7 +147,7 @@ describe('@expo/agent-cli dev, with devices on', () => {
       );
     });
 
-    // The plan stops on the running server, so it previews no device and asks no device tool.
+    // The build waits for a restart, so the plan previews no device and asks no device tool.
     it("previews no device while this project's dev server runs", async () => {
       const { projectRoot, adb, env } = await setupAsync('dev-client-app');
       const server = spawnAgentCli(projectRoot, ['start', '--port', '8614'], {
@@ -161,7 +161,11 @@ describe('@expo/agent-cli dev, with devices on', () => {
         const result = await executeAgentCliAsync(projectRoot, PLAN_ARGS, { env });
 
         const plan = JSON.parse(result.stdout);
-        expect(plan.steps).toEqual([]);
+        expect(plan.steps.find((step: { id: string }) => step.id === 'run').argv).toEqual([
+          'expo',
+          'run:android',
+          '--no-bundler',
+        ]);
         expect(plan.explicitDevice).toBeUndefined();
         expect(plan.reasons).not.toContainEqual(expect.stringContaining('reuse or start'));
         // This fixture has no recorded build, so the plan builds: the next step stops the server.

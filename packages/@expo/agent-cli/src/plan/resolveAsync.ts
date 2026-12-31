@@ -18,7 +18,7 @@ import { applyToolchainProbe, detectToolchainAsync } from '../toolchain';
 import { selectBuildBackend } from '../toolchain/selectBackend';
 import type { ToolchainProbe } from '../toolchain/types';
 import { decideStartPlan } from './decide';
-import { lookUpEasSimulatorBuildAsync } from './easBuildLookup';
+import { findEasSimulatorBuildAsync } from './easBuildLookup';
 import { selectRunTarget } from './runTarget';
 import type { DecideStartPlanOptions, NativePlatform, PlanEasBuild } from './types';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
@@ -55,7 +55,7 @@ export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
   acquireDevice?: (draft: StartPlan) => Promise<AcquireResult | null>;
   /**
    * Injected by tests, and by `status`: whether EAS has a
-   * finished simulator build of this fingerprint.
+   * finished simulator build of this fingerprint. It rejects when EAS could not be asked.
    *
    * @ref llp/0027-everything-on-eas.rfc.md §Reuse
    */
@@ -98,7 +98,7 @@ export async function resolveStartPlanAsync(
     probeAppPresence = probeAppPresenceAsync,
     acquireDevice,
     lookUpEasBuild = (root, platform) =>
-      lookUpEasSimulatorBuildAsync(root, platform, { fingerprintCache: options.fingerprintCache }),
+      findEasSimulatorBuildAsync(root, platform, { fingerprintCache: options.fingerprintCache }),
     hasSimulatorProfile = (root) => hasBuildProfileSync(root, EAS_SIMULATOR_PROFILE),
     fingerprintCache: _fingerprintCache,
     ...planOptions
@@ -141,16 +141,31 @@ export async function resolveStartPlanAsync(
   // The second is not asked of a project that has yet to install `expo-dev-client`: that install
   // moves the fingerprint, so a build found now is a build of a project that is about to change.
   const onEas = buildBackend.runsOn === 'eas' && planOptions.deviceBackend === 'eas';
-  const easBuild =
-    onEas && draft.rule !== 'needs-dev-client' ? await lookUpEasBuild(projectRoot, platform) : null;
+  const { easBuild, easLookupFailure } =
+    onEas && draft.rule !== 'needs-dev-client'
+      ? await lookUpEasBuild(projectRoot, platform).then(
+          (found) => ({ easBuild: found, easLookupFailure: null }),
+          (error: Error) => ({ easBuild: null, easLookupFailure: error.message })
+        )
+      : { easBuild: null, easLookupFailure: null };
 
-  const plan = decideStartPlan(state, {
+  const decided = decideStartPlan(state, {
     ...planOptions,
     runTarget,
     buildBackend,
     easJson: buildBackend.runsOn === 'eas' ? easJsonExistsSync(projectRoot) : undefined,
     ...(onEas ? { easBuild, easSimulatorProfile: hasSimulatorProfile(projectRoot) } : {}),
   });
+  const plan = easLookupFailure
+    ? {
+        ...decided,
+        easLookupFailure,
+        reasons: [
+          ...decided.reasons,
+          `EAS did not say if it has a finished build of this fingerprint, so a build is not proven necessary: ${easLookupFailure}`,
+        ],
+      }
+    : decided;
 
   // The probe's caveats — an SDK the tooling finds and a tool of it the shell does not — belong to
   // a plan that still builds here. A plan that moved to the cloud has no use for them.

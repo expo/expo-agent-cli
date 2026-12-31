@@ -1,10 +1,20 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
 import { easBuildLocation, localBuildLocation } from '../../toolchain/planLocation';
 import type { BuildBackendChoice } from '../../toolchain/selectBackend';
-import { rebuildNeed, sessionRebuildNeed } from '../rebuildNeed';
+import { checkInstalledAppAsync } from '../../installedApp/installedAppAsync';
+import { readRebuildNeedAsync, rebuildNeed, sessionRebuildNeed } from '../rebuildNeed';
+
+vi.mock('../../installedApp/installedAppAsync', () => ({ checkInstalledAppAsync: vi.fn() }));
 
 const builds = { buildLocation: localBuildLocation('ios', null) };
 const serves = { buildLocation: null };
+const chosenEas = {
+  buildLocation: easBuildLocation('ios', {
+    runsOn: 'eas',
+    source: 'flag',
+    implicit: false,
+  } as BuildBackendChoice),
+};
 const implicitEas = {
   buildLocation: easBuildLocation('ios', {
     runsOn: 'eas',
@@ -28,6 +38,12 @@ describe(rebuildNeed, () => {
     ['the plan builds and the app carries the project fingerprint', builds, 'up-to-date', 'none'],
     ['the plan only serves and the app is stale', serves, 'rebuild-required', 'none'],
     ['the plan builds on EAS by detection alone', implicitEas, 'rebuild-required', 'none'],
+    [
+      'the plan builds because EAS did not answer',
+      { ...chosenEas, easLookupFailure: 'timed out' },
+      null,
+      'none',
+    ],
   ] as const)(`%s`, (_name, plan, installed, need) => {
     expect(rebuildNeed(plan, installed)).toBe(need);
   });
@@ -46,3 +62,18 @@ describe(sessionRebuildNeed, () => {
     expect(sessionRebuildNeed(app, project)).toBe(need);
   });
 });
+
+it.each([
+  ['local', 'none'],
+  ['eas', 'likely'],
+] as const)(
+  `a current app on the local device decides for a %s device: %s`,
+  async (deviceBackend, need) => {
+    vi.stubEnv('AGENT_CLI_NO_DEVICE', '');
+    vi.mocked(checkInstalledAppAsync).mockResolvedValue({
+      platforms: { ios: { status: 'up-to-date' } },
+    } as any);
+
+    expect(await readRebuildNeedAsync('/project', 'ios', chosenEas, { deviceBackend })).toBe(need);
+  }
+);

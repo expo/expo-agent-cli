@@ -1,12 +1,13 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
 // The app an EAS session was started with, and whether the project changed since.
 
-import { readCloudBindings } from '../deviceBinding/cloud';
+import { probeCloudSessionAsync } from '../device/cloudSimulator';
+import { claimable, readCloudBindings } from '../deviceBinding/cloud';
 import type { SessionApp } from '../deviceBinding/types';
 import type { DevServerLockInfo } from '../devLock';
 import { sessionRebuildNeed } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
-import type { NativePlatform } from '../plan/types';
+import type { NativePlatform, RebuildNeed } from '../plan/types';
 import { generateFingerprintAsync } from '../project/fingerprint';
 import type { EnsureEasSessionOptions } from './easSession';
 import type { DevOptions } from './resolveOptions';
@@ -23,6 +24,52 @@ export async function sessionAppAsync(
   return fingerprint ? { fingerprint } : undefined;
 }
 
+/** What the app of the bound session needs. Null when no app is recorded, so the session cannot say. */
+async function readSessionNeedAsync(
+  projectRoot: string,
+  platform: NativePlatform,
+  { expoGo, fingerprintCache }: { expoGo: boolean; fingerprintCache?: boolean }
+): Promise<{ id: string; rebuild: RebuildNeed } | null> {
+  const session = readCloudBindings(projectRoot).bindings.find(
+    ({ device }) => device.platform === platform
+  )?.device;
+  if (!session?.app) return null;
+  const { hash } = await generateFingerprintAsync(projectRoot, {
+    platform,
+    cache: fingerprintCache,
+  });
+  return {
+    id: session.id,
+    rebuild: sessionRebuildNeed(session.app, { expoGo, fingerprint: hash }),
+  };
+}
+
+/**
+ * What `dev --eas --plan` beside a dev server needs, by the checks of a detached run in the same
+ * state. Null when no session is up: a new one needs a build, so the plan decides.
+ */
+export async function readPlanSessionNeedAsync(
+  projectRoot: string,
+  options: DevOptions,
+  lock: DevServerLockInfo,
+  platform: NativePlatform,
+  expoGo: boolean
+): Promise<RebuildNeed | null> {
+  // The server's own run still starts its session, and a restart would end that start.
+  if (lock.easPlatform != null && !lock.easOpenFinished) return 'none';
+  const bindings = claimable(readCloudBindings(projectRoot).bindings, platform, new Date());
+  const probe = await probeCloudSessionAsync({
+    projectRoot,
+    platform,
+    boundIds: bindings.map(({ device }) => device.id),
+  });
+  if (probe.state === 'none' || probe.state === 'inactive') return null;
+  if (probe.state !== 'active' || !options.open) return 'none';
+  const { fingerprintCache } = options;
+  const session = await readSessionNeedAsync(projectRoot, platform, { expoGo, fingerprintCache });
+  return session?.id === probe.session.id ? session.rebuild : 'none';
+}
+
 /** The bound session, when the project changed since the session installed its app. */
 export async function staleSessionAsync(
   projectRoot: string,
@@ -31,18 +78,12 @@ export async function staleSessionAsync(
   platform: NativePlatform,
   expoGo: boolean
 ): Promise<EnsureEasSessionOptions['staleSession']> {
-  const session = readCloudBindings(projectRoot).bindings.find(
-    ({ device }) => device.platform === platform
-  )?.device;
-  if (!session?.app) return null;
-  const { hash } = await generateFingerprintAsync(projectRoot, {
-    platform,
-    cache: options.fingerprintCache,
-  });
-  const rebuild = sessionRebuildNeed(session.app, { expoGo, fingerprint: hash });
-  if (rebuild === 'none') return null;
+  const { fingerprintCache } = options;
+  const session = await readSessionNeedAsync(projectRoot, platform, { expoGo, fingerprintCache });
+  if (!session || session.rebuild === 'none') return null;
+  const { id, rebuild } = session;
   return {
-    id: session.id,
+    id,
     refusal: devServerRunningError({ lock, phase: 'serving', rebuild }, platform, {
       eas: true,
       devCommand: rerunDevCommand(platform, options.callerArgv),
