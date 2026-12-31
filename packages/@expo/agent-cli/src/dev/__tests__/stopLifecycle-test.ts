@@ -7,6 +7,7 @@ import { isPortInUseAsync } from '../portListener';
 import { resolveDevStopOptions } from '../resolveStopOptions';
 import { devStopAsync } from '../stopAsync';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { canonicalizeExistingPath } from '../../utils/dir';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
 vi.mock('../../deviceBinding', () => ({
@@ -298,7 +299,7 @@ it.each(['cleanup', 'registry'])(
         ...device,
         released: failure === 'registry',
         shutDown: failure === 'registry',
-        projectRoot: root,
+        projectRoot: canonicalizeExistingPath(root),
         ...(failure === 'cleanup' ? { error } : {}),
       },
     ];
