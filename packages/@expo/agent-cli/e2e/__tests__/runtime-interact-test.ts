@@ -916,7 +916,7 @@ describe('the follow-ups of the three commands', () => {
 
 // @ref llp/0018-interaction-commands.rfc.md §Eight shipped decisions — friction run 7, F73.
 describe('a negative --index', () => {
-  it(`is refused for what it is, not as a flag with nothing after it`, async () => {
+  it(`is refused for what it is, not as another option`, async () => {
     const result = await executeAgentCliAsync(
       projectRoot,
       ['runtime:tap', 'dup-btn', '--index', '-1', '--json'],
@@ -929,6 +929,5 @@ describe('a negative --index', () => {
     expect(envelope.error.message).toContain(
       '--index must be a whole number of 0 or more, but got -1'
     );
-    expect(envelope.error.message).not.toContain('nothing after it');
   });
 });

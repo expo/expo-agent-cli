@@ -4,7 +4,7 @@ import arg from 'arg';
 
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { CommandError } from './errors';
-import { argParseError } from './unknownOption';
+import { argParseError, longNameOf } from './unknownOption';
 
 /**
  * What a command does with the arguments that are not options.
@@ -44,6 +44,55 @@ export interface AssertArgsOptions extends arg.Options {
 }
 
 /**
+ * Give a negative number to the option before it: `--tail -1` becomes `--tail=-1`.
+ *
+ * `arg` does that only for an option of type `Number`. The options here are strings, so that an error
+ * can quote the value as typed. No option has a digit for a name, so the number is always the value.
+ */
+function joinNegativeNumbers(schema: arg.Spec, argv: string[]): string[] {
+  const joined: string[] = [];
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index]!;
+    if (argument === '--') {
+      return [...joined, ...argv.slice(index)];
+    }
+    const option = longNameOf(schema, argument);
+    const type = schema[option];
+    if (type != null && type !== Boolean && /^-\d/.test(argv[index + 1] ?? '')) {
+      joined.push(`${option}=${argv[++index]}`);
+    } else {
+      joined.push(argument);
+    }
+  }
+  return joined;
+}
+
+/**
+ * Parse args, and throw a user's mistake as a `CommandError`.
+ *
+ * Thrown, not printed: `reportCmdError` attaches the `cli:error` event, the `Try:` line, the exit
+ * code and the `--json` envelope to what a command throws (llp/0010 §The `--json` error envelope).
+ */
+function parse(schema: arg.Spec, options: arg.Options, command: string): arg.Result<arg.Spec> {
+  // A permissive parse only looks for `--help`, and the command then reads the rest itself. `arg`
+  // splits `-2h` into letters, so an argument of that form would be a request for help.
+  const argv = options.permissive
+    ? options.argv?.filter((argument) => !/^-[^-]./.test(argument))
+    : options.argv && joinNegativeNumbers(schema, options.argv);
+  try {
+    return arg(schema, { ...options, argv });
+  } catch (error: any) {
+    // Only errors from `arg` that do not start with `ARG_CONFIG_` are user input errors. The rest
+    // are mistakes in this CLI's own schema.
+    // See: https://github.com/vercel/arg/releases/tag/5.0.0
+    if ('code' in error && error.code.startsWith('ARG_') && !error.code.startsWith('ARG_CONFIG_')) {
+      throw argParseError(command, schema, error.message, error.code);
+    }
+    throw error;
+  }
+}
+
+/**
  * Parse args, assert unknown options, and reject the positional arguments the command has no
  * place for.
  *
@@ -57,28 +106,7 @@ export function assertWithOptionsArgs(
 ): arg.Result<arg.Spec> {
   const { command, positionalArgs, strayHint, ...argOptions } = options;
 
-  let result: arg.Result<arg.Spec>;
-  try {
-    result = arg(schema, argOptions);
-  } catch (error: any) {
-    // Handle errors caused by user input.
-    // Only errors from `arg`, which does not start with `ARG_CONFIG_` are user input errors.
-    // See: https://github.com/vercel/arg/releases/tag/5.0.0
-    if (
-      !('code' in error) ||
-      !error.code.startsWith('ARG_') ||
-      error.code.startsWith('ARG_CONFIG_')
-    ) {
-      // Not the user's mistake: this CLI's own schema is wrong, and that is a crash.
-      throw error;
-    }
-    // Thrown, not printed and exited: `cli.ts` catches what a command rejects with and runs it
-    // through `reportCmdError`, which is what attaches the `cli:error` event, the `Try:` line, the
-    // exit code and the `--json` envelope. This used to call `Log.exit` with the parser's own
-    // sentence, so a `--json` run printed nothing at all on stdout (llp/0010 §The `--json` error
-    // envelope) [observed — friction run 4, 2026-08-23: `typecheck --json --bogus`].
-    throw argParseError(command, error.message, error.code);
-  }
+  const result = parse(schema, argOptions, command);
 
   // The check runs after the parse and before the command's `--help` branch, so a run with both a
   // stray argument and `--help` still prints the help — a caller reading the usage is not the one
@@ -137,16 +165,7 @@ export function parseArgsOrThrow(
   argv: string[],
   command: string
 ): arg.Result<arg.Spec> {
-  try {
-    return arg(schema, { argv, permissive: false });
-  } catch (error: any) {
-    // Only errors from `arg` that do not start with `ARG_CONFIG_` are user input errors.
-    // See: https://github.com/vercel/arg/releases/tag/5.0.0
-    if ('code' in error && error.code.startsWith('ARG_') && !error.code.startsWith('ARG_CONFIG_')) {
-      throw argParseError(command, error.message, error.code);
-    }
-    throw error;
-  }
+  return parse(schema, { argv }, command);
 }
 
 /**

@@ -1,9 +1,4 @@
-import {
-  argParseError,
-  OPTION_OWNERS,
-  siblingCommandsFor,
-  unknownOptionError,
-} from '../unknownOption';
+import { OPTION_OWNERS, siblingCommandsFor, unknownOptionError } from '../unknownOption';
 
 describe(unknownOptionError, () => {
   it('says what, why and how, and suggests the command own help', () => {
@@ -32,31 +27,6 @@ describe(unknownOptionError, () => {
 
     expect(error.message).toContain('this command acts on the options in its own --help');
     expect(error.message).not.toContain('npx @expo/agent-cli --nonsense');
-  });
-});
-
-describe(argParseError, () => {
-  it('reads the option name out of the parser own sentence', () => {
-    const error = argParseError(
-      'dev:stop',
-      'unknown or unexpected option: --bogus',
-      'ARG_UNKNOWN_OPTION'
-    );
-
-    expect(error.message).toContain('--bogus');
-  });
-
-  it('tells a missing value apart from an unknown option', () => {
-    const error = argParseError(
-      'dev:stop',
-      'option requires argument: --timeout',
-      'ARG_MISSING_REQUIRED_LONGARG'
-    );
-
-    expect(error.message).toContain(
-      'was passed to "@expo/agent-cli dev:stop" with nothing after it'
-    );
-    expect(error.message).toContain('npx @expo/agent-cli dev:stop --timeout <value>');
   });
 });
 

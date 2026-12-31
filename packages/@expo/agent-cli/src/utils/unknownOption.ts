@@ -18,12 +18,20 @@
 // `commandRegistry.ts`: only options a caller actually reaches for on the wrong command belong in
 // it, and a name nobody confuses does not.
 
+import type arg from 'arg';
+
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { CommandError } from './errors';
 
 /** The option name out of `arg`'s own message, e.g. `--bogus`. Null when it named none. */
 function optionFrom(message: string): string | null {
   return /(--?[\w-]+)/.exec(message)?.[1] ?? null;
+}
+
+/** The name that an alias of a schema stands for, e.g. `--message` for `-m`. */
+export function longNameOf(schema: arg.Spec, option: string): string {
+  const target = schema[option];
+  return typeof target === 'string' ? longNameOf(schema, target) : option;
 }
 
 /**
@@ -89,15 +97,18 @@ export function unknownOptionError(command: string, option: string | null): Comm
   return error;
 }
 
-/** The error for an option that was passed with no value after it. */
-export function missingOptionValueError(command: string, option: string | null): CommandError {
-  const named = option ?? 'an option';
+/**
+ * The error for an option that got no value: nothing follows it, or another option does.
+ *
+ * @param longName the only spelling `arg` reads as `<option>=<value>`: it splits `-m=x` into letters.
+ */
+function missingOptionValueError(command: string, option: string, longName: string): CommandError {
   const error = new CommandError(
     'BAD_ARGS',
     [
-      `${named} was passed to "${PROGRAM_NAME} ${command}" with nothing after it, so nothing ran.`,
-      `Why: this option carries a value, and the next argument is the value — there was no next argument, so there is nothing to act on.`,
-      `How: give it one, as in "${PROGRAM_PREFIX} ${command} ${named} <value>". Run "${PROGRAM_PREFIX} ${command} --help" for what this option accepts.`,
+      `${option} was passed to "${PROGRAM_NAME} ${command}" with no value, so nothing ran.`,
+      `Why: this option carries a value, and the next argument is the value. An argument that starts with "-" is read as another option.`,
+      `How: give it one, as in "${PROGRAM_PREFIX} ${command} ${option} <value>". For a value that starts with "-", pass "${longName}=<value>". Run "${PROGRAM_PREFIX} ${command} --help" for what this option accepts.`,
     ].join('\n')
   );
   error.suggestedCommand = `${PROGRAM_PREFIX} ${command} --help`;
@@ -111,12 +122,19 @@ export function missingOptionValueError(command: string, option: string | null):
  * CLI's own schema mistakes and are rethrown by the callers.
  *
  * @param command the command as a caller types it, e.g. `dev:stop`.
+ * @param schema the schema `arg` ran with.
  * @param message `arg`'s own message.
  * @param code `arg`'s own error code, which is what tells the two user failures apart.
  */
-export function argParseError(command: string, message: string, code: string): CommandError {
+export function argParseError(
+  command: string,
+  schema: arg.Spec,
+  message: string,
+  code: string
+): CommandError {
   const option = optionFrom(message);
-  return code === 'ARG_MISSING_REQUIRED_LONGARG' || code === 'ARG_MISSING_REQUIRED_SHORTARG'
-    ? missingOptionValueError(command, option)
+  return option &&
+    (code === 'ARG_MISSING_REQUIRED_LONGARG' || code === 'ARG_MISSING_REQUIRED_SHORTARG')
+    ? missingOptionValueError(command, option, longNameOf(schema, option))
     : unknownOptionError(command, option);
 }

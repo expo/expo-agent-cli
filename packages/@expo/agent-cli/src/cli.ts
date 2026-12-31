@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { installEventLogger } from '2g';
-import arg from 'arg';
 import { boolish } from 'getenv';
 
 import {
@@ -20,7 +19,7 @@ import { markAsParentCommand } from './telemetry/parentCommand';
 import { configureColor } from './utils/color';
 import { CommandError, handleUncaughtException, reportCmdError } from './utils/errors';
 import { DETACHED_EVENT_DEBUG_ENV } from './utils/eventLogEnv';
-import { argvRequestsJson, setJsonRequested } from './utils/jsonMode';
+import { argvHasOption, argvRequestsJson, setJsonRequested } from './utils/jsonMode';
 
 process.on('uncaughtException', handleUncaughtException);
 
@@ -41,27 +40,20 @@ const { version } = require('../package.json') as { version: string };
 // `npx @expo/agent-cli -- <command>` passes its own `--` on.
 const rawArgv = process.argv.slice(process.argv[2] === '--' ? 3 : 2);
 
-const args = arg(
-  {
-    // Types
-    '--version': Boolean,
-    '--help': Boolean,
+const VERSION_OPTIONS = ['--version', '-v'];
+const HELP_OPTIONS = ['--help', '-h'];
 
-    // Aliases
-    '-v': '--version',
-    '-h': '--help',
-  },
-  {
-    argv: rawArgv,
-    permissive: true,
-  }
-);
+// Only whole arguments are options here. `arg` splits `-2h` into letters, so it would find a request
+// for help in `dev:stop --timeout -2h`.
+const asksForVersion = argvHasOption(rawArgv, VERSION_OPTIONS);
+const asksForHelp = argvHasOption(rawArgv, HELP_OPTIONS);
 
 // Check if we are running `npx @expo/agent-cli <command>` or `npx @expo/agent-cli`.
-const subcommand = commandWord(args._);
+const subcommand = commandWord(
+  rawArgv.filter((argument) => ![...VERSION_OPTIONS, ...HELP_OPTIONS, '--'].includes(argument))
+);
 
-// Command arguments come from the raw argv, not from `args._`: `arg` drops the `--` separator,
-// and `install`/`start` forward everything after it to the package manager.
+// The `--` separator stays: `install`/`start` forward everything after it to the package manager.
 const commandArgs = subcommand == null ? [] : rawArgv.slice(rawArgv.indexOf(subcommand) + 1);
 
 // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope — the error path is one
@@ -81,7 +73,7 @@ configureColor({
 // the command is resolved, so `@expo/agent-cli --help runtime` is the same request as `@expo/agent-cli runtime -h`.
 if (
   subcommand != null &&
-  args['--help'] &&
+  asksForHelp &&
   !commandArgs.includes('--help') &&
   !commandArgs.includes('-h')
 ) {
@@ -97,7 +89,7 @@ const resolution = subcommand == null ? null : resolveCommand(subcommand, comman
 // JSONL events instead of scraping the terminal. The canonical name of the command is logged,
 // so `runtime eval` and `runtime:eval` are one command on the event stream.
 installEventLogger({
-  command: args['--version']
+  command: asksForVersion
     ? `${PROGRAM_NAME} --version`
     : resolution == null
       ? `${PROGRAM_NAME} --help`
@@ -114,7 +106,7 @@ installEventLogger({
 // Consume the marker here so it does not affect commands started by the upstream Expo process.
 const isInternalInvocation = process.env.__EXPO_AGENT_CLI_INTERNAL_INVOCATION === '1';
 delete process.env.__EXPO_AGENT_CLI_INTERNAL_INVOCATION;
-if (!isInternalInvocation && !args['--version'] && !args['--help'] && resolution != null) {
+if (!isInternalInvocation && !asksForVersion && !asksForHelp && resolution != null) {
   const name =
     resolution.kind === 'command'
       ? resolution.name
@@ -145,7 +137,7 @@ if (!isInternalInvocation && !args['--version'] && !args['--help'] && resolution
   }
 }
 
-if (args['--version']) {
+if (asksForVersion) {
   Log.log(version);
   void exitAsync(EXIT_OK);
 } else if (resolution == null) {

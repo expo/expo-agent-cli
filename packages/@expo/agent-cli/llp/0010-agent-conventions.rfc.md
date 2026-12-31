@@ -193,7 +193,7 @@ A command with its own `--json` prints one JSON object on stdout under `--json`,
 - `data` is a flat object of facts already in the message, with keys fixed per error code, or `null`.
 - Success output is the command's own payload, not wrapped.
 - stderr still carries the what / Why: / How: / `Try:` block.
-- Argument parsing is covered. An unknown option or a stray positional is a tool error, caught where every command is invoked. A bad option gets `Try: <command> --help`, or names the command that has it, such as `--port` on `dev`. A unit test checks that each named command resolves.
+- Argument parsing is covered. An unknown option or a stray positional is a tool error, caught where every command is invoked. A bad option gets `Try: <command> --help`, or names the command that has it, such as `--port` on `dev`. A unit test checks that each named command resolves. A negative number after an option that takes a value is the value, so the command names the limit that the number breaks (`args-test.ts`).
 - `--json` is read from the raw arguments, because the error path can run before the command parses its own. Only the arguments before any `--` count: in `install -- --json`, the flag is npm's.
 - An `Error` that is not a `CommandError` is a defect: `UNCAUGHT_EXCEPTION`, exit `1`, the same envelope as a crash.
 - A command returns only an outcome (`0`, `20`, `22`). A tool error or a step for a person is a throw, so it always gets the envelope and the flush. The type checker refuses a returned `1`. `exitCodes-test.ts` keeps every other way out (`process.exitCode`, `process.exit`, a forwarded child code) in a named list of files.

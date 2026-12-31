@@ -2,6 +2,7 @@ import {
   assertWithOptionsArgs,
   DURATION_HELP_NOTE,
   DURATION_METAVAR,
+  parseArgsOrThrow,
   resolveDuration,
   strayArgumentError,
 } from '../args';
@@ -94,6 +95,50 @@ describe(assertWithOptionsArgs, () => {
       positionalArgs: 'own',
     });
     expect(args._).toEqual(['/profile/42', '--json']);
+  });
+});
+
+describe(parseArgsOrThrow, () => {
+  const parse = (...argv: string[]) =>
+    parseArgsOrThrow(
+      { '--tail': String, '--agent': [String], '--json': Boolean, '-t': '--tail' },
+      argv,
+      'dev:logs'
+    );
+
+  it.each([
+    [['--tail', '-1', '--json'], { _: [], '--tail': '-1', '--json': true }],
+    [['-t', '-5s'], { _: [], '--tail': '-5s' }],
+    [['--agent', '-1', '--agent', 'codex'], { _: [], '--agent': ['-1', 'codex'] }],
+    [['--', '--tail', '-1'], { _: ['--tail', '-1'] }],
+  ])(`reads a negative number as the value of the option before it in %j`, (argv, parsed) => {
+    expect(parse(...argv)).toEqual(parsed);
+  });
+
+  it.each([[['-1']], [['--json', '-1']], [['--tail', '5', '-1']]])(
+    `refuses the negative number in %j, which no option takes`,
+    (argv) => {
+      expect(() => parse(...argv)).toThrow('Unknown option -1');
+    }
+  );
+
+  it.each([
+    ['--tail', ['--tail']],
+    ['--tail', ['--tail', '--json']],
+    ['-t', ['-t', '--json']],
+  ])(`says that %s got no value in %j, and how to pass one that starts with "-"`, (typed, argv) => {
+    expect(() => parse(...argv)).toThrow(
+      expect.objectContaining({
+        code: 'BAD_ARGS',
+        message: expect.stringMatching(
+          new RegExp(
+            `^${typed} was passed to "@expo/agent-cli dev:logs" with no value.*--tail=<value>`,
+            's'
+          )
+        ),
+        suggestedCommand: 'npx @expo/agent-cli dev:logs --help',
+      })
+    );
   });
 });
 

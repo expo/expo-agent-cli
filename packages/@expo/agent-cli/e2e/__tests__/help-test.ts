@@ -164,6 +164,22 @@ describe('the on-ramp', () => {
   });
 });
 
+describe('an option value with a letter of `-h` or `-v` in it', () => {
+  it.each([
+    ['dev:stop', '--timeout', '-2h'],
+    ['dev:logs', '--tail', '-1 for every run'],
+  ])('is the value for `%s %s "%s"`, not a request for help', async (command, option, value) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const result = await executeAgentCliAsync(projectRoot, [command, option, value], {
+      reject: false,
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toMatch(new RegExp(`${option} must be .* but got ${value}\\.`));
+  });
+});
+
 describe('npx @expo/agent-cli help <command>', () => {
   let projectRoot: string;
 
