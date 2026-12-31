@@ -41,6 +41,8 @@ export interface TreeFollowUpNode {
   testID: string | null;
   handlers: string[];
   disabled: boolean;
+  /** The state of the element's switch, or null when it has none. */
+  value: boolean | null;
 }
 
 export interface TreeFollowUpInput {
@@ -53,7 +55,14 @@ export interface TreeFollowUpInput {
 
 /** Whether an element is one this command could tap, i.e. suggesting it is not suggesting exit 20. */
 function tappable(node: TreeFollowUpNode): boolean {
-  return node.testID != null && !node.disabled && node.handlers.includes('onPress');
+  return (
+    node.testID != null && !node.disabled && (node.handlers.includes('onPress') || isSwitch(node))
+  );
+}
+
+/** A row `runtime:tap` toggles. A switch with no `onValueChange` only shows its state. */
+function isSwitch(node: TreeFollowUpNode): boolean {
+  return node.handlers.includes('onValueChange') && node.value != null;
 }
 
 /** Whether an element takes text. */
@@ -83,7 +92,7 @@ export function buildTreeFollowUps({ nodes, testID, platform }: TreeFollowUpInpu
     followups.push({
       id: 'tap-element',
       command: `${PROGRAM_PREFIX} runtime:tap ${quoted(toTap.testID!)} --verify${flag}`,
-      why: 'Calls the onPress this element carries and walks the tree again afterwards, which is the only proof this CLI can offer that the tap did anything.',
+      why: `Calls the ${toTap.handlers.includes('onPress') ? 'onPress' : 'onValueChange(!value)'} this element carries and walks the tree again afterwards, which is the only proof this CLI can offer that the tap did anything.`,
     });
   }
   if (toType) {
@@ -117,6 +126,8 @@ export function buildTreeFollowUps({ nodes, testID, platform }: TreeFollowUpInpu
 
 export interface TapFollowUpInput {
   testID: string;
+  /** Whether the tap toggled a switch, so that a second tap would toggle it back. */
+  toggled: boolean;
   /** Whether `--verify` walked the tree afterwards. */
   verified: boolean;
   /** Whether the diff saw anything, or null when there was no diff. */
@@ -134,6 +145,7 @@ export interface TapFollowUpInput {
  */
 export function buildTapFollowUps({
   testID,
+  toggled,
   verified,
   changed,
   platform,
@@ -144,6 +156,17 @@ export function buildTapFollowUps({
     command: `${PROGRAM_PREFIX} runtime:errors${flag} --fail-on-error`,
     why: 'Reads what the app reported after the call, which is where a handler that threw or a failed request shows up.',
   };
+
+  if (!verified && toggled) {
+    return capFollowUps([
+      {
+        id: 'read-element',
+        command: `${PROGRAM_PREFIX} runtime:tree --testID ${quoted(testID)}${flag}`,
+        why: 'This run reports that the handler was called, never that anything happened; this shows the value that the switch has now. A second tap would toggle it back.',
+      },
+      errors,
+    ]);
+  }
 
   if (!verified) {
     return capFollowUps([

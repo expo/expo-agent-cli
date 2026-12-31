@@ -60,6 +60,7 @@ import {
   UNTRUSTED_TREE_FIELDS,
 } from './format';
 import type { RuntimeTapOptions, RuntimeTreeOptions, RuntimeTypeOptions } from './resolveOptions';
+import type { TouchTarget } from './touchRoute';
 import type {
   RuntimeTapJson,
   RuntimeTreeJson,
@@ -114,6 +115,8 @@ interface OpenApp {
   bundle: BundleCheckJson;
   /** Whether the bundle is broken or undecided, i.e. nothing may be asked of the app. */
   refusal: 'bundle-broken' | 'bundle-inconclusive' | null;
+  /** Where a real touch goes when a tap has no handler to call. */
+  touch: TouchTarget;
 }
 
 /**
@@ -187,9 +190,14 @@ async function openAppAsync(
         : null;
 
   const json = bundleToJson(bundle, { skippedByFlag: !wantBundleCheck });
+  const appIds = [...new Set(classifiedTargets.read.map((target) => target.appId).filter(Boolean))];
+  const touch: TouchTarget = {
+    device: targetSelection.device,
+    appId: appIds.length === 1 ? String(appIds[0]) : null,
+  };
   if (refusal != null) {
     // No connection is opened: the app is not what this run is about any more.
-    return { devServerUrl, client: null as unknown as CdpClient, bundle: json, refusal };
+    return { devServerUrl, client: null as unknown as CdpClient, bundle: json, refusal, touch };
   }
 
   return {
@@ -197,6 +205,7 @@ async function openAppAsync(
     client: new CdpClient({ metroUrl: devServerUrl, targetSelection, deviceInventory }),
     bundle: json,
     refusal,
+    touch,
   };
 }
 
@@ -553,15 +562,19 @@ function unreadCallFields(
   };
 }
 
-/** Tap the element carrying a testID, by calling the `onPress` the app wrote. */
+/** Tap the element carrying a testID: call the app's `onPress`, or toggle its switch. */
 export async function runtimeTapAsync(
   options: RuntimeTapOptions,
   context: RuntimeContext = {}
 ): Promise<OutcomeExitCode> {
-  const { devServerUrl, client, bundle, refusal } = await openAppAsync(options, context);
+  const { devServerUrl, client, bundle, refusal, touch } = await openAppAsync(options, context);
   if (refusal != null) {
     return refuseForBundle(
-      { ...unreadCallFields(options, devServerUrl, bundle, refusal), verify: null },
+      {
+        ...unreadCallFields(options, devServerUrl, bundle, refusal),
+        toggledTo: null,
+        verify: null,
+      },
       {
         json: options.json,
         what: 'nothing was tapped',
@@ -599,12 +612,14 @@ export async function runtimeTapAsync(
 
   const report: RuntimeTapJson = {
     ...fields,
+    toggledTo: typeof answer.toggledTo === 'boolean' ? answer.toggledTo : null,
     ok,
     verify,
     followups:
       ok && followUpsEnabled(options.followups)
         ? buildTapFollowUps({
             testID: fields.testID,
+            toggled: answer.toggledTo != null,
             verified: verify != null,
             changed: verify == null ? null : verify.changed,
             platform: followUpPlatform(options.platform),
@@ -617,6 +632,7 @@ export async function runtimeTapAsync(
     testID: report.testID,
     matched: report.matched,
     index: report.index,
+    handler: report.handler,
     handlerOn: report.handlerOn,
     handlerOutsideMatch: report.handlerOutsideMatch,
     disabled: report.disabled,
@@ -635,7 +651,7 @@ export async function runtimeTapAsync(
   }
 
   if (!ok) {
-    const failure = explainTapFailure(report);
+    const failure = explainTapFailure(report, touch);
     Log.error(failure.message);
     Log.warn(`Try: ${failure.suggestedCommand}`);
     return EXIT_OUTCOME_FAILED;

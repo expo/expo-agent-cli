@@ -18,6 +18,7 @@ import {
   buildTypeExpression,
 } from '../expression';
 import {
+  against,
   evaluateExpression,
   installHook,
   installHookWithoutRoots,
@@ -93,12 +94,6 @@ afterEach(() => {
   restore?.();
   restore = null;
 });
-
-/** Install a hook over one tree and evaluate an expression against it. */
-function against<T>(tree: FiberSpec, expression: string): T {
-  restore = installHook(tree);
-  return evaluateExpression<T>(expression);
-}
 
 interface TreeAnswer {
   supported: boolean;
@@ -313,7 +308,6 @@ describe('matching by element rather than by fiber', () => {
       { index: 1, component: 'Pressable', screen: null, handler: 'onPress' },
     ]);
 
-    restore?.();
     const picked = against<CallAnswer>(
       tree,
       buildTapExpression({ testID: 'row', index: 1, allScreens: true, force: false })
@@ -867,6 +861,35 @@ describe('the projections', () => {
     });
   });
 
+  it(`starts a --testID match with the element's row, which has the facts of all its fibers`, () => {
+    const answer = against<TreeAnswer>(
+      {
+        name: 'LockedRow',
+        props: { testID: 'save' },
+        children: [
+          { name: 'Pressable', props: { testID: 'save', disabled: true, onPress: () => {} } },
+        ],
+      },
+      buildTreeExpression({ full: false, allScreens: true, testID: 'save', maxNodes: 200 })
+    );
+
+    expect(answer.nodes[0]).toMatchObject({
+      component: 'LockedRow',
+      handlers: ['onPress'],
+      disabled: true,
+      groupSize: 2,
+    });
+  });
+
+  it(`names the handler of an element that a tap cannot drive, such as an input`, () => {
+    const answer = against<TreeAnswer>(
+      { name: 'TextInput', props: { testID: 'title', onChangeText: () => {} } },
+      buildTreeExpression({ full: false, allScreens: true, testID: 'title', maxNodes: 200 })
+    );
+
+    expect(answer.matches).toMatchObject([{ handler: 'onChangeText', handlerOn: 'TextInput' }]);
+  });
+
   it(`reports no match for a testID the screen does not carry`, () => {
     const answer = against<TreeAnswer>(
       { name: 'Root', props: {} },
@@ -1113,7 +1136,6 @@ describe('the default listing groups by element', () => {
       lab,
       buildTreeExpression({ full: false, allScreens: true, testID: null, maxNodes: 500 })
     );
-    restore?.();
     const tapped = against<CallAnswer>(
       lab,
       buildTapExpression({ testID: 'dup-btn', index: null, allScreens: true, force: false })
@@ -1374,7 +1396,6 @@ describe('the type call', () => {
       )
     ).toMatchObject({ disabled: true, disabledOn: 'editable', reason: 'disabled', called: false });
 
-    restore?.();
     expect(
       against<CallAnswer>(
         notEditable,

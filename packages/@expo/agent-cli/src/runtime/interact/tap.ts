@@ -9,6 +9,7 @@ export const runtimeTapHelp: CommandHelp = {
   command: 'runtime:tap',
   usage: `${PROGRAM_PREFIX} runtime:tap <testID>`,
   options: [
+    `--testID <id>             The testID, as a flag instead of the first argument`,
     `--index <n>               Which of several matched elements, from 0 (default: the only one)`,
     `--all-screens             Look on every mounted screen, not only the focused one`,
     `--verify                  Walk the tree again afterwards and report what changed`,
@@ -30,7 +31,7 @@ export const runtimeTapHelp: CommandHelp = {
     },
     {
       run: `${PROGRAM_PREFIX} runtime:tap add-note --verify --json`,
-      gets: 'the same, plus the nodes that appeared, vanished or changed text',
+      gets: 'the same, plus the nodes that appeared, vanished, or changed text or switch value',
     },
     {
       run: `${PROGRAM_PREFIX} runtime:tap row --index 2`,
@@ -63,6 +64,7 @@ export const runtimeTapHelp: CommandHelp = {
       'called',
       'threw',
       'reason',
+      'toggledTo',
       'bundle',
       'ok',
       'verify',
@@ -73,6 +75,9 @@ export const runtimeTapHelp: CommandHelp = {
   notes: [
     `It calls a prop; it does not touch the screen. No press timing, no responder chain, no`,
     `gesture recognition, and the synthetic event's coordinates are all zero.`,
+    `A Switch has no onPress: the tap calls onValueChange(!value) when value is a boolean, and`,
+    `onValueChange(true) when a Switch has no value. toggledTo is that argument.`,
+    `An element with neither is refused; touch it with agent-device.`,
     `A disabled element is refused with exit 20 — calling onPress would report a pass for`,
     `something a user cannot do. --force calls it anyway and says so.`,
     `--verify is the only proof offered. Without it, the claim is that a tap was made.`,

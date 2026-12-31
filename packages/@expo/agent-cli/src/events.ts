@@ -114,6 +114,8 @@ declare module '2g' {
       /** How many elements carry the testID inside the scope that was searched. */
       matched: number;
       index: number | null;
+      /** `onPress`, or `onValueChange` when the tap toggled a switch. */
+      handler: string | null;
       handlerOn: string | null;
       handlerOutsideMatch: boolean | null;
       disabled: boolean | null;

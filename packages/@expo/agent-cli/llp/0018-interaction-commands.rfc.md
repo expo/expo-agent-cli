@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Active
-**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `types.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
+**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
 **Author:** Tuft agent (implementation of the [[0014-interaction-spike]] spike, for Kudo)
 **Date:** 2026-08-26 · finalized 2026-08-28
 **Revised:** 2026-08-30
@@ -19,7 +19,7 @@ The eight rules in §Must not lose are the contract. They came from a live spike
 
 ```
 @expo/agent-cli runtime:tree [--all] [--all-screens] [--testID <id>] [--max-nodes <n>] [--json]
-@expo/agent-cli runtime:tap <testID> [--index <n>] [--all-screens] [--verify] [--force] [--json]
+@expo/agent-cli runtime:tap <testID> | --testID <id> [--index <n>] [--all-screens] [--verify] [--force] [--json]
 @expo/agent-cli runtime:type <text> --testID <id> [--submit] [--index <n>] [--force] [--all-screens] [--json]
 @expo/agent-cli runtime:type <testID> <text> [--submit] [--index <n>] [--force] [--all-screens] [--json]
 ```
@@ -134,14 +134,16 @@ this section.
    three take `--no-followups`. Never suggest an act this run has shown would be
    refused. Tree offers a tap on the element it found, a type into the input it found,
    and a read of the errors. Tap offers the `--verify` it did not ask for, or the errors
-   when the diff saw nothing. Type offers the `--submit` it did not make, then the tree
+   when the diff saw nothing. After a toggle it offers the tree in place of `--verify`,
+   because a second tap toggles the switch back. Type offers the `--submit` it did not make, then the tree
    that names the button which consumes the text. A run that failed still prints no
    follow-ups. Its refusal already names what to do.
 
 8. `--test-id` is accepted as another spelling of `--testID`. `testID` is React Native's
    own prop name and is what every report prints back, so it stays canonical. An unknown
    flag is a hard stop for a driving agent, and `--test-id` is what every other flag in
-   this CLI would have led one to type.
+   this CLI would have led one to type. `runtime:tap` takes its testID as the positional
+   or as `--testID`, the flag `tree` and `type` take, and refuses two different ones.
 
 Also shipped, because the listing and the refusals depend on them:
 
@@ -150,7 +152,10 @@ The default `runtime:tree` listing groups by element, the same match `--testID` 
 when any fiber of it is disabled, the first text any of them has, and `groupSize`. A
 node with a handler and no testID is still a row, grouped by its own fiber identity. The
 row's `handlers` are the element's own, never an ancestor's. `runtime:tap` walks up when
-the group has none and says `handlerOutsideMatch: true` about it.
+the group has no `onPress` and no switch, and says `handlerOutsideMatch: true` about it.
+The row's `value` is the state of the element's switch, or null. A `Switch` with a testID
+and no `value` prop is `false`. When an app component around a switch has a boolean
+`value` of its own, the row shows the state that a tap changes, not that one.
 
 `nodeCount` is what came back. `nodesBeforeTruncation` is what the projection produced.
 
@@ -171,7 +176,7 @@ A pre-scan of the caller's argv catches `--index` and `--max-nodes` values match
 
 It walks the full projection before and after, keys each node by its testID (or its
 component name) plus its position among nodes with the same key, and reports what was
-added, what was removed, and whose text changed. The interactive projection is the wrong
+added, what was removed, whose text changed, and whose boolean `value` changed. The interactive projection is the wrong
 choice for a diff: the row a tap appends is often a `Text` with no testID and no
 handler.
 
@@ -184,6 +189,44 @@ only the diff between two of them.
 
 Without `--verify`, the only claim is that the handler was called. Nothing reports an
 effect it did not observe.
+
+## A tap on a switch toggles it
+
+A React Native `Switch` has no `onPress`. It has `onValueChange` and a boolean `value`,
+and a real touch calls `onValueChange(!value)`. `runtime:tap` makes the same call. It
+looks for its handler in this order:
+
+1. `onPress` on a fiber of the group.
+2. The switch: the deepest fiber of the group with an `onValueChange` function and a boolean
+   `value`. A component around a `Switch` can take the same props and give its own callback
+   other arguments, and a touch calls the function of the `Switch`. A function that takes
+   the event of a native view is passed over. The search sees only fibers with the testID:
+   when the `Switch` in a component does not have it, the tap calls the function of the
+   component. A `Switch` with no `value` prop is one too: React Native shows it as off, and
+   a touch calls `onValueChange(true)`.
+3. `onPress` on an ancestor.
+
+Rule 2 is before rule 3: a touch on a switch in a pressable row toggles the switch and
+does not press the row. When a tap has a handler to call, `runtime:tree --testID` names
+that handler. The `value` must be a boolean. A `Slider` has a number `value`,
+and a `Picker` has none, so a tap has no argument to give them. They are refused as
+`no-handler`. A disabled switch is refused like a disabled button.
+
+The report names the call: `handler: "onValueChange"` and `toggledTo: <bool>`, which is
+null for a press. The text starts with `Toggled <id>: called onValueChange(true)`. The
+switch shows the new state only if the app passes it back as `value`, so `--verify` is
+the proof: its `changedValue` names the switch, `false` before and `true` after.
+
+The `no-handler` refusal of `runtime:tap` names a real touch through `agent-device`: `open
+<app-id>` on the device this run read (`--udid` for a simulator, `--serial` for an
+emulator, `eas simulator:exec` in front on an EAS session), which prints the screen with
+its refs, then `press @eN --settle`. A bare `agent-device` command refuses when several
+simulators are booted, so the device is named. It does not name `runtime:tree`: the agent
+has usually read the tree already, so that line sends it back in a loop.
+
+Tests: `tapSwitch-test.ts` (the search order and the shapes that are
+refused), and `e2e/__tests__/runtime-interact-test.ts` "a tap on a switch" (the report,
+the `--verify` diff and the refusal through the published bin).
 
 ## Honest limits
 

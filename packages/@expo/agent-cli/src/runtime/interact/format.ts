@@ -16,6 +16,7 @@ import { smokeCommand, statedSmokePlatform } from '../../smoke/suggest';
 import type { BundleCheckJson } from '../bundleCheck';
 import { describeManifestFailure } from '../manifestFailure';
 import { wrapUntrustedAppOutput } from '../untrusted';
+import { easTouchRoute, touchRoute, type TouchTarget } from './touchRoute';
 import type {
   RuntimeTapJson,
   RuntimeTreeJson,
@@ -104,6 +105,9 @@ function nodeLine(node: TreeNodeJson): string {
   if (node.text != null) {
     parts.push(`text=${JSON.stringify(node.text)}`);
   }
+  if (node.value != null) {
+    parts.push(`value=${node.value}`);
+  }
   // Its own key, never `text`: a placeholder is what an empty input shows (F70).
   if (node.placeholder != null) {
     parts.push(`placeholder=${JSON.stringify(node.placeholder)}`);
@@ -188,6 +192,9 @@ function foundLine(report: RuntimeTapJson | RuntimeTypeJson): string {
 const CALL_CAVEAT =
   'This called the prop, not the screen: there was no touch, no press timing and no gesture recognition, and the handler was given a synthetic event whose coordinates are zero.';
 
+const TOGGLE_CAVEAT =
+  'This called the prop, not the screen: the switch was not touched, and it shows the new state only if the app passes it back as value.';
+
 /** The human report of `@expo/agent-cli runtime:tap`. */
 export function formatTap(report: RuntimeTapJson): string {
   if (!report.called) {
@@ -198,17 +205,21 @@ export function formatTap(report: RuntimeTapJson): string {
     ].join('\n');
   }
 
+  const toggled = report.toggledTo != null;
+  const did = toggled
+    ? `Toggled ${report.testID}: called onValueChange(${report.toggledTo})`
+    : `Tapped ${report.testID}`;
   const lines = [
     report.threw
-      ? `Tapped ${report.testID}, and the app's own handler threw (dev server ${report.devServerUrl}).`
-      : `Tapped ${report.testID} (dev server ${report.devServerUrl}).`,
+      ? `${did}, and the app's own handler threw (dev server ${report.devServerUrl}).`
+      : `${did} (dev server ${report.devServerUrl}).`,
   ];
   if (report.forced && report.disabled) {
     lines.push(
       `Forced: the app reports this element disabled (${report.disabledOn} on ${report.disabledComponent}), so a user could not have pressed it.`
     );
   }
-  lines.push(CALL_CAVEAT);
+  lines.push(toggled ? TOGGLE_CAVEAT : CALL_CAVEAT);
 
   const body = [foundLine(report)];
   if (report.threw) {
@@ -291,6 +302,9 @@ function verifyLines(verify: TapVerifyJson): string[] {
       `  ~ ${change.key}: ${JSON.stringify(change.before)} -> ${JSON.stringify(change.after)}`
     );
   }
+  for (const change of verify.changedValue) {
+    lines.push(`  ~ ${change.key}: value ${change.before} -> ${change.after}`);
+  }
   return lines;
 }
 
@@ -312,23 +326,22 @@ function allScreensClause(report: RuntimeTapJson | RuntimeTypeJson): string {
 }
 
 /** What, why and how for a `runtime:tap` that called nothing, or whose handler threw. */
-export function explainTapFailure(report: RuntimeTapJson): InteractFailure {
+export function explainTapFailure(report: RuntimeTapJson, touch: TouchTarget): InteractFailure {
+  if (report.reason === 'no-handler') {
+    return explainNoTapHandler(report, touch);
+  }
   return explainFailure(
     report,
     'runtime:tap',
-    'onPress',
     `${PROGRAM_PREFIX} runtime:tap ${quoted(report.testID)}`
   );
 }
 
 /** What, why and how for a `runtime:type` that called nothing, or whose handler threw. */
 export function explainTypeFailure(report: RuntimeTypeJson): InteractFailure {
-  const failure = explainFailure(
-    report,
-    'runtime:type',
-    'onChangeText',
-    `${PROGRAM_PREFIX} runtime:type ${JSON.stringify(report.text)} --testID ${quoted(report.testID)}`
-  );
+  if (report.reason === 'no-handler') {
+    return explainNoTypeHandler(report);
+  }
   if (report.reason === 'no-submit-handler') {
     return {
       message: [
@@ -339,7 +352,11 @@ export function explainTypeFailure(report: RuntimeTypeJson): InteractFailure {
       suggestedCommand: `${PROGRAM_PREFIX} runtime:tree --testID ${quoted(report.testID)}`,
     };
   }
-  return failure;
+  return explainFailure(
+    report,
+    'runtime:type',
+    `${PROGRAM_PREFIX} runtime:type ${JSON.stringify(report.text)} --testID ${quoted(report.testID)}`
+  );
 }
 
 /**
@@ -359,7 +376,6 @@ function disabledPhrase(report: RuntimeTapJson | RuntimeTypeJson): string {
 function explainFailure(
   report: RuntimeTapJson | RuntimeTypeJson,
   command: string,
-  handlerProp: string,
   rerun: string
 ): InteractFailure {
   const tree = `${PROGRAM_PREFIX} runtime:tree --testID ${quoted(report.testID)}`;
@@ -415,25 +431,6 @@ function explainFailure(
         ].join('\n'),
         suggestedCommand: `${rerun} --force`,
       };
-    case 'no-handler': {
-      // @ref llp/0018 §Eight shipped decisions — friction run 7, F80. With several candidates and
-      // none of them carrying the prop, the answer used to be "pass --index": advice for choosing
-      // between two elements this command cannot drive either of. Both facts, in the order that
-      // decides what to do next.
-      const several = report.matched > 1;
-      return {
-        message: [
-          several
-            ? `None of the ${report.matched} elements carrying ${report.testID} has ${handlerProp}, so ${nothing(true)} (dev server ${report.devServerUrl}).`
-            : `The element carrying ${report.testID} has no ${handlerProp}, so ${nothing(true)} (dev server ${report.devServerUrl}).`,
-          several
-            ? `Why: ${report.matched} separate elements carry this testID and no fiber of any of them carries ${handlerProp}, nor does any of their ancestors — so --index would only choose between elements this command cannot drive. ${report.candidates.map((candidate) => `[${candidate.index}] ${candidate.component}${candidate.screen == null ? '' : ` on ${candidate.screen}`}`).join(', ')}.`
-            : `Why: no fiber of this element carries ${handlerProp}, and neither does any of its ancestors — ${report.component ?? 'the element'} is not something this command can drive.`,
-          `How: run "${tree}" for what ${several ? 'each of them does' : 'this element does'} carry, or "${PROGRAM_PREFIX} runtime:tree" for the elements on this screen that have a handler.`,
-        ].join('\n'),
-        suggestedCommand: tree,
-      };
-    }
     default:
       break;
   }
@@ -451,6 +448,69 @@ function explainFailure(
 
   return {
     message: `${capitalize(nothing(true))} (dev server ${report.devServerUrl}).`,
+    suggestedCommand: tree,
+  };
+}
+
+/** The matched elements of a refusal, each with its index. */
+function candidateList(candidates: RuntimeTapJson['candidates']): string {
+  return candidates
+    .map(
+      (candidate) =>
+        `[${candidate.index}] ${candidate.component}${candidate.screen == null ? '' : ` on ${candidate.screen}`}`
+    )
+    .join(', ');
+}
+
+/**
+ * A tap on an element with no `onPress` and no switch: a real touch is the route that works.
+ *
+ * @ref llp/0018-interaction-commands.rfc.md §A tap on a switch toggles it. Not `runtime:tree`:
+ * the agent has usually read the tree already, and that line sent it back in a loop (N2-38).
+ */
+function explainNoTapHandler(report: RuntimeTapJson, touch: TouchTarget): InteractFailure {
+  // With an --index, only that element is known to have no handler.
+  const refused =
+    report.index == null
+      ? report.candidates
+      : report.candidates.filter((candidate) => candidate.index === report.index);
+  const several = refused.length > 1;
+  const { open, press } = touchRoute(touch);
+  const eas = easTouchRoute(touch.appId);
+  const elsewhere =
+    touch.device == null
+      ? ` With several devices booted, add --udid <udid> or --serial <serial>. On an EAS session, run "${eas.open}" and "${eas.press}".`
+      : '';
+  return {
+    message: [
+      several
+        ? `None of the ${report.matched} elements carrying ${report.testID} has onPress or a switch, so nothing was tapped (dev server ${report.devServerUrl}).`
+        : `The element carrying ${report.testID} has no onPress and no switch, so nothing was tapped (dev server ${report.devServerUrl}).`,
+      `Why: this command calls onPress, or onValueChange(!value) where value is a boolean. No fiber of ${several ? 'these elements' : 'this element'} has either, and no ancestor has onPress: ${candidateList(refused)}.`,
+      `How: touch it through the device. Run "${open}", which prints the screen with @eN refs, then "${press}" with the ref of ${report.testID}.${elsewhere}`,
+    ].join('\n'),
+    suggestedCommand: open,
+  };
+}
+
+/** Typing into an element with no `onChangeText`. */
+function explainNoTypeHandler(report: RuntimeTypeJson): InteractFailure {
+  const tree = `${PROGRAM_PREFIX} runtime:tree --testID ${quoted(report.testID)}`;
+  // @ref llp/0018 §Eight shipped decisions — friction run 7, F80. With several candidates and
+  // none of them carrying the prop, the answer used to be "pass --index": advice for choosing
+  // between two elements this command cannot drive either of. Both facts, in the order that
+  // decides what to do next.
+  const several = report.matched > 1;
+  return {
+    message: [
+      several
+        ? `None of the ${report.matched} elements carrying ${report.testID} has onChangeText, so nothing was typed into ${report.testID} (dev server ${report.devServerUrl}).`
+        : `The element carrying ${report.testID} has no onChangeText, so nothing was typed into ${report.testID} (dev server ${report.devServerUrl}).`,
+      several
+        ? `Why: ${report.matched} separate elements carry this testID and no fiber of any of them carries onChangeText, nor does any of their ancestors — so --index would only choose between elements this command cannot drive. ${candidateList(report.candidates)}.`
+        : `Why: no fiber of this element carries onChangeText, and neither does any of its ancestors — ${report.component ?? 'the element'} is not something this command can drive.`,
+      `How: run "${tree}" for what ${several ? 'each of them does' : 'this element does'} carry, or "${PROGRAM_PREFIX} runtime:tree" for the elements on this screen that have a handler.`,
+    ].join('\n'),
     suggestedCommand: tree,
   };
 }
@@ -543,14 +603,20 @@ export function diffSnapshots(
   const second = keyed(after);
   const added: TreeNodeJson[] = [];
   const removed: TreeNodeJson[] = [];
-  const changedText: { key: string; before: string | null; after: string | null }[] = [];
+  const changedText: TapVerifyJson['changedText'] = [];
+  const changedValue: TapVerifyJson['changedValue'] = [];
 
   for (const [key, node] of second) {
     const was = first.get(key);
     if (!was) {
       added.push(node);
-    } else if (was.text !== node.text) {
-      changedText.push({ key, before: was.text, after: node.text });
+    } else {
+      if (was.text !== node.text) {
+        changedText.push({ key, before: was.text, after: node.text });
+      }
+      if (was.value !== node.value) {
+        changedValue.push({ key, before: was.value, after: node.value });
+      }
     }
   }
   for (const [key, node] of first) {
@@ -561,9 +627,11 @@ export function diffSnapshots(
 
   return {
     waitedMs,
-    changed: added.length > 0 || removed.length > 0 || changedText.length > 0,
+    changed:
+      added.length > 0 || removed.length > 0 || changedText.length > 0 || changedValue.length > 0,
     added,
     removed,
     changedText,
+    changedValue,
   };
 }

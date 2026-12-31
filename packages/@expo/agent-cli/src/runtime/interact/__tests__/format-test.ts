@@ -12,6 +12,7 @@ import {
   formatTree,
   formatType,
 } from '../format';
+import { easCommandPrefix } from '../../../utils/easCli';
 import type { RuntimeTapJson, RuntimeTreeJson, RuntimeTypeJson, TreeNodeJson } from '../types';
 
 function node(overrides: Partial<TreeNodeJson> = {}): TreeNodeJson {
@@ -22,6 +23,7 @@ function node(overrides: Partial<TreeNodeJson> = {}): TreeNodeJson {
     accessibilityRole: null,
     text: null,
     placeholder: null,
+    value: null,
     handlers: ['onPress'],
     interactive: true,
     disabled: false,
@@ -98,6 +100,7 @@ function tap(overrides: Partial<RuntimeTapJson> = {}): RuntimeTapJson {
       reason: null,
     },
     ok: true,
+    toggledTo: null,
     verify: null,
     followups: [],
     untrusted: ['component', 'handlerOn', 'candidates', 'threw', 'verify'],
@@ -285,6 +288,7 @@ describe(formatTap, () => {
           added: [node({ component: 'RCTText', testID: null, text: 'a new note' })],
           removed: [],
           changedText: [{ key: 'note-input', before: 'a new note', after: '' }],
+          changedValue: [],
         },
       })
     );
@@ -295,12 +299,23 @@ describe(formatTap, () => {
 
   it(`says --verify saw nothing change, which is a real answer`, () => {
     const output = formatTap(
-      tap({ verify: { waitedMs: 1000, changed: false, added: [], removed: [], changedText: [] } })
+      tap({
+        verify: {
+          waitedMs: 1000,
+          changed: false,
+          added: [],
+          removed: [],
+          changedText: [],
+          changedValue: [],
+        },
+      })
     );
 
     expect(output).toMatch(/nothing.*chang|no.*chang/i);
   });
 });
+
+const NO_DEVICE = { device: null, appId: null };
 
 describe(explainTapFailure, () => {
   it.each([
@@ -308,7 +323,6 @@ describe(explainTapFailure, () => {
     ['ambiguous', /--index/, 'npx @expo/agent-cli runtime:tap row --index 0'],
     ['index-out-of-range', /--index/, 'npx @expo/agent-cli runtime:tree --testID row'],
     ['disabled', /--force/, 'npx @expo/agent-cli runtime:tap row --force'],
-    ['no-handler', /handler/i, 'npx @expo/agent-cli runtime:tree --testID row'],
   ])(`explains %p and names a command that recovers it`, (reason, matcher, suggestion) => {
     const failure = explainTapFailure(
       tap({
@@ -317,7 +331,8 @@ describe(explainTapFailure, () => {
         called: false,
         matched: reason === 'no-match' ? 0 : 2,
         ok: false,
-      })
+      }),
+      NO_DEVICE
     );
 
     expect(failure.message).toMatch(matcher);
@@ -326,14 +341,17 @@ describe(explainTapFailure, () => {
 
   it(`quotes a testID only when a shell would split it`, () => {
     expect(
-      explainTapFailure(tap({ testID: 'a row', reason: 'ambiguous', matched: 2, ok: false }))
-        .suggestedCommand
+      explainTapFailure(
+        tap({ testID: 'a row', reason: 'ambiguous', matched: 2, ok: false }),
+        NO_DEVICE
+      ).suggestedCommand
     ).toBe('npx @expo/agent-cli runtime:tap "a row" --index 0');
   });
 
   it(`points a run that found nothing on the focused screen at --all-screens`, () => {
     const failure = explainTapFailure(
-      tap({ reason: 'no-match', matched: 0, called: false, ok: false, focusedScreen: 'notes' })
+      tap({ reason: 'no-match', matched: 0, called: false, ok: false, focusedScreen: 'notes' }),
+      NO_DEVICE
     );
 
     expect(failure.message).toContain('--all-screens');
@@ -354,6 +372,54 @@ describe(formatType, () => {
     expect(formatType(typed({ submitted: true, submitHandlerOn: 'TextInput' }))).toMatch(
       /onSubmitEditing/
     );
+  });
+});
+
+// @ref llp/0018-interaction-commands.rfc.md §A tap on a switch toggles it. With several simulators
+// booted, a bare agent-device command refuses as ambiguous, so the route names the scoped device.
+describe('the touch route of a tap with no handler', () => {
+  it.each([
+    {
+      device: { backend: 'local-ios' as const, udid: 'SIM-1', name: 'agent-cli 1' },
+      route: 'npx agent-device@latest open dev.app --udid SIM-1',
+    },
+    {
+      device: { backend: 'local-android' as const, serial: 'emulator-5554' },
+      route: 'npx agent-device@latest open dev.app --serial emulator-5554',
+    },
+    {
+      device: { backend: 'cloud' as const, deviceId: 'sess-1' },
+      route: `${easCommandPrefix()} simulator:exec npx agent-device@latest open dev.app`,
+    },
+  ])(`opens the app on $device.backend`, ({ device, route }) => {
+    const failure = explainTapFailure(tap({ reason: 'no-handler', called: false, ok: false }), {
+      device,
+      appId: 'dev.app',
+    });
+
+    expect(failure.suggestedCommand).toBe(route);
+  });
+
+  it(`names only the element that --index chose, because another one can have a handler`, () => {
+    const { message } = explainTapFailure(
+      tap({
+        testID: 'row',
+        reason: 'no-handler',
+        called: false,
+        ok: false,
+        matched: 2,
+        index: 1,
+        candidates: [
+          { index: 0, component: 'Pressable', screen: null, handler: 'onPress' },
+          { index: 1, component: 'View', screen: null, handler: null },
+        ],
+      }),
+      NO_DEVICE
+    );
+
+    expect(message).toContain('The element carrying row has no onPress and no switch');
+    expect(message).toContain('[1] View');
+    expect(message).not.toContain('[0] Pressable');
   });
 });
 
@@ -459,6 +525,7 @@ describe(diffSnapshots, () => {
       added: [],
       removed: [],
       changedText: [],
+      changedValue: [],
     });
   });
 

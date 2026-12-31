@@ -5,7 +5,16 @@
 // chains. `runtime:tree` in particular ends exactly where `runtime:tap <testID>` begins, and the
 // testID it should name is one the walk has already read.
 
-import { buildTapFollowUps, buildTreeFollowUps, buildTypeFollowUps } from '../interact';
+import {
+  buildTapFollowUps,
+  buildTreeFollowUps,
+  buildTypeFollowUps,
+  type TreeFollowUpNode,
+} from '../interact';
+
+function node(overrides: Partial<TreeFollowUpNode>): TreeFollowUpNode {
+  return { testID: null, handlers: [], disabled: false, value: null, ...overrides };
+}
 
 function ids(followups: { id: string }[]): string[] {
   return followups.map((followup) => followup.id);
@@ -17,9 +26,9 @@ function commands(followups: { command: string }[]): string[] {
 
 describe(buildTreeFollowUps, () => {
   const screenNodes = [
-    { testID: 'name-input', handlers: ['onChangeText'], disabled: false },
-    { testID: 'inc-btn', handlers: ['onPress'], disabled: false },
-    { testID: 'disabled-btn', handlers: ['onPress'], disabled: true },
+    node({ testID: 'name-input', handlers: ['onChangeText'] }),
+    node({ testID: 'inc-btn', handlers: ['onPress'] }),
+    node({ testID: 'disabled-btn', handlers: ['onPress'], disabled: true }),
   ];
 
   it(`names a testID the walk actually found, not a placeholder`, () => {
@@ -31,7 +40,7 @@ describe(buildTreeFollowUps, () => {
 
   it(`never suggests tapping an element the app reports as disabled`, () => {
     const followups = buildTreeFollowUps({
-      nodes: [{ testID: 'disabled-btn', handlers: ['onPress'], disabled: true }],
+      nodes: [node({ testID: 'disabled-btn', handlers: ['onPress'], disabled: true })],
       testID: null,
       platform: null,
     });
@@ -64,7 +73,7 @@ describe(buildTreeFollowUps, () => {
 
   it(`taps the element a --testID run was about`, () => {
     const followups = buildTreeFollowUps({
-      nodes: [{ testID: 'inc-btn', handlers: ['onPress'], disabled: false }],
+      nodes: [node({ testID: 'inc-btn', handlers: ['onPress'] })],
       testID: 'inc-btn',
       platform: null,
     });
@@ -74,7 +83,7 @@ describe(buildTreeFollowUps, () => {
 
   it(`quotes a testID a shell would split`, () => {
     const followups = buildTreeFollowUps({
-      nodes: [{ testID: 'add note', handlers: ['onPress'], disabled: false }],
+      nodes: [node({ testID: 'add note', handlers: ['onPress'] })],
       testID: null,
       platform: null,
     });
@@ -87,6 +96,7 @@ describe(buildTapFollowUps, () => {
   it(`offers the proof the run did not ask for`, () => {
     const followups = buildTapFollowUps({
       testID: 'inc-btn',
+      toggled: false,
       verified: false,
       changed: null,
       platform: null,
@@ -96,9 +106,25 @@ describe(buildTapFollowUps, () => {
     expect(followups[0]!.why).toMatch(/proof|changed/i);
   });
 
+  it(`reads the switch after a toggle, because a second tap toggles it back`, () => {
+    const followups = buildTapFollowUps({
+      testID: 'reminders',
+      toggled: true,
+      verified: false,
+      changed: null,
+      platform: 'ios',
+    });
+
+    expect(commands(followups)[0]).toBe(
+      'npx @expo/agent-cli runtime:tree --testID reminders --ios'
+    );
+    expect(commands(followups).join()).not.toContain('runtime:tap');
+  });
+
   it(`asks about errors when the tap was verified and nothing changed`, () => {
     const followups = buildTapFollowUps({
       testID: 'inc-btn',
+      toggled: false,
       verified: true,
       changed: false,
       platform: null,
@@ -111,6 +137,7 @@ describe(buildTapFollowUps, () => {
   it(`reads the screen it changed when the diff saw something`, () => {
     const followups = buildTapFollowUps({
       testID: 'inc-btn',
+      toggled: false,
       verified: true,
       changed: true,
       platform: 'ios',

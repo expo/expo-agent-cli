@@ -156,6 +156,12 @@ describe('the flags this CLI writes onto a command line', () => {
     // clonefile and produced a matching destination on APFS.
     // npm 10 and 11 report effective tree settings via npm config list --json.
     // Verified against published eas-cli 28.0.0: whoami --json returned signed-out at exit 1.
+    //
+    // The three `src/runtime/interact/touchRoute.ts` rows are `agent-device`'s, on the commands that
+    // a refused `runtime:tap` prints [observed — live, 2026-12-31, agent-device 0.22.12:
+    // `open dev.expo.easexample --udid <udid>` and `--serial emulator-5554` printed the screen with
+    // its refs, and `press @e10 --settle` toggled a switch; each exited 0]. `open --foreground`
+    // answered `Unknown flag` and exited 1.
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
@@ -199,9 +205,12 @@ describe('the flags this CLI writes onto a command line', () => {
           "--pretty  src/typecheck/checkAsync.ts",
           "--project  src/deploy/launchCli.ts",
           "--sdk  src/docs/autoSync.ts",
+          "--serial  src/runtime/interact/touchRoute.ts",
+          "--settle  src/runtime/interact/touchRoute.ts",
           "--template  src/new/createExpo.ts",
           "--type  src/config/introspectAsync.ts",
           "--type  src/impact/runtimeVersion.ts",
+          "--udid  src/runtime/interact/touchRoute.ts",
           "--verbose  src/doctor/checkAsync.ts",
           "--wait-ready  src/smoke/deps/startArgs.ts",
           "--yes  src/device/expoGoVersion.ts",

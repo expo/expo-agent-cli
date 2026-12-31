@@ -239,17 +239,70 @@ const PRELUDE = `
   function findHandler(group, prop) {
     for (var i = 0; i < group.length; i++) {
       var p = propsOf(group[i].f);
-      if (p && typeof p[prop] === 'function') return { f: group[i].f, outside: false };
+      if (p && typeof p[prop] === 'function') return { f: group[i].f, outside: false, prop: prop };
     }
     var probe = group[group.length - 1].f['return'];
     var up = 0;
     while (probe && up < ${MAX_HANDLER_WALK_UP}) {
       var pp = propsOf(probe);
-      if (pp && typeof pp[prop] === 'function') return { f: probe, outside: true };
+      if (pp && typeof pp[prop] === 'function') return { f: probe, outside: true, prop: prop };
       probe = probe['return'];
       up++;
     }
     return null;
+  }
+
+  /**
+   * The element's switch: its state, and the fiber whose \`onValueChange\` a touch calls.
+   *
+   * That is the deepest one with a boolean \`value\` on it or below it: a component around a switch
+   * can take the same props and call its own callback with other arguments. A host view with no
+   * \`onChange\` gives its event to \`onValueChange\` (@expo/ui of SDK 54). That function takes no
+   * boolean, so it is only the last choice.
+   *
+   * A \`Switch\` with no \`value\` shows as off, and only its host view says so: in \`value\` on iOS,
+   * in \`on\` on Android. \`f\` is null for a switch that only shows a state, which its host view has.
+   */
+  function findSwitch(group) {
+    var found = null;
+    var state = null;
+    var shown = null;
+    var takesValue = false;
+    var eventHandler = null;
+    for (var i = group.length - 1; i >= 0; i--) {
+      var p = propsOf(group[i].f);
+      if (!p) continue;
+      var host = isHost(group[i].f);
+      var own = typeof p.value === 'boolean' ? p.value : p.on;
+      if (typeof own === 'boolean') {
+        state = own;
+        if (host) shown = own;
+      }
+      if (typeof p.onValueChange !== 'function') continue;
+      takesValue = true;
+      if (host && typeof p.onChange !== 'function') eventHandler = p.onValueChange;
+      if (state == null) continue;
+      found = { f: group[i].f, state: state };
+      if (p.onValueChange !== eventHandler) return found;
+    }
+    if (takesValue || shown == null) return found;
+    return { f: null, state: shown };
+  }
+
+  /**
+   * What \`runtime:tap\` calls: the group's \`onPress\`, else its switch, else an ancestor's \`onPress\`.
+   *
+   * Never an ancestor's switch: a touch on a switch in a pressable row does not press the row
+   * (llp/0018-interaction-commands.rfc.md §A tap on a switch toggles it).
+   */
+  function findTapHandler(group) {
+    var press = findHandler(group, 'onPress');
+    if (press && !press.outside) return press;
+    var control = findSwitch(group);
+    if (control && control.f) {
+      return { f: control.f, outside: false, prop: 'onValueChange', next: !control.state };
+    }
+    return press;
   }
 
   /**
@@ -338,8 +391,15 @@ const PRELUDE = `
     return p && typeof p.placeholder === 'string' ? p.placeholder : null;
   }
 
+  /** The fibers of the element under one fiber. A fiber with no testID is its own element. */
+  function elementOf(f) {
+    var target = testIDOf(f);
+    return target == null ? [{ f: f, d: 0 }] : groupOf(f, target);
+  }
+
   /** One node of the report, as both the tree and the verify snapshot project it. */
-  function project(f, depth, screen) {
+  function project(f, depth, screen, group) {
+    var control = findSwitch(group);
     var p = propsOf(f);
     var handlers = handlersOf(f);
     var disabled = disabledOn(f);
@@ -353,6 +413,7 @@ const PRELUDE = `
           : p && typeof p.role === 'string' ? p.role : null,
       text: textOf(f),
       placeholder: placeholderOf(f),
+      value: control ? control.state : null,
       handlers: handlers,
       interactive: handlers.length > 0,
       disabled: disabled != null,
@@ -379,11 +440,10 @@ const PRELUDE = `
    * identifies it, and a node with a handler and no testID is only reachable through this listing.
    */
   function projectElement(entry) {
-    var node = project(entry.f, entry.d, entry.s);
-    var target = node.testID;
-    if (target == null) return node;
+    var group = elementOf(entry.f);
+    var node = project(entry.f, entry.d, entry.s, group);
+    if (node.testID == null) return node;
 
-    var group = groupOf(entry.f, target);
     node.groupSize = group.length;
     var found = [];
     for (var i = 0; i < group.length; i++) {
@@ -503,28 +563,29 @@ export function buildTreeExpression({
       var element = elements[mi];
       var group = groupOf(element.f, TARGET);
       var disabled = groupDisabledOn(group);
-      var handler = null;
-      var handlerName = null;
+      // The tap's own search first, so this row names the handler that a tap calls.
+      var handler = findTapHandler(group);
       for (var hi = 0; hi < HANDLER_PROPS.length && !handler; hi++) {
         handler = findHandler(group, HANDLER_PROPS[hi]);
-        if (handler) handlerName = HANDLER_PROPS[hi];
       }
       matches.push({
         index: mi,
         component: nameOf(element.f),
         screen: element.s,
         groupSize: group.length,
-        handler: handlerName,
+        handler: handler ? handler.prop : null,
         handlerOn: handler ? nameOf(handler.f) : null,
         handlerOutsideMatch: handler ? handler.outside : null,
         disabled: disabled != null,
         disabledOn: disabled ? disabled.on : null
       });
-      // The element's own subtree, so "what is inside this button" is answerable in one call. The
-      // match itself is always reported, whatever the projection says about it.
+      // The element's row, then its own subtree, so "what is inside this button" is answerable in
+      // one call.
+      nodes.push(projectElement(element));
       walkSubtree(element.f, function (f, d) {
-        var subNode = project(f, element.d + d, element.s);
-        if (d === 0 || keep(subNode, FULL)) nodes.push(subNode);
+        if (d === 0) return;
+        var subNode = project(f, element.d + d, element.s, elementOf(f));
+        if (keep(subNode, FULL)) nodes.push(subNode);
       });
     }
   }
@@ -588,13 +649,14 @@ export interface CallExpressionOptions {
 /**
  * The fixed part of a tap or a type: find the element, refuse what should be refused, report.
  *
- * @param prop the handler prop this command calls.
+ * @param finder JavaScript source of a function from a group to its handler, or null.
  * @param extraFields report keys the command adds, in the same object literal as the shared ones —
  * so a run that stops at "no match" still answers with the whole key set, which is what lets a
  * caller read one field without checking whether it is there (llp/0006 §Output contract).
  */
-function callPrologue(prop: string, extraFields: string = ''): string {
+function callPrologue(finder: string, extraFields: string = ''): string {
   return `${PRELUDE}
+  var findFor = ${finder};
   var TARGET = TESTID;
   var report = {
     supported: true,
@@ -633,13 +695,13 @@ function callPrologue(prop: string, extraFields: string = ''): string {
   // command calls, and --index 0 would have failed for a different reason (F80).
   var candidatesWithHandler = 0;
   for (var ci = 0; ci < elements.length; ci++) {
-    var candidateHandler = findHandler(groupOf(elements[ci].f, TARGET), ${JSON.stringify(prop)});
+    var candidateHandler = findFor(groupOf(elements[ci].f, TARGET));
     if (candidateHandler) candidatesWithHandler++;
     report.candidates.push({
       index: ci,
       component: nameOf(elements[ci].f),
       screen: elements[ci].s,
-      handler: candidateHandler ? ${JSON.stringify(prop)} : null
+      handler: candidateHandler ? candidateHandler.prop : null
     });
   }
 
@@ -678,18 +740,18 @@ function callPrologue(prop: string, extraFields: string = ''): string {
     return report;
   }
 
-  var found = findHandler(group, ${JSON.stringify(prop)});
+  var found = findFor(group);
   if (!found) {
     report.reason = 'no-handler';
     return report;
   }
-  report.handler = ${JSON.stringify(prop)};
+  report.handler = found.prop;
   report.handlerOn = nameOf(found.f);
   report.handlerOutsideMatch = found.outside;
 `;
 }
 
-/** The `runtime:tap` expression: find the element, then call its `onPress`. */
+/** The `runtime:tap` expression: find the element, then call its `onPress` or toggle its switch. */
 export function buildTapExpression({
   testID,
   index,
@@ -701,10 +763,15 @@ export function buildTapExpression({
   var INDEX = ${literal(index)};
   var ALL_SCREENS = ${literal(allScreens)};
   var FORCE = ${literal(force)};
-${callPrologue('onPress')}
+${callPrologue('findTapHandler', ',\n    toggledTo: null')}
   report.called = true;
   try {
-    found.f.memoizedProps.onPress(syntheticEvent('press'));
+    if (found.prop === 'onValueChange') {
+      report.toggledTo = found.next;
+      found.f.memoizedProps.onValueChange(found.next);
+    } else {
+      found.f.memoizedProps.onPress(syntheticEvent('press'));
+    }
   } catch (err) {
     report.threw = describeThrow(err);
   }
@@ -735,7 +802,10 @@ export function buildTypeExpression({
   var FORCE = ${literal(force)};
   var TEXT = ${literal(text)};
   var SUBMIT = ${literal(submit)};
-${callPrologue('onChangeText', ',\n    submitted: false,\n    submitHandlerOn: null')}
+${callPrologue(
+  "function (group) { return findHandler(group, 'onChangeText'); }",
+  ',\n    submitted: false,\n    submitHandlerOn: null'
+)}
   report.called = true;
   try {
     found.f.memoizedProps.onChangeText(TEXT);
