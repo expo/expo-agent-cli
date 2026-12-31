@@ -390,7 +390,9 @@ function listOtherModuleDirs(projectRoot: string): string[] {
   const directories = [autolinking, autolinking?.ios, autolinking?.apple, autolinking?.android]
     .flatMap((options) => [options?.nativeModulesDir, options?.searchPaths])
     .flatMap((value) => collectStrings(value))
-    .filter((dir) => path.resolve(projectRoot, dir) !== path.join(projectRoot, LOCAL_MODULES_DIR))
+    .filter(
+      (dir) => path.resolve(projectRoot, dir) !== path.resolve(projectRoot, LOCAL_MODULES_DIR)
+    )
     .filter((dir) => path.basename(dir) !== 'node_modules');
   return [...new Set(directories)];
 }
