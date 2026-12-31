@@ -31,7 +31,7 @@ const TARGET_SETTLE_POLL_MS = 500;
 // reachable host for a pinned URL. A failed device lookup is not kept, so this one looks again.
 async function openRoute(
   ctx: SmokeDepsContext,
-  ...[route, devServerUrl, attachBudgetMs, expoGoProjectOpen]: Parameters<SmokeDeps['openRoute']>
+  ...[route, devServerUrl, attachBudgetMs, appReplaced]: Parameters<SmokeDeps['openRoute']>
 ): ReturnType<SmokeDeps['openRoute']> {
   const { projectRoot, options } = ctx;
   const lookup = await ctx.deviceAsync();
@@ -43,13 +43,13 @@ async function openRoute(
     devServerUrl,
     devServerUrlSource: options.devServerUrl == null ? 'discovered' : 'flag',
     // With no `--route`, the caller named no route to check, and a project can have no `/`.
-    routeCheck: options.routeCheck && options.route != null,
+    routeCheck: options.routeCheck && route != null,
     command: 'smoke',
     cloud: ctx.cloudRoute.current,
     // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it.
     // The budget turns this open into a load.
     confirmAttachMs: attachBudgetMs,
-    expoGoProjectOpen,
+    appReplaced,
   });
 }
 

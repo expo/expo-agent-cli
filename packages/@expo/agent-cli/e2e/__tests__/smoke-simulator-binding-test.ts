@@ -266,8 +266,7 @@ describe.skipIf(process.platform !== 'darwin').concurrent('@expo/agent-cli smoke
         ['simctl', 'openurl', udid, origin + '/--/?'],
       ]);
       expect(readEvents(eventsPath).filter((event) => event._e === 'cli:navigate')).toMatchObject([
-        { route: null, url: origin },
-        { route: '/', url: origin + '/--/?' },
+        { route: '/', launchUrl: origin, url: origin + '/--/?' },
       ]);
       for (const scheme of ['exp', 'exps']) {
         expect(calls.slice(installAt + 1, openAt)).toContainEqual([

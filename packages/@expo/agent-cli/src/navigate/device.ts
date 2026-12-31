@@ -55,6 +55,11 @@ export interface NavigateDevice {
    * device probe and then spawning a bare `adb` for the deep link (`src/device/adb.ts`).
    */
   adb?: AdbResolution;
+  /**
+   * The controller session that holds this EAS device, when a verb of this run found one. Each later
+   * verb has to name it.
+   */
+  controllerSession?: string;
 }
 
 /** A bound device as the deep-link ladder drives it. */

@@ -64,10 +64,10 @@ describe(`${runSmokePhasesAsync.name} and installing the app`, () => {
         expect(installApp).toHaveBeenCalledWith(onto);
         expect(statusOf(run, 'install-app')).toBe('ok');
         expect(openRoute).toHaveBeenCalledWith(
-          '/',
+          null,
           'http://127.0.0.1:8081',
           expect.any(Number),
-          'project-only'
+          true
         );
         expect(reasonOf(run, 'app')).toContain('to connect one');
         expect(reloadApp).not.toHaveBeenCalled();
@@ -147,7 +147,7 @@ describe(`${runSmokePhasesAsync.name} and installing the app`, () => {
     const run = await runSmokePhasesAsync(
       deps({
         ...installs({ replaced: '54.0.7' }),
-        openRoute: async () => opened({ expoGoProjectOpen: 'project-then-route', exitCode: 115 }),
+        openRoute: async () => opened({ exitCode: 115 }),
       }),
       options({ bootstrap: true, route: '/explore' })
     );

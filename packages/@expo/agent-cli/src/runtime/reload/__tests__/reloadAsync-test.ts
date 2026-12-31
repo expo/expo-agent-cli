@@ -19,6 +19,7 @@ import { explainReloadFailure } from '../report';
 import { reloadOverDevServerAsync } from '../rungOne';
 import type { ReloadOptions } from '../resolveOptions';
 import { unwrapGuardedExec } from '../../../device/cloudCommand';
+import { automationConnectUrl, expoGoConnectUrl } from '../../../navigate/connectUrl';
 import { lockInfo } from '../../../devLock/__tests__/fakeLock';
 import { mockPlatform } from '../../../utils/__tests__/mockPlatform';
 import { printed } from '../../../utils/__tests__/printed';
@@ -633,7 +634,23 @@ describe(reloadAsync, () => {
     expect(error.code).toBe('NO_DEV_SERVER');
   });
 
-  it(`should open the route once the app is back`, async () => {
+  it.each<{ name: string; link: SpawnAnswer; exitCode: number; url: string | null; said: string }>([
+    {
+      name: 'opens the route once the app is back',
+      link: { stdout: '' },
+      exitCode: EXIT_OK,
+      // The app that came back is Expo Go, so the link is the one that Expo Go takes.
+      url: 'exp://127.0.0.1:8081/--/notes',
+      said: '',
+    },
+    {
+      name: 'reports a reload whose route the device refused, and does not call it a success',
+      link: { exitCode: 194, stderr: 'Simulator device failed to open the URL' },
+      exitCode: EXIT_OUTCOME_TIMEOUT,
+      url: null,
+      said: 'The app was reloaded, and /notes was not opened.',
+    },
+  ])('$name', async ({ link, exitCode, url, said }) => {
     writeProject({
       [`${projectRoot}/package.json`]: JSON.stringify({
         name: 'demo',
@@ -647,17 +664,18 @@ describe(reloadAsync, () => {
       [`${projectRoot}/app/notes.tsx`]: '',
     });
     mockConnect(mockReloadingDevServer().socket);
-    mockSpawnQueue([{ stdout: BOOTED_SIMULATOR }, { stdout: '' }]);
+    mockSpawnQueue([{ stdout: BOOTED_SIMULATOR }, link]);
 
     await expect(reloadAsync(projectRoot, options({ route: '/notes', json: true }))).resolves.toBe(
-      EXIT_OK
+      exitCode
     );
     expect(JSON.parse(printed())).toMatchObject({
+      reloaded: true,
       route: '/notes',
-      // The app that came back is Expo Go, which opens no other scheme.
-      url: 'exp://127.0.0.1:8081/--/notes',
+      url,
       routeCheck: { checked: true, ok: true, matched: '/notes' },
     });
+    expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toContain(said);
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Verifying the route — a reload that lands on the
@@ -1038,6 +1056,8 @@ describe('reloading an app on a cloud simulator session', () => {
     ],
   });
 
+  const expoGoLoadLink = (host: string) => automationConnectUrl(expoGoConnectUrl(host), true);
+
   const BUNDLED_LINE = 'iOS Bundled 812ms node_modules/expo-router/entry.js (943 modules)';
 
   function writeCloudProject({ log = ['Starting project at /project'] }: { log?: string[] } = {}) {
@@ -1182,13 +1202,13 @@ describe('reloading an app on a cloud simulator session', () => {
       verifiedBy: 'dev-server-bundle',
       platform: 'ios',
       deviceId: 'session-1',
-      url: 'exp://tunnel.example/--/?',
+      url: expoGoLoadLink('tunnel.example'),
       bundlesAfterReload: { observed: true, count: 1, line: BUNDLED_LINE },
     });
     const commands = spawnedCommands();
     expect(commands[1]).toContain('open host.exp.Exponent --platform ios --relaunch');
     expect(commands[1]).not.toContain('exp://');
-    expect(commands[2]).toContain('open exp://tunnel.example/--/? --platform ios');
+    expect(commands[2]).toContain(`open ${expoGoLoadLink('tunnel.example')} --platform ios`);
     expect(commands.join('\n')).not.toContain('agent-device@latest close');
   });
 
@@ -1208,6 +1228,43 @@ describe('reloading an app on a cloud simulator session', () => {
       reloadAsync(projectRoot, cloudOptions({ json: true, timeoutMs: 8000 }))
     ).resolves.toBe(EXIT_OK);
     expect(JSON.parse(printed()).waitedMs).toBeLessThan(4000);
+  });
+
+  // Expo Go for iOS runs the project on a session and never attaches, so no wait can see it load.
+  it(`opens the route in an app that never attaches, long before --timeout ends`, async () => {
+    // The file reads need the real event loop.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      writeCloudProject();
+      mockDevServer([]);
+      mockConnect(fakeSocket([{}]).socket);
+      const ok = { stdout: '{"success":true}' };
+      mockSpawnQueueThen(
+        [{ stdout: SESSION_LISTING }, ok, ok, ok, { stdout: 'No alert visible' }, ok],
+        appendBundledLine
+      );
+      const startedAt = Date.now();
+      let tookMs: number | null = null;
+      const reload = reloadAsync(
+        projectRoot,
+        cloudOptions({ json: true, route: '/notes', routeCheck: false, timeoutMs: 180_000 })
+      ).finally(() => (tookMs = Date.now() - startedAt));
+      while (tookMs == null) {
+        await vi.advanceTimersByTimeAsync(100);
+        await new Promise(setImmediate);
+      }
+
+      await expect(reload).resolves.toBe(EXIT_OK);
+      expect(tookMs).toBeLessThan(45_000);
+      expect(JSON.parse(printed())).toMatchObject({
+        reloaded: true,
+        appsConnected: 0,
+        url: 'exp://tunnel.example/--/notes',
+      });
+      expect(spawnedCommands().at(-1)).toContain('open exp://tunnel.example/--/notes');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The deep link is the half that puts the app on the project, so a refusal there is its own
@@ -1257,7 +1314,7 @@ describe('reloading an app on a cloud simulator session', () => {
     await expect(
       reloadAsync(projectRoot, cloudOptions({ json: true, devServerUrl: null }))
     ).resolves.toBe(EXIT_OK);
-    expect(JSON.parse(printed()).url).toBe('exp://chx3ba8-alice-8303.exp.direct/--/?');
+    expect(JSON.parse(printed()).url).toBe(expoGoLoadLink('chx3ba8-alice-8303.exp.direct'));
   });
 
   // The broadcast is asked and never sent, and the reason is the observation rather than an

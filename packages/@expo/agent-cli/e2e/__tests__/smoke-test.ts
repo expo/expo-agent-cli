@@ -20,7 +20,7 @@ import {
   holdLockForAsync,
   readEvents,
 } from '../utils';
-import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import { DETACHED_LOG_PATH } from '../detachUtils';
 import { startStubDevServerAsync, STUB_MANIFEST_ERROR } from '../stubDevServer';
 import {
@@ -30,7 +30,6 @@ import {
 import {
   SIMULATOR_UDID,
   EXPO_GO_TARGET,
-  DEV_BUILD_TARGET,
   installStubXcrunAsync,
   installStubAdbAsync,
   writeRoutesAsync,
@@ -323,31 +322,6 @@ describe.concurrent('@expo/agent-cli smoke', () => {
         expect(phaseOf(report, id)).toMatchObject({ status: 'skipped' });
       }
     });
-  });
-
-  // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it
-  it('opens the dev-client loading link before the route link', async () => {
-    const projectRoot = await setupFixtureAsync('dev-client-fresh-app');
-    const readXcrun = await installStubXcrunAsync(projectRoot);
-
-    const { stub } = await runSmokeAsync(
-      projectRoot,
-      // A generous budget: the ladder opens the loading link only while budget is left, and the
-      // install alone can take most of a short one on a loaded machine.
-      ['--ios', '--json', '--no-screenshot', '--window', '100ms', '--timeout', '60s'],
-      {
-        targets: [runtimeTarget('1', DEV_BUILD_TARGET)],
-        targetsAppearWithFile: appStartedMarkerPath(projectRoot),
-        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
-      }
-    );
-
-    const opens = readXcrun()
-      .filter((argv) => argv[1] === 'openurl')
-      .map((argv) => argv[3]);
-    expect(opens[0]).toContain('?__expo_url=');
-    expect(opens[0]).toContain(encodeURIComponent(stub.url));
-    expect(opens[1]).toBe('exp+dev-client-fresh-app://');
   });
 
   describe('the entry bundle', () => {

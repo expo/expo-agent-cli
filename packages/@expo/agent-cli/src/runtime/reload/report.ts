@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { cloudExecCommand } from '../../device/cloudSimulator';
 import * as Log from '../../log';
+import { navigateCommand } from '../../navigate/resolveOptions';
 import { type NativePlatform, type PlanPlatform } from '../../plan/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import { smokeCommand, statedSmokePlatform } from '../../smoke/suggest';
@@ -263,6 +264,17 @@ function explainBrokenBundle(error: ReloadResultJson['bundle']['error']): string
     ),
     'Fix the reported build error and run this command again. The dev server rebuilds on save.',
     'Pass --no-bundle-check to reload the currently served bundle anyway.',
+  ].join('\n');
+}
+
+/** The what / why / how for a reload that worked and a `--route` that was not opened. */
+export function explainRouteNotOpened(route: string, why: string, options: ReloadOptions): string {
+  const cloud = options.cloud ? 'required' : 'off';
+  const navigate = navigateCommand({ ...options, route, cloud });
+  return [
+    chalk.red(`The app was reloaded, and ${route} was not opened.`),
+    `Why: ${why}.`,
+    `How: run "${navigate}".`,
   ].join('\n');
 }
 

@@ -31,8 +31,12 @@ import {
 } from '../utils';
 import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync } from '../stubDevServer';
+import { automationConnectUrl, expoGoConnectUrl } from '../../src/navigate/connectUrl';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import { BOOTED_SIMULATOR, bindingFixture, installStubXcrunAsync } from './installedAppStubs';
+
+/** The link that loads the project in Expo Go on a session, through the stub tunnel. */
+const EXPO_GO_LOAD_LINK = automationConnectUrl(expoGoConnectUrl('stub-tunnel.example'), true);
 
 /** A debugger target that looks like Expo Go, which its app id alone places on iOS. */
 const EXPO_GO_TARGET = {
@@ -440,9 +444,10 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
   });
 
   // The other half, and the one that keeps this inside llp/0008: an alert this command did not
-  // cause is not this command's to answer. `alert get` finding nothing is the common case — the
-  // controller refuses it outright — and no `accept` may follow.
-  it(`accepts nothing when the device has no alert on it`, async () => {
+  // cause is not this command's to answer. `alert get` finding nothing is the common case, and no
+  // `accept` may follow. The controller exited 1 for it once, and now exits 0 with a sentence
+  // [observed — agent-device 0.22.21 on an EAS iOS session, 2027-01-01].
+  it.each([undefined, 'No alert visible'])(`accepts nothing with no alert (%s)`, async (answer) => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
     const stub = await startStubDevServerAsync({
@@ -461,7 +466,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
       const result = await executeAgentCliAsync(
         projectRoot,
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
-        { reject: false }
+        { reject: false, env: { STUB_SIM_ALERT: answer } }
       );
 
       const verbs = easInvocations(projectRoot)
@@ -932,7 +937,7 @@ describe.concurrent('@expo/agent-cli smoke --eas', () => {
         (argv) => argv[0] === 'simulator:exec' && argv.includes('open')
       );
       expect(opens).not.toHaveLength(0);
-      expect(opens[0]).toContain('exp://stub-tunnel.example/--/?');
+      expect(opens[0]).toContain(EXPO_GO_LOAD_LINK);
     } finally {
       await releaseLock();
       await stub.close();
@@ -1033,11 +1038,11 @@ describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
   // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — wave 19.
   //
   // The reload on a cloud session is **two** controller verbs, and this is where the argv leaving a
-  // whole process is pinned: restart the app with no URL on the launch, then deep-link the route
-  // into it. The first half is what keeps Expo Go alive (a cold launch carrying a dev-server URL
+  // whole process is pinned: restart the app with no URL on the launch, then open the link that
+  // loads the project. The first half is what keeps Expo Go alive (a cold launch carrying a dev-server URL
   // died on its own updates database, live), and neither half is `close` — the verb that ends the
   // controller's own session and left a billed session empty (S12).
-  it(`restarts the app and then deep-links the route, and never closes it`, async () => {
+  it(`restarts the app and then opens the link that loads the project, and never closes it`, async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
     // A dev server advertising a **tunnel** origin in its manifest, which is the one address a
@@ -1064,7 +1069,7 @@ describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
       );
 
       const report = JSON.parse(result.stdout);
-      expect(report.url).toBe('exp://stub-tunnel.example/--/?');
+      expect(report.url).toBe(EXPO_GO_LOAD_LINK);
       expect(report.attempts.map((attempt: { method: string }) => attempt.method)).toEqual([
         'dev-server',
         'device',
@@ -1093,12 +1098,7 @@ describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
         '--relaunch',
       ]);
       // Then the link, into the app that is now running.
-      expect(execs[1]!.slice(3)).toEqual([
-        'open',
-        'exp://stub-tunnel.example/--/?',
-        '--platform',
-        'ios',
-      ]);
+      expect(execs[1]!.slice(3)).toEqual(['open', EXPO_GO_LOAD_LINK, '--platform', 'ios']);
       const invocations = easInvocations(projectRoot);
       expect(invocations.some((argv) => argv[0] === 'simulator:list')).toBe(true);
       // Never `close`, never `--shutdown`, never the session itself.
@@ -1124,7 +1124,7 @@ describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
           ['runtime:reload', '--ios', '--timeout', '2s', '--json', '--no-followups'],
           { reject: false, env: { AGENT_CLI_NO_DEVICE: '0' } }
         );
-        expect(JSON.parse(result.stdout).url, result.all).toBe('exp://stub-tunnel.example/--/?');
+        expect(JSON.parse(result.stdout).url, result.all).toBe(EXPO_GO_LOAD_LINK);
         const execs = easInvocations(projectRoot).filter((argv) => argv[0] === 'simulator:exec');
         expect(execs[0]?.slice(3)).toEqual([
           'open',
@@ -1133,7 +1133,7 @@ describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
           'ios',
           '--relaunch',
         ]);
-        expect(execs[1]?.slice(3, 5)).toEqual(['open', 'exp://stub-tunnel.example/--/?']);
+        expect(execs[1]?.slice(3, 5)).toEqual(['open', EXPO_GO_LOAD_LINK]);
         expect(easInvocations(projectRoot).some((argv) => argv.includes('close'))).toBe(false);
       } finally {
         await server.close();
@@ -1243,9 +1243,8 @@ describe.concurrent('@expo/agent-cli runtime:reload --eas', () => {
 
       expect(result.exitCode).toBe(1);
       expect(JSON.parse(result.stdout).error.code).toBe('CLOUD_SIMULATOR_UNREACHABLE_DEV_SERVER');
-      expect(result.stderr).toContain(
-        `dev --${process.platform === 'darwin' ? 'ios' : 'android'} --detach --tunnel`
-      );
+      // The platform of the session, and not the default of this machine.
+      expect(result.stderr).toContain('dev --ios --detach --tunnel');
       expect(easInvocations(projectRoot).some((argv) => argv[0] === 'simulator:exec')).toBe(false);
     } finally {
       await stub.close();

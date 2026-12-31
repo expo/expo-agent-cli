@@ -25,9 +25,12 @@ import {
 } from '../../followups';
 import * as Log from '../../log';
 import { isFullUrlRoute } from '../../navigate/deepLink';
-import { type NavigateDevice } from '../../navigate/device';
+import { resolveDeviceAsync, type NavigateDevice } from '../../navigate/device';
+import { openRouteAsync, SECOND_LOAD_MS } from '../../navigate/openRoute';
 import { checkRoute, routeNotFoundError, type RouteCheckJson } from '../../navigate/routeCheck';
+import { isExpoGoAppId } from '../../navigate/target';
 import { readProjectRoutesAsync } from '../../project/routes';
+import { firstLine } from '../../utils/text';
 import {
   bundleToJson,
   checkEntryBundleAsync,
@@ -68,12 +71,8 @@ import {
   type RungOneOutcome,
 } from './rungOne';
 import { reloadOverRuntimeAsync } from './runtimeReload';
-import {
-  reloadOnDeviceAsync,
-  openRouteAfterReloadAsync,
-  resolveReloadDeviceAsync,
-} from './deviceReload';
-import { printHumanReport, explainReloadFailure } from './report';
+import { openOptionsOf, reloadOnDeviceAsync, resolveReloadDeviceAsync } from './deviceReload';
+import { explainReloadFailure, explainRouteNotOpened, printHumanReport } from './report';
 import type { OutcomeExitCode } from '../../exitCodes';
 
 /**
@@ -212,7 +211,10 @@ export interface ReloadResultJson {
   route: string | null;
   /** Whether that route was checked against the project's routes. */
   routeCheck: RouteCheckJson;
-  /** The deep link that was opened for {@link route}, or null when no route was asked for. */
+  /**
+   * The last deep link that this run opened: the link of {@link route}, or the link that loaded the
+   * app again after a relaunch. Null when it opened none.
+   */
   url: string | null;
   platform: string | null;
   deviceId: string | null;
@@ -242,7 +244,8 @@ interface RefusedLadder {
   attempts: ReloadAttempt[];
   method: null;
   device: null;
-  cloudUrl: null;
+  /** The link that loaded the app again after a relaunch. */
+  relaunchUrl: null;
   rungOne: null;
   observedApps: number;
   mechanismProof: null;
@@ -254,7 +257,7 @@ interface ClimbedLadder {
   attempts: ReloadAttempt[];
   method: ReloadResultJson['method'];
   device: NavigateDevice | null;
-  cloudUrl: string | null;
+  relaunchUrl: string | null;
   prepared: PreparedRungOne;
   rungOne: RungOneOutcome | null;
   bundleMark: BundleSignalMark;
@@ -281,7 +284,7 @@ function refusedLadder(devServer: RuntimeConnection): RefusedLadder {
     attempts: [],
     method: null,
     device: null,
-    cloudUrl: null,
+    relaunchUrl: null,
     rungOne: null,
     observedApps,
     mechanismProof: null,
@@ -317,22 +320,25 @@ export async function reloadAsync(
 
   // The route is opened after the app is back, not before: Expo Go reloads the URL it was launched
   // with [observed — 2026-08-23: an app deep-linked to `/notes` returns to `/notes` after a
-  // reload], so a link sent first would be replaced by the reload rather than survive it. The cloud
-  // relaunch is the exception: its own verb carried the route, so opening one again would be a
-  // second billed verb for a link the app is already on.
+  // reload], so a link sent first would be replaced by the reload rather than survive it.
   const landing =
-    route != null && ladder.method != null && ladder.cloudUrl == null && observation.observed
-      ? await openRouteAfterReloadAsync(
-          projectRoot,
-          options,
-          preflight.devServerUrl,
-          ladder.device,
-          ladder.prepared.classifiedTargets.read.map((target) => target.appId).filter(Boolean)
-        )
+    route != null && ladder.method != null && observation.observed
+      ? await landOnRouteAsync(projectRoot, options, ladder.device, {
+          route,
+          devServerUrl: preflight.devServerUrl,
+          // With no app attached, the served bundle proved the reload, so the load is almost done.
+          budgetMs:
+            observation.appsConnected > 0 ? remainingMs() : Math.min(remainingMs(), SECOND_LOAD_MS),
+          appIds: ladder.prepared.classifiedTargets.read
+            .map((target) => target.appId)
+            .filter(Boolean),
+        })
       : null;
   const device = landing?.device ?? ladder.device;
 
-  const exitCode = exitCodeOf(preflight.refusal, ladder.method, observation.observed);
+  const reloadExit = exitCodeOf(preflight.refusal, ladder.method, observation.observed);
+  const exitCode =
+    reloadExit === EXIT_OK && landing?.failure != null ? EXIT_OUTCOME_TIMEOUT : reloadExit;
 
   const followups =
     followUpsEnabled(wantFollowUps) && exitCode === EXIT_OK
@@ -353,7 +359,7 @@ export async function reloadAsync(
     ladder,
     observation,
     device,
-    url: landing?.url ?? ladder.cloudUrl,
+    url: landing?.url ?? ladder.relaunchUrl,
     followups,
     startedAt,
   });
@@ -378,7 +384,9 @@ export async function reloadAsync(
     printHumanReport(report, options, observation.observed);
   }
 
-  if (exitCode !== EXIT_OK) {
+  if (route != null && landing?.failure != null) {
+    Log.error(explainRouteNotOpened(route, landing.failure, options));
+  } else if (exitCode !== EXIT_OK) {
     Log.error(
       explainReloadFailure(report, options, {
         unwatched: observation.unwatched,
@@ -391,6 +399,64 @@ export async function reloadAsync(
 
   reportFollowUps('runtime:reload', followups, { json });
   return exitCode;
+}
+
+/** What came of `--route` after a reload. */
+export interface Landing {
+  device: NavigateDevice | null;
+  /** The link of the route, or null when the device did not take it. */
+  url: string | null;
+  /** Why the route was not opened, or null. */
+  failure: string | null;
+}
+
+/**
+ * Open `--route` in the app that came back, as `navigate` does. Never throws: the reload happened,
+ * and a link that fails must not hide its report.
+ */
+export async function landOnRouteAsync(
+  projectRoot: string,
+  options: ReloadOptions,
+  known: NavigateDevice | null,
+  {
+    route,
+    devServerUrl,
+    budgetMs,
+    appIds,
+  }: {
+    route: string;
+    devServerUrl: string;
+    budgetMs: number;
+    /** The apps of before the reload: the app that did not attach again is one of them. */
+    appIds: string[];
+  }
+): Promise<Landing> {
+  let device = known;
+  try {
+    device ??= await resolveDeviceAsync(options.platform, {
+      cloud: options.cloud ? 'required' : 'off',
+      projectRoot,
+    });
+    const opened = await openRouteAsync(projectRoot, {
+      ...openOptionsOf(options, devServerUrl, device),
+      route,
+      confirmAttachMs: budgetMs,
+      opensExpoGo: appIds.length > 0 ? appIds.some(isExpoGoAppId) : undefined,
+    });
+    if (opened.routeSent) return { device, url: opened.url, failure: null };
+    const refused = `the device refused the link ("${opened.command}" exited ${opened.exitCode ?? 'on a signal'})`;
+    return {
+      device,
+      url: null,
+      failure: opened.exitCode === 0 ? opened.attach.reason : refused,
+    };
+  } catch (error: unknown) {
+    return {
+      device,
+      url: null,
+      failure: error instanceof Error ? firstLine(error.message) : String(error),
+    };
+  }
 }
 
 async function preflightAsync(
@@ -548,7 +614,7 @@ async function climbLadderAsync(
   const attempts: ReloadAttempt[] = [];
   let method: ReloadResultJson['method'] = null;
   let device: NavigateDevice | null = null;
-  let cloudUrl: string | null = null;
+  let relaunchUrl: string | null = null;
   let rungOne: RungOneOutcome | null = null;
   /**
    * Why rung 1 did not prove the reload, or null when it did or did not run.
@@ -629,30 +695,26 @@ async function climbLadderAsync(
     relaunchRung && !options.cloud ? await resolveReloadDeviceAsync(projectRoot, options) : null;
   const cloudDevice =
     resolution?.ok && resolution.device.backend === 'cloud' ? resolution.device : null;
-  if (relaunchRung && (options.cloud || cloudDevice)) {
-    const cloud = await reloadOnCloudSimulatorAsync(projectRoot, options, {
-      session: cloudDevice ?? undefined,
-      // Only this worktree's apps: a skipped app's id would relaunch the wrong app.
-      targetAppIds: own(prepared.targets)
-        .map((target) => target.appId)
-        .filter(Boolean),
-    });
-    attempts.push(withRelaunchCost(cloud.attempt, observedApps, why));
-    device = cloud.device;
-    cloudUrl = cloud.url;
-    if (cloud.attempt.ok) {
-      // Deliberately **no** mechanism proof: neither controller verb answers about the app it was
-      // given (llp/0005 §Cloud simulator), so until the wait below observes
-      // something this is a mechanism that ran rather than a reload that happened.
+  if (relaunchRung) {
+    const relaunch =
+      resolution == null || cloudDevice
+        ? await reloadOnCloudSimulatorAsync(projectRoot, options, {
+            devServerUrl,
+            session: cloudDevice ?? undefined,
+            // Only this worktree's apps: a skipped app's id would relaunch the wrong app.
+            targetAppIds: own(prepared.targets)
+              .map((target) => target.appId)
+              .filter(Boolean),
+          })
+        : await reloadOnDeviceAsync(projectRoot, options, devServerUrl, own, resolution);
+    attempts.push(withRelaunchCost(relaunch.attempt, observedApps, why));
+    device = relaunch.device;
+    relaunchUrl = relaunch.url;
+    if (relaunch.attempt.ok) {
       method = 'device';
-    }
-  } else if (resolution) {
-    const attempt = await reloadOnDeviceAsync(projectRoot, options, devServerUrl, own, resolution);
-    attempts.push(withRelaunchCost(attempt.attempt, observedApps, why));
-    device = attempt.device;
-    if (attempt.attempt.ok) {
-      method = 'device';
-      mechanismProof = 'app-relaunch';
+      // Neither controller verb of a session answers about the app it was given (llp/0005 §Cloud
+      // simulator), so there only the wait below can prove the reload.
+      if (device?.backend !== 'cloud') mechanismProof = 'app-relaunch';
     }
   }
 
@@ -661,7 +723,7 @@ async function climbLadderAsync(
     attempts,
     method,
     device,
-    cloudUrl,
+    relaunchUrl,
     prepared,
     rungOne,
     bundleMark,

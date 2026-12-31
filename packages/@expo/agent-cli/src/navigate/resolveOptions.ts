@@ -6,6 +6,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { resolveDevServerUrlFlag } from '../runtime/devServer';
 import { parseArgsOrThrow, resolveDuration } from '../utils/args';
 import { CommandError } from '../utils/errors';
+import { shellLine } from '../utils/shellLine';
 import type { CloudPreference, NavigatePlatform } from './device';
 
 export interface NavigateOptions {
@@ -64,7 +65,7 @@ export interface NavigateOptions {
    */
   routeCheck: boolean;
   /**
-   * How long to wait for the app to attach to the dev server afterwards, in milliseconds.
+   * How long to wait for the app to load, in milliseconds. A second load link adds its own wait.
    *
    * Zero when `--no-wait-attach` was passed, which reduces this command to what it used to be:
    * deliver the intent and report the device tool's exit code. That was exit 0 for an app sitting
@@ -74,12 +75,10 @@ export interface NavigateOptions {
 }
 
 /**
- * How long the app gets to register a debugger target after the link, when nothing says otherwise.
- *
- * Generous, because it contains a cold bundle download on a device: live on an Android emulator the
- * first attach after a force-stop took about 20 s [observed — 2026-08-25, notesapp on SDK 57].
+ * How long one open waits for the app to load. The slowest cold load in the live suite took 46.5 s.
+ * With the second load, the open has to end before 120 s, because agent shells stop a command there.
  */
-export const DEFAULT_ATTACH_TIMEOUT_MS = 45_000;
+export const DEFAULT_ATTACH_TIMEOUT_MS = 75_000;
 
 const NAVIGATE_ARGS = {
   '--scheme': String,
@@ -171,4 +170,30 @@ export function resolveNavigateOptions(argv: string[]): NavigateOptions {
     followups: !args['--no-followups'],
     routeCheck: !args['--no-route-check'],
   };
+}
+
+/** The command that opens a route with the flags of this run, and waits for the app. */
+export function navigateCommand({
+  route,
+  platform,
+  cloud,
+  scheme,
+  appId,
+  devServerUrl,
+  routeCheck,
+}: Pick<
+  NavigateOptions,
+  'route' | 'platform' | 'cloud' | 'scheme' | 'appId' | 'devServerUrl' | 'routeCheck'
+>): string {
+  const args = shellLine([
+    'navigate',
+    route,
+    ...(platform ? [`--${platform}`] : []),
+    ...(cloud === 'required' ? ['--eas'] : []),
+    ...(scheme ? ['--scheme', scheme] : []),
+    ...(appId ? ['--app-id', appId] : []),
+    ...(devServerUrl ? ['--dev-server-url', devServerUrl] : []),
+    ...(routeCheck ? [] : ['--no-route-check']),
+  ]);
+  return `${PROGRAM_PREFIX} ${args}`;
 }

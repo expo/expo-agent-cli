@@ -1,3 +1,4 @@
+import type { OpenRouteResult } from '../../navigate/openRoute';
 import { describeSkippedApps } from '../../runtime/targetSelection';
 import type { AppConnectionResult } from '../../runtime/waitReady';
 import { stopWithPicture } from './capture';
@@ -8,9 +9,8 @@ import type { SmokePhase, SmokePhaseStatus } from '../types';
 import type { DeviceReady } from './device';
 import type { PhaseWalk, Step, WalkRun } from './walk';
 
-const ROOT_ROUTE = '/';
-
 interface AppOpen {
+  /** The route that this run did not open, because the app was not loaded. */
   pendingRoute?: string;
   connection: AppConnectionResult;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §A refused link is a device without the app */
@@ -69,10 +69,10 @@ async function openAppAsync(
   const attachDeadline = deps.now() + walk.attachBudget();
   deps.progress('app', Math.max(0, attachDeadline - deps.now()));
   const opened = await deps.openRoute(
-    options.route ?? ROOT_ROUTE,
+    options.route,
     devServerUrl,
     Math.max(0, attachDeadline - deps.now()),
-    options.route == null ? 'project-only' : 'project-then-route'
+    appReplaced
   );
   walk.app.noteOpened(opened);
   if (opened.exitCode !== 0) {
@@ -98,28 +98,30 @@ async function openAppAsync(
     devServerUrl,
     Math.max(0, attachDeadline - deps.now())
   );
-  if (
-    opened.expoGoProjectOpen === 'project-then-route' &&
-    second.appsConnected > 0 &&
-    opened.attach.loaded !== true
-  ) {
+  if (second.appsConnected > 0 && !opened.routeSent) {
     return {
       status: 'inconclusive',
-      reason: opened.attach.reason ?? 'could not confirm that the Expo Go project loaded',
+      reason: routePendingReason(opened),
       value: { connection: second, refused: null, pendingRoute: opened.route },
     };
   }
+  const firstUrl = opened.launch?.url ?? opened.url;
   return second.appsConnected > 0
     ? {
         status: 'ok' as const,
-        reason: `opened ${opened.url} to connect one`,
+        reason: `opened ${firstUrl} to connect one`,
         value: { connection: second, refused: null },
       }
     : {
         status: 'inconclusive' as const,
-        reason: `${opened.url} was opened on the device and no app had attached when the budget ran out`,
+        reason: `${firstUrl} was opened on the device and no app had attached when the budget ran out`,
         value: { connection: second, refused: null },
       };
+}
+
+/** Why an open that the device took did not open the route. */
+export function routePendingReason(opened: OpenRouteResult): string {
+  return `${opened.attach.reason}, so ${opened.route} was not opened`;
 }
 
 async function noAppExit(

@@ -35,8 +35,6 @@ const launch = (exitCode: number) => ({
   url: 'dcapp://?__expo_url=http%3A%2F%2F127.0.0.1%3A8081',
   command: 'xcrun simctl openurl SIM-1 dcapp://?__expo_url=…',
   exitCode,
-  attached: false,
-  waitedMs: 1_000,
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The device that can open the app. A home screen looks
@@ -53,7 +51,16 @@ describe(`${runSmokePhasesAsync.name} and what the picture shows`, () => {
     ],
     [
       'the dev launcher, after a loading link that was opened and never loaded',
-      { ...nothingAttaches, openRoute: async (route) => opened({ route, launch: launch(0) }) },
+      {
+        ...nothingAttaches,
+        openRoute: async (route) =>
+          opened({
+            route,
+            isExpoGo: false,
+            launch: launch(0),
+            attach: { ...opened().attach, checked: true, confirmed: false },
+          }),
+      },
       'dev launcher',
       null,
     ],
@@ -201,7 +208,7 @@ describe(`${runSmokePhasesAsync.name} and the code on disk`, () => {
   });
 
   // A reload resets the app to its initial route, and the error window must be of the new session.
-  it(`reloads first, opens the route, and settles before it reads the runtime`, async () => {
+  it(`reloads and settles before it opens the route and reads the runtime`, async () => {
     const order: string[] = [];
     const step =
       <T>(name: string, answer: T) =>
@@ -221,7 +228,7 @@ describe(`${runSmokePhasesAsync.name} and the code on disk`, () => {
       options({ route: '/notes' })
     );
 
-    expect(order).toEqual(['reload', 'route', 'settle', 'evaluate', 'errors', 'screenshot']);
+    expect(order).toEqual(['reload', 'settle', 'route', 'evaluate', 'errors', 'screenshot']);
   });
 
   // @ref ../timeouts §APP_SETTLE_MS — an app that is coming up re-registers its debugger targets.

@@ -427,6 +427,7 @@ describe(navigateAsync, () => {
       // Expo Go, so one link and nothing to load first: `exp://<host>` carries the dev server it
       // is for, which is exactly what a development build's route link does not (F123).
       launch: null,
+      routeSent: true,
       routeCheck: {
         checked: false,
         ok: null,
@@ -484,6 +485,7 @@ describe(navigateAsync, () => {
       'reversedPort',
       'route',
       'routeCheck',
+      'routeSent',
       'target',
       'url',
     ]);
@@ -1020,6 +1022,7 @@ describe(navigateAsync, () => {
         'reversedPort',
         'route',
         'routeCheck',
+        'routeSent',
         'target',
         'url',
       ]);
@@ -1112,16 +1115,8 @@ describe(`${navigateAsync.name} on Android`, () => {
   });
 });
 
-// @ref llp/0005-runtime-loop-tools.rfc.md §Pointing an app at this dev server — F123.
-//
-// A development build with nothing connected used to be handed `<scheme>://<route>`, which is the
-// link for an app that is **already** loaded against a dev server. So the app that this command had
-// just decided was not there stayed not there, the whole attach budget was spent, and the run exited
-// 22 after 90.6 s — while holding, in its own `connect` array, the launcher URL that would have
-// loaded it [observed — wave 29, `evidence/61-navigate-after-stop-android.json`].
-describe(`${navigateAsync.name} on a development build that is not loaded`, () => {
-  beforeEach(() => seedAndroidBinding(projectRoot, 'emulator-5554'));
-
+// @ref llp/0005-runtime-loop-tools.rfc.md §Pointing an app at this dev server
+describe(`${navigateAsync.name} --print-url for a development build`, () => {
   /** A project that depends on `expo-dev-client`, so the target decision is a development build. */
   function mockDevClientProject() {
     vol.fromJSON({
@@ -1134,21 +1129,6 @@ describe(`${navigateAsync.name} on a development build that is not loaded`, () =
         expo: { slug: 'demo', scheme: 'demoapp', android: { package: 'com.example.demo' } },
       }),
     });
-  }
-
-  /**
-   * Every URL this run handed to a device, in order.
-   *
-   * Read off the `am start` intents rather than asserted by call index: the number of `adb` and
-   * `simctl` calls around them belongs to device discovery and to the target-name index, and a test
-   * about *which links were opened* must not be a test of how many probes ran.
-   */
-  function openedUrls(): string[] {
-    return vi
-      .mocked(spawn)
-      .mock.calls.map(([, args]) => (args as string[]).join(' '))
-      .filter((line) => line.includes('://'))
-      .map((line) => line.match(/'([^']*:\/\/[^']*)'/)?.[1] ?? line);
   }
 
   it('honors EXPO_NO_DEV_MENU=0 for generated launch URLs', async () => {
@@ -1171,25 +1151,5 @@ describe(`${navigateAsync.name} on a development build that is not loaded`, () =
     await navigateAsync(projectRoot, options({ route, printUrl: true, json: true }));
 
     expect(JSON.parse(printed()).url).toBe(route);
-  });
-
-  // `--no-wait-attach` and `smoke` both pass no budget, and the launcher open is only worth
-  // anything with one: the bundle it fetches takes seconds, and a route link delivered into that
-  // gap lands on an app that has not finished loading.
-  it(`does not launch first when nothing will be waited for`, async () => {
-    mockDevClientProject();
-    mockDevServer([]);
-    mockDeviceCommands([
-      { stdout: EMULATOR_UP },
-      { stdout: '8081' },
-      { stdout: 'Starting: Intent' },
-    ]);
-
-    await expect(
-      navigateAsync(projectRoot, options({ platform: 'android', attachTimeoutMs: 0, json: true }))
-    ).resolves.toBe(0);
-
-    expect(JSON.parse(printed()).launch).toBeNull();
-    expect(openedUrls()).toEqual(['demoapp://profile/42']);
   });
 });

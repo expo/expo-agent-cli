@@ -227,11 +227,18 @@ describe(runSmokePhasesAsync, () => {
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it
-  it.each([false, null])('skips the pending route when bundle readiness is %s', async (loaded) => {
+  it('stops before the route when the app attached and ran no bundle', async () => {
     const openRoute = vi.fn(async () =>
       opened({
-        expoGoProjectOpen: 'project-then-route',
-        attach: { ...opened().attach, checked: true, targets: 1, loaded },
+        route: '/explore',
+        routeSent: false,
+        attach: {
+          ...opened().attach,
+          checked: true,
+          targets: 1,
+          loaded: false,
+          reason: 'no bundle',
+        },
       })
     );
     const run = await runSmokePhasesAsync(
@@ -248,6 +255,7 @@ describe(runSmokePhasesAsync, () => {
     );
 
     expect(statusOf(run, 'app')).toBe('inconclusive');
+    expect(reasonOf(run, 'app')).toBe('no bundle, so /explore was not opened');
     expect(statusOf(run, 'route')).toBe('skipped');
     expect(openRoute).toHaveBeenCalledTimes(1);
   });

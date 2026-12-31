@@ -47,6 +47,18 @@ export function automationConnectUrl(url: string, automation: boolean): string {
   );
 }
 
+/** The dev server that a link names, or null when the link names none. */
+export function serverOfLink(url: string): URL | null {
+  try {
+    const link = new URL(url);
+    const named = link.searchParams.get('__expo_url');
+    if (named) return new URL(named);
+    return link.protocol === 'exp:' || link.protocol === 'exps:' ? link : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The Expo Go connect URL: the dev server host under the `exp` scheme. */
 export function expoGoConnectUrl(host: string): string {
   return `exp://${host}`;

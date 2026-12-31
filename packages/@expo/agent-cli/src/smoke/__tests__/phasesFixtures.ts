@@ -58,9 +58,12 @@ export function bundle(overrides: Partial<BundleCheckResult> = {}): BundleCheckR
   };
 }
 
-export function opened(overrides: Partial<OpenRouteResult> = {}): OpenRouteResult {
+export function opened({
+  route,
+  ...overrides
+}: Omit<Partial<OpenRouteResult>, 'route'> & { route?: string | null } = {}): OpenRouteResult {
   return {
-    route: '/',
+    route: route ?? '/',
     url: 'exp://127.0.0.1:8081/--/?',
     devServerUrl: 'http://127.0.0.1:8081',
     devServerSource: 'lock',
@@ -80,6 +83,7 @@ export function opened(overrides: Partial<OpenRouteResult> = {}): OpenRouteResul
     routeCheck: { checked: true, ok: true, matched: '/', routeCount: 4, reason: null },
     isExpoGo: true,
     launch: null,
+    routeSent: (overrides.exitCode ?? 0) === 0,
     adbPath: null,
     reverse: null,
     attach: {

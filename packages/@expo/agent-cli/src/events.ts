@@ -523,7 +523,7 @@ declare module '2g' {
       phases: { id: string; status: string; ms: number }[];
     };
     'cli:navigate': {
-      /** The dispatched route; null when this open only connected Expo Go to the project. */
+      /** The route that the caller named, or null. */
       route: string | null;
       url: string;
       /** Dev server the URL was built from. */
@@ -552,11 +552,8 @@ declare module '2g' {
       /** Whether the attached app's runtime answered that a bundle ran (llp/0005 §A loaded app). */
       appLoaded: boolean | null;
       /**
-       * The dev launcher URL this run opened **before** `url`, or null when it opened none.
-       *
-       * Non-null exactly when the app was not loaded and a development build was the target, which
-       * is the ladder of F123: `url` navigates an app that is running, and this is what gets it
-       * running (llp/0005 §Pointing an app at this dev server).
+       * The link that loads the app, when `url` needs a loaded app and the app was not loaded. Null
+       * when this run did not send one (llp/0005 §Loading the app is not navigating it).
        */
       launchUrl: string | null;
     };

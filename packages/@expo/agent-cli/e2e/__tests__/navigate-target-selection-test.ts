@@ -437,17 +437,24 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
     const recovers = stuck && scenario.platform === 'android' && scenario.backend !== 'local-ios';
     const stopSeen =
       scenario.backend === 'local-android' ? (scenario.pidof ?? 'running') : 'broken';
-    // A launcher missing here with the recovery run is a stub run that failed: its exit code is in
-    // the report's `launch`, and a stub that threw left its stack in `failures()`.
-    expect(device.opens(), `${result.all}\n${device.failures?.() ?? ''}`).toEqual(
-      ownAttached ? [ROUTE] : recovers ? [launcher, ROUTE, ROUTE] : [launcher, ROUTE]
-    );
+    // A refused component open is followed by one ordinary open of the same link.
+    const recoveryOpens = !recovers
+      ? []
+      : scenario.reopenFails && scenario.backend === 'local-android'
+        ? [launcher, launcher]
+        : [launcher];
+    // Only a loaded app gets the route link. A stub that threw left its stack in `failures()`.
+    expect(device.opens(), `${result.all}\n${device.failures?.() ?? ''}`).toEqual([
+      ...(ownAttached ? [] : [launcher, ...recoveryOpens]),
+      ...(scenario.neverAttaches ? [] : [ROUTE]),
+    ]);
+    expect(report.routeSent).toBe(!scenario.neverAttaches);
     if (!recovers) expect(device.forceStops?.() ?? []).toEqual([]);
     expect(report.attachRecovered).toBe(
       recovers && stopSeen === 'running' && !scenario.reopenFails
     );
     if (ownAttached) expect(report.launch).toBeNull();
-    else expect(report.launch).toMatchObject({ url: launcher, attached: !stuck });
+    else expect(report.launch).toMatchObject({ url: launcher, exitCode: 0 });
     if (scenario.neverAttaches && scenario.platform === 'android') {
       const named = scenario.flags?.includes('--app-id') === true;
       expect(result.stderr).toContain(`no ${named ? APP_ID : 'android'} app connected`);

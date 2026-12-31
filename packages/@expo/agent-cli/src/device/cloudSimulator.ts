@@ -266,8 +266,8 @@ export function buildCloudScreenshotArgs({ filePath }: { filePath: string }): st
  * dismiss change the active alert state."].
  *
  * **What `get` answers when there is no alert**, which is the branch that decides whether this is
- * safe to run speculatively: exit **1** with `Error (COMMAND_FAILED): alert not found`
- * [observed — 2026-08-27, `agent-device@latest alert get` against a runner with nothing on screen].
+ * safe to run speculatively: exit **1** with `Error (COMMAND_FAILED): alert not found`, or exit 0
+ * with `No alert visible` [observed — `agent-device@latest`, 2026-08-27 and 2027-01-01].
  * So a read costs a refusal rather than an action, and a run that finds no alert accepts nothing.
  *
  * No `--platform`: the flag table carries the platform binding on `open`/`install`/`apps`, and
@@ -312,7 +312,7 @@ export function isOpenInAppAlert(output: string, appLabel: string): boolean {
   return names.some((name) => text.includes(name));
 }
 
-/** Read the alert on the session's device. Exit 1 with "alert not found" when there is none. */
+/** Read the alert on the session's device. `openDialog.ts` knows the answers for no alert. */
 export function readCloudAlertAsync(options: CloudVerbOptions): Promise<CloudRunResult> {
   return runCloudVerbAsync(buildCloudAlertArgs({ action: 'get' }), options);
 }

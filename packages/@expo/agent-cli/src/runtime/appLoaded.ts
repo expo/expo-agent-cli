@@ -63,6 +63,12 @@ async function probeAppLoadedAsync(
  */
 export const STALE_TARGET_SETTLE_MS = 10_000;
 
+/**
+ * How long a wait asks a runtime that gives no answer, when a link that this run sent loads it. A
+ * runtime that loads a bundle answers late. An app with no debugger never answers.
+ */
+export const UNREADABLE_SETTLE_MS = 15_000;
+
 /** How often the debugger target list is read again while a wait for a loaded app runs. */
 const LOADED_APP_POLL_MS = 500;
 /** How often a running probe checks `stillWanted`. */
@@ -126,12 +132,12 @@ export async function waitForLoadedAppAsync(
   {
     stillWanted = () => true,
     staleTargetIds = [],
-    requireLoaded = false,
+    settleUnreadable = false,
   }: {
     stillWanted?: () => boolean;
     staleTargetIds?: readonly string[];
-    /** Keep polling an unreadable runtime until it confirms bundle execution or time runs out. */
-    requireLoaded?: boolean;
+    /** Ask a runtime that gives no answer again, for {@link UNREADABLE_SETTLE_MS}. */
+    settleUnreadable?: boolean;
   } = {}
 ): Promise<LoadedAppWait> {
   const stale = new Set(staleTargetIds);
@@ -140,19 +146,26 @@ export async function waitForLoadedAppAsync(
   // in the list must not start a recovery that stops a loading app.
   let seen: Extract<LoadedAppWait, { kind: 'loaded' | 'not-loaded' }> | null = null;
   let reached = false;
+  let unreadableSince: number | null = null;
   for (;;) {
     const probe = await probeUntilAsync(devServerUrl, deadline, stillWanted);
     reached ||= probe.reachable;
     const scoped = probe.reachable ? (await classify(probe.targets, deadline)).read : [];
     const read =
       Date.now() < staleUntil ? scoped.filter((target) => !stale.has(target.id)) : scoped;
-    if (read.length > 0) {
+    if (read.length === 0) {
+      unreadableSince = null;
+    } else {
       const { loaded, target } = await probeAppLoadedAsync(read, deadline);
       if (loaded === false) {
         seen = { kind: 'not-loaded', targets: read.length };
+        unreadableSince = null;
       } else {
         seen = { kind: 'loaded', targets: read.length, loaded, target };
-        if (loaded || !requireLoaded) return seen;
+        // With no single target to ask, a later question gets no answer either.
+        if (loaded || target == null || !settleUnreadable) return seen;
+        unreadableSince ??= Date.now();
+        if (Date.now() - unreadableSince >= UNREADABLE_SETTLE_MS) return seen;
       }
     }
     if (!stillWanted()) return { kind: 'abandoned' };

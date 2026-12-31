@@ -32,12 +32,12 @@ export class AppSession {
 
   noteOpened(opened: OpenRouteResult): void {
     this.#opened = true;
-    this.#routeSent = !opened.expoGoProjectOpen && opened.exitCode === 0;
+    this.#routeSent = opened.routeSent;
     this.#moved = true;
     // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it.
-    // A refused launcher open also has `attached: false`; only an open that succeeded left the launcher.
+    // Only a link that a development build took leaves its launcher on the screen.
     this.#devLauncherLeftOnScreen =
-      opened.launch != null && opened.launch.exitCode === 0 && !opened.launch.attached;
+      !opened.isExpoGo && opened.launch?.exitCode === 0 && opened.attach.confirmed === false;
     this.report.deviceId = opened.deviceId;
     this.report.deviceBackend = opened.deviceBackend;
     if (this.report.route != null) {

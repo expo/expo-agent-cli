@@ -101,7 +101,6 @@ describe('@expo/agent-cli navigate', () => {
             .filter((args) => args[1] === 'openurl')
             .map((args) => args[3])
         ).toEqual([report.launch.url, 'demoapp://profile/42']);
-        expect(report.launch.attached).toBe(true);
       } finally {
         await stub.close();
       }
@@ -593,9 +592,9 @@ describe.concurrent('the bundle of the attached app', () => {
       expect(report).toMatchObject({ attached: true, appLoaded: false, followups: [] });
       expect(result.stderr).toContain('no JavaScript bundle');
       if (row.launcher) {
-        expect(report.launch.attached).toBe(true);
-        // The launcher URL and the route link. The wait opens nothing more.
-        expect(openedUrls).toEqual([report.launch.url, 'demoapp://profile/42']);
+        // The app is not loaded, so it cannot take the route link.
+        expect(openedUrls).toEqual([report.launch.url]);
+        expect(report.routeSent).toBe(false);
       }
     });
 
