@@ -748,13 +748,17 @@ describe('when no report can be produced', () => {
     expect(result.stderr).toContain('How: pass --android');
   });
 
-  it('exits 1 with the --json error envelope for a file that is not there', async () => {
+  it.each([
+    ['--file', 'nope.log'],
+    // The log that `dev --detach` writes, before any detached run.
+    ['.expo/dev/logs/dev-detached.log'],
+  ])('exits 1 with the --json error envelope when %s %s is not there', async (...source) => {
     const projectRoot = await setupFixtureAsync('go-app');
     const eventsFile = path.join(projectRoot, 'events.jsonl');
 
     const result = await executeAgentCliAsync(
       projectRoot,
-      ['inspect:build-log', '--file', path.join(projectRoot, 'nope.log'), '--json'],
+      ['inspect:build-log', ...source, '--json'],
       { reject: false, env: { LOG_EVENTS: eventsFile } }
     );
 

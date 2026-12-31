@@ -21,7 +21,7 @@ export const inspectBuildLogHelp: CommandHelp = {
   command: 'inspect:build-log',
   usage: `${PROGRAM_PREFIX} inspect:build-log [--file] <path> | --stdin | <build-id> | --ios|--android --last`,
   options: [
-    `--file <path>          Read the log from this file. For an existing file, --file is optional`,
+    `--file <path>          Read the log from this file. --file is optional`,
     `--stdin                Read the log from stdin. Implied when stdin is not a terminal`,
     `--last                 Read the log of the last local native build ${PROGRAM_NAME} dev ran here.\n` +
       `                       Needs --ios or --android`,

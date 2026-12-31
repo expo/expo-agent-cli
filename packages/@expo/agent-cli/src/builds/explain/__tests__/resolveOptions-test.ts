@@ -2,6 +2,7 @@
 // The resolver is pure — argv and two facts about the environment in, options out — so every
 // combination a caller can type is asserted here, without a log and without a process.
 
+import { vol } from 'memfs';
 import path from 'node:path';
 
 import { buildLogPath } from '../../../dev/logFile';
@@ -14,6 +15,7 @@ const noProject = () => {
 };
 const PIPED = { stdinIsTTY: false, cwd, projectRoot: noProject };
 const TERMINAL = { stdinIsTTY: true, cwd, projectRoot: noProject };
+const BUILD_ID = '2f1c9f0e-6b1e-4a3d-9c1a-0b6f1e2d3c4a';
 
 describe('the input source', () => {
   it('reads the file the caller named, resolved against the working directory', () => {
@@ -47,11 +49,11 @@ describe('the input source', () => {
 
   it.each([
     [['--file', 'a.log', '--stdin'], '--file a.log and --stdin were passed'],
-    [['--file', 'a.log', 'build-1'], '--file a.log and the build id build-1 were passed'],
-    [['--stdin', 'build-1'], '--stdin and the build id build-1 were passed'],
+    [['--file', 'a.log', BUILD_ID], `--file a.log and the build id ${BUILD_ID} were passed`],
+    [['--stdin', BUILD_ID], `--stdin and the build id ${BUILD_ID} were passed`],
     [['--ios', '--last', '--file', 'a.log'], '--file a.log and --last were passed'],
     [['--ios', '--last', '--stdin'], '--stdin and --last were passed'],
-    [['--ios', '--last', 'build-1'], 'The build id build-1 and --last were passed'],
+    [['--ios', '--last', BUILD_ID], `The build id ${BUILD_ID} and --last were passed`],
   ])('refuses two sources in %j rather than picking one', (argv, first) => {
     expect(() => resolveExplainOptions(argv, PIPED)).toThrow(
       expect.objectContaining({ code: 'BAD_ARGS', message: expect.stringMatching(`^${first}`) })
@@ -81,15 +83,31 @@ describe('--last', () => {
 });
 
 describe('the positional source', () => {
-  it('reads an EAS build, over the stdin a pipe implies', () => {
-    expect(resolveExplainOptions(['build-1'], PIPED).source).toEqual({
-      kind: 'eas',
-      buildId: 'build-1',
+  beforeEach(() => vol.reset());
+
+  // Every EAS build id is a UUID. The disk alone cannot decide: a log that is not there would become a
+  // build id.
+  it.each([
+    [BUILD_ID, { kind: 'eas', buildId: BUILD_ID }],
+    ['build', { kind: 'file', path: path.resolve(cwd, 'build') }],
+    [`${BUILD_ID}.log`, { kind: 'file', path: path.resolve(cwd, `${BUILD_ID}.log`) }],
+  ])(
+    'reads %s by its shape when no file is there, over the stdin a pipe implies',
+    (argument, source) => {
+      expect(resolveExplainOptions([argument], PIPED).source).toEqual(source);
+    }
+  );
+
+  it('reads a file that is there, also when its name is a UUID', () => {
+    vol.fromJSON({ [path.join(cwd, BUILD_ID)]: 'BUILD FAILED' });
+    expect(resolveExplainOptions([BUILD_ID], PIPED).source).toEqual({
+      kind: 'file',
+      path: path.join(cwd, BUILD_ID),
     });
   });
 
   it('refuses a second positional argument', () => {
-    expect(() => resolveExplainOptions(['build-1', 'build-2'], PIPED)).toThrow(
+    expect(() => resolveExplainOptions(['a.log', BUILD_ID], PIPED)).toThrow(
       expect.objectContaining({
         code: 'BAD_ARGS',
         message: expect.stringContaining('one log path or EAS build id'),

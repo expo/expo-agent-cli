@@ -5,6 +5,7 @@ import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 
 import { getExpoHomeDirectory } from '../utils/expoHome';
+import { isUuid } from '../utils/uuid';
 
 type TelemetryIdentity = { anonymousId: string; userHash?: string };
 
@@ -119,11 +120,4 @@ async function readAnonymousIdAsync(filename: string): Promise<string | null | u
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-}
-
-function isUuid(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)
-  );
 }
