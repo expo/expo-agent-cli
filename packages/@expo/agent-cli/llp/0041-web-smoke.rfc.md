@@ -8,16 +8,18 @@ A dev server can answer Metro's health probe while it serves a broken web app: a
 
 Rejected: HTTP requests with no browser. An HTTP 200 with a loaded script can still throw, for example when the `expo-sqlite` worker has not loaded. Rejected: an export. It does not test the server that the user develops on.
 
-| Contract                                                                                                                                              | Test                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| An HTTP error of the document, of a script, or of a same-origin Wasm file fails the check. So does a transfer of one of these that does not complete. | `smoke-web-test.ts` |
-| An uncaught error of the page or of a worker fails the check. So does a logged `Error`. Logged text does not, as in native smoke.                     | `smoke-web-test.ts` |
-| The check follows the page through redirects. Each document gets the whole error window.                                                              | `smoke-web-test.ts` |
-| A page that ends on another origin, or that is not HTML, fails the check: the check then has no page of this project to read.                         | `smoke-web-test.ts` |
-| A page that does not finish loading in `--timeout`, or a browser that stops, is inconclusive (exit 22).                                               | `smoke-web-test.ts` |
-| A route that the project does not have is refused before the browser starts.                                                                          | `smoke-web-test.ts` |
-| A run with no dev server starts one, opens no browser window of the user, and leaves the server running. Runs at the same time share one server.      | `smoke-web-test.ts` |
-| A follow-up of a `--web` run names `smoke --web`. A plan that stops on a running web server names its URL too.                                        | `start-test.ts`     |
+| Contract                                                                                                                                                                                                       | Test                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| An HTTP error of the document, of a script, or of a same-origin Wasm file fails the check. So does a transfer of one of these that does not complete. A lazy bundle that Metro serves is a script.             | `smoke-web-test.ts`               |
+| An uncaught error of the page or of a dedicated worker fails the check. So does a logged `Error`. Logged text does not, as in native smoke. A rejection that the page handles before the window ends does not. | `smoke-web-test.ts`               |
+| The check follows the page through redirects. The error window starts when no document, script or Wasm file is on its way, and restarts after each later one.                                                  | `smoke-web-test.ts`               |
+| A page that ends on another origin, or that is not HTML, fails the check: the check then has no page of this project to read. A download or a link of another app keeps the page.                              | `smoke-web-test.ts`               |
+| The check closes the dialogs of the page, because an open dialog stops its scripts.                                                                                                                            | `smoke-web-test.ts`               |
+| A page that does not finish loading in `--timeout` plus `--window`, or a browser that stops, is inconclusive (exit 22). An interrupted run stops its browser.                                                  | `smoke-web-test.ts`               |
+| A route that the project does not have is refused before the browser starts.                                                                                                                                   | `smoke-web-test.ts`               |
+| A named server of another project fails the check. So does a server that cannot start. The follow-up names the next command.                                                                                   | `smoke-web-test.ts`               |
+| A run with no dev server starts one, opens no browser window of the user, and leaves the server running. Runs at the same time share one server.                                                               | `smoke-web-test.ts`               |
+| A follow-up of a `--web` run names `smoke --web`, also when the bundler is ready. A plan that stops on a running web server names its URL too.                                                                 | `start-test.ts`, `detach-test.ts` |
 
 ## A started server stays up
 
@@ -29,4 +31,4 @@ The report says `started: true` and its follow-up names `dev:stop`. The start ha
 
 ## What a pass does not say
 
-A pass covers one route, its load and its error window. It does not cover other routes or interactions. A pass with zero scripts says only that the HTML loaded. An empty page can pass.
+A pass covers one route, its load and its error window. It does not cover other routes or interactions, and it does not read shared workers or service workers. A pass with zero scripts says only that the HTML loaded. An empty page can pass.

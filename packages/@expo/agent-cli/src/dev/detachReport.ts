@@ -248,6 +248,12 @@ export function detachFollowUps(
       command: `${smokeCommand(smokePlatform)}${onEas}`,
       why: 'The dev server is up, but nothing has said whether its bundler finished, whether this project compiles, or whether the app comes up on it.',
     });
+  } else if (report.ready && smokePlatform === 'web') {
+    followups.push({
+      id: 'smoke',
+      command: smokeCommand(smokePlatform),
+      why: 'The dev server answers, but that does not show that the web app loads. This opens it in a headless browser.',
+    });
   }
   if (report.logFile) {
     followups.push({

@@ -1,13 +1,18 @@
 // @ref llp/0041-web-smoke.rfc.md
+import fs from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 
 import { cleanUpDetachedAsync } from '../detachUtils';
 import {
+  collectOutput,
   executeAgentCliAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
+  waitForExitAsync,
 } from '../utils';
 import { startedDevServerEnv, writeRoutesAsync } from './smokeFixtures';
 
@@ -19,10 +24,10 @@ type Answer = string | ((response: ServerResponse) => void);
 /** Serve `routes` as an Expo dev server with no app attached. Every other path is a 404. */
 async function serveAsync(routes: Record<string, Answer>) {
   const server = createServer((request, response) => {
-    const path = request.url!.split('?')[0]!;
-    const answer = path === '/json/list' ? '[]' : routes[path];
+    const route = request.url!.split('?')[0]!;
+    const answer = route === '/json/list' ? '[]' : routes[route];
     if (typeof answer === 'function') return answer(response);
-    const type = path.endsWith('.js') ? 'text/javascript' : 'text/html';
+    const type = route.endsWith('.js') ? 'text/javascript' : 'text/html';
     response
       .writeHead(answer == null ? 404 : 200, { 'Content-Type': type })
       .end(answer?.replace('PORT', `${request.socket.localPort}`));
@@ -72,6 +77,90 @@ browserIt.each<{ name: string; routes: Record<string, Answer>; page: object; err
       '/home': '<!doctype html><p>Home</p>',
     },
     page: { status: 200, url: expect.stringMatching(/\/home$/) },
+  },
+  {
+    name: 'the page opens a link of another app',
+    routes: { '/': '<!doctype html><script>location.href = "mailto:a@b.c"</script>' },
+    page: { status: 200 },
+  },
+  {
+    name: 'the page starts a download',
+    routes: {
+      '/': redirectAfter(50, '/report.csv'),
+      '/report.csv': (response) =>
+        response.writeHead(200, { 'Content-Disposition': 'attachment' }).end('a,b'),
+    },
+    page: { status: 200, url: expect.stringMatching(/:\d+\/$/) },
+  },
+  {
+    name: 'the page shows a dialog as it loads',
+    routes: { '/': '<!doctype html><script>alert("Welcome")</script>' },
+    page: { status: 200 },
+  },
+  {
+    name: 'the page handles a rejection after some time',
+    routes: {
+      '/': SCRIPT_PAGE,
+      '/entry.js':
+        'const flags = Promise.reject(new Error("no flags")); setTimeout(() => flags.catch(() => {}), 300)',
+    },
+    page: { status: 200 },
+  },
+  {
+    name: 'a route bundle arrives after the window, and throws',
+    routes: {
+      '/': SCRIPT_PAGE,
+      '/entry.js': 'fetch("/route.bundle").then((it) => it.text()).then(eval)',
+      '/route.bundle': (response) =>
+        setTimeout(() => response.writeHead(200).end('throw new Error("route broke")'), 2500),
+    },
+    page: { status: 200 },
+    error: 'route broke',
+  },
+  {
+    name: 'workers load, and one ends before its request',
+    routes: {
+      '/': SCRIPT_PAGE,
+      '/entry.js':
+        'new Worker("/worker.js"); new Worker(URL.createObjectURL(new Blob(["1"]))); const ends = new Worker("/ends.js"); ends.onmessage = () => ends.terminate()',
+      '/worker.js': 'fetch("/driver.wasm")',
+      '/driver.wasm': 'wasm',
+      '/ends.js': 'fetch("/slow.wasm"); setTimeout(() => postMessage(1), 200)',
+      '/slow.wasm': () => {},
+    },
+    page: { status: 200 },
+  },
+  {
+    name: 'a worker of a worker does not load',
+    routes: {
+      '/': SCRIPT_PAGE,
+      '/entry.js': 'new Worker("/worker.js")',
+      '/worker.js': 'new Worker("/nested.js")',
+    },
+    page: { status: 200 },
+    error: 'HTTP 404',
+  },
+  {
+    name: 'a dialog comes before an error',
+    routes: { '/': SCRIPT_PAGE, '/entry.js': 'alert("Hi"); throw new Error("after dialog")' },
+    page: { status: 200 },
+    error: 'after dialog',
+  },
+  {
+    name: 'an effect throws text',
+    routes: { '/': SCRIPT_PAGE, '/entry.js': 'Promise.reject("no network")' },
+    page: { status: 200 },
+    error: 'no network',
+  },
+  {
+    name: 'Metro cannot serve a Wasm asset',
+    routes: {
+      '/': SCRIPT_PAGE,
+      '/entry.js': 'fetch("/assets/?unstable_path=.%2Fnode_modules%2Flib%2Fadd.wasm")',
+      '/assets/': status(500),
+    },
+    page: { status: 200 },
+    error: 'HTTP 500',
   },
   {
     name: 'the server cannot render the route',
@@ -149,9 +238,10 @@ browserIt.each<{ name: string; routes: Record<string, Answer>; page: object; err
   const projectRoot = await setupFixtureAsync('go-app');
   const server = await serveAsync(routes);
   try {
+    const args = ['--port', `${server.port}`, '--window', '1s', '--timeout', '20s', '--json'];
     const result = await executeAgentCliAsync(
       projectRoot,
-      ['smoke', '--web', '--no-start', '--port', `${server.port}`, '--window', '1s', '--json'],
+      ['smoke', '--web', '--no-start', ...args],
       { reject: false }
     );
     expect(result.exitCode, result.all).toBe(error ? 20 : 0);
@@ -217,6 +307,110 @@ browserIt('two runs with no dev server share one, and leave it running', async (
   }
 });
 
+browserIt('watches for a window that is longer than the timeout', async () => {
+  const projectRoot = await setupFixtureAsync('go-app');
+  const server = await serveAsync({ '/': '<!doctype html>' });
+  try {
+    const args = ['--port', `${server.port}`, '--window', '6s', '--timeout', '5s'];
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['smoke', '--web', '--no-start', ...args],
+      { reject: false }
+    );
+    expect(result.exitCode, result.all).toBe(0);
+  } finally {
+    server.close();
+  }
+});
+
+// Windows has no signal that a process can handle.
+(process.platform === 'win32' ? it.skip : browserIt).each(['SIGTERM', 'SIGHUP'] as const)(
+  'stops its browser on %s',
+  async (signal) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    let opened = () => {};
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    const server = await serveAsync({
+      '/': (response) => {
+        opened();
+        response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html>');
+      },
+    });
+    const temp = path.join(projectRoot, 'temp');
+    await fs.promises.mkdir(temp);
+    try {
+      const child = spawnAgentCli(
+        projectRoot,
+        ['smoke', '--web', '--no-start', '--port', `${server.port}`, '--window', '1m'],
+        { env: { TMPDIR: temp } }
+      );
+      const exit = waitForExitAsync(child, collectOutput(child));
+      await open;
+      child.kill(signal);
+      const result = await exit;
+      expect(result.exitCode, result.all).toBe(22);
+      // The profile goes only after the browser has stopped.
+      const left = await fs.promises.readdir(temp);
+      expect(left.filter((name) => name.startsWith('expo-smoke-chrome-'))).toEqual([]);
+    } finally {
+      server.close();
+    }
+  }
+);
+
+it.concurrent('fails on a named port that serves another project', async () => {
+  const projectRoot = await setupFixtureAsync('go-app');
+  const server = await serveAsync({
+    '/': '<!doctype html>',
+    '/status': (response) =>
+      response.writeHead(200, { 'X-React-Native-Project-Root': '/work/other-app' }).end(),
+  });
+  try {
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['smoke', '--web', '--port', `${server.port}`, '--json'],
+      { env: { EXPO_AGENT_CLI_CHROME: process.execPath }, reject: false }
+    );
+    expect(result.exitCode, result.all).toBe(20);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      outcome: 'failed',
+      started: false,
+      errors: [expect.stringContaining('/work/other-app')],
+    });
+  } finally {
+    server.close();
+  }
+});
+
+it.concurrent('fails when the dev server does not start, and names the next step', async () => {
+  const projectRoot = await setupFixtureAsync('go-app');
+  const result = await executeAgentCliAsync(projectRoot, ['smoke', '--web', '--json'], {
+    env: {
+      ...stubExpoEnv(projectRoot),
+      STUB_EXPO_EXIT_CODE: '1',
+      EXPO_AGENT_CLI_CHROME: process.execPath,
+    },
+    reject: false,
+  });
+  expect(result.exitCode, result.all).toBe(20);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    outcome: 'failed',
+    started: false,
+    errors: [expect.stringContaining('did not start')],
+    followups: [expect.objectContaining({ command: 'npx @expo/agent-cli dev --web' })],
+  });
+});
+
+it.concurrent('refuses a browser path that is a directory', async () => {
+  const projectRoot = await setupFixtureAsync('go-app');
+  const result = await executeAgentCliAsync(projectRoot, ['smoke', '--web', '--json'], {
+    env: { EXPO_AGENT_CLI_CHROME: projectRoot },
+    reject: false,
+  });
+  expect(result.exitCode, result.all).toBe(1);
+  expect(JSON.parse(result.stdout).error).toMatchObject({ code: 'CHROME_NOT_FOUND' });
+});
+
 it.concurrent('exits 20 and names the command to run when no dev server answers', async () => {
   const projectRoot = await setupFixtureAsync('go-app');
   const port = await freePortAsync();
@@ -230,7 +424,12 @@ it.concurrent('exits 20 and names the command to run when no dev server answers'
   expect(JSON.parse(result.stdout)).toMatchObject({
     outcome: 'failed',
     page: null,
-    errors: [expect.stringContaining('dev --web --detach --wait-ready')],
+    errors: [expect.stringContaining(`:${port}`)],
+    followups: [
+      expect.objectContaining({
+        command: `npx @expo/agent-cli dev --web --detach --wait-ready --port ${port}`,
+      }),
+    ],
   });
 });
 

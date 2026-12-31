@@ -323,7 +323,7 @@ export function buildStartPlanFollowUps(
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port — a plan that stops on this
   // project's running dev server has one follow-up: the restart when the plan builds, else the
   // server when it answers, `status` until it does, never the command that would stop in the same
-  // place. A web caller also gets the URL of a server that answers.
+  // place. Web also gets the URL, which no device shows.
   if (plan.devServerPort?.state === 'running') {
     const { port } = plan.devServerPort;
     const smokePlatform = requestedPlatform ?? defaultSmokePlatform(state.nativeDirs);

@@ -1,6 +1,6 @@
 // @ref llp/0041-web-smoke.rfc.md
 import { spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -10,6 +10,7 @@ import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping';
 import { WebSocket } from 'ws';
 
 import { CdpClient, type CdpSession } from '../runtime/cdpClient';
+import { stringifyCdpValue } from '../runtime/cdpFormat';
 import { EMPTY_DEVICE_INVENTORY, READ_EVERY_TARGET } from '../runtime/targetSelection';
 import { CommandError } from '../utils/errors';
 import { killProcessTree, USE_PROCESS_GROUP } from '../utils/processGroup';
@@ -28,6 +29,13 @@ export interface WebPageReport {
 export interface WebPageCheck {
   page: WebPageReport;
   errors: string[];
+}
+
+export interface WebPageBudget {
+  /** How long the page is watched after it loads. */
+  windowMs: number;
+  /** The longest wait for one answer of the browser. */
+  budgetMs: number;
 }
 
 export function resolveChrome(): string {
@@ -49,7 +57,7 @@ export function resolveChrome(): string {
   for (const candidate of candidates) {
     try {
       accessSync(candidate, constants.X_OK);
-      return candidate;
+      if (statSync(candidate).isFile()) return candidate;
     } catch {
       // Try the next installation.
     }
@@ -62,11 +70,10 @@ export function resolveChrome(): string {
   );
 }
 
-/** The document in the main frame. A redirect or a reload replaces the whole value. */
+/** The document that the main frame shows. A redirect or a reload replaces the whole value. */
 interface MainDocument {
-  loaderId: string;
   url: string;
-  status: number | null;
+  status: number;
   loaded: boolean;
 }
 
@@ -74,67 +81,109 @@ interface MainDocument {
 interface WatchedRequest {
   kind: 'document' | 'script' | 'wasm';
   url: string;
-  ok: boolean;
+  /** The worker that sent the request. The page has no session of its own. */
+  sessionId: string | undefined;
+  response: { status: number; mimeType: string } | null;
+  open: boolean;
 }
 
 type EventHandlers = {
-  [Method in keyof ProtocolMapping.Events]?: (params: ProtocolMapping.Events[Method][0]) => void;
+  [Method in keyof ProtocolMapping.Events]?: (
+    params: ProtocolMapping.Events[Method][0],
+    sessionId?: string
+  ) => void;
 };
 
+/** Metro serves Wasm as `/assets/?unstable_path=<file>`, and a page fetches a lazy bundle. */
+function fileKind(url: string): 'script' | 'wasm' | null {
+  const extension = /\.(wasm|bundle)(?:[?&#]|%3F|$)/i.exec(url)?.[1]?.toLowerCase();
+  return extension === 'wasm' ? 'wasm' : extension ? 'script' : null;
+}
+
 function observePage(origin: string, mainFrameId: string) {
-  const errors = new Set<string>();
+  const errors = new Map<string, string>();
   const requests = new Map<string, WatchedRequest>();
   let document: MainDocument | null = null;
+  let activity = 0;
   let scripts = 0;
 
-  const add = (error: string) => {
-    if (errors.size < MAX_ERRORS) errors.add(error.slice(0, 2000));
+  const add = (error: string, key = error) => {
+    if (errors.size < MAX_ERRORS) errors.set(key, error.slice(0, 2000));
   };
 
   const kindOf = (type: string | undefined, url: string, frameId?: string) => {
     if (type === 'Script') return 'script';
     if (type === 'Document') return frameId === mainFrameId ? 'document' : null;
-    const { origin: requestOrigin, pathname } = new URL(url);
-    return requestOrigin === origin && pathname.endsWith('.wasm') ? 'wasm' : null;
+    return new URL(url).origin === origin ? fileKind(url) : null;
+  };
+
+  // The report already has the HTTP error of such a request.
+  const hasFailed = ({ response }: WatchedRequest) => response != null && response.status >= 400;
+
+  const closeRequests = (isGone: (request: WatchedRequest, requestId: string) => boolean) => {
+    for (const [requestId, request] of requests) {
+      if (isGone(request, requestId)) request.open = false;
+    }
   };
 
   const handlers: EventHandlers = {
-    'Network.requestWillBeSent'({ requestId, loaderId, type, frameId, request: { url } }) {
+    'Network.requestWillBeSent'({ requestId, type, frameId, request: { url } }, sessionId) {
       const kind = kindOf(type, url, frameId);
       if (!kind) return;
-      requests.set(requestId, { kind, url, ok: false });
-      if (kind === 'document') document = { loaderId, url, status: null, loaded: false };
+      activity++;
+      requests.set(requestId, { kind, url, sessionId, response: null, open: true });
     },
     'Network.responseReceived'({ requestId, response: { url, status, mimeType } }) {
       const request = requests.get(requestId);
       if (!request) return;
-      request.ok = status < 400;
-      if (request.kind === 'document' && document) document.status = status;
-      if (!request.ok) {
-        add(`HTTP ${status} ${url}`);
-      } else if (request.kind === 'document' && new URL(url).origin !== origin) {
-        add(`The route redirected to another origin: ${url}`);
-      } else if (request.kind === 'document' && mimeType !== 'text/html') {
-        add(`Expected HTML at ${url}, got ${mimeType}.`);
-      }
+      request.response = { status, mimeType };
+      if (status >= 400) add(`HTTP ${status} ${url}`);
     },
     'Network.loadingFinished'({ requestId }) {
       const request = requests.get(requestId);
-      if (request?.kind === 'script' && request.ok) scripts++;
+      if (!request) return;
+      request.open = false;
+      if (request.kind === 'script' && !hasFailed(request)) scripts++;
     },
     'Network.loadingFailed'({ requestId, errorText, canceled }) {
       const request = requests.get(requestId);
-      // A page that navigates away cancels what it still loads.
-      if (request && !canceled) add(`${errorText} ${request.url}`);
+      if (!request) return;
+      request.open = false;
+      // A page that navigates away cancels what it still loads. A download or a link of another
+      // app cancels the navigation, and the page stays.
+      if (!canceled && !hasFailed(request)) add(`${errorText} ${request.url}`);
     },
-    'Page.lifecycleEvent'({ name, loaderId }) {
-      if (name === 'load' && document?.loaderId === loaderId) document.loaded = true;
+    'Page.frameNavigated'({ frame: { id, loaderId, url } }) {
+      const request = requests.get(loaderId);
+      if (id !== mainFrameId || !request?.response) return;
+      const { status, mimeType } = request.response;
+      document = { url: request.url, status, loaded: false };
+      closeRequests((_, requestId) => requestId !== loaderId);
+      if (status >= 400) return;
+      if (new URL(url).origin !== origin) {
+        add(`The route redirected to another origin: ${url}`);
+      } else if (mimeType !== 'text/html') {
+        add(`Expected HTML at ${url}, got ${mimeType}.`);
+      }
+    },
+    // Not the `load` event: a page that opens an app link while it loads never gets one.
+    'Page.frameStoppedLoading'({ frameId }) {
+      if (document && frameId === mainFrameId) document.loaded = true;
+    },
+    'Target.detachedFromTarget'({ sessionId }) {
+      closeRequests((request) => request.sessionId === sessionId);
     },
     'Inspector.targetCrashed'() {
       add('The browser page crashed.');
     },
-    'Runtime.exceptionThrown'({ exceptionDetails: { exception, text } }) {
-      add(exception?.description ?? text);
+    'Runtime.exceptionThrown'({ exceptionDetails }, sessionId) {
+      const { exceptionId, exception, text } = exceptionDetails;
+      const value = exception?.value === undefined ? '' : ` ${stringifyCdpValue(exception.value)}`;
+      add(exception?.description ?? `${text}${value}`, `${sessionId} ${exceptionId}`);
+    },
+    // The page handled the rejection after all.
+    'Runtime.exceptionRevoked'({ exceptionId }, sessionId) {
+      errors.delete(`${sessionId} ${exceptionId}`);
     },
     // An Error object fails the check and plain text does not, as in native smoke.
     'Runtime.consoleAPICalled'({ type, args }) {
@@ -145,24 +194,43 @@ function observePage(origin: string, mainFrameId: string) {
 
   return {
     add,
-    errors,
-    onEvent(method: string, params: unknown) {
-      handlers[method as keyof EventHandlers]?.(params as never);
+    onEvent(method: string, params: unknown, sessionId?: string) {
+      handlers[method as keyof EventHandlers]?.(params as never, sessionId);
     },
-    get document() {
-      return document;
+    get errors() {
+      return [...new Set(errors.values())];
     },
-    get scripts() {
-      return scripts;
+    /** The page loaded, and nothing that the check depends on is on its way. */
+    get settled() {
+      return !!document?.loaded && ![...requests.values()].some(({ open }) => open);
+    },
+    /** Grows with each request that the check depends on. */
+    get activity() {
+      return activity;
+    },
+    get report(): WebPageReport | null {
+      return document && { url: document.url, status: document.status, scripts };
     },
   };
 }
 
 /** Workers start paused, so their first exception and request are observed too. */
+const ATTACH_WORKERS = {
+  autoAttach: true,
+  waitForDebuggerOnStart: true,
+  flatten: true,
+  filter: [{ type: 'worker' }],
+} satisfies Protocol.Target.SetAutoAttachRequest;
+
 async function observeWorkerAsync(session: CdpSession, sessionId: string, timeoutMs: number) {
-  const send = (method: string) => session.sendAsync(method, {}, timeoutMs, sessionId);
+  const send = (method: string, params: object = {}) =>
+    session.sendAsync(method, params, timeoutMs, sessionId);
   try {
-    await Promise.all([send('Runtime.enable'), send('Network.enable')]);
+    await Promise.all([
+      send('Runtime.enable'),
+      send('Network.enable'),
+      send('Target.setAutoAttach', ATTACH_WORKERS),
+    ]);
     await send('Runtime.runIfWaitingForDebugger');
   } catch {
     // The worker ended before it answered. Its page is still observed.
@@ -172,7 +240,7 @@ async function observeWorkerAsync(session: CdpSession, sessionId: string, timeou
 async function inspectPageAsync(
   browserUrl: string,
   url: URL,
-  { windowMs, timeoutMs }: { windowMs: number; timeoutMs: number },
+  { windowMs, budgetMs }: WebPageBudget,
   signal: AbortSignal
 ): Promise<WebPageCheck> {
   let observed: ReturnType<typeof observePage> | undefined;
@@ -185,17 +253,19 @@ async function inspectPageAsync(
     // Chrome refuses a debugger connection that has an Origin header.
     createWebSocket: (socketUrl) => new WebSocket(socketUrl),
     signal,
-    onEvent(method, params) {
+    onEvent(method, params, sessionId) {
       if (method === 'Target.attachedToTarget') {
-        const { sessionId } = params as Protocol.Target.AttachedToTargetEvent;
-        void observeWorkerAsync(session, sessionId, timeoutMs);
+        const { sessionId: worker } = params as Protocol.Target.AttachedToTargetEvent;
+        void observeWorkerAsync(session, worker, budgetMs);
+      } else if (method === 'Page.javascriptDialogOpening') {
+        // An open dialog stops the scripts of the page.
+        void send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
       } else {
-        observed?.onEvent(method, params);
+        observed?.onEvent(method, params, sessionId);
       }
     },
   }).openSessionAsync();
-  const send = (method: string, params: object = {}) =>
-    session.sendAsync(method, params, timeoutMs);
+  const send = (method: string, params: object = {}) => session.sendAsync(method, params, budgetMs);
 
   try {
     const { frameTree } = (await send('Page.getFrameTree')) as Protocol.Page.GetFrameTreeResponse;
@@ -205,36 +275,25 @@ async function inspectPageAsync(
       ...['Page.enable', 'Network.enable', 'Runtime.enable', 'Inspector.enable'].map((method) =>
         send(method)
       ),
-      send('Page.setLifecycleEventsEnabled', { enabled: true }),
-      send('Target.setAutoAttach', {
-        autoAttach: true,
-        waitForDebuggerOnStart: true,
-        flatten: true,
-        filter: [{ type: 'worker' }],
-      }),
+      send('Target.setAutoAttach', ATTACH_WORKERS),
     ]);
 
     const { errorText } = (await send('Page.navigate', {
       url: url.href,
     })) as Protocol.Page.NavigateResponse;
-    if (errorText && !page.errors.size) page.add(`${errorText} ${url.href}`);
+    if (errorText && !page.errors.length) page.add(`${errorText} ${url.href}`);
 
-    // Each document that the page navigates to gets the whole window.
-    let watched: MainDocument | null;
+    // The window restarts after a late document or script, because that code can still throw.
+    let activity: number;
     do {
-      while (!page.errors.size && !page.document?.loaded) await delay(POLL_MS, null, { signal });
-      watched = page.document;
-      if (!page.errors.size) await delay(windowMs, null, { signal });
-    } while (!page.errors.size && page.document !== watched);
+      while (!page.errors.length && !page.settled) await delay(POLL_MS, null, { signal });
+      activity = page.activity;
+      await delay(windowMs, null, { signal });
+    } while (!page.errors.length && !(page.settled && page.activity === activity));
     if (session.closed) throw new Error('The browser disconnected before the check completed.');
-    const { document } = page;
     return {
-      page: {
-        url: document?.url ?? url.href,
-        status: document?.status ?? null,
-        scripts: page.scripts,
-      },
-      errors: [...page.errors],
+      page: page.report ?? { url: url.href, status: null, scripts: 0 },
+      errors: page.errors,
     };
   } finally {
     session.close();
@@ -254,10 +313,24 @@ async function browserUrlAsync(profile: string, signal: AbortSignal): Promise<st
 export async function checkBrowserPageAsync(
   chrome: string,
   url: URL,
-  options: { windowMs: number; timeoutMs: number },
+  budget: WebPageBudget,
   signal: AbortSignal
 ): Promise<WebPageCheck> {
   const profile = await mkdtemp(join(tmpdir(), 'expo-smoke-chrome-'));
+  try {
+    return await runBrowserAsync(chrome, profile, url, budget, signal);
+  } finally {
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+async function runBrowserAsync(
+  chrome: string,
+  profile: string,
+  url: URL,
+  budget: WebPageBudget,
+  signal: AbortSignal
+): Promise<WebPageCheck> {
   const child = spawn(
     chrome,
     [
@@ -278,16 +351,13 @@ export async function checkBrowserPageAsync(
   child.once('close', (code) =>
     gone.abort(new Error(`Headless Chrome exited (${code}). ${stderr.trim()}`.trim()))
   );
+  const running = AbortSignal.any([signal, gone.signal]);
   try {
-    const running = AbortSignal.any([signal, gone.signal]);
-    try {
-      return await inspectPageAsync(await browserUrlAsync(profile, running), url, options, running);
-    } catch (error) {
-      throw running.aborted ? running.reason : error;
-    }
+    return await inspectPageAsync(await browserUrlAsync(profile, running), url, budget, running);
+  } catch (error) {
+    throw running.aborted ? running.reason : error;
   } finally {
     killProcessTree(child, 'SIGKILL');
     await closed;
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }

@@ -193,8 +193,8 @@ interface CdpConnectionOptions {
   /** Cancels discovery (including its response body) and closes the owned session. */
   signal?: AbortSignal;
   createWebSocket?: (url: string) => WebSocket;
-  /** Receives the events of the session, and of the targets attached to it. */
-  onEvent?: (method: string, params: unknown) => void;
+  /** Receives the events of the session, and of the targets attached to it by `sessionId`. */
+  onEvent?: (method: string, params: unknown, sessionId?: string) => void;
   /**
    * Talk only to an app this scope reads.
    *
@@ -245,6 +245,7 @@ interface CdpMessage {
   id?: number;
   method?: string;
   params?: unknown;
+  sessionId?: string;
   result?: unknown;
   error?: { message?: string; code?: number };
 }
@@ -416,7 +417,7 @@ export class CdpClient {
         ws.close();
         return;
       }
-      if (message.method) onEvent?.(message.method, message.params);
+      if (message.method) onEvent?.(message.method, message.params, message.sessionId);
       const handlers = message.id == null ? undefined : pending.get(message.id);
       if (!handlers) {
         return;
