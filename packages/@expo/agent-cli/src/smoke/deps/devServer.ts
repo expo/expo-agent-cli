@@ -81,6 +81,8 @@ async function startDevServer(
     if (refusal) {
       return startFailed(whatAndHow(refusal.message));
     }
+    const appFit = await sessionAppMismatchAsync(ctx);
+    if (appFit) return { ...startFailed(appFit.mismatch), appFit };
     const reconnect = reconnectEasDevCommand(
       options.platform,
       startPortArgs(options.devServerUrl)[1] ?? null

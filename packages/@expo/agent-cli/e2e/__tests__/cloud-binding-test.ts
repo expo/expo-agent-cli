@@ -425,16 +425,20 @@ it.each([
     fs.writeFileSync(configPath, editedConfig);
     expect(readsOnly(await expectRefused('DEVICE_UNAVAILABLE', '--wait-ready'))).toEqual([]);
     const before = stubEasCommands(root).length;
-    const smoke = await executeAgentCliAsync(root, ['smoke', `--${platform}`, '--eas', '--json'], {
-      env,
-      reject: false,
-    });
-    expect(smoke.exitCode, smoke.stdout).toBe(22);
-    const report = JSON.parse(smoke.stdout);
-    expect(report).toMatchObject({ outcome: 'inconclusive', appMismatchKind: 'stale-build' });
-    expect(report.followups.map((followup: { command: string }) => followup.command)).toEqual([
-      expect.stringMatching(new RegExp(`dev:stop --eas && .* dev --${platform} --eas`)),
-    ]);
+    // Without --eas, the run belongs to the session of the last `dev`.
+    for (const flags of [['--eas'], []]) {
+      const smoke = await executeAgentCliAsync(
+        root,
+        ['smoke', `--${platform}`, ...flags, '--json'],
+        { env, reject: false }
+      );
+      expect(smoke.exitCode, smoke.stdout).toBe(22);
+      const report = JSON.parse(smoke.stdout);
+      expect(report).toMatchObject({ outcome: 'inconclusive', appMismatchKind: 'stale-build' });
+      expect(report.followups.map((followup: { command: string }) => followup.command)).toEqual([
+        expect.stringMatching(new RegExp(`dev:stop --eas && .* dev --${platform} --eas`)),
+      ]);
+    }
     expect(readsOnly(stubEasCommands(root).slice(before))).toEqual([]);
     expect(readBinding(root, platform).device).toEqual(device);
 

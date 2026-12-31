@@ -57,7 +57,7 @@ function leaveExpoGo(input: ExpoGoInput, retry: string): FollowUp {
       return {
         id: 'dev-build',
         command: reconnectEasDevCommand(platform, port),
-        why: 'Expo Go cannot load the native code of this project. This opens the development build on the EAS session.',
+        why: 'Expo Go cannot load the native code of this project. This opens the development build when the EAS session has it. If it fails, only a new session can have that build: "dev:stop --eas" ends this one.',
       };
     case 'bound-device': {
       // Not `dev`: beside the dev server that Expo Go is attached to, it starts nothing. The second

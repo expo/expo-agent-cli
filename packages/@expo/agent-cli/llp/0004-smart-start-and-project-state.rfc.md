@@ -371,7 +371,7 @@ A stale app under a plan that only serves is `none`: `dev` would not build it, s
 | `dev --eas --detach`, or with no dev server | the refusal names `dev:stop --eas && <the caller's own dev command>` ([[0035-one-device-per-worktree]] §Preserved sessions) |
 | `smoke` (`proven` only)                     | `inconclusive`, exit 22, `appMismatchKind: "stale-build"` ([[0005-runtime-loop-tools]])                                     |
 
-The rule holds only beside this project's own `serving` dev server. A run for a local device suggests no stop of a server with an EAS session, because that stop ends a billed session. Only a run that opens its app on that session can suggest it, and only when the session's own app does not match the project.
+The rule holds only beside this project's own `serving` dev server. An old app on an EAS session (below) is the exception. A run for a local device suggests no stop of a server with an EAS session, because that stop ends a billed session. Only a run that opens its app on that session can suggest it, and only when the session's own app does not match the project.
 
 **A plan for EAS.** `dev --plan --eas` beside such a server follows the same rule, with three differences:
 
@@ -395,7 +395,7 @@ Only the plan reads this rule for EAS. The refusal of a foreground `dev --eas` n
 
 `e2e/__tests__/cloud-binding-test.ts` ("whose app is older than the project", "session start in progress") holds each row but "not up yet, or on the other platform" and "no recorded app".
 
-The detached run judges the recorded app first. So with an old app it names the restart, also when the session is not up yet or the list cannot be read. A plan with no dev server does not read the session, but the run does, and it refuses an old app before it builds.
+When it opens the session itself, the detached run judges the recorded app first. So with an old app it names the restart, also when the session is not up yet or the list cannot be read. When it follows the start of another run, it can judge the app only after `--wait-ready` saw the session, and then it names the restart too. A plan with no dev server does not read the session, but the run does, and it refuses an old app before it builds.
 
 With no session up, the plan decides as for a local device: a current local build record says `none`, and else the EAS build list decides. The table is for a server with a tunnel. The detached run refuses a server with no tunnel before it reads the session, and names `dev:stop`. The plan does not read the tunnel.
 
