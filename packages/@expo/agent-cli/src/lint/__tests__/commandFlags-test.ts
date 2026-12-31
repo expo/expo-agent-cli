@@ -17,7 +17,6 @@ describe(extractFlagSpecs, () => {
         flags: ['--timeout', '--json', '-h'],
         // `--json` is a `Boolean` and takes no value; `-h` is an alias of one.
         valueFlags: ['--timeout'],
-        forwardsUnknownFlags: false,
         positionalArgs: 'unknown',
       },
     ]);
@@ -34,17 +33,16 @@ describe(extractFlagSpecs, () => {
     ).toEqual(['--platform', '-p']);
   });
 
-  it(`reads an inline schema, the permissive flag and the positional policy of an entry parse`, () => {
+  it(`reads an inline schema and the positional policy`, () => {
     expect(
       at(
-        `const args = assertWithOptionsArgs({ '--help': Boolean }, { argv, permissive: true, command: 'dev', positionalArgs: 'own' });`
+        `const args = assertWithOptionsArgs({ '--json': Boolean }, { argv, command: 'patch', positionalArgs: 'own' });`
       ).specs
     ).toEqual([
       {
-        command: 'dev',
-        flags: ['--help'],
+        command: 'patch',
+        flags: ['--json'],
         valueFlags: [],
-        forwardsUnknownFlags: true,
         positionalArgs: 'own',
       },
     ]);
@@ -100,45 +98,11 @@ describe(extractFlagSpecs, () => {
 });
 
 describe(mergeFlagSpecs, () => {
-  const spec = (
-    command: string,
-    flags: string[],
-    forwardsUnknownFlags = false,
-    positionalArgs: CommandFlagSpec['positionalArgs'] = 'unknown'
-  ): CommandFlagSpec => ({
+  const spec = (command: string, flags: string[]): CommandFlagSpec => ({
     command,
     flags,
     valueFlags: [],
-    forwardsUnknownFlags,
-    positionalArgs,
-  });
-
-  it(`unions the entry parse and the resolver parse of one command`, () => {
-    const merged = mergeFlagSpecs([
-      spec('dev:stop', ['--help', '-h'], true),
-      spec('dev:stop', ['--timeout', '--json']),
-    ]);
-    expect(merged.get('dev:stop')).toEqual({
-      command: 'dev:stop',
-      flags: ['--help', '-h', '--timeout', '--json'],
-      valueFlags: [],
-      // One strict parse is enough to make an unknown option an error, whatever the entry did.
-      forwardsUnknownFlags: false,
-      positionalArgs: 'unknown',
-    });
-  });
-
-  it(`lets one site's "none" settle the positional policy, because that site rejects first`, () => {
-    const merged = mergeFlagSpecs([
-      spec('typecheck', ['--help'], true, 'none'),
-      spec('typecheck', ['--json']),
-    ]);
-    expect(merged.get('typecheck')?.positionalArgs).toBe('none');
-  });
-
-  it(`stays permissive only when every parse of the command was`, () => {
-    const merged = mergeFlagSpecs([spec('start', ['--help'], true), spec('start', ['-h'], true)]);
-    expect(merged.get('start')?.forwardsUnknownFlags).toBe(true);
+    positionalArgs: 'unknown',
   });
 
   it(`gives a group's actions the group's schema when they parse under its name`, () => {
@@ -150,23 +114,20 @@ describe(mergeFlagSpecs, () => {
 
   it(`leaves an action that has its own schema alone`, () => {
     const merged = mergeFlagSpecs([
-      spec('runtime', ['--help'], true),
+      spec('runtime', ['--json']),
       spec('runtime:eval', ['--timeout']),
     ]);
     expect(merged.get('runtime:eval')).toEqual({
       command: 'runtime:eval',
       flags: ['--timeout'],
       valueFlags: [],
-      forwardsUnknownFlags: false,
       positionalArgs: 'unknown',
     });
   });
 
   it(`answers for dev out of the two lists dev really checks against`, () => {
-    // `dev` parses permissively and then refuses anything outside `src/dev/knownFlags.ts`, so its
-    // option list is that file's and not its `arg` schema's.
+    // `dev` has no `arg` schema: it refuses anything outside `src/dev/knownFlags.ts`.
     const flags = mergeFlagSpecs([]).get('dev');
-    expect(flags?.forwardsUnknownFlags).toBe(false);
     expect(flags?.flags).toEqual(expect.arrayContaining(['--detach', '--wait-ready', '--tunnel']));
     expect(mergeFlagSpecs([]).get('dev:run')?.flags).toEqual(flags?.flags);
   });

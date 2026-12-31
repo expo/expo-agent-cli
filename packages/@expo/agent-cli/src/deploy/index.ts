@@ -1,8 +1,6 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 
 export const deployHelp: CommandHelp = {
@@ -48,30 +46,7 @@ export const deployHelp: CommandHelp = {
 };
 
 export const agentCliDeploy: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The rest is resolved by `resolveDeployOptions`, which reports a bad flag as a CommandError.
-      permissive: true,
-      command: 'deploy',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(deployHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli deploy -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli deploy -h` does not load them.
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — this command acts on the app, so it stops in a
   // directory that holds no app rather than planning work against whatever is there.
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =

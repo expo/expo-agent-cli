@@ -16,13 +16,13 @@
 import ts from 'typescript';
 
 import { commandGroups } from '../commandRegistry';
-import { DEV_OWN_FLAGS, EXPO_START_FLAGS } from '../dev/knownFlags';
+import { DEV_OWN_FLAGS, DEV_VALUE_FLAGS, EXPO_START_FLAGS } from '../dev/knownFlags';
 
 /**
  * What a command does with the arguments that are not options.
  *
- * `'unknown'` is this scan's answer, not the command's: a strict `parseArgsOrThrow` site states no
- * policy, because the policy is stated once at the entry parse.
+ * `'unknown'` is this scan's answer, not the command's: a `parseArgsOrThrow` site states no policy,
+ * because its resolver judges the arguments itself.
  *
  * @see import('../utils/args').PositionalArgPolicy
  */
@@ -41,13 +41,6 @@ export interface CommandFlagSpec {
    * positional argument, and in `typecheck src/app.tsx` the path is.
    */
   valueFlags: string[];
-  /**
-   * Whether an option outside {@link flags} is still accepted.
-   *
-   * True for the commands that forward what they do not own to another CLI (`start`, `install`),
-   * where the option list of this CLI is not the option list of the command.
-   */
-  forwardsUnknownFlags: boolean;
   /** What the command does with an argument that is not an option. */
   positionalArgs: ScannedPositionalPolicy;
 }
@@ -127,14 +120,12 @@ function readParseCall(
     return { spec: null, nameExpression };
   }
 
-  const permissive = propertyOf(options, 'permissive');
   const positional = propertyOf(options, 'positionalArgs');
   return {
     spec: {
       command: nameArgument.text,
       flags: read.flags,
       valueFlags: read.valueFlags,
-      forwardsUnknownFlags: permissive?.kind === ts.SyntaxKind.TrueKeyword,
       positionalArgs:
         positional && ts.isStringLiteral(positional) && positional.text === 'none'
           ? 'none'
@@ -281,47 +272,21 @@ function findConstObject(
 }
 
 /**
- * Every command's option list, merged across the call sites that parse for it.
+ * Every command's option list, by the name of the command.
  *
- * A command is parsed twice: the entry module takes `--help` permissively and hands the rest to a
- * `resolve*Options` that takes the real schema strictly. The union is what the command accepts, and
- * it is strict unless *every* site was permissive — which is the case for the commands that forward
- * to another CLI, and only for those.
+ * Each command has one parse. `start` and `install` have none: they forward what they do not own, so
+ * their options are not checked.
  */
 export function mergeFlagSpecs(specs: readonly CommandFlagSpec[]): Map<string, CommandFlagSpec> {
-  const merged = new Map<string, CommandFlagSpec>();
-  for (const spec of specs) {
-    const existing = merged.get(spec.command);
-    merged.set(spec.command, {
-      command: spec.command,
-      flags: [...new Set([...(existing?.flags ?? []), ...spec.flags])],
-      valueFlags: [...new Set([...(existing?.valueFlags ?? []), ...spec.valueFlags])],
-      forwardsUnknownFlags:
-        existing == null
-          ? spec.forwardsUnknownFlags
-          : existing.forwardsUnknownFlags && spec.forwardsUnknownFlags,
-      // One site saying `'none'` settles it: that site is the entry parse, and it rejects the
-      // argument before any resolver sees it.
-      positionalArgs:
-        existing?.positionalArgs === 'none' || spec.positionalArgs === 'none'
-          ? 'none'
-          : existing?.positionalArgs === 'own' || spec.positionalArgs === 'own'
-            ? 'own'
-            : 'unknown',
-    });
-  }
+  const merged = new Map(specs.map((spec) => [spec.command, spec]));
 
-  // `dev` is the one command whose real option list is not in an `arg` schema. It parses
-  // permissively because most of what it takes belongs to the `expo start` its plan ends with, and
-  // then refuses anything outside two explicit lists (`src/dev/knownFlags.ts`, friction run 5,
+  // `dev` has no `arg` schema, because most of what it takes belongs to the `expo start` its plan ends
+  // with. It refuses anything outside two explicit lists (`src/dev/knownFlags.ts`, friction run 5,
   // F48-3). Those lists are imported rather than transcribed, so this cannot drift from them.
   merged.set('dev', {
     command: 'dev',
     flags: [...new Set([...DEV_OWN_FLAGS, ...EXPO_START_FLAGS])],
-    // Every `expo start` option that carries one, plus `dev`'s own `--port`. Transcribed from the
-    // same schema `EXPO_START_FLAGS` is, and only used to tell a value from a positional argument.
-    valueFlags: ['--port', '-p', '--max-workers', '-m', '--private-key-path', '--scheme', '--host'],
-    forwardsUnknownFlags: false,
+    valueFlags: [...DEV_VALUE_FLAGS],
     // `dev` forwards its arguments to the Expo CLI, which reports its own (llp/0010 §Registry
     // rules (d)), so a positional here is not this CLI's to refuse.
     positionalArgs: 'own',

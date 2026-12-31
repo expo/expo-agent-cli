@@ -1,7 +1,6 @@
 // @ref llp/0037-patch-command.rfc.md §Command surface
 
 import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -62,22 +61,16 @@ export const agentCliPatch: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--json': Boolean,
       '--yes': Boolean,
       '--upstream-plan': Boolean,
       '--repro': String,
       '--no-followups': Boolean,
       // Aliases
-      '-h': '--help',
       '-y': '--yes',
     },
     { argv, command: 'patch', positionalArgs: 'own' }
   );
-
-  if (args['--help']) {
-    return printCommandHelp(patchHelp);
-  }
 
   const { CommandError } = require('../utils/errors') as typeof import('../utils/errors');
   const { findUpProjectRootOrAssert } =

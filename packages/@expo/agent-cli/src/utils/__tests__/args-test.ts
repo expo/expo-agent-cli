@@ -8,7 +8,7 @@ import {
 } from '../args';
 import { CommandError } from '../errors';
 
-const HELP_SCHEMA = { '--help': Boolean, '--id': String, '-h': '--help' };
+const SCHEMA = { '--id': String };
 
 describe(strayArgumentError, () => {
   it(`names the argument, the command, and that it would have been dropped`, () => {
@@ -40,7 +40,7 @@ describe(assertWithOptionsArgs, () => {
   // Thrown rather than reported, so the command body never runs with the argument dropped.
   it(`throws for a stray argument on a command that reads none`, () => {
     const run = () =>
-      assertWithOptionsArgs(HELP_SCHEMA, {
+      assertWithOptionsArgs(SCHEMA, {
         argv: ['abc123'],
         command: 'checkpoint:undo',
         positionalArgs: 'none',
@@ -56,7 +56,7 @@ describe(assertWithOptionsArgs, () => {
   // sentence used to reach the terminal unchanged, with no envelope behind it.
   it(`throws a CommandError for an option the command does not have`, () => {
     const run = () =>
-      assertWithOptionsArgs(HELP_SCHEMA, {
+      assertWithOptionsArgs(SCHEMA, {
         argv: ['--bogus'],
         command: 'checkpoint:undo',
         positionalArgs: 'none',
@@ -68,33 +68,12 @@ describe(assertWithOptionsArgs, () => {
   });
 
   it(`accepts a run with only options`, () => {
-    const args = assertWithOptionsArgs(HELP_SCHEMA, {
+    const args = assertWithOptionsArgs(SCHEMA, {
       argv: ['--id', 'abc123'],
       command: 'checkpoint:undo',
       positionalArgs: 'none',
     });
     expect(args['--id']).toBe('abc123');
-  });
-
-  // A caller reading the usage is not the one this protects, and the help is the recovery it names.
-  it(`prints the help rather than the error when both are asked for`, () => {
-    const args = assertWithOptionsArgs(HELP_SCHEMA, {
-      argv: ['abc123', '--help'],
-      command: 'checkpoint:undo',
-      positionalArgs: 'none',
-    });
-    expect(args['--help']).toBe(true);
-  });
-
-  // A permissive parse cannot tell an unrecognized flag from a positional: `arg` puts both in `_`.
-  it(`leaves the arguments alone for a command that reads them itself`, () => {
-    const args = assertWithOptionsArgs(HELP_SCHEMA, {
-      argv: ['/profile/42', '--json'],
-      permissive: true,
-      command: 'navigate',
-      positionalArgs: 'own',
-    });
-    expect(args._).toEqual(['/profile/42', '--json']);
   });
 });
 

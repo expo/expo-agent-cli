@@ -1,8 +1,6 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 
 export const startHelp: CommandHelp = {
   command: 'start',
@@ -36,30 +34,7 @@ export const startHelp: CommandHelp = {
 };
 
 export const agentCliStart: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // Every other option belongs to `expo start` and is forwarded untouched.
-      permissive: true,
-      command: 'start',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(startHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli start -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli start -h` does not load them.
   const { forwardedExit } = require('../exitCodes') as typeof import('../exitCodes');
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — this command acts on the app, so it stops in a
   // directory that holds no app rather than planning work against whatever is there.

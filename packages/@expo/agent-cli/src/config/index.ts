@@ -6,7 +6,6 @@
 //
 // The directory stays `src/config/`, which is what it reads.
 
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -71,23 +70,15 @@ export const agentCliInspectConfigPlugins: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--json': Boolean,
       '--platform': String,
       '--file': String,
       '--no-followups': Boolean,
-      // Aliases
-      '-h': '--help',
     },
     { argv, command: 'inspect:config-plugins', positionalArgs: 'none' }
   );
 
-  if (args['--help']) {
-    return printCommandHelp(inspectConfigPluginsHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli inspect:config-plugins -h` shows as fast as
-  // possible.
+  // Loaded here, so that `npx @expo/agent-cli inspect:config-plugins -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { printEffectiveConfigAsync } =

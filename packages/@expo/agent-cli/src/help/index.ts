@@ -12,13 +12,12 @@
 // first, so a topic name can never be shadowed by a command that later takes the same word.
 //
 // The third case is a delegation, not a copy: it resolves the name through the same
-// `resolveCommand` the launcher uses and runs that command with `--help`, so there is no second
-// place for a help block to come from and no way for this command to answer with a stale one.
+// `resolveCommand` the launcher uses and prints the help that the registry holds for that command, so
+// there is no second place for a help block to come from.
 
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
 import { assertWithOptionsArgs } from '../utils/args';
-import { printCommandHelp } from './format';
 import { helpTopics } from './topics';
 import type { CommandHelp } from './types';
 
@@ -48,25 +47,14 @@ export const helpHelp: CommandHelp = {
 };
 
 export const agentCliHelp: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    { argv, command: 'help', positionalArgs: 'own' }
-  );
+  const args = assertWithOptionsArgs({}, { argv, command: 'help', positionalArgs: 'own' });
 
-  if (args['--help']) {
-    return printCommandHelp(helpHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli help -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli help -h` does not load them.
   const Log = require('../log') as typeof import('../log');
   const { EXIT_OK } = require('../exitCodes') as typeof import('../exitCodes');
   const registry = require('../commandRegistry') as typeof import('../commandRegistry');
   const listing = require('./listing') as typeof import('./listing');
+  const { printCommandHelp } = require('./format') as typeof import('./format');
   const errors = require('../commandErrors') as typeof import('../commandErrors');
 
   return (async () => {
@@ -89,10 +77,8 @@ export const agentCliHelp: Command = async (argv) => {
     // Everything else is a command name, answered by that command rather than about it.
     const resolution = registry.resolveCommand(asked, ['--help']);
     switch (resolution.kind) {
-      case 'command': {
-        const exec = await resolution.load();
-        return await exec(resolution.argv);
-      }
+      case 'command':
+        return printCommandHelp(await resolution.help());
       // A bare group is its listing, exactly as `@expo/agent-cli runtime --help` prints it, plus the
       // options of the action the bare name runs when it has one.
       case 'group-help': {
@@ -101,8 +87,7 @@ export const agentCliHelp: Command = async (argv) => {
         if (!defaultAction) {
           return EXIT_OK;
         }
-        const exec = await actions[defaultAction]!.load();
-        return await exec(['--help']);
+        return printCommandHelp(await actions[defaultAction]!.help());
       }
       // An `expo` command this CLI forwards: its help is that CLI's to print, so it prints it.
       case 'passthrough': {

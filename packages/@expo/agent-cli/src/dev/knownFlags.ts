@@ -7,6 +7,7 @@
 // `EXPO_START_FLAGS` copies the `expo start` schema by hand. Add a flag that `expo start` gains to
 // it too, or `dev` refuses that flag.
 
+import { isNegativeNumber } from '../utils/args';
 import { unknownOptionError } from '../utils/unknownOption';
 
 /**
@@ -26,8 +27,6 @@ export const DEV_OWN_FLAGS: readonly string[] = [
   '--detach',
   '--wait-ready',
   '--timeout',
-  '--help',
-  '-h',
 ];
 
 /**
@@ -64,11 +63,24 @@ export const EXPO_START_FLAGS: readonly string[] = [
   '-g',
 ];
 
+/** The options of both lists that take a value. */
+export const DEV_VALUE_FLAGS: readonly string[] = [
+  '--device',
+  '--timeout',
+  '--max-workers',
+  '--private-key-path',
+  '--port',
+  '-p',
+  '--scheme',
+  '--host',
+  '-m',
+];
+
 const KNOWN_DEV_FLAGS = new Set([...DEV_OWN_FLAGS, ...EXPO_START_FLAGS]);
 
 /**
- * Refuse an option neither this command nor `expo start` has. Only an argument that begins with `-`
- * is an option. That holds because no option above takes a negative number.
+ * Refuse an option neither this command nor `expo start` has. An argument that begins with `-` is an
+ * option, except a negative number after an option that takes a value.
  *
  * @throws {CommandError} `BAD_ARGS` naming the option, and the sibling command that has it when
  * one does ({@link import('../utils/unknownOption').OPTION_OWNERS}).
@@ -77,8 +89,9 @@ export function assertKnownDevFlags(argv: readonly string[]): void {
   const separator = argv.indexOf('--');
   const own = separator >= 0 ? argv.slice(0, separator) : argv;
 
-  for (const arg of own) {
-    if (!arg.startsWith('-') || arg === '-') {
+  for (const [index, arg] of own.entries()) {
+    const isValue = isNegativeNumber(arg) && DEV_VALUE_FLAGS.includes(own[index - 1] ?? '');
+    if (!arg.startsWith('-') || arg === '-' || isValue) {
       continue;
     }
     const flag = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;

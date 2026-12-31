@@ -1,9 +1,7 @@
 // @ref llp/0018-interaction-commands.rfc.md
-import { printCommandHelp } from '../../help/format';
 import type { CommandHelp } from '../../help/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import type { Command } from '../../types';
-import { assertWithOptionsArgs } from '../../utils/args';
 
 export const runtimeTypeHelp: CommandHelp = {
   command: 'runtime:type',
@@ -85,27 +83,7 @@ export const runtimeTypeHelp: CommandHelp = {
 };
 
 export const agentCliRuntimeType: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options are resolved by `resolveTypeOptions`, which also reads the text.
-      permissive: true,
-      command: 'runtime:type',
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(runtimeTypeHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli runtime:type -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli runtime:type -h` does not load them.
   const { findUpProjectRootOrCwd } =
     require('../../utils/findUp') as typeof import('../../utils/findUp');
   const { resolveTypeOptions } = require('./resolveOptions') as typeof import('./resolveOptions');

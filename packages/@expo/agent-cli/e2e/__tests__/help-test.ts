@@ -187,14 +187,17 @@ describe('npx @expo/agent-cli help <command>', () => {
     projectRoot = await setupFixtureAsync('go-app');
   });
 
-  // A delegation, not a copy: `help status` runs `status --help`, so there is one help block per
-  // command and no second place for it to go stale.
+  // One help block per command, in the registry, whichever way a caller asks for it.
   it('prints that command’s own help, in the template', async () => {
     const viaCommand = await executeAgentCliAsync(projectRoot, ['help', 'status']);
     const viaFlag = await executeAgentCliAsync(projectRoot, ['status', '--help']);
 
+    // A caller who asks for the help gets it, whatever else is wrong.
+    const withMistake = await executeAgentCliAsync(projectRoot, ['status', '--bogus', '-h']);
+
     expect(viaCommand.exitCode).toBe(0);
     expect(viaCommand.stdout).toBe(viaFlag.stdout);
+    expect(withMistake.stdout).toBe(viaFlag.stdout);
     for (const section of ['Usage', 'Options', 'Examples', 'Typically next', 'JSON (--json)']) {
       expect(viaCommand.stdout).toContain(section);
     }

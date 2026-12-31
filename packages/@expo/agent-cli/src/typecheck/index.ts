@@ -1,4 +1,3 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -52,20 +51,13 @@ export const agentCliTypecheck: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--json': Boolean,
       '--no-followups': Boolean,
-      // Aliases
-      '-h': '--help',
     },
     { argv, command: 'typecheck', positionalArgs: 'none' }
   );
 
-  if (args['--help']) {
-    return printCommandHelp(typecheckHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli typecheck -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli typecheck -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { printTypeCheckAsync } = require('./typecheckAsync') as typeof import('./typecheckAsync');

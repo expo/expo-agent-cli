@@ -1,9 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 
 export const devLogsHelp: CommandHelp = {
   command: 'dev:logs',
@@ -46,28 +44,7 @@ export const devLogsHelp: CommandHelp = {
 };
 
 export const agentCliDevLogs: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // `resolveDevLogsOptions` owns the other options and rejects a stray argument.
-      // @see llp/0010-agent-conventions.rfc.md §Registry rules, rule d
-      permissive: true,
-      command: 'dev:logs',
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(devLogsHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli dev:logs -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli dev:logs -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveDevLogsOptions } =

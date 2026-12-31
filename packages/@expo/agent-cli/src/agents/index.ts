@@ -1,4 +1,3 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -68,7 +67,6 @@ export const agentCliAgentsSetup: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--json': Boolean,
       '--yes': Boolean,
       '--project': Boolean,
@@ -77,17 +75,11 @@ export const agentCliAgentsSetup: Command = async (argv) => {
       '--no-agents-md': Boolean,
       '--no-agent-skills': Boolean,
       '--no-docs': Boolean,
-      // Aliases
-      '-h': '--help',
     },
     { argv, command: 'agents:setup', positionalArgs: 'none' }
   );
 
-  if (args['--help']) {
-    return printCommandHelp(agentsSetupHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli agents:setup -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli agents:setup -h` does not load them.
   const { findSetupProjectRoot } = require('./plan') as typeof import('./plan');
   const { printSetupAsync } = require('./setupAsync') as typeof import('./setupAsync');
 

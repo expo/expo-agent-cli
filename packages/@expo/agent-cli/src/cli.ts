@@ -11,6 +11,7 @@ import {
 } from './commandErrors';
 import { commandGroups, commandWord, resolveCommand } from './commandRegistry';
 import { EXIT_OK, exitAsync, type CommandExit } from './exitCodes';
+import { printCommandHelp } from './help/format';
 import { formatGroupHelp, formatTopLevelHelp } from './help/listing';
 import * as Log from './log';
 import { feedbackOfferLine, setFeedbackOfferSubject } from './feedback/offer';
@@ -171,7 +172,12 @@ function dispatch(resolution: NonNullable<ReturnType<typeof resolveCommand>>): v
     // its argument parsing included, and `runCommand` reports and exits. Every command funnels
     // through this one line, so the envelope is guaranteed rather than per command.
     case 'command':
-      runCommand(resolution.load().then((exec) => exec(resolution.argv)));
+      // A command never sees a request for its help, so no command has to look for one.
+      runCommand(
+        asksForHelp
+          ? resolution.help().then(printCommandHelp)
+          : resolution.load().then((exec) => exec(resolution.argv))
+      );
       break;
 
     // @ref llp/0010-agent-conventions.rfc.md §Registry rules — the listing, and then the options of
@@ -186,7 +192,7 @@ function dispatch(resolution: NonNullable<ReturnType<typeof resolveCommand>>): v
         void exitAsync(EXIT_OK);
         break;
       }
-      runCommand(actions[defaultAction]!.load().then((exec) => exec(['--help'])));
+      runCommand(actions[defaultAction]!.help().then(printCommandHelp));
       break;
     }
 

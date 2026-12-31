@@ -1,4 +1,3 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -116,36 +115,19 @@ export const skillsCleanHelp: CommandHelp = {
   ],
 };
 
-/** The help of one action of the group, by the name the registry hands over as `argv[0]`. */
-const SKILLS_HELP: { [action: string]: CommandHelp } = {
-  sync: skillsSyncHelp,
-  list: skillsListHelp,
-  show: skillsShowHelp,
-  clean: skillsCleanHelp,
-};
-
 export const agentCliSkills: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--dry-run': Boolean,
       '--json': Boolean,
       '--agent': [String],
       '--no-followups': Boolean,
-      // Aliases
-      '-h': '--help',
     },
     { argv, command: 'skills', positionalArgs: 'own' }
   );
 
-  if (args['--help']) {
-    // The registry hands the action over as the first argument, whichever spelling was used; the
-    // bare `skills` runs `sync`, so that is what its help documents.
-    return printCommandHelp(SKILLS_HELP[String(args._[0] ?? 'sync')] ?? skillsSyncHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli skills:sync -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli skills:sync -h` does not load them.
   const { CommandError } = require('../utils/errors') as typeof import('../utils/errors');
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');

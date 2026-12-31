@@ -1,8 +1,7 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs, DURATION_HELP_NOTE, DURATION_METAVAR } from '../utils/args';
+import { DURATION_HELP_NOTE, DURATION_METAVAR } from '../utils/args';
 
 /** The options every action of the runtime family shares: which dev server, which app, what shape. */
 const SHARED_RUNTIME_OPTIONS = [
@@ -129,32 +128,7 @@ export const runtimeErrorsHelp: CommandHelp = {
 };
 
 export const agentCliRuntime: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options belong to the action and are resolved per action.
-      permissive: true,
-      command: 'runtime',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    // The registry hands the action over as the first argument, whichever spelling was used, so
-    // each action answers with its own block rather than with one that documents both.
-    return printCommandHelp(args._[0] === 'errors' ? runtimeErrorsHelp : runtimeEvalHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli runtime:eval -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli runtime:eval -h` does not load them.
   const { findUpProjectRootOrCwd } = require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveRuntimeCommand } =
     require('./resolveOptions') as typeof import('./resolveOptions');

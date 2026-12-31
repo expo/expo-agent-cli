@@ -13,7 +13,6 @@
 
 import { commandSummary } from '../commandRegistry';
 import { EXIT_OK } from '../exitCodes';
-import { setFeedbackOfferSubject } from '../feedback/offer';
 import * as Log from '../log';
 import { color } from '../utils/color';
 import { ON_RAMP_FOOTER } from './onRamp';
@@ -113,9 +112,8 @@ function section(title: string, body: string[]): string[] {
   ];
 }
 
-/** Print the requested help and return success without offering feedback. */
+/** Print the requested help and return success. */
 export function printCommandHelp(help: CommandHelp): typeof EXIT_OK {
-  setFeedbackOfferSubject(null);
   Log.log(renderCommandHelp(help.command, help));
   return EXIT_OK;
 }

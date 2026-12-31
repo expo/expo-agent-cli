@@ -20,8 +20,8 @@ type OfferEntry = { at: number; marks: string[] };
 
 let offerSubject: string | null = null;
 
-/** Select the command eligible for a feedback offer, or clear it for help output. */
-export function setFeedbackOfferSubject(subject: string | null): void {
+/** Select the command eligible for a feedback offer. */
+export function setFeedbackOfferSubject(subject: string): void {
   offerSubject = subject;
 }
 

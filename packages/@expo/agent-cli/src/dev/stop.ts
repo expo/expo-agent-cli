@@ -1,10 +1,9 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs, DURATION_HELP_NOTE, DURATION_METAVAR } from '../utils/args';
+import { DURATION_HELP_NOTE, DURATION_METAVAR } from '../utils/args';
 
 export const devStopHelp: CommandHelp = {
   command: 'dev:stop',
@@ -83,26 +82,7 @@ export const devStopHelp: CommandHelp = {
 };
 
 export const agentCliDevStop: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      '--help': Boolean,
-      '-h': '--help',
-    },
-    {
-      argv,
-      // `resolveDevStopOptions` resolves the other options and rejects a stray argument
-      // (llp/0010 §Registry rules, rule d).
-      permissive: true,
-      command: 'dev:stop',
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(devStopHelp);
-  }
-
-  // Load modules after the help prompt so `dev:stop -h` shows fast.
+  // Loaded here, so that `dev:stop -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveDevStopOptions } =

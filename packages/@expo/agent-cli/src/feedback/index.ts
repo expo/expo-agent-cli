@@ -1,5 +1,4 @@
 // @ref llp/0029-feedback.rfc.md
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import * as Log from '../log';
 import { PROGRAM_PREFIX } from '../programName';
@@ -69,25 +68,20 @@ export const feedbackHelp: CommandHelp = {
 export const agentCliFeedback: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
-      '--help': Boolean,
       '--version': Boolean,
       '--message': String,
       '--category': String,
       '--subject': String,
       '--resume': String,
       '--json': Boolean,
-      '-h': '--help',
       '-v': '--version',
       '-m': '--message',
       '-c': '--category',
       '-s': '--subject',
     },
-    { argv, command: 'feedback', positionalArgs: 'own', permissive: false }
+    { argv, command: 'feedback', positionalArgs: 'own' }
   );
 
-  if (args['--help']) {
-    return printCommandHelp(feedbackHelp);
-  }
   if (args['--version']) {
     Log.log(version);
     return EXIT_OK;

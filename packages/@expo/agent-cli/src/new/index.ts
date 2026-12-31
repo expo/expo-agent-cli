@@ -1,8 +1,6 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 
 export const newHelp: CommandHelp = {
   command: 'new',
@@ -50,30 +48,7 @@ export const newHelp: CommandHelp = {
 };
 
 export const agentCliNew: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The rest is resolved by `resolveNewOptions`, which reports a bad flag as a CommandError.
-      permissive: true,
-      command: 'new',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(newHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli new -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli new -h` does not load them.
   const { forwardedExit } = require('../exitCodes') as typeof import('../exitCodes');
   const { resolveNewOptions } = require('./resolveOptions') as typeof import('./resolveOptions');
   const { createNewProjectAsync } = require('./newAsync') as typeof import('./newAsync');

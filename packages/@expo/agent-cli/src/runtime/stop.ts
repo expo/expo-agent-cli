@@ -1,9 +1,7 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Stopping the app
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 
 export const runtimeStopHelp: CommandHelp = {
   command: 'runtime:stop',
@@ -65,29 +63,7 @@ export const runtimeStopHelp: CommandHelp = {
 };
 
 export const agentCliRuntimeStop: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options are resolved by `resolveRuntimeStopOptions`.
-      permissive: true,
-      command: 'runtime:stop',
-      // The permissive parse puts unrecognized options into `_`, so this command's own resolver is
-      // what rejects a stray argument (llp/0010 §Registry rules, rule d).
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(runtimeStopHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli runtime:stop -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli runtime:stop -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveRuntimeStopOptions } =

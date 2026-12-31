@@ -10,28 +10,20 @@ import { argParseError, longNameOf } from './unknownOption';
  * What a command does with the arguments that are not options.
  *
  * Stated per command rather than inferred, and with no default, so the type checker asks the
- * question of every command that parses arguments — including the next one somebody writes.
+ * question of every caller of {@link assertWithOptionsArgs} — including the next one somebody writes.
  * A command that drops an argument it has no place for reports success for work the caller did
  * not ask for.
  *
  * @ref llp/0010-agent-conventions.rfc.md §Registry rules
  */
 export type PositionalArgPolicy =
-  /**
-   * This command reads no positional arguments, so one that arrives is a `BAD_ARGS` error.
-   *
-   * Only usable on a non-permissive parse: `arg` puts unrecognized *options* into `_` when
-   * `permissive` is set, and rejecting those as positionals would reject the flags the command's
-   * own resolver goes on to read.
-   */
+  /** This command reads no positional arguments, so one that arrives is a `BAD_ARGS` error. */
   | 'none'
-  /**
-   * This command reads `args._` itself and validates it there, e.g. `navigate <route>`, or hands
-   * the arguments to another CLI that reports its own (`start`).
-   */
+  /** This command reads `args._` itself and validates it there, e.g. `docs:search <query>`. */
   | 'own';
 
-export interface AssertArgsOptions extends arg.Options {
+export interface AssertArgsOptions {
+  argv: string[] | undefined;
   /** The command as a caller types it, e.g. `dev:stop`. Printed by the errors below. */
   command: string;
   /** What this command does with the arguments that are not options. */
@@ -43,11 +35,16 @@ export interface AssertArgsOptions extends arg.Options {
   strayHint?: string;
 }
 
+/** Whether an argument is a negative number, with or without a unit. No option has a digit for a name. */
+export function isNegativeNumber(argument: string | undefined): boolean {
+  return argument != null && /^-\d/.test(argument);
+}
+
 /**
  * Give a negative number to the option before it: `--tail -1` becomes `--tail=-1`.
  *
  * `arg` does that only for an option of type `Number`. The options here are strings, so that an error
- * can quote the value as typed. No option has a digit for a name, so the number is always the value.
+ * can quote the value as typed.
  */
 function joinNegativeNumbers(schema: arg.Spec, argv: string[]): string[] {
   const joined: string[] = [];
@@ -58,7 +55,7 @@ function joinNegativeNumbers(schema: arg.Spec, argv: string[]): string[] {
     }
     const option = longNameOf(schema, argument);
     const type = schema[option];
-    if (type != null && type !== Boolean && /^-\d/.test(argv[index + 1] ?? '')) {
+    if (type != null && type !== Boolean && isNegativeNumber(argv[index + 1])) {
       joined.push(`${option}=${argv[++index]}`);
     } else {
       joined.push(argument);
@@ -73,14 +70,9 @@ function joinNegativeNumbers(schema: arg.Spec, argv: string[]): string[] {
  * Thrown, not printed: `reportCmdError` attaches the `cli:error` event, the `Try:` line, the exit
  * code and the `--json` envelope to what a command throws (llp/0010 §The `--json` error envelope).
  */
-function parse(schema: arg.Spec, options: arg.Options, command: string): arg.Result<arg.Spec> {
-  // A permissive parse only looks for `--help`, and the command then reads the rest itself. `arg`
-  // splits `-2h` into letters, so an argument of that form would be a request for help.
-  const argv = options.permissive
-    ? options.argv?.filter((argument) => !/^-[^-]./.test(argument))
-    : options.argv && joinNegativeNumbers(schema, options.argv);
+function parse(schema: arg.Spec, argv: string[], command: string): arg.Result<arg.Spec> {
   try {
-    return arg(schema, { ...options, argv });
+    return arg(schema, { argv: joinNegativeNumbers(schema, argv) });
   } catch (error: any) {
     // Only errors from `arg` that do not start with `ARG_CONFIG_` are user input errors. The rest
     // are mistakes in this CLI's own schema.
@@ -97,34 +89,24 @@ function parse(schema: arg.Spec, options: arg.Options, command: string): arg.Res
  * place for.
  *
  * @param schema the `args` schema for parsing the command line arguments.
- * @param options the `arg` options, plus the command's name and its positional-argument policy.
  * @returns processed args object.
  */
 export function assertWithOptionsArgs(
   schema: arg.Spec,
-  options: AssertArgsOptions
+  { argv, command, positionalArgs, strayHint }: AssertArgsOptions
 ): arg.Result<arg.Spec> {
-  const { command, positionalArgs, strayHint, ...argOptions } = options;
-
-  const result = parse(schema, argOptions, command);
-
-  // The check runs after the parse and before the command's `--help` branch, so a run with both a
-  // stray argument and `--help` still prints the help — a caller reading the usage is not the one
-  // this protects.
-  if (positionalArgs === 'none' && !result['--help'] && result._.length > 0) {
-    // Thrown, like the parse failure above: a throw ends the command body here, so it never runs
-    // with the argument dropped.
+  const result = parse(schema, argv ?? [], command);
+  if (positionalArgs === 'none' && result._.length > 0) {
     throw strayArgumentError(command, result._, { hint: strayHint });
   }
-
   return result;
 }
 
 /**
  * The error for an argument a command has no place for.
  *
- * Shared by {@link assertWithOptionsArgs} and by the `resolve*Options` functions of the commands
- * that parse permissively, so the one mistake reads the same wherever it is caught.
+ * Shared by {@link assertWithOptionsArgs} and by the `resolve*Options` functions, so the one mistake
+ * reads the same wherever it is caught.
  *
  * @param command the command as a caller types it, e.g. `dev:stop`.
  * @param positional the arguments that were not options, as `arg` collected them.
@@ -165,7 +147,7 @@ export function parseArgsOrThrow(
   argv: string[],
   command: string
 ): arg.Result<arg.Spec> {
-  return parse(schema, { argv }, command);
+  return parse(schema, argv, command);
 }
 
 /**

@@ -21,10 +21,7 @@ import { CALLER_ARGV_ENV, resolveDeviceOption, withoutDeviceArgs } from './devic
 import { takeValueFlag, withoutPortArgs } from './forwardedArgs';
 import { assertKnownDevFlags } from './knownFlags';
 
-/**
- * `DEV_OWN_FLAGS` without `--device`, which `withoutDeviceArgs` strips with its value, and without
- * `--help`/`-h`, which never reach this resolver.
- */
+/** `DEV_OWN_FLAGS` without `--device` and `--timeout`, which are stripped with their values. */
 const AGENT_CLI_ONLY_FLAGS = [
   '--eas',
   '--local',

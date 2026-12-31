@@ -174,7 +174,7 @@ A failed `dev` plan step raises an error. The plan object prints only when every
 
 ## The `--json` error envelope
 
-A command with its own `--json` prints one JSON object on stdout under `--json`, success or failure. `--help` prints help. `start` and forwarded `expo` commands have no `--json`. The failure object:
+A command with its own `--json` prints one JSON object on stdout under `--json`, success or failure. `--help` or `-h`, before any `--`, prints the help and exits `0`, whatever else the line holds: the launcher answers it, so no command reads it (e2e `help-test.ts`). `start` and forwarded `expo` commands have no `--json`. The failure object:
 
 ```json
 {
@@ -236,10 +236,10 @@ Rule (b) covers a name that `@expo/agent-cli` forwards to `expo`. Rule (c) cover
 
 A command that drops an argument and reports success is a silent no-op: the one answer a driving agent cannot recover from ([[0006-agent-native-cli-surface]]).
 
-Every command that parses arguments declares `positionalArgs: 'none' | 'own'`, with no default, so the type checker asks each command.
+A command that parses its options in its entry module declares `positionalArgs: 'none' | 'own'`, with no default, so the type checker asks. A command with a resolver of its own judges its positionals there.
 
 - `'none'`: a positional is an error, `BAD_ARGS`, which names what was dropped. A command can add one sentence for what the caller probably meant.
-- `'own'`: the command reads its positionals itself. The parser also puts unrecognized options in that list, so a blanket rejection would reject flags that the command reads or forwards.
+- `'own'`: the command reads its positionals itself.
 
 ## Three names for the recovery
 

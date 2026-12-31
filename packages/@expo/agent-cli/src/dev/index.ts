@@ -1,8 +1,7 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs, DURATION_METAVAR } from '../utils/args';
+import { DURATION_METAVAR } from '../utils/args';
 
 export const devRunHelp: CommandHelp = {
   command: 'dev:run',
@@ -81,26 +80,7 @@ export const devRunHelp: CommandHelp = {
 };
 
 export const agentCliDev: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      '--help': Boolean,
-      '-h': '--help',
-    },
-    {
-      argv,
-      // Every other option belongs to the `expo` CLI and is forwarded to the step that accepts it.
-      permissive: true,
-      command: 'dev',
-      // `resolveDevOptions` judges options and positionals. A permissive parse cannot tell them apart.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(devRunHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli dev -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli dev -h` does not load them.
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =
     require('../project/expoApp') as typeof import('../project/expoApp');
