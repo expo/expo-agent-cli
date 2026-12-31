@@ -5,6 +5,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { Protocol } from 'devtools-protocol';
+import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping';
 import { WebSocket } from 'ws';
 
 import { CdpClient, type CdpSession } from '../runtime/cdpClient';
@@ -21,6 +23,10 @@ export interface WebPageReport {
   status: number | null;
   /** Scripts whose transfer completed. */
   scripts: number;
+}
+
+export interface WebPageCheck {
+  page: WebPageReport;
   errors: string[];
 }
 
@@ -56,21 +62,28 @@ export function resolveChrome(): string {
   );
 }
 
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? { ...value } : {};
-}
-
 /** The document in the main frame. A redirect or a reload replaces the whole value. */
 interface MainDocument {
-  loaderId: unknown;
+  loaderId: string;
   url: string;
   status: number | null;
   loaded: boolean;
 }
 
-function observePage(origin: string, mainFrameId: unknown) {
+/** A request that the check depends on. The check ignores the others, such as images. */
+interface WatchedRequest {
+  kind: 'document' | 'script' | 'wasm';
+  url: string;
+  ok: boolean;
+}
+
+type EventHandlers = {
+  [Method in keyof ProtocolMapping.Events]?: (params: ProtocolMapping.Events[Method][0]) => void;
+};
+
+function observePage(origin: string, mainFrameId: string) {
   const errors = new Set<string>();
-  const requests = new Map<unknown, { url: string; scriptOk: boolean }>();
+  const requests = new Map<string, WatchedRequest>();
   let document: MainDocument | null = null;
   let scripts = 0;
 
@@ -78,74 +91,64 @@ function observePage(origin: string, mainFrameId: unknown) {
     if (errors.size < MAX_ERRORS) errors.add(error.slice(0, 2000));
   };
 
-  const onResponse = (params: Record<string, unknown>) => {
-    const { url, status, mimeType } = record(params.response);
-    if (typeof url !== 'string' || typeof status !== 'number') return;
-    const isScript = params.type === 'Script';
-    const isMain = params.type === 'Document' && params.frameId === mainFrameId;
-    const { origin: responseOrigin, pathname } = new URL(url);
-    if (isMain && document) Object.assign(document, { url, status });
-    if (status >= 400) {
-      if (isMain || isScript || (responseOrigin === origin && pathname.endsWith('.wasm'))) {
-        add(`HTTP ${status} ${url}`);
-      }
-    } else if (isMain && responseOrigin !== origin) {
-      add(`The route redirected to another origin: ${url}`);
-    } else if (isMain && mimeType !== 'text/html') {
-      add(`Expected HTML at ${url}, got ${String(mimeType)}.`);
-    }
-    const request = requests.get(params.requestId);
-    if (request) request.scriptOk = isScript && status < 400;
+  const kindOf = (type: string | undefined, url: string, frameId?: string) => {
+    if (type === 'Script') return 'script';
+    if (type === 'Document') return frameId === mainFrameId ? 'document' : null;
+    const { origin: requestOrigin, pathname } = new URL(url);
+    return requestOrigin === origin && pathname.endsWith('.wasm') ? 'wasm' : null;
   };
 
-  const onEvent = (method: string, value: unknown) => {
-    const params = record(value);
-    switch (method) {
-      case 'Network.requestWillBeSent': {
-        const url = String(record(params.request).url);
-        requests.set(params.requestId, { url, scriptOk: false });
-        if (params.type === 'Document' && params.frameId === mainFrameId) {
-          document = { loaderId: params.loaderId, url, status: null, loaded: false };
-        }
-        return;
+  const handlers: EventHandlers = {
+    'Network.requestWillBeSent'({ requestId, loaderId, type, frameId, request: { url } }) {
+      const kind = kindOf(type, url, frameId);
+      if (!kind) return;
+      requests.set(requestId, { kind, url, ok: false });
+      if (kind === 'document') document = { loaderId, url, status: null, loaded: false };
+    },
+    'Network.responseReceived'({ requestId, response: { url, status, mimeType } }) {
+      const request = requests.get(requestId);
+      if (!request) return;
+      request.ok = status < 400;
+      if (request.kind === 'document' && document) document.status = status;
+      if (!request.ok) {
+        add(`HTTP ${status} ${url}`);
+      } else if (request.kind === 'document' && new URL(url).origin !== origin) {
+        add(`The route redirected to another origin: ${url}`);
+      } else if (request.kind === 'document' && mimeType !== 'text/html') {
+        add(`Expected HTML at ${url}, got ${mimeType}.`);
       }
-      case 'Network.responseReceived':
-        return onResponse(params);
-      case 'Network.loadingFinished':
-        if (requests.get(params.requestId)?.scriptOk) scripts++;
-        return;
-      case 'Network.loadingFailed': {
-        const url = requests.get(params.requestId)?.url ?? '';
-        // A page that navigates away cancels what it still loads.
-        if (!params.canceled && (params.type === 'Script' || url.startsWith(`${origin}/`))) {
-          add(`${String(params.errorText)} ${url}`);
-        }
-        return;
-      }
-      case 'Page.lifecycleEvent':
-        if (params.name === 'load' && document?.loaderId === params.loaderId) {
-          document!.loaded = true;
-        }
-        return;
-      case 'Inspector.targetCrashed':
-        return add('The browser page crashed.');
-      case 'Runtime.exceptionThrown': {
-        const { exception, text } = record(params.exceptionDetails);
-        return add(String(record(exception).description ?? text));
-      }
-      case 'Runtime.consoleAPICalled': {
-        // An Error object fails the check and plain text does not, as in native smoke.
-        const args = Array.isArray(params.args) ? params.args.map(record) : [];
-        const error = args.find((arg) => arg.subtype === 'error');
-        if (params.type === 'error' && error) add(String(error.description));
-      }
-    }
+    },
+    'Network.loadingFinished'({ requestId }) {
+      const request = requests.get(requestId);
+      if (request?.kind === 'script' && request.ok) scripts++;
+    },
+    'Network.loadingFailed'({ requestId, errorText, canceled }) {
+      const request = requests.get(requestId);
+      // A page that navigates away cancels what it still loads.
+      if (request && !canceled) add(`${errorText} ${request.url}`);
+    },
+    'Page.lifecycleEvent'({ name, loaderId }) {
+      if (name === 'load' && document?.loaderId === loaderId) document.loaded = true;
+    },
+    'Inspector.targetCrashed'() {
+      add('The browser page crashed.');
+    },
+    'Runtime.exceptionThrown'({ exceptionDetails: { exception, text } }) {
+      add(exception?.description ?? text);
+    },
+    // An Error object fails the check and plain text does not, as in native smoke.
+    'Runtime.consoleAPICalled'({ type, args }) {
+      const error = args.find((arg) => arg.subtype === 'error');
+      if (type === 'error' && error) add(error.description ?? 'Error');
+    },
   };
 
   return {
     add,
     errors,
-    onEvent,
+    onEvent(method: string, params: unknown) {
+      handlers[method as keyof EventHandlers]?.(params as never);
+    },
     get document() {
       return document;
     },
@@ -171,7 +174,7 @@ async function inspectPageAsync(
   url: URL,
   { windowMs, timeoutMs }: { windowMs: number; timeoutMs: number },
   signal: AbortSignal
-): Promise<WebPageReport> {
+): Promise<WebPageCheck> {
   let observed: ReturnType<typeof observePage> | undefined;
   const session = await new CdpClient({
     metroUrl: browserUrl,
@@ -183,22 +186,20 @@ async function inspectPageAsync(
     createWebSocket: (socketUrl) => new WebSocket(socketUrl),
     signal,
     onEvent(method, params) {
-      const { sessionId, targetInfo } = record(params);
-      if (method === 'Target.attachedToTarget' && typeof sessionId === 'string') {
-        if (record(targetInfo).type === 'worker') {
-          void observeWorkerAsync(session, sessionId, timeoutMs);
-        }
-        return;
+      if (method === 'Target.attachedToTarget') {
+        const { sessionId } = params as Protocol.Target.AttachedToTargetEvent;
+        void observeWorkerAsync(session, sessionId, timeoutMs);
+      } else {
+        observed?.onEvent(method, params);
       }
-      observed?.onEvent(method, params);
     },
   }).openSessionAsync();
   const send = (method: string, params: object = {}) =>
     session.sendAsync(method, params, timeoutMs);
 
   try {
-    const { frameTree } = record(await send('Page.getFrameTree'));
-    const page = observePage(url.origin, record(record(frameTree).frame).id);
+    const { frameTree } = (await send('Page.getFrameTree')) as Protocol.Page.GetFrameTreeResponse;
+    const page = observePage(url.origin, frameTree.frame.id);
     observed = page;
     await Promise.all([
       ...['Page.enable', 'Network.enable', 'Runtime.enable', 'Inspector.enable'].map((method) =>
@@ -213,8 +214,10 @@ async function inspectPageAsync(
       }),
     ]);
 
-    const { errorText } = record(await send('Page.navigate', { url: url.href }));
-    if (errorText && !page.errors.size) page.add(`${String(errorText)} ${url.href}`);
+    const { errorText } = (await send('Page.navigate', {
+      url: url.href,
+    })) as Protocol.Page.NavigateResponse;
+    if (errorText && !page.errors.size) page.add(`${errorText} ${url.href}`);
 
     // Each document that the page navigates to gets the whole window.
     let watched: MainDocument | null;
@@ -224,10 +227,13 @@ async function inspectPageAsync(
       if (!page.errors.size) await delay(windowMs, null, { signal });
     } while (!page.errors.size && page.document !== watched);
     if (session.closed) throw new Error('The browser disconnected before the check completed.');
+    const { document } = page;
     return {
-      url: page.document?.url ?? url.href,
-      status: page.document?.status ?? null,
-      scripts: page.scripts,
+      page: {
+        url: document?.url ?? url.href,
+        status: document?.status ?? null,
+        scripts: page.scripts,
+      },
       errors: [...page.errors],
     };
   } finally {
@@ -250,7 +256,7 @@ export async function checkBrowserPageAsync(
   url: URL,
   options: { windowMs: number; timeoutMs: number },
   signal: AbortSignal
-): Promise<WebPageReport> {
+): Promise<WebPageCheck> {
   const profile = await mkdtemp(join(tmpdir(), 'expo-smoke-chrome-'));
   const child = spawn(
     chrome,

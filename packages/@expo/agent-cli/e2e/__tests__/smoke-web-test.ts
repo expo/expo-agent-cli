@@ -3,7 +3,12 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { cleanUpDetachedAsync } from '../detachUtils';
-import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv } from '../utils';
+import {
+  executeAgentCliAsync,
+  readStubExpoInvocations,
+  setupFixtureAsync,
+  stubExpoEnv,
+} from '../utils';
 import { startedDevServerEnv, writeRoutesAsync } from './smokeFixtures';
 
 // The job that sets this has Chrome or Chromium.
@@ -18,7 +23,9 @@ async function serveAsync(routes: Record<string, Answer>) {
     const answer = path === '/json/list' ? '[]' : routes[path];
     if (typeof answer === 'function') return answer(response);
     const type = path.endsWith('.js') ? 'text/javascript' : 'text/html';
-    response.writeHead(answer == null ? 404 : 200, { 'Content-Type': type }).end(answer);
+    response
+      .writeHead(answer == null ? 404 : 200, { 'Content-Type': type })
+      .end(answer?.replace('PORT', `${request.socket.localPort}`));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
@@ -126,6 +133,18 @@ browserIt.each<{ name: string; routes: Record<string, Answer>; page: object; err
     page: { status: 503 },
     error: 'HTTP 503',
   },
+  {
+    name: 'the page redirects to another origin',
+    routes: { '/': redirectAfter(50, 'http://localhost:PORT/home'), '/home': 'Another host' },
+    page: { status: 200 },
+    error: 'redirected to another origin: http://localhost:',
+  },
+  {
+    name: 'the route is not a page',
+    routes: { '/': (response) => response.writeHead(200, { 'Content-Type': 'text/plain' }).end() },
+    page: { status: 200 },
+    error: 'Expected HTML',
+  },
 ])('$name: error $error', async ({ routes, page, error }) => {
   const projectRoot = await setupFixtureAsync('go-app');
   const server = await serveAsync(routes);
@@ -189,6 +208,8 @@ browserIt('two runs with no dev server share one, and leave it running', async (
         followups: [expect.objectContaining({ command: 'npx @expo/agent-cli dev:stop' })],
       }),
     ]);
+    const [start] = readStubExpoInvocations(projectRoot).filter(({ args }) => args[0] === 'start');
+    expect(start).toMatchObject({ browser: 'none' });
     const later = await smokeAsync('--no-start', '--window', '100ms');
     expect(later.exitCode, later.all).toBe(0);
   } finally {
@@ -211,6 +232,23 @@ it.concurrent('exits 20 and names the command to run when no dev server answers'
     page: null,
     errors: [expect.stringContaining('dev --web --detach --wait-ready')],
   });
+});
+
+it.concurrent('is inconclusive when the browser stops, and says why', async () => {
+  const projectRoot = await setupFixtureAsync('go-app');
+  const server = await serveAsync({ '/': '<!doctype html>' });
+  try {
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['smoke', '--web', '--no-start', '--port', `${server.port}`, '--json'],
+      // Node refuses the options of Chrome, prints which one, and exits.
+      { env: { EXPO_AGENT_CLI_CHROME: process.execPath }, reject: false }
+    );
+    expect(result.exitCode, result.all).toBe(22);
+    expect(JSON.parse(result.stdout).errors).toEqual([expect.stringContaining('bad option')]);
+  } finally {
+    server.close();
+  }
 });
 
 it.concurrent('refuses a route that the project does not have', async () => {

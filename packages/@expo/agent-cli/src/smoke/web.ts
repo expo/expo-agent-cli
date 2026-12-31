@@ -1,12 +1,7 @@
 // @ref llp/0041-web-smoke.rfc.md
 import { devDetachAsync } from '../dev/detachAsync';
 import { resolveDevOptions } from '../dev/resolveOptions';
-import {
-  EXIT_OK,
-  EXIT_OUTCOME_FAILED,
-  EXIT_OUTCOME_TIMEOUT,
-  type OutcomeExitCode,
-} from '../exitCodes';
+import type { OutcomeExitCode } from '../exitCodes';
 import { followUpsEnabled, reportFollowUps, type FollowUp } from '../followups';
 import * as Log from '../log';
 import { checkRoute, routeNotFoundError } from '../navigate/routeCheck';
@@ -15,22 +10,20 @@ import { readProjectRoutesAsync } from '../project/routes';
 import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { startPortArgs } from './deps/startArgs';
+import { smokeExitCode } from './phases';
 import type { WebSmokeOptions } from './resolveOptions';
 import { checkBrowserPageAsync, resolveChrome, type WebPageReport } from './webBrowser';
 
-interface WebSmokeResult {
-  outcome: 'passed' | 'failed' | 'inconclusive';
-  devServerUrl: string | null;
-  started: boolean;
-  page: WebPageReport | null;
-  errors: string[];
-}
+/** `failed` with no page: no dev server answered, so no browser opened. */
+type Verdict =
+  | { outcome: 'passed'; page: WebPageReport; errors: [] }
+  | { outcome: 'failed'; page: WebPageReport | null; errors: string[] }
+  | { outcome: 'inconclusive'; page: null; errors: [string] };
 
-const EXIT_CODES: Record<WebSmokeResult['outcome'], OutcomeExitCode> = {
-  passed: EXIT_OK,
-  failed: EXIT_OUTCOME_FAILED,
-  inconclusive: EXIT_OUTCOME_TIMEOUT,
-};
+interface WebServer {
+  devServerUrl: string;
+  started: boolean;
+}
 
 export async function smokeWebAsync(
   projectRoot: string,
@@ -39,16 +32,19 @@ export async function smokeWebAsync(
   await assertWebRouteAsync(projectRoot, options);
   const chrome = resolveChrome();
   const server = await findServerAsync(projectRoot, options);
-  const result: WebSmokeResult =
-    server.reason == null
-      ? { ...server, ...(await checkPageAsync(chrome, server.devServerUrl, options)) }
-      : { ...server, outcome: 'failed', page: null, errors: [server.reason] };
-  report(result, options);
-  return EXIT_CODES[result.outcome];
+  const verdict: Verdict =
+    server.missing == null
+      ? await checkPageAsync(chrome, server.devServerUrl, options)
+      : { outcome: 'failed', page: null, errors: [server.missing] };
+  report(server, verdict, options);
+  return smokeExitCode(verdict.outcome);
 }
 
 /** A server that this run starts stays up: another run can use it by the time this one ends. */
-async function findServerAsync(projectRoot: string, options: WebSmokeOptions) {
+async function findServerAsync(
+  projectRoot: string,
+  options: WebSmokeOptions
+): Promise<WebServer & { missing: string | null }> {
   const discover = () =>
     discoverDevServerAsync(options.devServerUrl ?? undefined, {
       projectRoot,
@@ -74,9 +70,9 @@ async function findServerAsync(projectRoot: string, options: WebSmokeOptions) {
   return {
     devServerUrl,
     started,
-    reason: found.reachable
+    missing: found.reachable
       ? null
-      : `No Expo dev server answered at ${devServerUrl}. Run "${PROGRAM_PREFIX} dev --web --detach --wait-ready", or pass the URL of the running server.`,
+      : `No dev server of this project answered at ${devServerUrl} (${found.reason ?? 'no answer'}). Run "${PROGRAM_PREFIX} dev --web --detach --wait-ready", or pass the URL of the running server.`,
   };
 }
 
@@ -84,20 +80,22 @@ async function checkPageAsync(
   chrome: string,
   devServerUrl: string,
   options: WebSmokeOptions
-): Promise<Pick<WebSmokeResult, 'outcome' | 'page' | 'errors'>> {
+): Promise<Verdict> {
   const interrupted = new AbortController();
   const interrupt = () => interrupted.abort(new Error('Web smoke was interrupted.'));
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   const timeout = AbortSignal.timeout(options.timeoutMs);
   try {
-    const page = await checkBrowserPageAsync(
+    const { page, errors } = await checkBrowserPageAsync(
       chrome,
       new URL(options.route, devServerUrl),
       options,
       AbortSignal.any([interrupted.signal, timeout])
     );
-    return { outcome: page.errors.length ? 'failed' : 'passed', page, errors: page.errors };
+    return errors.length
+      ? { outcome: 'failed', page, errors }
+      : { outcome: 'passed', page, errors: [] };
   } catch (error) {
     const reason =
       error === timeout.reason
@@ -112,8 +110,11 @@ async function checkPageAsync(
   }
 }
 
-function report(result: WebSmokeResult, options: WebSmokeOptions) {
-  const { outcome, devServerUrl, started, page, errors } = result;
+function report(
+  { devServerUrl, started }: WebServer,
+  { outcome, page, errors }: Verdict,
+  options: WebSmokeOptions
+) {
   const followups: FollowUp[] =
     started && followUpsEnabled(options.followups)
       ? [
@@ -136,7 +137,7 @@ function report(result: WebSmokeResult, options: WebSmokeOptions) {
             started,
             page,
             errors,
-            untrusted: ['errors', 'page.errors', 'page.url'],
+            untrusted: ['errors', 'page.url'],
             followups,
           },
           null,

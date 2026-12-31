@@ -539,9 +539,9 @@ After the window, a run with a readable runtime asks the same app for the name o
 
 ### Which platform is the caller's to say
 
-`smoke` requires `--ios`, `--android` or `--platform ios|android`, with no default. Each question of the gate is about a device: which bundle is built, which debugger targets count, which tool takes the picture. Rejected: a default from the host. A Mac with only an Android emulator would get an iOS run, and the report would hide the guess.
+`smoke` requires `--ios`, `--android`, `--web` or `--platform <platform>`, with no default. Each question of the native gate is about a device: which bundle is built, which debugger targets count, which tool takes the picture. Rejected: a default from the host. A Mac with only an Android emulator would get an iOS run, and the report would hide the guess.
 
-A missing platform is `BAD_ARGS`, exit 1, with `suggestedCommand` set to `smoke --ios` and one line: `Missing platform. Usage: … smoke --ios|--android, for example: … smoke --ios`. Rejected: the What/Why/How form ([[0006-agent-native-cli-surface]] §Errors are prompts) for a flag that is visibly missing. Two platform flags that disagree are `BAD_ARGS` too.
+A missing platform is `BAD_ARGS`, exit 1, with `suggestedCommand` set to `smoke --ios` and one line: `Missing platform. Usage: … smoke --ios|--android|--web, for example: … smoke --ios`. Rejected: the What/Why/How form ([[0006-agent-native-cli-surface]] §Errors are prompts) for a flag that is visibly missing. Two platform flags that disagree are `BAD_ARGS` too.
 
 Every command this CLI prints that runs `smoke` names a platform:
 

@@ -98,13 +98,19 @@ const devServerPort = process.env.STUB_EXPO_DEV_SERVER_PORT
   ? Number(process.env.STUB_EXPO_DEV_SERVER_PORT)
   : null;
 
+// `browser` tells whether Expo CLI would open the user's browser (`none` opens nothing).
 // `ci` and `isTTY` are recorded because the wrapper's needs-human protocol is *about* them:
 // a captured step is told `CI=1`, the dev-server step deliberately is not, and both rely on
 // stdout never being a TTY (llp/0010 §Needs-human protocol, layer 2).
 fs.appendFileSync(
   logPath,
-  JSON.stringify({ args, cwd, ci: process.env.CI ?? null, isTTY: Boolean(process.stdout.isTTY) }) +
-    '\n'
+  JSON.stringify({
+    args,
+    cwd,
+    ci: process.env.CI ?? null,
+    browser: process.env.BROWSER ?? null,
+    isTTY: Boolean(process.stdout.isTTY),
+  }) + '\n'
 );
 
 function emit(event) {

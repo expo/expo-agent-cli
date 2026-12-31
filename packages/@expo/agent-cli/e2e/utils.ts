@@ -335,6 +335,8 @@ export type StubExpoInvocation = {
    * inferring from behaviour.
    */
   ci: string | null;
+  /** `BROWSER` as the subprocess saw it. Expo CLI opens no browser when it is `none`. */
+  browser: string | null;
   /** Whether the subprocess had a TTY on stdout, which is the other half of that decision. */
   isTTY: boolean;
 };
