@@ -53,6 +53,7 @@ import { resolvePlannedPortAsync } from './portCollision';
 import { localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
 import { reserveRunLockAsync } from './runningDevServer';
+import { assertSessionAppAsync } from './sessionApp';
 import type { OutcomeExitCode } from '../exitCodes';
 
 /** @returns 0 after a successful foreground run or plan, or the detached parent's result. */
@@ -152,6 +153,11 @@ async function planOrRunAsync(
   if (implicitEas) {
     throw implicitEasRouteError(plan, options.platform);
   }
+
+  await assertSessionAppAsync(projectRoot, options, {
+    expoGo: plan.target === 'expo-go',
+    lock: null,
+  });
 
   if (options.deviceBackend !== 'eas' && plan.buildLocation?.runsOn === 'eas') {
     await assertEasProjectConfiguredAsync(projectRoot);

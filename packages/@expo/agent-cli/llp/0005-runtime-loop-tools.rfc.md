@@ -592,11 +592,11 @@ The phase is the first rung of `runtime:reload` only, in the same process (§How
 
 ### The app under test is the build of the project on disk
 
-The `reload` phase puts the JavaScript back on the code on disk. It cannot do that for the native side: a development build from before a native change still answers, and every reading is then about the old build. So when the plan must build and the installed app carries another fingerprint (`proven` in [[0004-smart-start-and-project-state]] §A native change beside a running dev server), the `app` row is `inconclusive` and the run cannot pass: exit 22, `appMismatchKind: "stale-build"`. An error that the app reported still makes the run `failed`.
+The `reload` phase puts the JavaScript back on the code on disk. It cannot do that for the native side: a development build from before a native change still answers, and every reading is then about the old build. So when the plan must build and the installed app carries another fingerprint (`proven` in [[0004-smart-start-and-project-state]] §A native change beside a running dev server), the `app` row is `inconclusive` and the run cannot pass: exit 22, `appMismatchKind: "stale-build"`. On an EAS session, the app that the session recorded gives the same verdict, and the one follow-up is `dev:stop --eas && dev --<platform> --eas` ([[0035-one-device-per-worktree]] §Preserved sessions). An error that the app reported still makes the run `failed`.
 
 The first follow-up is `dev:stop && dev --<platform> --detach --wait-ready`, or the `dev` alone when this run stopped the server that it started. The `dev` keeps the backend and target flags of the last `dev` request for the platform, so a server that `--local` started is not replaced by a run on the config's EAS route. It is never `smoke` again: the same build would answer.
 
-Only a proven need blocks the pass. A build record that is behind a current app decides nothing, and a device that cannot say what it has decides nothing. The app is asked only when the plan builds and the run reads the device bound to this worktree, and never on an EAS session.
+Only a proven need blocks the pass. A build record that is behind a current app decides nothing, and a device that cannot say what it has decides nothing. The app is asked only when the plan builds and the run reads the device bound to this worktree. An EAS session is not asked: its binding answers.
 
 ### Expo Go is only a target for a project that fits in it
 
@@ -675,7 +675,7 @@ A stale Expo Go registers no debugger target, so the attach wait expires with on
 
 A mismatch is a value, not only a sentence: `appMismatch` (the sentence) and `appMismatchKind` (the kind), in the report and in `--json`. The follow-ups pick the next action from the kind, never from the English ([[0021-honest-reports]] §The rules).
 
-The `app` phase sets the row and the kind. The first row that matches decides:
+On an EAS session, the recorded app is judged first: when it does not match the project, the kind is `stale-build` (§The app under test is the build of the project on disk). Else the `app` phase sets the row and the kind. The first row that matches decides:
 
 | #   | `app` phase observed                                                 | `app` row      | `appMismatchKind`         |
 | --- | -------------------------------------------------------------------- | -------------- | ------------------------- |
@@ -706,13 +706,13 @@ The device that was read decides the `expo-go-incompatible` follow-up, not the `
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | a bound local device                     | `runtime:stop --<platform> --app-id <Expo Go id> && runtime:stop --<platform> && smoke <the same arguments>`, with `--port` |
 | no bound device, or one the run released | `dev:stop && dev --<platform> --detach --wait-ready`; no `dev:stop &&` after the run stopped its own server                 |
-| an EAS session                           | `dev --<platform> --eas --detach --wait-ready`, with `--port`                                                               |
+| an EAS session, app not proven old       | `dev --<platform> --eas --detach --wait-ready`, with `--port`                                                               |
 
 **Bound device.** While Expo Go is attached, each `smoke` reads it. The second stop ends a build that runs behind Expo Go: iOS suspends it, it stays attached, and `smoke` cannot read it there. It exits 0 when no build runs. With nothing attached, `smoke` opens the development build, and installs it unless the caller passed `--no-start`. Rejected: `dev --<platform>`. Beside the dev server that Expo Go is attached to, `dev` starts nothing and sends the caller back to `smoke` (`e2e/__tests__/smoke-expo-go-recovery-test.ts`).
 
 **No bound device.** `smoke` reads each attached app of the platform, for example an Expo Go that `npx expo start --ios` opened, or one on a device whose lease ended. `runtime:stop` drives only a bound device, so it exits 20 there. `dev` binds a device and opens the build, but not beside a running dev server ([[0035-one-device-per-worktree]] §Lifecycle output). It has `--local` when the run released its device or the last `dev` used `--local`, so a config that names EAS does not start a billed build. It has no `--port`: `dev:stop` leaves a server of `expo start` running, and that server keeps its port (`smoke-expo-go-recovery-test.ts` "binds a device first").
 
-**EAS session.** On a session `smoke` installs nothing, so the stops cannot help. The detached `dev --eas` opens the build, or its refusal names `dev:stop --eas` when the session was started with Expo Go ([[0035-one-device-per-worktree]] §Preserved sessions). The follow-up does not name `dev:stop --eas` itself, because it did not prove what the session holds. Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
+**EAS session, app not proven old.** No app is recorded, or the recorded build is current. On a session `smoke` installs nothing, so the stops cannot help. The detached `dev --eas` opens the build when the session has it, and fails when it does not. The command is not `dev:stop --eas`, because nothing proves what the session holds. The text names it for the case that the open fails. A session that this CLI started with Expo Go has that proof, so it is a `stale-build` and its follow-up names the restart ([[0035-one-device-per-worktree]] §Preserved sessions). Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
 
 The other two `smoke` follow-ups drop `--no-start` whether or not the caller passed it, because `--no-start` is the flag that forbids the install. The `expo-go-version` row also changes the inconclusive How line: looking again reads the same wrong runtime, and a run without `--no-start` installs the right one.
 

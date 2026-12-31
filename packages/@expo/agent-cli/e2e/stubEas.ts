@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import { unwrapGuardedExec } from '../src/device/cloudCommand';
 import { digestForRoot } from '../src/deviceBinding/registry';
+import type { SessionApp } from '../src/deviceBinding/types';
 import { installStubEasRunnerAsync, linkFixtureToEasAsync } from './utils';
 
 /** Where the stub `eas` records what it was asked to do, one JSON line per run, under the cwd. */
@@ -144,7 +145,7 @@ export async function writeCloudBindingAsync(
     platform?: 'ios' | 'android';
     origin?: 'started' | 'dotenv';
     /** The app that the session was started with. */
-    app?: 'expo-go' | { fingerprint: string };
+    app?: SessionApp;
     expiresAt?: string;
   }
 ): Promise<void> {

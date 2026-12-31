@@ -1,47 +1,83 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-// The app an EAS session was started with, and whether the project changed since.
+// The app an EAS session was started with, and whether a run can still use it.
 
-import { probeCloudSessionAsync } from '../device/cloudSimulator';
+import { isLive, probeCloudSessionAsync } from '../device/cloudSimulator';
 import { claimable, readCloudBindings } from '../deviceBinding/cloud';
 import type { SessionApp } from '../deviceBinding/types';
 import type { DevServerLockInfo } from '../devLock';
+import { EXIT_OUTCOME_FAILED } from '../exitCodes';
+import { resolveLaunchTargetAsync } from '../plan/launchTarget';
 import { sessionRebuildNeed } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform, RebuildNeed } from '../plan/types';
 import { generateFingerprintAsync } from '../project/fingerprint';
+import { CommandError } from '../utils/errors';
 import type { EnsureEasSessionOptions } from './easSession';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { devServerRunningError } from './runningDevServer';
+import { runningRow } from './runPhase';
 
+/** The app that a new session starts with. Undefined when its project could not be hashed. */
 export async function sessionAppAsync(
   projectRoot: string,
-  { platform, expoGo, buildFingerprint, fingerprintCache }: EnsureEasSessionOptions
+  {
+    platform,
+    expoGo,
+    buildId,
+    buildFingerprint,
+    fingerprintCache,
+  }: Pick<
+    EnsureEasSessionOptions,
+    'platform' | 'expoGo' | 'buildId' | 'buildFingerprint' | 'fingerprintCache'
+  >
 ): Promise<SessionApp | undefined> {
   if (expoGo) return 'expo-go';
+  // Without a build id, the session installs a build that was looked up for the project of now.
   const fingerprint =
-    buildFingerprint ??
-    (await generateFingerprintAsync(projectRoot, { platform, cache: fingerprintCache })).hash;
+    buildId != null && buildFingerprint !== undefined
+      ? buildFingerprint
+      : (await generateFingerprintAsync(projectRoot, { platform, cache: fingerprintCache })).hash;
   return fingerprint ? { fingerprint } : undefined;
 }
 
-/** What the app of the bound session needs. Null when no app is recorded, so the session cannot say. */
-async function readSessionNeedAsync(
+/** What a run needs from the app on its session. */
+export interface SessionAppNeed {
+  platform: NativePlatform;
+  /** Null when the run did not resolve its target. */
+  expoGo: boolean | null;
+  fingerprintCache?: boolean;
+}
+
+/** What the recorded app needs. `none` when no app is recorded, because the session cannot say. */
+async function sessionNeedAsync(
   projectRoot: string,
-  platform: NativePlatform,
-  { expoGo, fingerprintCache }: { expoGo: boolean; fingerprintCache?: boolean }
-): Promise<{ id: string; rebuild: RebuildNeed } | null> {
-  const session = readCloudBindings(projectRoot).bindings.find(
-    ({ device }) => device.platform === platform
-  )?.device;
-  if (!session?.app) return null;
-  const { hash } = await generateFingerprintAsync(projectRoot, {
-    platform,
-    cache: fingerprintCache,
-  });
-  return {
-    id: session.id,
-    rebuild: sessionRebuildNeed(session.app, { expoGo, fingerprint: hash }),
-  };
+  app: SessionApp | undefined,
+  { platform, expoGo, fingerprintCache }: SessionAppNeed
+): Promise<RebuildNeed> {
+  if (!app) return 'none';
+  const fingerprint =
+    app === 'expo-go' || expoGo
+      ? null
+      : (await generateFingerprintAsync(projectRoot, { platform, cache: fingerprintCache })).hash;
+  return sessionRebuildNeed(app, { expoGo, fingerprint });
+}
+
+/**
+ * The id of the bound session when a run would reuse it and its recorded app does not match the
+ * project, or null. EAS is asked only about a session with such an app.
+ */
+export async function staleLiveSessionIdAsync(
+  projectRoot: string,
+  need: SessionAppNeed
+): Promise<string | null> {
+  const { platform } = need;
+  const session = boundSession(projectRoot, platform);
+  if (!session || (await sessionNeedAsync(projectRoot, session.app, need)) === 'none') return null;
+  const { id } = session;
+  // An ended session is replaced, not reused. An answer that EAS did not give proves no end.
+  const probe = await probeCloudSessionAsync({ projectRoot, platform, boundIds: [id] });
+  const reused = isLive(probe) ? probe.session.id === id : probe.state === 'unknown';
+  return reused ? id : null;
 }
 
 /**
@@ -73,28 +109,74 @@ export async function readPlanSessionNeedAsync(
     return lock.easPlatform != null && !lock.easOpenFinished ? 'none' : null;
   }
   if (probe.state !== 'active') return 'none';
+  const bound = boundSession(projectRoot, platform);
+  if (bound?.id !== probe.session.id) return 'none';
   const { fingerprintCache } = options;
-  const session = await readSessionNeedAsync(projectRoot, platform, { expoGo, fingerprintCache });
-  return session?.id === probe.session.id ? session.rebuild : 'none';
+  return sessionNeedAsync(projectRoot, bound.app, { platform, expoGo, fingerprintCache });
 }
 
-/** The bound session, when the project changed since the session installed its app. */
-export async function staleSessionAsync(
+/**
+ * Refuse a session whose app this `dev` cannot use. Each path that reuses a session calls this
+ * before it does any work. `lock` is the dev server that the run found.
+ */
+export async function assertSessionAppAsync(
   projectRoot: string,
   options: DevOptions,
-  lock: DevServerLockInfo,
+  { expoGo, lock }: Pick<SessionAppNeed, 'expoGo'> & { lock: DevServerLockInfo | null }
+): Promise<void> {
+  const platform = easOpenPlatform(options);
+  if (!platform) return;
+  const { fingerprintCache, callerArgv } = options;
+  const id = await staleLiveSessionIdAsync(projectRoot, {
+    platform,
+    expoGo: expoGo ?? (await wantsExpoGoAsync(projectRoot, platform, options)),
+    fingerprintCache,
+  });
+  if (id == null) return;
+  const devCommand = rerunDevCommand(platform, callerArgv);
+  throw lock
+    ? devServerRunningError({ lock, phase: 'serving', rebuild: 'proven' }, platform, {
+        eas: true,
+        devCommand,
+      })
+    : keptSessionError(id, platform, devCommand);
+}
+
+/**
+ * For a run with no plan of its own. A build that no longer fits has another fingerprint, so only a
+ * session with Expo Go needs the plan.
+ */
+async function wantsExpoGoAsync(
+  projectRoot: string,
   platform: NativePlatform,
-  expoGo: boolean
-): Promise<EnsureEasSessionOptions['staleSession']> {
-  const { fingerprintCache } = options;
-  const session = await readSessionNeedAsync(projectRoot, platform, { expoGo, fingerprintCache });
-  if (!session || session.rebuild === 'none') return null;
-  const { id, rebuild } = session;
-  return {
-    id,
-    refusal: devServerRunningError({ lock, phase: 'serving', rebuild }, platform, {
-      eas: true,
-      devCommand: rerunDevCommand(platform, options.callerArgv),
-    }),
-  };
+  { runTarget }: DevOptions
+): Promise<boolean | null> {
+  if (boundSession(projectRoot, platform)?.app !== 'expo-go') return null;
+  const target = await resolveLaunchTargetAsync(projectRoot, platform, 'required', runTarget);
+  return target.installWithKind == null ? null : target.installWithKind === 'expo-go';
+}
+
+function boundSession(projectRoot: string, platform: NativePlatform) {
+  return readCloudBindings(projectRoot).bindings.find(({ device }) => device.platform === platform)
+    ?.device;
+}
+
+function keptSessionError(
+  sessionId: string,
+  platform: NativePlatform,
+  devCommand: string
+): CommandError {
+  const row = runningRow({ phase: 'serving', rebuild: 'proven' }, devCommand, { eas: true });
+  const error = new CommandError(
+    'DEVICE_UNAVAILABLE',
+    [
+      `The app on EAS Simulator session ${sessionId} does not match this project, so nothing was started.`,
+      `Why: ${row.why({ port: 0 })}`,
+      `How: ${row.how({ smoke: '', navigate: '' })}`,
+    ].join('\n')
+  );
+  error.suggestedCommand = row.command ?? undefined;
+  error.exitCode = EXIT_OUTCOME_FAILED;
+  error.data = { reason: 'stale-session-app', sessionId, platform };
+  return error;
 }

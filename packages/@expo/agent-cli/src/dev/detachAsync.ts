@@ -31,6 +31,7 @@ import {
 import { otherPlatformSessionAsync } from './openAppEas';
 import { reopenEasAsync } from './reopenEas';
 import { devServerRunningStopAsync } from './runningDevServer';
+import { assertSessionAppAsync } from './sessionApp';
 
 import { devicesDisabled, hostBindsPlatform, localBackendOf } from '../deviceBinding';
 import { SIMCTL_CALL_TIMEOUT_MS } from '../deviceBinding/ios';
@@ -409,18 +410,18 @@ async function sessionForExistingRunAsync(
   if (context.onRunning !== 'reopen-eas') return { kind: 'none' };
   const sessionPlatform = easOpenPlatform(options);
   if (sessionPlatform != null && childStartsSessionSync(projectRoot, lock, sessionPlatform)) {
-    const sessionId = options.waitReady
-      ? await waitForEasSessionAsync(projectRoot, {
-          platform: sessionPlatform,
-          lock,
-          tunnelUrl,
-          since: Date.parse(lock.startedAt),
-          knownId: knownSessionIdSync(projectRoot, sessionPlatform),
-          hasExited,
-          callerArgv: options.callerArgv,
-          timeoutMs: waitBudgetMs(context, env.AGENT_CLI_EAS_SESSION_WAIT_MS),
-        })
-      : null;
+    if (!options.waitReady) return { kind: 'followed', sessionId: null };
+    const sessionId = await waitForEasSessionAsync(projectRoot, {
+      platform: sessionPlatform,
+      lock,
+      tunnelUrl,
+      since: Date.parse(lock.startedAt),
+      knownId: knownSessionIdSync(projectRoot, sessionPlatform),
+      hasExited,
+      callerArgv: options.callerArgv,
+      timeoutMs: waitBudgetMs(context, env.AGENT_CLI_EAS_SESSION_WAIT_MS),
+    });
+    await assertSessionAppAsync(projectRoot, options, { expoGo: null, lock });
     return { kind: 'followed', sessionId };
   }
   const reopen = await reopenForRunningAsync(context, lock, tunnelUrl);

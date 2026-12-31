@@ -363,15 +363,15 @@ A stale app under a plan that only serves is `none`: `dev` would not build it, s
 
 **Who reads it.** `proven` and `likely` change the Next command. Only `proven` changes a verdict.
 
-| Reader                          | `likely` or `proven`                                                                                                         |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `status`                        | `next` is `dev:stop && dev --<platform> …`, with the saved request's flags and port                                          |
-| `dev --plan`                    | the steps of the restart, `devServerPort.rebuild`, a reason, and the follow-up `dev-server-restart`                          |
-| `dev`, foreground or `--detach` | `DEV_SERVER_RUNNING` names `dev:stop && <the caller's own dev command>` in How and Try                                       |
-| `dev --eas --detach`            | the same with `dev:stop --eas`, from the app the session started with ([[0035-one-device-per-worktree]] §Preserved sessions) |
-| `smoke` (`proven` only)         | `inconclusive`, exit 22, `appMismatchKind: "stale-build"` ([[0005-runtime-loop-tools]])                                      |
+| Reader                                      | `likely` or `proven`                                                                                                        |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                    | `next` is `dev:stop && dev --<platform> …`, with the saved request's flags and port                                         |
+| `dev --plan`                                | the steps of the restart, `devServerPort.rebuild`, a reason, and the follow-up `dev-server-restart`                         |
+| `dev`, foreground or `--detach`             | `DEV_SERVER_RUNNING` names `dev:stop && <the caller's own dev command>` in How and Try                                      |
+| `dev --eas --detach`, or with no dev server | the refusal names `dev:stop --eas && <the caller's own dev command>` ([[0035-one-device-per-worktree]] §Preserved sessions) |
+| `smoke` (`proven` only)                     | `inconclusive`, exit 22, `appMismatchKind: "stale-build"` ([[0005-runtime-loop-tools]])                                     |
 
-The rule holds only beside this project's own `serving` dev server. A run for a local device suggests no stop of a server with an EAS session, because that stop ends a billed session. Only a run that opens its app on that session can suggest it, and only when the session's own app does not match the project.
+The rule holds only beside this project's own `serving` dev server. An old app on an EAS session (below) is the exception. A run for a local device suggests no stop of a server with an EAS session, because that stop ends a billed session. Only a run that opens its app on that session can suggest it, and only when the session's own app does not match the project.
 
 **A plan for EAS.** `dev --plan --eas` beside such a server follows the same rule, with three differences:
 
@@ -395,11 +395,13 @@ Only the plan reads this rule for EAS. The refusal of a foreground `dev --eas` n
 
 `e2e/__tests__/cloud-binding-test.ts` ("whose app is older than the project", "session start in progress") holds each row but "not up yet, or on the other platform" and "no recorded app".
 
+When it opens the session itself, the detached run judges the recorded app first. So with an old app it names the restart, also when the session is not up yet or the list cannot be read. When it follows the start of another run, it can judge the app only after `--wait-ready` saw the session, and then it names the restart too. A plan with no dev server does not read the session, but the run does, and it refuses an old app before it builds.
+
 With no session up, the plan decides as for a local device: a current local build record says `none`, and else the EAS build list decides. The table is for a server with a tunnel. The detached run refuses a server with no tunnel before it reads the session, and names `dev:stop`. The plan does not read the tunnel.
 
 The device is asked only when the plan builds, so a current project pays nothing. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read has one deadline of 20 s; past it the refusal names `smoke`, and the plan also says that the check did not finish.
 
-**`dev --eas --detach` reads only the session.** It opens the app there, so an old app is a wrong result. It compares the app that the session recorded with the project, and does not read the plan. Its refusal names `dev:stop --eas`, says that this ends the session, and says how to keep the session.
+**An old app on an EAS session is a wrong result.** `dev --eas` opens the app on the session, and `smoke` reads the app there. Both compare the app that the session recorded with the project. The plan decides Expo Go or a build, and the fingerprint decides if a build is current. The flags of an earlier run decide nothing. Both name `dev:stop --eas`, and the refusal of `dev` says that this ends the session and how to keep it.
 
 **Rejected.**
 

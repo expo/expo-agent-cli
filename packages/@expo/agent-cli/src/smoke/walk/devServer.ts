@@ -1,6 +1,6 @@
-import type { RegisteredCleanup } from '../contract';
+import type { RegisteredCleanup, SmokeAppFit } from '../contract';
 import { noScreenshot } from '../results';
-import type { PhaseWalk, Step } from './walk';
+import type { PhaseWalk, Step, WalkRun } from './walk';
 
 // The first look is not a phase of its own; its time is counted in `dev-server`.
 export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
@@ -43,13 +43,21 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
                 : `another run of this project was starting it; this run used it at ${result.devServerUrl} and leaves it running`,
               value: result,
             }
-          : { status: 'failed' as const, reason: result.reason, value: result };
+          : {
+              status: result.appFit ? ('inconclusive' as const) : ('failed' as const),
+              reason: result.reason,
+              value: result,
+            };
       },
       { bootstrap: true }
     );
     // Another run's dev server, and no child of ours: not ours to stop.
     const at = cleanups.indexOf(cleanup);
     if (!start.started && !start.spawned && at >= 0) cleanups.splice(at, 1);
+    if (start.appFit) {
+      Object.assign(report, { devServerUrl: discovery.devServerUrl, discovery });
+      return { stop: staleSessionExit(walk, start.appFit) };
+    }
     if (start.ok && start.devServerUrl != null) {
       started = start.started;
       environment.devServer = start.started ? 'started' : 'reused';
@@ -99,4 +107,14 @@ export async function devServerStep(walk: PhaseWalk): Promise<Step<null>> {
     };
   }
   return { next: null };
+}
+
+function staleSessionExit(walk: PhaseWalk, { mismatch, kind, onSession }: SmokeAppFit): WalkRun {
+  walk.skipRest('dev-server', 'no dev server was started, so nothing could be read');
+  return walk.done('inconclusive', {
+    appMismatch: mismatch,
+    appMismatchKind: kind,
+    mismatchOnSession: onSession,
+    screenshot: noScreenshot('no dev server was started, so nothing was opened'),
+  });
 }

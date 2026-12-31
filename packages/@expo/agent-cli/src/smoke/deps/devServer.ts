@@ -22,6 +22,7 @@ import { firstLine } from '../../utils/text';
 import type { SmokeDeps, SmokeReleaseResult } from '../contract';
 import { reconnectEasDevCommand, smokeCommand } from '../suggest';
 import { whatAndHow } from './reasons';
+import { sessionAppMismatchAsync } from './sessionFit';
 import { deviceBoundByStart, START_DEV_SERVER_ARGV, startPortArgs } from './startArgs';
 import type { SmokeDepsContext } from './shared';
 
@@ -63,6 +64,21 @@ async function stopChildAsync(pid: number): Promise<SmokeReleaseResult> {
 // A dev server that is up answers fast.
 const DISCOVERY_TIMEOUT_MS = 800;
 
+/** A run without `--eas` starts no server for the session of the last `dev`. It says what to do. */
+async function lastSessionStopAsync(
+  ctx: SmokeDepsContext
+): ReturnType<SmokeDeps['startDevServer']> {
+  const { projectRoot, options } = ctx;
+  const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
+  if (refusal) return startFailed(whatAndHow(refusal.message));
+  const appFit = await sessionAppMismatchAsync(ctx);
+  if (appFit) return { ...startFailed(appFit.mismatch), appFit };
+  const port = startPortArgs(options.devServerUrl)[1] ?? null;
+  return startFailed(
+    `the last dev opened the ${options.platform} app on EAS and its dev server is stopped. Run "${reconnectEasDevCommand(options.platform, port)}" to reconnect, then retry smoke`
+  );
+}
+
 // llp/0004 §Daemonization
 async function startDevServer(
   ctx: SmokeDepsContext,
@@ -76,17 +92,7 @@ async function startDevServer(
     if (expired) return startFailed(expired);
   }
   if (!useEas && lastDevSession(projectRoot, options.platform)) {
-    const refusal = await cloudSessionRefusalAsync(projectRoot, options.platform);
-    if (refusal) {
-      return startFailed(whatAndHow(refusal.message));
-    }
-    const reconnect = reconnectEasDevCommand(
-      options.platform,
-      startPortArgs(options.devServerUrl)[1] ?? null
-    );
-    return startFailed(
-      `the last dev opened the ${options.platform} app on EAS and its dev server is stopped. Run "${reconnect}" to reconnect, then retry smoke`
-    );
+    return await lastSessionStopAsync(ctx);
   }
   // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
   // It says so before it starts: a silent twenty-minute build looks hung.
@@ -99,6 +105,9 @@ async function startDevServer(
       `this machine cannot build for ${options.platform} (${target.buildLocation.selection.because}) and the build would land on EAS, which uses EAS credits — so it is not started without being asked. Run "${smokeCommand(options.platform)} --eas" to build there and gate the app on an EAS Simulator session, or install ${localRequirement(options.platform)} and run this again`
     );
   }
+  // Asked before the start, so that a session with an old app costs no build.
+  const appFit = useEas ? await sessionAppMismatchAsync(ctx) : null;
+  if (appFit) return { ...startFailed(appFit.mismatch), appFit };
   if (target.buildLocation != null) {
     const where = target.buildLocation.runsOn;
     event('smoke_building', { platform: options.platform, where });
@@ -173,7 +182,7 @@ async function startDevServer(
   };
 }
 
-function startFailed(reason: string) {
+function startFailed(reason: string | null) {
   return { ok: false, devServerUrl: null, built: false, started: false, reason };
 }
 

@@ -50,10 +50,8 @@ export interface EnsureEasSessionOptions {
   devServerUrl: string;
   /** Null for Expo Go. For a development build, null makes a new session look up the build. */
   buildId: string | null;
-  /** The native project `buildId` was made from, when the project can have changed since. */
+  /** The project `buildId` was made from, when it can have changed since. Null: not hashed. */
   buildFingerprint?: string | null;
-  /** A session that must not be reused, because its app is older than the project. */
-  staleSession?: { id: string; refusal: CommandError } | null;
   /** Whether that lookup may read the per-platform fingerprint out of the project's record. */
   fingerprintCache?: boolean;
   stillWanted?: () => boolean;
@@ -332,7 +330,6 @@ async function ensureSessionAsync(
   if (claim.renewed && !(isLive(probe) && probe.session.id === claim.renewed.id))
     await restoreRenewedLeaseAsync(claim.renewed);
   if (probe.state === 'active' && probe.session.platform === platform) {
-    if (options.staleSession?.id === probe.session.id) return refused(options.staleSession.refusal);
     event('open_app_eas_session_reused', { platform, sessionId: probe.session.id });
     return {
       ok: true,

@@ -20,6 +20,7 @@ import { firstLine } from '../../utils/text';
 import type { ExpoGoPlace, SmokeAppFit, SmokeDeps } from '../contract';
 import { FOCUSED_SCREEN_TIMEOUT_MS } from '../timeouts';
 import { expoGoVersionMismatch } from './device';
+import { sessionAppMismatchAsync } from './sessionFit';
 import type { SmokeDepsContext } from './shared';
 
 const LIVENESS_TIMEOUT_MS = 5_000;
@@ -60,11 +61,16 @@ async function checkAppFitsProject(
 ): ReturnType<SmokeDeps['checkAppFitsProject']> {
   const { projectRoot } = ctx;
   const nothing = { mismatch: null, kind: null, note: null };
+  // The session record covers both app kinds, so it comes before the checks of an answering Expo Go.
+  const { device } = await ctx.deviceAsync();
+  const onSession = device?.backend === 'cloud';
+  const stale = onSession ? await sessionAppMismatchAsync(ctx, device.deviceId) : null;
+  if (stale) return stale;
   // `read` only (@ref src/runtime/targetSelection §classifyTargets).
   const { classifiedTargets, targetSelection } = await ctx.targetSelectionAsync(devServerUrl);
   const expoGo = classifiedTargets.read.map((target) => target.appId).find(isExpoGoAppId);
   if (expoGo == null) {
-    return (await staleBuildMismatch(ctx)) ?? nothing;
+    return (onSession ? null : await staleBuildMismatch(ctx)) ?? nothing;
   }
 
   // @ref llp/0005 §Expo Go is only a target for a project that fits in it
@@ -80,7 +86,6 @@ async function checkAppFitsProject(
 
   // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants
   // No device found means nothing to check, not something to report.
-  const { device } = await ctx.deviceAsync();
   // @ref llp/0005-runtime-loop-tools.rfc.md §Android — a cloud session's disk is not this machine's.
   const localDeviceId =
     device?.backend === 'local-ios' || device?.backend === 'local-android' ? device.deviceId : null;
@@ -106,7 +111,6 @@ function expoGoPlace(device: TargetSelection['device']): ExpoGoPlace {
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk
 async function staleBuildMismatch(ctx: SmokeDepsContext): Promise<SmokeAppFit | null> {
   const { projectRoot, options } = ctx;
-  if (ctx.cloudRoute.current === 'required') return null;
   // The installed check reads the device bound to this worktree, so the run must read that device.
   const { device } = await ctx.deviceAsync();
   const bound = ctx.ownBinding();

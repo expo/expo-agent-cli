@@ -27,6 +27,7 @@ import { EAS_SIMULATOR_PROFILE } from '../../toolchain/runsOn';
 import type { SmokeAppFit, SmokeDeps, SmokeSessionResult } from '../contract';
 import { decideInstall, type InstallFacts } from './decideInstall';
 import { whatAndHow } from './reasons';
+import { sessionAppMismatchAsync } from './sessionFit';
 import type { SmokeDepsContext } from './shared';
 
 interface DeviceState {
@@ -206,9 +207,10 @@ async function explainSilentApp(
   deviceId: string | null,
   backend: DeviceBackend | null
 ): ReturnType<SmokeDeps['explainSilentApp']> {
-  if (deviceId == null || (backend !== 'local-ios' && backend !== 'local-android')) {
-    return null;
-  }
+  if (deviceId == null) return null;
+  // An app from before a native change can crash at launch, so its session is asked here too.
+  if (backend === 'cloud') return await sessionAppMismatchAsync(ctx, deviceId);
+  if (backend !== 'local-ios' && backend !== 'local-android') return null;
   const target = await ctx.targetAsync();
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §A refused link is a device without the app

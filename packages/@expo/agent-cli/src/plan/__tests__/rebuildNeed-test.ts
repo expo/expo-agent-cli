@@ -58,6 +58,9 @@ describe(sessionRebuildNeed, () => {
     ['the project cannot be hashed', built, { expoGo: false, fingerprint: null }, 'none'],
     ['Expo Go runs the project', 'expo-go', { expoGo: true, fingerprint: 'b' }, 'none'],
     ['the project outgrew Expo Go', 'expo-go', { expoGo: false, fingerprint: null }, 'proven'],
+    ['the run wants Expo Go on a build', built, { expoGo: true, fingerprint: 'a' }, 'proven'],
+    ['Expo Go runs an unknown target', 'expo-go', { expoGo: null, fingerprint: 'b' }, 'none'],
+    ['the project changed, unknown target', built, { expoGo: null, fingerprint: 'b' }, 'proven'],
   ] as const)(`%s`, (_name, app, project, need) => {
     expect(sessionRebuildNeed(app, project)).toBe(need);
   });

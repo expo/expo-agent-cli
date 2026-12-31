@@ -147,6 +147,7 @@ async function noAppExit(
     {
       appMismatch: silent?.mismatch ?? null,
       appMismatchKind: silent?.kind ?? null,
+      mismatchOnSession: silent?.onSession,
     }
   );
 }
@@ -157,7 +158,9 @@ async function noAppExit(
 export async function appFitStep(
   walk: PhaseWalk,
   appPhase: SmokePhase
-): Promise<Pick<SmokeRun, 'appMismatch' | 'appMismatchKind' | 'expoGoPlace'>> {
+): Promise<
+  Pick<SmokeRun, 'appMismatch' | 'appMismatchKind' | 'expoGoPlace' | 'mismatchOnSession'>
+> {
   const appFit = await walk.deps.checkAppFitsProject(walk.report.devServerUrl);
   const appMismatch = appFit.mismatch;
   if (appMismatch != null) {
@@ -166,5 +169,10 @@ export async function appFitStep(
   } else if (appFit.note != null) {
     appendReason(appPhase, appFit.note);
   }
-  return { appMismatch, appMismatchKind: appFit.kind, expoGoPlace: appFit.expoGoPlace };
+  return {
+    appMismatch,
+    appMismatchKind: appFit.kind,
+    expoGoPlace: appFit.expoGoPlace,
+    mismatchOnSession: appFit.onSession,
+  };
 }

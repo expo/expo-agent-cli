@@ -133,9 +133,9 @@ function staleSessionRow(devCommand: string): RunPhase & { command: string; rest
     command,
     does: 'This stops the dev server and the EAS Simulator session, then starts both with an app that matches the project.',
     why: () =>
-      'the native fingerprint of this project changed after the EAS Simulator session installed its app, and a session keeps the app it started with. A change to the app config, a native package or a package.json script can move it.',
+      'the EAS Simulator session keeps the app it started with, and this project now needs another one. A change to the app config, a native package or a package.json script can cause this, and so can a change between Expo Go and a development build.',
     how: () =>
-      `run "${command}". It stops the dev server and ends the session, then starts a session with a matching build. When EAS has no matching build, it makes one, which takes many minutes. To keep the session, undo the change and run this command again.`,
+      `run "${command}". It stops the dev server and ends the session, then starts a session with a matching app. When that app is a development build that EAS does not have yet, EAS builds it, which takes many minutes. To keep the session, undo the change and run this command again.`,
   };
 }
 

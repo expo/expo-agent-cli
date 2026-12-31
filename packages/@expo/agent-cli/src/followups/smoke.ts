@@ -42,6 +42,8 @@ export interface SmokeFollowUpInput {
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */
   cloud: boolean;
+  /** The app that does not match is on an EAS session, also when the caller did not type `--eas`. */
+  onSession?: boolean;
   /** @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke */
   serverStopped: boolean;
   deviceReleased: boolean;
@@ -102,7 +104,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
         ...input.savedDevArgs,
         ...(input.port == null ? [] : ['--port', input.port]),
       ];
-      return capFollowUps(staleBuildFollowUps(input.platform, devArgs, input.serverStopped));
+      return capFollowUps(staleBuildFollowUps(input.platform, devArgs, input));
     }
     return capFollowUps(expoGoIncompatibleFollowUps(input, retry));
   }
