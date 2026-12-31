@@ -130,7 +130,7 @@ because the upload succeeds.
 
 ### live-project
 
-The commands whose backend is the project: `install`, `agents:setup`, `skills:sync` /
+The commands whose backend is the project: `typecheck`, `install`, `agents:setup`, `skills:sync` /
 `:list` / `:show` / `:clean`, `inspect:config-plugins`, `start`, and the forwarded
 `expo` set. One project scaffolded by `@expo/agent-cli new`. No device.
 
@@ -140,7 +140,8 @@ this suite makes no EAS call. Folding these rows into `live-local` would gate th
 booted iOS simulator they do not use. This is the first suite whose gate a Linux box can
 pass.
 
-What it proves: the real `expo` CLI's reports, a real `expo install` rewriting
+What it proves: `typecheck` on a new scaffold and on a new route, with no dev server.
+The real `expo` CLI's reports, a real `expo install` rewriting
 `app.json` for a config plugin, and real autolinking over a real dependency graph. No
 published module ships a `SKILL.md` today, so the suite asserts the empty result first
 and then writes one into its own scratch `node_modules`.
@@ -150,8 +151,7 @@ and then writes one into its own scratch `node_modules`.
 The v1 local loop on a booted iOS simulator running Expo Go. One project scaffolded by
 `@expo/agent-cli new` into a scratch directory. About 60 s, free.
 
-What it proves: the generated-types gate (a brand-new project fails `typecheck` until
-the first `expo start` writes `expo-env.d.ts`). A successful `runtime:eval`. A
+What it proves: a successful `runtime:eval`. A
 `runtime:tap --verify` text diff that includes interpolated text. `runtime:errors` with
 `runtimeReadable: true`. The break-and-fix cycle: a syntax error in a screen, six gates
 refusing at 20 with the file named, the error undone, the same commands green with no

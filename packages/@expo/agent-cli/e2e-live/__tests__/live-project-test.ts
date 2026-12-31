@@ -3,7 +3,7 @@
 // column this suite exists to fill.
 //
 // The commands the audit called "argv assembly or filesystem work with no second process boundary":
-// `install` **adding** a package, `agents:setup`, `skills:sync/list/show/clean`,
+// `typecheck`, `install` **adding** a package, `agents:setup`, `skills:sync/list/show/clean`,
 // `inspect:config-plugins`, `start`, and the forwarded `expo` set. The claim was reasonable and it
 // was not measured, and measuring it cost five findings — **F130** to **F134** — every one of them
 // in the half of the work the stub could not double.
@@ -18,6 +18,7 @@
 //
 // **What the stub tier could not have said**, in one line each:
 //
+//  - **`typecheck` needs types that only the real Expo CLI writes**, from the routes on disk.
 //  - **`install` resolves against the registry and the Expo CLI rewrites the project.** A real
 //    `expo install expo-build-properties` **adds the plugin to `app.json`** ("Added config plugin"),
 //    which is what makes the classifier's `is listed in the app.json plugins` reason reachable at
@@ -102,6 +103,51 @@ describeLive('live-project', gate)(
     afterAll(async () => {
       await run.cleanUpAsync();
       console.log(run.costLine());
+    });
+
+    // --- typecheck -------------------------------------------------------------------------------
+
+    // Before everything else, because a dev server writes the same types.
+    describe('typecheck', () => {
+      it('passes on a new scaffold that never had a dev server', async () => {
+        const result = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
+          label: 'typecheck-fresh',
+        });
+
+        expectExit(result, 0);
+        expect(parseJson(result)).toMatchObject({ checked: true, errorCount: 0 });
+      });
+
+      it('knows a route that was just added, and rejects a link to one that does not exist', async () => {
+        const directory = path.join(projectRoot, 'src', 'app', 'session');
+        fs.mkdirSync(directory);
+        fs.writeFileSync(
+          path.join(directory, '[id].tsx'),
+          `import { Link } from 'expo-router';
+
+export default function Session() {
+  return (
+    <>
+      <Link href="/session/abc" />
+      <Link href="/does-not-exist" />
+    </>
+  );
+}
+`
+        );
+        try {
+          const result = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
+            label: 'typecheck-new-route',
+          });
+
+          expectExit(result, 20);
+          const { errors } = parseJson(result);
+          expect(errors).toHaveLength(1);
+          expect(errors[0].message).toContain(`'"/does-not-exist"'`);
+        } finally {
+          fs.rmSync(directory, { recursive: true });
+        }
+      });
     });
 
     /** Read the project's static app config as it is on disk right now. */

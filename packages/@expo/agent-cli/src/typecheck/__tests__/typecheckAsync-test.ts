@@ -25,7 +25,6 @@ function reports(overrides: Partial<TypeCheckReport> = {}): void {
     errorCount: 0,
     errors: [],
     durationMs: 1200,
-    generatedTypes: null,
     ...overrides,
   });
 }
@@ -98,7 +97,6 @@ describe(printTypeCheckAsync, () => {
         'errorCount',
         'errors',
         'followups',
-        'generatedTypes',
         'projectRoot',
         'reason',
       ]);

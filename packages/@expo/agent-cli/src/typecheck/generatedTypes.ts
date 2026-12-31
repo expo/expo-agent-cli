@@ -1,78 +1,169 @@
-// @ref llp/0021-honest-reports.rfc.md §The rules
-// The type declarations an Expo app has before anything has generated them.
-//
-// A brand-new `@expo/agent-cli new` project fails `@expo/agent-cli typecheck` [observed — friction run 7, F64]:
-// `tsconfig.json` includes `expo-env.d.ts`, that file does not exist yet, and the two diagnostics
-// that follow are about CSS-module imports whose types live in the `expo/types` reference the file
-// carries. Nothing about either error is a mistake in either file, and the follow-up — "fix the
-// diagnostics above" — is advice for a problem the caller cannot fix by editing them.
-//
-// **Nothing here generates it.** The Expo CLI writes `expo-env.d.ts` from its dev server
-// [observed — `@expo/cli` `start/server/type-generation/expo-env.ts`, written by
-// `startTypescriptTypeGenerationAsync` when Metro instantiates], and there is no `expo` subcommand
-// that writes it on its own [observed — the command table of `@expo/cli/src/index.ts`, SDK 57: no
-// typegen verb]. Writing the file here instead would be this CLI keeping a copy of another
-// package's template, which is exactly what llp/0001 §Constraints keeps out. So this *recognises*
-// the case and the report says what it is and which command creates it. The upstream ask — a
-// standalone typegen command — belongs in llp/0010 §Upstream asks.
+// @ref llp/0010-agent-conventions.rfc.md §The fourth: `typecheck`
+// The declarations that the Expo CLI generates for typed routes: `expo-env.d.ts` and
+// `.expo/types/router.d.ts`. Git ignores both, so a fresh worktree has neither, and a route added
+// while no dev server runs is not in them.
 
 import fs from 'fs';
 import path from 'path';
 
-import { devCommand, hostPlatform } from '../smoke/suggest';
+import type { IntrospectedConfig } from '../config/effective';
+import { outputTail, parseIntrospectedConfig } from '../config/introspectAsync';
+import {
+  declaresExpoSync,
+  dependenciesNotInstalledError,
+  missingDependenciesSync,
+} from '../project/expoApp';
+import { ensureDotExpoProjectDirectoryInitialized } from '../utils/dotExpo';
+import { CommandError } from '../utils/errors';
+import { spawnExpoAsync } from '../utils/expoCli';
+import type { SubprocessResult } from '../utils/subprocess';
+import { assertNotInterrupted } from './interrupted';
 
-/** The file the Expo CLI generates, and the one every Expo `tsconfig.json` includes. */
-export const EXPO_ENV_DTS = 'expo-env.d.ts';
+const ROUTE_TYPES = path.join('.expo', 'types', 'router.d.ts');
+const EXPO_ENV = 'expo-env.d.ts';
 
-/** A generated declaration file the project's config expects and does not have. */
-export interface MissingGeneratedTypes {
-  /** The file, relative to the project root. */
-  file: string;
-  /** What refers to it, so the reader can check the claim. */
-  referencedBy: string;
-  /** The command that creates it. */
-  command: string;
+/**
+ * Bring the declarations that the compiler reads up to date, with no write to another file.
+ *
+ * @returns why they could not be generated, or null.
+ */
+export async function generateTypesAsync(tsConfigPath: string): Promise<string | null> {
+  for (const appRoot of findAppsWithRouteTypesSync(tsConfigPath)) {
+    const failure = await generateAppTypesAsync(appRoot);
+    if (failure != null) {
+      return failure;
+    }
+  }
+  return null;
 }
 
 /**
- * The generated declaration file this project is missing, or null.
- *
- * Two facts, both cheap: the config *refers* to the file, and the file is not there. The reference
- * is looked for in the text of `tsconfig.json` rather than in a parse of it, because a `tsconfig`
- * may hold comments and trailing commas — this is a "does this project expect the file" question,
- * and a substring answers it without a JSON5 parser and without ever being wrong in the direction
- * that matters: a config that does not name the file produces no note.
+ * The apps whose route types `tsconfig.json` names: the project itself, or the apps that the
+ * `tsconfig.json` of a workspace root covers.
  */
-export function findMissingGeneratedTypesSync(projectRoot: string): MissingGeneratedTypes | null {
-  const tsconfigPath = path.join(projectRoot, 'tsconfig.json');
-  let tsconfig: string;
-  try {
-    tsconfig = fs.readFileSync(tsconfigPath, 'utf8');
-  } catch {
-    return null;
-  }
-  if (!tsconfig.includes(EXPO_ENV_DTS)) {
-    return null;
-  }
-  if (fs.existsSync(path.join(projectRoot, EXPO_ENV_DTS))) {
-    return null;
-  }
-  return {
-    file: EXPO_ENV_DTS,
-    referencedBy: 'tsconfig.json',
-    command: devCommand(hostPlatform(), '--detach --wait-ready'),
-  };
+function findAppsWithRouteTypesSync(tsConfigPath: string): string[] {
+  const entries = fs.readFileSync(tsConfigPath, 'utf8').matchAll(/"([^"*]*)\.expo\/types[/"]/g);
+  const folders = [...entries].map(([, folder]) =>
+    path.resolve(path.dirname(tsConfigPath), folder!)
+  );
+  return [...new Set(folders)].filter(declaresExpoSync);
 }
 
-/** The sentence a report prints about it. */
-export function describeMissingGeneratedTypes({
-  file,
-  referencedBy,
-  command,
-}: MissingGeneratedTypes): string {
-  return [
-    `${file} does not exist yet, and ${referencedBy} includes it.`,
-    `The Expo CLI generates that file when a dev server starts, and it carries the "expo/types" reference that declares CSS-module and asset imports — so some of the diagnostics above are about it rather than about the code.`,
-    `Run "${command}" once to generate it, then run this check again.`,
-  ].join(' ');
+async function generateAppTypesAsync(projectRoot: string): Promise<string | null> {
+  // With no `expo` to run, the package runner would download one of another version.
+  const missing = missingDependenciesSync(projectRoot);
+  if (missing.includes('expo')) {
+    throw dependenciesNotInstalledError(missing, 'nothing was type-checked');
+  }
+
+  const configRun = await runExpoAsync(projectRoot, ['config', '--json']);
+  const config = parseIntrospectedConfig(configRun.stdout);
+  if (configRun.exitCode !== 0 || !config) {
+    // A config plugin whose package is missing is the usual cause.
+    if (missing.length) {
+      throw dependenciesNotInstalledError(missing, 'nothing was type-checked');
+    }
+    return failureOf(configRun);
+  }
+
+  try {
+    if (!config.experiments?.typedRoutes) {
+      // The compiler would read the types of the routes that the app had before.
+      fs.rmSync(path.join(projectRoot, ROUTE_TYPES), { force: true });
+      return null;
+    }
+    return await generateInScratchProjectAsync(projectRoot, config);
+  } catch (error) {
+    if (error instanceof CommandError) {
+      throw error;
+    }
+    // The file system refused, for example in a read-only checkout.
+    return (error as Error).message;
+  }
+}
+
+/**
+ * `expo customize tsconfig.json` is the documented way to generate the types without a dev server
+ * [docs.expo.dev/router/reference/typed-routes, §Type generation]. It also edits `tsconfig.json`
+ * and `.gitignore`, so it runs in a scratch project.
+ *
+ * @returns what the Expo CLI said when it wrote no types, or null.
+ */
+async function generateInScratchProjectAsync(
+  projectRoot: string,
+  config: IntrospectedConfig
+): Promise<string | null> {
+  const scratchRoot = fs.mkdtempSync(
+    path.join(ensureDotExpoProjectDirectoryInitialized(projectRoot), 'typecheck-')
+  );
+  try {
+    fillScratchProject(scratchRoot, projectRoot, config);
+    const generated = await runExpoAsync(scratchRoot, ['customize', 'tsconfig.json']);
+    // The file and not the exit code: the Expo CLI can exit with 0 after an error.
+    if (!fs.existsSync(path.join(scratchRoot, ROUTE_TYPES))) {
+      return failureOf(generated);
+    }
+    fs.mkdirSync(path.join(projectRoot, path.dirname(ROUTE_TYPES)), { recursive: true });
+    fs.renameSync(path.join(scratchRoot, ROUTE_TYPES), path.join(projectRoot, ROUTE_TYPES));
+    // Its content is always the same, and a project can have its own copy in git.
+    if (!fs.existsSync(path.join(projectRoot, EXPO_ENV))) {
+      fs.renameSync(path.join(scratchRoot, EXPO_ENV), path.join(projectRoot, EXPO_ENV));
+    }
+    return null;
+  } finally {
+    fs.rmSync(scratchRoot, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Make a folder in `.expo` the same project for the type generation: the evaluated app config, and
+ * links to the folders, because the Expo CLI reads the names of the route files. It finds the
+ * installed packages in the folders above.
+ */
+function fillScratchProject(
+  scratchRoot: string,
+  projectRoot: string,
+  config: IntrospectedConfig
+): void {
+  const { sdkVersion, experiments, extra } = config;
+  const router = { ...extra?.router };
+  if (router.root) {
+    // An absolute root is not in the scratch project.
+    router.root = path.relative(projectRoot, path.resolve(projectRoot, router.root));
+  }
+  const files = {
+    'package.json': {},
+    'tsconfig.json': {},
+    // No plugins: the config has their result, and they can read files that are not linked.
+    'app.json': { expo: { sdkVersion, experiments, extra: { router } } },
+  };
+  for (const [name, contents] of Object.entries(files)) {
+    fs.writeFileSync(path.join(scratchRoot, name), JSON.stringify(contents));
+  }
+  for (const name of fs.readdirSync(projectRoot)) {
+    const target = path.join(projectRoot, name);
+    if (
+      !name.startsWith('.') &&
+      name !== 'node_modules' &&
+      fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()
+    ) {
+      // Windows needs no extra permission for a junction. Other platforms ignore the type.
+      fs.symlinkSync(target, path.join(scratchRoot, name), 'junction');
+    }
+  }
+}
+
+async function runExpoAsync(cwd: string, args: string[]): Promise<SubprocessResult> {
+  const { result } = await spawnExpoAsync(cwd, args, {
+    // An app config can read `CI`, and the types must be the ones that a dev server writes.
+    ci: false,
+    // Without this, `customize` also installs a missing `typescript` or `@types/react`.
+    env: { EXPO_NO_TYPESCRIPT_SETUP: '1' },
+  });
+  assertNotInterrupted(result);
+  return result;
+}
+
+function failureOf({ spawnError, stdout, stderr, exitCode }: SubprocessResult): string {
+  return spawnError?.message ?? (outputTail(`${stdout}${stderr}`) || `it exited with ${exitCode}`);
 }

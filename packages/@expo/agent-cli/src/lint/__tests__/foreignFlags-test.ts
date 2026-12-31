@@ -162,6 +162,9 @@ describe('the flags this CLI writes onto a command line', () => {
     // `open dev.expo.easexample --udid <udid>` and `--serial emulator-5554` printed the screen with
     // its refs, and `press @e10 --settle` toggled a switch; each exited 0]. `open --foreground`
     // answered `Unknown flag` and exited 1.
+    //
+    // `--json` in `src/typecheck/generatedTypes.ts` is `expo config --json` [observed - `@expo/cli`
+    // 58.1.27 and 59.0.6, 2026-12-31: one JSON object on stdout, and exit 0].
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
@@ -188,6 +191,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--json  src/needsHuman/preflight.ts",
           "--json  src/patch/backends.ts",
           "--json  src/patch/patchPackage.ts",
+          "--json  src/typecheck/generatedTypes.ts",
           "--no-bundler  src/device/installDevBuild.ts",
           "--no-color  src/patch/patchPackage.ts",
           "--no-ext-diff  src/patch/patchPackage.ts",

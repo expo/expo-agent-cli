@@ -67,6 +67,12 @@
 //   the dependency graph. The knob a test needs to prove that a first compile is not charged to
 //   the window `smoke --timeout` bounds.
 // - STUB_EXPO_WEB_PAGE: with STUB_EXPO_LISTEN, the HTML that `GET /` answers a browser
+// - EXPO_NO_TYPESCRIPT_SETUP: `customize tsconfig.json` writes the two generated declaration files
+//   and edits `.gitignore` and `tsconfig.json`, all in its own folder, as the real CLI does with
+//   typed routes on. Without this variable the real CLI also installs an absent `@types/react`, and
+//   the stub fails [observed - `@expo/cli` 58.1.27 and 59.0.6, 2026-12-31].
+// - STUB_EXPO_NO_TYPES: the error that `customize` prints before it exits 0 with no file written,
+//   as the real CLI does for a `ConfigError` [observed - the same versions].
 // - STUB_EXPO_LISTEN: `start` (and `run:ios`/`run:android`, which serve too) binds the port it
 //   reports, answers the manifest and the entry
 //   bundle, answers `GET /json/list` with an empty
@@ -172,14 +178,60 @@ if (args[0] === 'install' && args.length === 1 && exitCode === 0) {
   }
 }
 
+/** The real CLI reads JSON5: a line comment is enough for the tests. */
+function readJson5(file) {
+  return JSON.parse(fs.readFileSync(path.join(cwd, file), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
+}
+
+if (args[0] === 'customize' && args[1] === 'tsconfig.json' && exitCode === 0) {
+  if (!process.env.EXPO_NO_TYPESCRIPT_SETUP) {
+    process.stderr.write('stub expo: the real CLI would install @types/react\n');
+    process.exit(1);
+  }
+  if (process.env.STUB_EXPO_NO_TYPES) {
+    process.stderr.write(process.env.STUB_EXPO_NO_TYPES + '\n');
+    process.exit(0);
+  }
+  const app = readJson5('app.json');
+  const routerRoot = path.resolve(cwd, (app.expo ?? app).extra?.router?.root ?? 'src/app');
+  if (path.relative(cwd, routerRoot).startsWith('..')) {
+    process.stderr.write(
+      `The expo-router root (${routerRoot}) resolves outside the project root.\n`
+    );
+    process.exit(1);
+  }
+  fs.writeFileSync(path.join(cwd, 'expo-env.d.ts'), '/// <reference types="expo/types" />');
+  const typesDirectory = path.join(cwd, '.expo', 'types');
+  fs.mkdirSync(typesDirectory, { recursive: true });
+  const routes = fs.readdirSync(routerRoot).join(' ');
+  fs.writeFileSync(path.join(typesDirectory, 'router.d.ts'), `// ${routes}`);
+  const gitIgnore = fs.readFileSync(path.join(cwd, '.gitignore'), { encoding: 'utf8', flag: 'a+' });
+  if (!/^expo-env.d.ts\s*$/m.test(gitIgnore)) {
+    fs.appendFileSync(path.join(cwd, '.gitignore'), '\nexpo-env.d.ts\n');
+  }
+  const tsConfig = readJson5('tsconfig.json');
+  const include = tsConfig.include ?? ['**/*.ts', '**/*.tsx'];
+  const absent = ['.expo/types/**/*.ts', 'expo-env.d.ts'].filter((it) => !include.includes(it));
+  if (absent.length) {
+    const updated = { ...tsConfig, include: [...include, ...absent] };
+    fs.writeFileSync(path.join(cwd, 'tsconfig.json'), JSON.stringify(updated));
+  }
+}
+
 // `expo config --json` answers on stdout and exits; nothing is started and nothing is written.
 if (args[0] === 'config') {
   const payloadPath = process.env.STUB_EXPO_CONFIG_JSON;
   if (payloadPath) {
     process.stdout.write(fs.readFileSync(payloadPath, 'utf8').trim() + '\n');
   } else if (!args.includes('--type')) {
-    const app = JSON.parse(fs.readFileSync(path.join(cwd, 'app.json'), 'utf8'));
-    process.stdout.write(JSON.stringify(app.expo ?? app) + '\n');
+    // The real CLI gives the static config to a function in `app.config.js`.
+    const app = readJson5('app.json');
+    const config = app.expo ?? app;
+    const dynamicPath = path.join(cwd, 'app.config.js');
+    const dynamic = fs.existsSync(dynamicPath) ? require(dynamicPath) : config;
+    process.stdout.write(
+      JSON.stringify(typeof dynamic === 'function' ? dynamic({ config }) : dynamic) + '\n'
+    );
   }
   // A config that cannot be evaluated throws, and a thrown Node error writes its message *first*
   // and its frames after it - which is the order F133 was about. The stub can produce that shape.

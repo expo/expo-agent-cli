@@ -34,7 +34,7 @@ Why the codes sit where they do:
 
 A unit test fails when loadable source starts to use `21`. `dev --plan` runs nothing on purpose, which is a success: exit `0`.
 
-The one exception to the `125` ceiling is `dev`, which follows the shell's convention for signals. A signal at any other time exits `128` plus the signal number. During a step, the error is `DEV_INTERRUPTED`. A signal that ends the dev-server step is the stop the caller asked for: exit `0`.
+The exceptions to the `125` ceiling are `dev` and `typecheck`, which follow the shell's convention for signals: `128` plus the signal number. During a step of `dev`, the error is `DEV_INTERRUPTED`. A signal that ends its dev-server step is the stop the caller asked for: exit `0`. `typecheck` stops with `TYPECHECK_INTERRUPTED`, because a child that got a signal can exit `0`, and that is not a pass.
 
 A command ends in one of three ways:
 
@@ -75,11 +75,11 @@ A bare `install` in an Expo app with a declared package that does not resolve ru
 
 `typecheck` runs the project's own compiler and uses the outcome band.
 
-| Code | The project                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------------ |
-| `0`  | type-checks; or has no TypeScript, or a compiler but no `tsconfig.json` (`checked: false`)             |
-| `20` | does not type-check. The diagnostics are the payload                                                   |
-| `1`  | a TypeScript project with no compiler, a compiler that cannot start, or one that failed saying nothing |
+| Code | The project                                                                                                                                              |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | type-checks; or has no TypeScript, or a compiler but no `tsconfig.json` (`checked: false`)                                                               |
+| `20` | does not type-check. The diagnostics are the payload                                                                                                     |
+| `1`  | a TypeScript project with no compiler, a compiler that cannot start, or one that failed saying nothing; or route types that the Expo CLI could not write |
 
 `reason` is non-null exactly when `checked` is false. A follow-up also says that nothing was checked, so the `0` cannot read as a pass.
 
@@ -89,6 +89,26 @@ What counts:
 - **The compiler** is a `node_modules/.bin/tsc` in the project or in a folder above it. Nothing is fetched, because the result depends on the project's own compiler, `tsconfig.json` and `@types`.
 
 A TypeScript project with no compiler stops with `TYPECHECK_CLI_MISSING` and `Try: npx @expo/agent-cli install typescript --dev`. When the app's dependencies are not installed, that is the cause, so the stop is `DEPENDENCIES_NOT_INSTALLED` with the bare `install` as its `Try:` line.
+
+**The generated types are current before the compiler runs.** With typed routes on, the Expo CLI generates `expo-env.d.ts` and `.expo/types/` from the app's route files, and git ignores both. With no types, a link to a route that does not exist passes. With old types, a correct link to a new route fails. So `typecheck` first runs the project's own `expo customize tsconfig.json`, which Expo documents for this use. It needs no dev server.
+
+| State of the app                                                       | `typecheck`                                                         |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| typed routes on, `.expo/types` in `tsconfig.json`                      | writes the types, then checks                                       |
+| typed routes off, `.expo/types` in `tsconfig.json`                     | deletes old route types, then checks                                |
+| no `.expo/types` in `tsconfig.json`                                    | checks only: the compiler does not read the types                   |
+| a declared package is not installed, and the app config cannot be read | `DEPENDENCIES_NOT_INSTALLED`, exit `1`, no check                    |
+| the app config cannot be read, or the types cannot be written          | `TYPECHECK_TYPES_NOT_GENERATED` with the reason, exit `1`, no check |
+
+- **The entry in `tsconfig.json` names the app.** `apps/mobile/.expo/types/**/*.ts` at a workspace root is the app in `apps/mobile`. A folder that is not an Expo app gets no types, because it has no Expo CLI to run.
+- **The Expo CLI says if typed routes are on** (`expo config --json`), with the caller's environment and no added `CI`. A second reader gives a second answer for a comment in `app.json`, an enum in `app.config.ts`, or a config that reads `CI`.
+- **A check writes only the generated types.** The Expo CLI also edits `tsconfig.json` and the app's `.gitignore`, which is a source of the native fingerprint, and it writes over an `expo-env.d.ts` that git tracks. So it runs in a scratch project in `.expo`, which has the evaluated app config and links to the project's folders. `typecheck` then moves the types into the project.
+
+Rejected: run the Expo CLI in the project and undo its edits. A `status` in that time reports another fingerprint, a second check can keep the edit, and an edit that the user makes in that time is lost.
+
+Rejected: a report that names the missing file and asks for a dev server. With a development build that is a native build of some minutes, and it does not find old types.
+
+Enforced by `e2e/__tests__/typecheck-test.ts`, and with the real Expo CLI by `live-project` and `live-cloud`.
 
 A compiler that failed and printed nothing readable is `1`, not `20`: there is no type error to look for. Both output forms are parsed, because a project's `pretty` setting overrides `--pretty false`.
 
@@ -282,7 +302,7 @@ Gaps found while building the tool layer, recorded and not yet filed ([[0001-age
 | `@expo/cli`         | Split "nobody can answer" from "do not watch files"; `CI` means both                                                         | layer 2 exception                                                          |
 | `@expo/cli`         | `cli:error` JSONL for every command error, with `needsInput`                                                                 | layer 3 classify                                                           |
 | `@expo/cli`         | Metro error class and project-relative file on the web error page                                                            |                                                                            |
-| `@expo/cli`         | Standalone typegen for `expo-env.d.ts` and `.expo/types/`                                                                    |                                                                            |
+| `@expo/cli`         | A type generation command that edits no tracked file, and exits non-zero when it cannot write the types                      |                                                                            |
 | `@expo/cli`         | `expo cache:clear`                                                                                                           |                                                                            |
 | `@expo/cli`         | Do not print the deep-link scheme as the dev server URL                                                                      | keep the host; a non-HTTP scheme becomes `https` for a tunnel, else `http` |
 | `@expo/cli`         | `devserver:url` in a released SDK                                                                                            | parse `Waiting on <url>`                                                   |

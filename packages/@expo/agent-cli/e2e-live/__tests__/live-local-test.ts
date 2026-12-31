@@ -7,10 +7,6 @@
 //
 // What this suite reaches that the stub tier cannot, in one sentence each:
 //
-//  - **The generated-types gate.** A brand-new project fails `typecheck` because `expo-env.d.ts` is
-//    written by the first `expo start` and `tsconfig.json` already references it. Nothing about that
-//    is visible to a stub `expo`, and the fix (F64) is a claim about a file another CLI writes — so
-//    the only test of it is a real scaffold, a real start, and the same command twice.
 //  - **The inspector.** @ref llp/0002 §Tier 0 doubles the dev server, not the app: the stub carries
 //    no CDP, so every `runtime:*` success is unreachable there. Here they are the ordinary case.
 //  - **The break-and-fix cycle.** A syntax error in a screen, six commands refusing at 20, the error
@@ -283,23 +279,6 @@ describeLive('live-local', gate)('live-local: the whole loop on a real simulator
     expect(report.steps.map((s: any) => s.argv)).toEqual([['expo', 'start', '--go']]);
   });
 
-  // --- the generated-types gate: F64, which only a real scaffold has -----------------------------
-
-  it('typecheck on a brand-new project fails, and says which file the Expo CLI has yet to write', async () => {
-    const result = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
-      label: 'typecheck-fresh',
-    });
-    expectExit(result, 20, 'the scaffold references expo-env.d.ts before the Expo CLI writes it');
-    const report = parseJson(result);
-    expect(report.errorCount).toBeGreaterThan(0);
-    // The fix for F64 is the `generatedTypes` block: the diagnostics are about a generated file, and
-    // the follow-up has to be the command that generates it rather than "fix the diagnostics above".
-    expect(report.generatedTypes).not.toBeNull();
-    expect(report.generatedTypes.file).toBe('expo-env.d.ts');
-    expect(report.generatedTypes.command).toContain('@expo/agent-cli dev');
-    expect(report.followups.map((f: any) => f.id)).toContain('typecheck-generate-types');
-  });
-
   // --- the dev server -----------------------------------------------------------------------------
 
   it('dev --detach --wait-ready starts a server that is still there afterwards', async () => {
@@ -342,17 +321,6 @@ describeLive('live-local', gate)('live-local: the whole loop on a real simulator
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
     expect(targets.length).toBeGreaterThan(0);
-  });
-
-  it('typecheck passes once the dev server has written the generated types', async () => {
-    expect(fs.existsSync(path.join(projectRoot, 'expo-env.d.ts'))).toBe(true);
-    const result = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
-      label: 'typecheck-warm',
-    });
-    expectExit(result, 0, 'the file the previous failure named now exists');
-    const report = parseJson(result);
-    expect(report.errorCount).toBe(0);
-    expect(report.generatedTypes).toBeNull();
   });
 
   it('dev:logs reads what the detached server actually printed', async () => {

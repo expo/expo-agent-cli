@@ -55,7 +55,7 @@ Copying one EAS build's fingerprint comparison onto both platforms is rule 3. `s
 
 `deploy` classifying EAS failures is rule 4. `src/deploy/easFailure.ts` reads the EAS CLI's own sentence first.
 
-A generated `expo-env.d.ts` failing `typecheck` is rule 6. The report names the file that generates it.
+A `typecheck` that is red because `expo-env.d.ts` or the route types are not generated is rule 6. The command generates them first, so no report has to explain them ([[0010-agent-conventions]] §The fourth: `typecheck`).
 
 `status` freshness vs an EAS build for the same hash is rule 7. Local and cloud are two answers ([[0011-impact-and-freshness]]).
 
