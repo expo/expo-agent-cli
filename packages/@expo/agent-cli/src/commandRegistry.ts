@@ -416,6 +416,14 @@ export type CommandResolution =
   /** In none of the three maps, so neither CLI has it. */
   | { kind: 'unknown-command'; command: string };
 
+/**
+ * The word that names the command, or null. A caller that puts this CLI in front of an `expo` command
+ * line gets that command (llp/0006 §Naming rule).
+ */
+export function commandWord(words: readonly string[]): string | null {
+  return words[words[0] === 'expo' ? 1 : 0] ?? null;
+}
+
 // @ref llp/0010-agent-conventions.rfc.md §Registry rules — rules 1 and 2 below.
 /**
  * Resolve the command an invocation names.

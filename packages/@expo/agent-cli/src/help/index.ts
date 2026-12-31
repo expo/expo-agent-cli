@@ -70,7 +70,7 @@ export const agentCliHelp: Command = async (argv) => {
   const errors = require('../commandErrors') as typeof import('../commandErrors');
 
   return (async () => {
-    const asked = args._.map(String)[0] ?? null;
+    const asked = registry.commandWord(args._.map(String));
 
     if (asked == null) {
       Log.log(listing.formatTopLevelHelp());

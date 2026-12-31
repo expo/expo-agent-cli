@@ -412,6 +412,25 @@ describe('expo passthrough', () => {
     expect(readStubExpoInvocations(projectRoot)[0]?.args).toEqual(['export', '--platform', 'web']);
   });
 
+  // An agent puts this CLI in front of a complete `expo` command, so `expo` is not a command name.
+  // `--no-agent-skills` is this CLI's own flag: it reaches the wrapper, and never `expo`.
+  it.each([
+    { typed: ['expo', 'prebuild', '--clean'], ran: ['prebuild', '--clean'] },
+    { typed: ['expo', 'add', 'expo-camera', '--no-agent-skills'], ran: ['install', 'expo-camera'] },
+    { typed: ['help', 'expo', 'prebuild'], ran: ['prebuild', '--help'] },
+  ])('runs $typed as the command after `expo`', async ({ typed, ran }) => {
+    const result = await executeAgentCliAsync(projectRoot, typed);
+
+    expect(result.exitCode).toBe(0);
+    expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([ran]);
+  });
+
+  it('answers `expo` with no command after it as this CLI with none', async () => {
+    const result = await executeAgentCliAsync(projectRoot, ['expo']);
+
+    expect(result.stdout).toBe((await executeAgentCliAsync(projectRoot, [])).stdout);
+  });
+
   it('forwards a colon-named expo command of the set', async () => {
     const result = await executeAgentCliAsync(projectRoot, ['export:web'], { reject: false });
 
@@ -608,8 +627,12 @@ describe('the --json error envelope', () => {
     expect(result.stderr).toContain('--upload-root only describes the native deploy');
   });
 
-  it('prints one parseable object for a command neither CLI has', async () => {
-    const result = await executeAgentCliAsync(projectRoot, ['wait', '--json'], { reject: false });
+  it.each([
+    ['a command neither CLI has', ['wait', '--json']],
+    ['an option with no command', ['expo', '--json']],
+    ['a command after the `--` of npx', ['--', 'wait', '--json']],
+  ])('prints one parseable object for %s', async (_name, argv) => {
+    const result = await executeAgentCliAsync(projectRoot, argv, { reject: false });
 
     expect(result.exitCode).toBe(1);
     expect(JSON.parse(result.stdout).error).toMatchObject({ code: 'UNKNOWN_COMMAND' });
