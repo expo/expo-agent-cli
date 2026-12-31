@@ -137,7 +137,7 @@ export function devServerRunningReason(
 ): string {
   const row = RUN_PHASE[phase];
   const unknown = unread
-    ? ` Nothing says if the app on ${eas ? 'an EAS Simulator session' : 'the device'} matches this project: ${unread}.`
+    ? ` Nothing says if the app on ${eas ? 'an EAS Simulator session' : 'the device'} matches this project: ${unread.replace(/\.$/, '')}.`
     : '';
   return `${row.state(lock)}; the run stops instead of starting a second ${row.second}.${
     rebuild === 'none'

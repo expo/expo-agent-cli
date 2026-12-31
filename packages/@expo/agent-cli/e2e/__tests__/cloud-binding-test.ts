@@ -421,7 +421,7 @@ it.each([
 
 // The tunnel never comes up here, so the child's session start stays in progress.
 it.each(['ios', 'android'] as const)(
-  'a plan beside an %s session start in progress suggests no restart',
+  'a plan beside an %s session start in progress suggests a restart only for an old app',
   async (platform) => {
     const root = await project('dev-client-fresh-app');
     // Not the fingerprint of the build that the fixture records.
@@ -451,14 +451,28 @@ it.each(['ios', 'android'] as const)(
     expect(started.exitCode, started.stderr).toBe(0);
 
     // The build list has no match for this call, as with a profile that changes the fingerprint.
-    const planned = await executeAgentCliAsync(
-      root,
-      ['dev', `--${platform}`, '--eas', '--plan', '--json'],
-      { env }
-    );
-    expect(JSON.parse(planned.stdout)).toMatchObject({
+    const planAsync = async () =>
+      JSON.parse(
+        (
+          await executeAgentCliAsync(root, ['dev', `--${platform}`, '--eas', '--plan', '--json'], {
+            env,
+          })
+        ).stdout
+      );
+    expect(await planAsync()).toMatchObject({
       steps: [],
       devServerPort: { phase: 'serving', rebuild: 'none' },
+    });
+
+    // A start that reuses the session of an earlier run keeps the app of that session.
+    list([{ id: 'kept', platform: platform.toUpperCase() }]);
+    await writeCloudBindingAsync(expoHome, root, {
+      id: 'kept',
+      platform,
+      app: { fingerprint: 'old' },
+    });
+    expect(await planAsync()).toMatchObject({
+      devServerPort: { phase: 'serving', rebuild: 'proven' },
     });
   }
 );

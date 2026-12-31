@@ -59,8 +59,6 @@ export async function readPlanSessionNeedAsync(
   // A run that opens nothing reuses the server.
   const platform = easOpenPlatform(options);
   if (!platform) return 'none';
-  // The server's own run still starts its session, and a restart would end that start.
-  if (lock.easPlatform != null && !lock.easOpenFinished) return 'none';
   const { bindings, unreadable } = readCloudBindings(projectRoot);
   const broken = unreadable.find((file) => file.platform === platform);
   if (broken) throw new Error(`the EAS binding at ${broken.path} cannot be read`);
@@ -70,7 +68,10 @@ export async function readPlanSessionNeedAsync(
     boundIds: claimable(bindings, platform, new Date()).map(({ device }) => device.id),
   });
   if (probe.state === 'unknown' || probe.state === 'unavailable') throw new Error(probe.reason);
-  if (probe.state === 'none' || probe.state === 'inactive') return null;
+  if (probe.state === 'none' || probe.state === 'inactive') {
+    // The server's own run still starts its session, and a restart would end that start.
+    return lock.easPlatform != null && !lock.easOpenFinished ? 'none' : null;
+  }
   if (probe.state !== 'active') return 'none';
   const { fingerprintCache } = options;
   const session = await readSessionNeedAsync(projectRoot, platform, { expoGo, fingerprintCache });
