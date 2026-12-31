@@ -46,6 +46,7 @@ import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
+import { reportOpenPastDeadline, reportWaitEachMinute } from './detachTimeout';
 import { currentTunnelUrlAsync, TUNNEL_URL_WAIT_MS, waitForTunnelUrlAsync } from './detachTunnel';
 import {
   childOpensPlatform,
@@ -204,7 +205,8 @@ export async function devDetachAsync(
     preserveEasRequest,
     onSpawn,
   };
-  const heartbeat = options.timeoutMs == null ? undefined : reportWaitEachMinute(context);
+  const heartbeat =
+    options.timeoutMs == null ? undefined : reportWaitEachMinute(startedAt, options.timeoutMs);
   try {
     if (!running) return await startDetachedAsync(context);
     if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
@@ -221,16 +223,6 @@ export async function devDetachAsync(
   } finally {
     clearInterval(heartbeat);
   }
-}
-
-function reportWaitEachMinute({ startedAt, readyBy }: DetachContext) {
-  const seconds = (ms: number) => Math.round(ms / 1000);
-  return setInterval(() => {
-    const waited = seconds(Date.now() - startedAt);
-    Log.progress(
-      `Still waiting for the detached run (${waited} s of ${seconds(readyBy - startedAt)} s).`
-    );
-  }, 60_000).unref();
 }
 
 /** Whether the detached log is the one the run with `pid` writes; a foreground run writes none. */
@@ -438,7 +430,7 @@ async function sessionForExistingRunAsync(
       : null;
     return { kind: 'followed', sessionId };
   }
-  const reopen = await reopenPastDeadlineAsync(context, lock, tunnelUrl);
+  const reopen = await reopenForRunningAsync(context, lock, tunnelUrl);
   return {
     kind: 'reopened',
     sessionId: reopen?.sessionId ?? null,
@@ -452,25 +444,19 @@ async function sessionForExistingRunAsync(
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
-async function reopenPastDeadlineAsync(
+async function reopenForRunningAsync(
   context: DetachContext,
   lock: DevServerLockInfo,
   tunnelUrl: string | null
 ) {
   const { projectRoot, options } = context;
-  const late =
-    options.timeoutMs == null
-      ? undefined
-      : setTimeout(() => Log.progress(REOPEN_PAST_DEADLINE), remainingMs(context));
+  const late = options.timeoutMs == null ? undefined : reportOpenPastDeadline(remainingMs(context));
   try {
     return await reopenEasAsync(projectRoot, options, lock, tunnelUrl);
   } finally {
     clearTimeout(late);
   }
 }
-
-const REOPEN_PAST_DEADLINE =
-  'The --timeout budget ended while this command opens the app on EAS. It finishes the open first, because a session start that is cut off can leave a session that bills and that "dev:stop --eas" does not find.';
 
 function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: DetachContext) {
   const { logFile, fd, env: logEnv } = openDetachedLogSync(projectRoot);
@@ -493,6 +479,11 @@ function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: Detach
       // The child's wait beside a run that plans is a part of this run's budget, which a caller
       // can raise (`smoke`, for a build).
       AGENT_CLI_DETACH_TIMEOUT_MS: String(options.detachTimeoutMs),
+      // The child waits this long for another worktree's build. A short --timeout ends this run's
+      // wait only, so it lowers nothing.
+      AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: String(
+        Math.max(env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS, options.timeoutMs ?? 0)
+      ),
       ...logEnv,
     },
   });

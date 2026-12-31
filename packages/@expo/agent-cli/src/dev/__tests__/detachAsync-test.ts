@@ -21,6 +21,7 @@ import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
 import { claimDetachedLog, detachedLogPath } from '../logFile';
 import { isProcessAlive } from '../processLiveness';
+import { env } from '../../utils/env';
 import { CALLER_ARGV_ENV } from '../deviceOption';
 import { resolveDevOptions, type DevOptions } from '../resolveOptions';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
@@ -608,12 +609,17 @@ describe('the bound device', () => {
   });
 
   // `smoke` raises the budget of a run that builds. The child's wait beside a run that plans is a
-  // part of that budget, so the child must resolve the same one.
-  it("gives the child its parent's budget, also one that the caller raised", async () => {
+  // part of that budget, so the child must resolve the same one. The child's wait for another
+  // worktree's build has the build budget, which a longer `--timeout` raises.
+  it.each([
+    { options: { ...resolveDevOptions(WAIT), detachTimeoutMs: 1_800_000 }, buildMs: 1_800_000 },
+    { options: resolveDevOptions([...WAIT, '--timeout', '45m']), buildMs: 2_700_000 },
+    { options: resolveDevOptions([...WAIT, '--timeout', '5s']), buildMs: 1_800_000 },
+  ])("gives the child its parent's budgets (%#)", async ({ options: parent, buildMs }) => {
     vi.mocked(readDevServerLockAsync).mockReset().mockResolvedValue(null);
     spawnChild(null, 1);
 
-    await settle(detach({ ...resolveDevOptions(WAIT), detachTimeoutMs: 1_800_000 }));
+    await settle(detach(parent));
 
     const [, args, options] = vi.mocked(spawn).mock.calls[0]! as unknown as [
       string,
@@ -623,7 +629,8 @@ describe('the bound device', () => {
     for (const [name, value] of Object.entries(options.env)) vi.stubEnv(name, value);
     try {
       const childOptions = resolveDevOptions(args.slice(args.indexOf('dev') + 1));
-      expect(childOptions.detachTimeoutMs).toBe(1_800_000);
+      expect(childOptions.detachTimeoutMs).toBe(parent.detachTimeoutMs);
+      expect(env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS).toBe(buildMs);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -833,7 +840,9 @@ describe('the EAS session under --wait-ready', () => {
         .mocked(Log.progress)
         .mock.calls.filter(([line]) => String(line).startsWith('Still waiting'));
       expect(beats).toEqual(
-        endsAt > 60_000 ? [['Still waiting for the detached run (60 s of 70 s).']] : []
+        endsAt > 60_000
+          ? [['Still waiting for the detached run after 60 s (--timeout is 70 s).']]
+          : []
       );
     }
   );

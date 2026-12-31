@@ -2,7 +2,7 @@ import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
+import { assertWithOptionsArgs, DURATION_METAVAR } from '../utils/args';
 
 export const devRunHelp: CommandHelp = {
   command: 'dev:run',
@@ -11,7 +11,7 @@ export const devRunHelp: CommandHelp = {
     `--device <name|id>  Bind a local simulator by name/ID or an Android device by serial or model (adb devices -l)`,
     `--detach            Run the dev server in the background and give the terminal back`,
     `--wait-ready        With --detach, also wait for the bundler, the --eas session, and the app`,
-    `--timeout <dur>     With --wait-ready, one budget for the whole wait, build included (e.g. 20m)`,
+    `--timeout ${DURATION_METAVAR}  With --wait-ready, one budget for the whole wait, build included (e.g. 20m)`,
     `--plan              Print what must run to get this app on a device, then exit`,
     `--json              Print the plan as JSON, for --plan and for a run`,
     `--port <number>     Port for the dev server, so a busy 8081 needs no answer`,

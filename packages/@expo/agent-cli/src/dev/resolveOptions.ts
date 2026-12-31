@@ -345,7 +345,7 @@ function opposite(what: string, why: string, how: string, suggestedCommand: stri
 /** `--wait-ready` waits for a dev server this run would not have started. */
 function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandError {
   if (argv.includes('--plan')) {
-    const plan = rerunDevCommand(example, argv, { preserveRunMode: true });
+    const plan = planWithoutTimeout(example, argv);
     return opposite(
       '--wait-ready cannot be used with --plan.',
       'Why: a plan starts no dev server, so there is nothing to wait for.',
@@ -368,6 +368,12 @@ function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandE
   return error;
 }
 
+function planWithoutTimeout(example: PlanPlatform, argv: string[]): string {
+  return rerunDevCommand(example, takeValueFlag(argv, ['--timeout']).rest, {
+    preserveRunMode: true,
+  });
+}
+
 /** `--timeout` in whole milliseconds, which the detached child reads as an integer, or null. */
 function resolveTimeout(
   value: string | null | undefined,
@@ -386,10 +392,12 @@ function resolveTimeout(
       ].join('\n')
     );
     // Without `--detach`, the re-run gets both flags.
-    error.suggestedCommand = rerunDevCommand(
-      example,
-      argv.filter((arg) => arg !== '--detach')
-    );
+    error.suggestedCommand = argv.includes('--plan')
+      ? planWithoutTimeout(example, argv)
+      : rerunDevCommand(
+          example,
+          argv.filter((arg) => arg !== '--detach')
+        );
     throw error;
   }
   return Math.ceil(resolveDuration(value ?? '', '--timeout', 0, { allowZero: false }));

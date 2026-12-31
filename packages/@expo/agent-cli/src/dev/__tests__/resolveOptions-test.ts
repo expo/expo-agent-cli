@@ -67,6 +67,17 @@ describe(resolveDevOptions, () => {
     });
   });
 
+  // A plan runs nothing, so its correction must not start a run.
+  it.each([{ argv: ['--ios', '--plan'] }, { argv: ['--ios', '--plan', '--wait-ready'] }])(
+    'corrects $argv --timeout to the plan',
+    ({ argv }) => {
+      expect(errorOf([...argv, '--timeout', '20m'])).toMatchObject({
+        code: 'BAD_ARGS',
+        suggestedCommand: 'npx @expo/agent-cli dev --ios --plan',
+      });
+    }
+  );
+
   it.each([
     [['--web', '--port', '8082'], { platform: 'web', expoArgs: ['--web'], port: 8082 }],
     [

@@ -14,8 +14,8 @@ const LOCK_POLL_INTERVAL_MS = 200;
  * last building lock; a deadline uses the current answer, even when it is null.
  *
  * While the lock says `building`, the deadline is the build budget. Each `building` read moves
- * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait. With
- * `fixedDeadline`, a build moves nothing: `readyBy` ends every wait.
+ * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait. With no
+ * build budget, a build moves nothing: `readyBy` ends the whole wait.
  *
  * With `follows`, a lock of another pid, or on another port than a named one, ends the wait at
  * once: the followed run is not the one the caller asked for any more.
@@ -26,7 +26,6 @@ async function waitForLockAsync(
     readyBy: initialReadyBy,
     timeoutMs,
     buildTimeoutMs,
-    fixedDeadline,
     hasExited,
     acceptBuilding,
     follows,
@@ -34,8 +33,7 @@ async function waitForLockAsync(
   }: {
     readyBy: number;
     timeoutMs: number;
-    buildTimeoutMs: number;
-    fixedDeadline: boolean;
+    buildTimeoutMs: number | null;
     hasExited: () => boolean;
     acceptBuilding: boolean;
     follows: Follows | null;
@@ -52,7 +50,7 @@ async function waitForLockAsync(
     if (lock?.phase === 'building') {
       building = lock;
       if (lock.sharedBuildWaiting) onSharedBuildWait?.();
-      if (!fixedDeadline) {
+      if (buildTimeoutMs != null) {
         buildBy ??= Date.now() + buildTimeoutMs;
         readyBy = Date.now() + timeoutMs;
       }
@@ -135,8 +133,7 @@ export async function waitForDetachedStartupAsync(
   const wait = await waitForLockAsync(projectRoot, {
     readyBy,
     timeoutMs: options.detachTimeoutMs,
-    buildTimeoutMs: env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS,
-    fixedDeadline: options.timeoutMs != null,
+    buildTimeoutMs: options.timeoutMs == null ? env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS : null,
     hasExited,
     acceptBuilding: !options.waitReady,
     follows,

@@ -151,7 +151,7 @@ export async function waitForEasSessionAsync(
           ]
         : [
             `Why: the detached run (pid ${lock.pid}) starts the session after the dev server, and a start takes a few minutes. The run keeps going and binds the session to this worktree when it is up. The session bills from its start.`,
-            `How: run "${rerun}" again. It waits for this run's session and starts no second one. "${PROGRAM_PREFIX} dev:logs" shows the start. "${PROGRAM_PREFIX} dev:stop --eas" stops the dev server and the session.`,
+            `How: run "${rerun}" again. It waits for this run's session and starts no second one, and a longer --timeout waits longer. "${PROGRAM_PREFIX} dev:logs" shows the start. "${PROGRAM_PREFIX} dev:stop --eas" stops the dev server and the session.`,
           ]),
     ].join('\n')
   );
