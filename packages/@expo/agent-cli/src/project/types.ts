@@ -140,6 +140,8 @@ export interface StartPlan {
    * (llp/0027 §Reuse). The run hands its id to `eas simulator --build-id`. Absent or null otherwise.
    */
   easBuild?: { id: string; profile: string } | null;
+  /** Why EAS could not be asked for that build. The plan then builds, with no proof it must. */
+  easLookupFailure?: string;
   /**
    * The port of the plan's dev server, and what the plan does about it. Absent from a plan `dev`
    * did not resolve a port for.

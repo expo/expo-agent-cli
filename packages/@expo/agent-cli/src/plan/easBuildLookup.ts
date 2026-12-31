@@ -7,8 +7,8 @@
 // [observed — eas-cli 23.2 `commands/build/dev.ts`]: the per-platform fingerprint, the profile,
 // `status: finished`.
 //
-// Never throws, and every way of not getting an answer is `null`: a lookup that could not run is a
-// plan that builds, which is the plan it would have been before anyone asked.
+// A lookup that could not run is a plan that builds, which is the plan it would have been before
+// anyone asked. The plan says so, because it does not prove that the build is stale.
 
 import { lookUpCachedBuildAsync } from '../impact/buildCache';
 import { generateFingerprintAsync } from '../project/fingerprint';
@@ -28,8 +28,10 @@ export interface EasBuildLookupOptions {
  * Two subprocesses, in this order because the second needs the first's answer: the fingerprint of
  * this one platform (an EAS build carries a per-platform hash, so the project hash the probe already
  * has cannot be handed to the lookup), then `eas build:list` filtered to it.
+ *
+ * @throws {Error} with the reason, when EAS could not be asked.
  */
-export async function lookUpEasSimulatorBuildAsync(
+export async function findEasSimulatorBuildAsync(
   projectRoot: string,
   platform: NativePlatform,
   { fingerprintCache, timeoutMs }: EasBuildLookupOptions = {}
@@ -39,7 +41,7 @@ export async function lookUpEasSimulatorBuildAsync(
     cache: fingerprintCache,
   });
   if (!fingerprint.hash) {
-    return null;
+    throw new Error(fingerprint.error ?? 'this project has no fingerprint');
   }
   const outcome = await lookUpCachedBuildAsync(
     resolveEasCli(projectRoot),
@@ -48,8 +50,18 @@ export async function lookUpEasSimulatorBuildAsync(
     fingerprint.hash,
     { profile: EAS_SIMULATOR_PROFILE, ...(timeoutMs == null ? {} : { timeoutMs }) }
   );
-  if (outcome.state !== 'found' || !outcome.build.id) {
+  if (outcome.state === 'unknown') {
+    throw new Error(outcome.reason);
+  }
+  if (outcome.state === 'none' || !outcome.build.id) {
     return null;
   }
   return { id: outcome.build.id, profile: outcome.build.buildProfile ?? EAS_SIMULATOR_PROFILE };
+}
+
+/** {@link findEasSimulatorBuildAsync}, for a caller to whom "no build" and "no answer" are the same. */
+export async function lookUpEasSimulatorBuildAsync(
+  ...args: Parameters<typeof findEasSimulatorBuildAsync>
+): Promise<PlanEasBuild | null> {
+  return await findEasSimulatorBuildAsync(...args).catch(() => null);
 }

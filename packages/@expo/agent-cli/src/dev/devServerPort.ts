@@ -16,6 +16,7 @@ import { findPortListenerAsync } from './portListener';
 import type { DevOptions } from './resolveOptions';
 import { DEFAULT_DEV_STOP_SIGNAL, DEFAULT_DEV_STOP_TIMEOUT_MS } from './resolveStopOptions';
 import { devServerRunningReason, runningDevServerAsync } from './runningDevServer';
+import { readPlanSessionNeedAsync } from './sessionApp';
 import {
   claimEndedRunAsync,
   judgeEndedRunAsync,
@@ -35,7 +36,7 @@ export interface UntrackedPortClaim {
 
 export const NO_CLAIM: UntrackedPortClaim = { claimedPort: null, reasons: [] };
 
-/** Pick the dev server port and set it on every step that serves. With a live lock, list no steps. */
+/** Pick the port and set it on every step that serves. Beside a live lock, list only a restart's steps. */
 export async function planDevServerPortAsync(
   projectRoot: string,
   lock: DevServerLockInfo | null,
@@ -48,17 +49,22 @@ export async function planDevServerPortAsync(
   const serving = forwardedPlan.steps.filter(isDevServerStep).at(-1);
   let plan: StartPlan = forwardedPlan;
   if (lock) {
+    const { platform } = options;
+    const eas = options.deviceBackend === 'eas';
+    const expoGo = forwardedPlan.target === 'expo-go';
     // Only a plan gets here with a live lock; a run stopped on it before the probe.
     const running = await runningDevServerAsync(projectRoot, lock, {
-      readRebuildNeed: () =>
-        options.deviceBackend === 'eas'
-          ? Promise.resolve('none')
-          : readRebuildNeedAsync(projectRoot, options.platform, forwardedPlan, options),
+      readRebuildNeed: () => readRebuildNeedAsync(projectRoot, platform, forwardedPlan, options),
+      readSessionNeed: eas
+        ? () => readPlanSessionNeedAsync(projectRoot, options, lock, expoGo)
+        : undefined,
     });
+    const restarted =
+      options.port == null ? forwardedPlan : withDevServerPort(forwardedPlan, options.port);
     plan = {
       ...forwardedPlan,
-      steps: [],
-      reasons: [...forwardedPlan.reasons, devServerRunningReason(running)],
+      steps: running.rebuild === 'none' ? [] : restarted.steps,
+      reasons: [...forwardedPlan.reasons, devServerRunningReason(running, { eas })],
       devServerPort: {
         port: lock.port,
         movedFrom: null,

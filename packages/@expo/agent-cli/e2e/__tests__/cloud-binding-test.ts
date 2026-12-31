@@ -321,6 +321,21 @@ it.each([
     const args = ['dev', `--${platform}`, '--eas', '--detach', '--json', '--no-fingerprint-cache'];
     const dev = (...flags: string[]) =>
       executeAgentCliAsync(root, [...args, ...flags], { env, reject: false });
+    const planJsonAsync = async (flags: string[], extra: Record<string, string> = {}) => {
+      const planArgs = args.filter((arg) => arg !== '--detach');
+      const planned = await executeAgentCliAsync(root, [...planArgs, '--plan', ...flags], {
+        env: { ...env, ...extra },
+      });
+      return JSON.parse(planned.stdout);
+    };
+    const planAsync = async (...flags: string[]) => {
+      const { steps, devServerPort, followups } = await planJsonAsync(flags);
+      return {
+        steps: steps.map(({ argv }: { argv: string[] }) => argv.slice(0, 2).join(' ')),
+        rebuild: devServerPort.rebuild,
+        next: followups[0].command,
+      };
+    };
 
     const building = await dev();
     expect(JSON.parse(building.stdout)).toMatchObject({ phase: 'building' });
@@ -350,14 +365,114 @@ it.each([
         .slice(before)
         .filter((command) => !['build:list', 'simulator:list', 'simulator:get'].includes(command))
     ).toEqual([]);
+    // The plan judges the session by the same record as the refusal.
+    const restart = args.filter((arg) => arg !== '--detach').join(' ');
+    expect(await planAsync()).toEqual({
+      steps: ['eas build', 'expo start'],
+      rebuild: JSON.parse(stale.stdout).error.data.rebuild,
+      next: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${restart} --detach --wait-ready`,
+    });
+    // With the session gone, a run needs a build for a new one, and no build matches.
+    const store = fs.readFileSync(env.STUB_SIM_STORE, 'utf8');
+    fs.writeFileSync(env.STUB_SIM_STORE, '[]');
+    expect(await planAsync()).toMatchObject({
+      steps: ['eas build', 'expo start'],
+      rebuild: 'likely',
+    });
+    // A run that opens nothing reuses the server, with or without a session.
+    const reusesServer = {
+      steps: [],
+      rebuild: 'none',
+      next: `npx @expo/agent-cli smoke --${platform} --eas`,
+    };
+    expect(await planAsync('--no-open')).toEqual(reusesServer);
+    expect((await dev('--no-open')).exitCode).toBe(0);
+    fs.writeFileSync(env.STUB_SIM_STORE, store);
+    // A session that cannot be read proves nothing, and the plan names the cause.
+    const unlisted = await planJsonAsync([], {
+      STUB_SIM_GET_EXIT: '1',
+      STUB_SIM_STDERR: 'Expected --status to be one of: new, in-progress',
+    });
+    const file = bindingFile(root, platform);
+    const bound = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, '{');
+    const unbound = await planJsonAsync([]);
+    fs.writeFileSync(file, bound);
+    for (const [plan, cause] of [
+      [unlisted, 'Expected --status'],
+      [unbound, file],
+    ]) {
+      expect(plan).toMatchObject({ steps: [], devServerPort: { rebuild: 'none' } });
+      expect(plan.reasons).toContainEqual(expect.stringContaining(cause));
+    }
 
     fs.writeFileSync(configPath, builtConfig);
+    // No EAS build matches the fingerprint here either, and the app is current.
+    expect(await planAsync()).toEqual(reusesServer);
     const fresh = await dev();
     expect(fresh.exitCode, fresh.stdout).toBe(0);
     expect(JSON.parse(fresh.stdout)).toMatchObject({
       alreadyRunning: true,
       pid: JSON.parse(building.stdout).pid,
       eas: { sessionId: binding.device.backend === 'cloud' && binding.device.id },
+    });
+  }
+);
+
+// The tunnel never comes up here, so the child's session start stays in progress.
+it.each(['ios', 'android'] as const)(
+  'a plan beside an %s session start in progress suggests a restart only for an old app',
+  async (platform) => {
+    const root = await project('dev-client-fresh-app');
+    // Not the fingerprint of the build that the fixture records.
+    const fingerprintHash = 'feedfacefeedfacefeedfacefeedfacefeedface';
+    const env = {
+      ...envFor(root, platform),
+      STUB_FINGERPRINT_HASH: fingerprintHash,
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '60000',
+      STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example',
+      STUB_EXPO_TUNNEL_DELAY_MS: '60000',
+    };
+    const builds = JSON.stringify([
+      {
+        id: 'matching-build',
+        platform: platform.toUpperCase(),
+        status: 'FINISHED',
+        fingerprintHash,
+        buildProfile: 'development-simulator',
+      },
+    ]);
+    const started = await executeAgentCliAsync(
+      root,
+      ['dev', `--${platform}`, '--eas', '--detach', '--json'],
+      { env: { ...env, STUB_EAS_BUILDS: builds } }
+    );
+    expect(started.exitCode, started.stderr).toBe(0);
+
+    // The build list has no match for this call, as with a profile that changes the fingerprint.
+    const planAsync = async () =>
+      JSON.parse(
+        (
+          await executeAgentCliAsync(root, ['dev', `--${platform}`, '--eas', '--plan', '--json'], {
+            env,
+          })
+        ).stdout
+      );
+    expect(await planAsync()).toMatchObject({
+      steps: [],
+      devServerPort: { phase: 'serving', rebuild: 'none' },
+    });
+
+    // A start that reuses the session of an earlier run keeps the app of that session.
+    list([{ id: 'kept', platform: platform.toUpperCase() }]);
+    await writeCloudBindingAsync(expoHome, root, {
+      id: 'kept',
+      platform,
+      app: { fingerprint: 'old' },
+    });
+    expect(await planAsync()).toMatchObject({
+      devServerPort: { phase: 'serving', rebuild: 'proven' },
     });
   }
 );

@@ -77,19 +77,35 @@ describe(runningDevServerAsync, () => {
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
-  it.each<[string, Partial<DevServerLockInfo>, () => Promise<RebuildNeed>, RebuildNeed]>([
-    ['a server that serves', {}, async () => 'proven', 'proven'],
-    ['a server with an EAS session', { easPlatform: 'ios' }, async () => 'proven', 'none'],
-    ['a read that fails', {}, () => Promise.reject(new Error('no fingerprint')), 'none'],
-  ])(`asks whether the plan must build beside %s`, async (_name, overrides, read, rebuild) => {
+  it.each<
+    [
+      string,
+      Partial<DevServerLockInfo>,
+      () => Promise<RebuildNeed>,
+      Pick<RunningDevServer, 'rebuild' | 'unread'>,
+    ]
+  >([
+    ['a server that serves', {}, async () => 'proven', { rebuild: 'proven' }],
+    [
+      'a server with an EAS session',
+      { easPlatform: 'ios' },
+      async () => 'proven',
+      { rebuild: 'none' },
+    ],
+    [
+      'a read that fails',
+      {},
+      () => Promise.reject(new Error('no fingerprint')),
+      { rebuild: 'none', unread: 'no fingerprint' },
+    ],
+  ])(`asks whether the plan must build beside %s`, async (_name, overrides, read, answer) => {
     const lock = { ...lockOn(await serveStatusAsync(projectRoot)), ...overrides };
 
-    expect(await runningDevServerAsync(projectRoot, lock, { readRebuildNeed: read })).toMatchObject(
-      {
-        phase: 'serving',
-        rebuild,
-      }
-    );
+    expect(await runningDevServerAsync(projectRoot, lock, { readRebuildNeed: read })).toEqual({
+      lock,
+      phase: 'serving',
+      ...answer,
+    });
   });
 
   it(`is starting when another project's Metro answers on the lock's port`, async () => {

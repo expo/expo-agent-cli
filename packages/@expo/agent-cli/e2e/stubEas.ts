@@ -137,15 +137,15 @@ export async function writeCloudBindingAsync(
     id,
     platform = 'ios',
     origin = 'started',
-    expiresAt = new Date(Date.now() + 3600000).toISOString(),
     app,
+    expiresAt = new Date(Date.now() + 3600000).toISOString(),
   }: {
     id: string;
     platform?: 'ios' | 'android';
     origin?: 'started' | 'dotenv';
-    expiresAt?: string;
     /** The app that the session was started with. */
-    app?: 'expo-go';
+    app?: 'expo-go' | { fingerprint: string };
+    expiresAt?: string;
   }
 ): Promise<void> {
   const file = cloudBindingFile(expoHome, projectRoot, platform);

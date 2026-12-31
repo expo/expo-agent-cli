@@ -36,6 +36,8 @@ export type RunningDevServer = {
   lock: DevServerLockInfo;
   phase: RunningDevServerPhase;
   rebuild: RebuildNeed;
+  /** Why the read of `rebuild` failed. `rebuild` is then `none`, and proves nothing. */
+  unread?: string;
 };
 
 /** The fingerprint, the plan and the device read together: a stalled one must not hold the refusal. */
@@ -51,10 +53,15 @@ export async function runningDevServerAsync(
   lock: DevServerLockInfo,
   {
     readRebuildNeed = async () => 'none',
+    readSessionNeed = async () => (lock.easPlatform == null ? null : 'none'),
     probeTimeoutMs,
   }: {
-    /** Not asked of a server with an EAS session: its stop would end a billed session. */
     readRebuildNeed?: () => Promise<RebuildNeed>;
+    /**
+     * Asked first. Null leaves the answer to `readRebuildNeed`. The default leaves a server with an
+     * EAS session alone: its stop would end a billed session.
+     */
+    readSessionNeed?: () => Promise<RebuildNeed | null>;
     /** How long the probe waits for `/status`; the probe's own default when omitted. */
     probeTimeoutMs?: number;
   } = {}
@@ -67,16 +74,21 @@ export async function runningDevServerAsync(
   return {
     lock,
     phase: 'serving',
-    rebuild: lock.easPlatform == null ? await settleRebuildNeedAsync(readRebuildNeed) : 'none',
+    ...(await settleRebuildNeedAsync(
+      async () => (await readSessionNeed()) ?? (await readRebuildNeed())
+    )),
   };
 }
 
 /** A read that fails, or outlasts its deadline, leaves the refusal as it was. */
-async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise<RebuildNeed> {
+async function settleRebuildNeedAsync(
+  read: () => Promise<RebuildNeed>
+): Promise<Pick<RunningDevServer, 'rebuild' | 'unread'>> {
+  const late = `the check did not finish within ${REBUILD_READ_TIMEOUT_MS / 1000} s`;
   try {
-    return await withSubprocessDeadlineAsync(REBUILD_READ_TIMEOUT_MS, 'timed out', read);
-  } catch {
-    return 'none';
+    return { rebuild: await withSubprocessDeadlineAsync(REBUILD_READ_TIMEOUT_MS, late, read) };
+  } catch (error) {
+    return { rebuild: 'none', unread: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -119,14 +131,22 @@ export async function devServerRunningStopAsync(
 }
 
 /** One sentence for the plan's `Why` list, when the run stops instead of starting a second server. */
-export function devServerRunningReason({ lock, phase, rebuild }: RunningDevServer): string {
+export function devServerRunningReason(
+  { lock, phase, rebuild, unread }: RunningDevServer,
+  { eas = false } = {}
+): string {
   const row = RUN_PHASE[phase];
+  const unknown = unread
+    ? ` Nothing says if the app on ${eas ? 'an EAS Simulator session' : 'the device'} matches this project: ${unread.replace(/\.$/, '')}.`
+    : '';
   return `${row.state(lock)}; the run stops instead of starting a second ${row.second}.${
     rebuild === 'none'
-      ? ''
+      ? unknown
       : rebuild === 'stored'
         ? ' The dev server must stop before dev installs the stored development build.'
-        : ' The plan must build, and no build runs beside that dev server.'
+        : eas && rebuild === 'proven'
+          ? ' The app on the EAS Simulator session does not match this project, and a session keeps its app.'
+          : ' The plan must build, and no build runs beside that dev server.'
   }`;
 }
 
@@ -147,7 +167,7 @@ export function devServerRunningError(
   // A run whose device is on EAS reads the running server on the session.
   const smoke = `${smokeCommand(smokePlatform)}${eas ? ' --eas' : ''}`;
   const navigate = `${PROGRAM_PREFIX} navigate /${eas ? ' --eas' : ''}`;
-  const row = runningRow(running, devCommand, eas);
+  const row = runningRow(running, devCommand, { eas });
   const error = new CommandError(
     'DEV_SERVER_RUNNING',
     [

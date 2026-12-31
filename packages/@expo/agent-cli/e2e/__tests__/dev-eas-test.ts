@@ -112,12 +112,12 @@ function easBuildListArgs(platform: string): string[] {
   ];
 }
 
-/** `STUB_EAS_BUILDS` with one finished iOS simulator build. */
-function finishedEasBuild(id: string, fingerprintHash: string): string {
+/** `STUB_EAS_BUILDS` with one finished simulator build. */
+function finishedEasBuild(id: string, fingerprintHash: string, platform = 'ios'): string {
   return JSON.stringify([
     {
       id,
-      platform: 'IOS',
+      platform: platform.toUpperCase(),
       status: 'FINISHED',
       fingerprintHash,
       buildProfile: 'development-simulator',
@@ -1344,24 +1344,67 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
     ]);
   });
 
-  it('builds when EAS has a finished build of another fingerprint only', async () => {
-    const projectRoot = await setupAsync('dev-client-fresh-app');
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+  it.each(['ios', 'android'])(
+    'keeps the %s EAS steps and names the restart beside a serving dev server',
+    async (platform) => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      const port = String(await freePortAsync());
+      const env = {
+        ...stubExpoEnv(projectRoot),
+        STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
+        STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other', platform),
+      };
+      const planAsync = async (args: string[], extra: Record<string, string> = {}) => {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--eas', '--plan', '--json', ...args],
+          { env: { ...env, ...extra } }
+        );
+        expect(result.exitCode, result.stderr).toBe(0);
+        const plan = JSON.parse(result.stdout);
+        return { ...plan, argvs: plan.steps.map((step: { argv: string[] }) => step.argv) };
+      };
+      const unopened = await planAsync(['--no-open']);
+      expect(unopened.steps.at(-1).reason).toContain('does not start an EAS Simulator session');
 
-    const result = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--eas', '--plan', '--json'],
-      {
-        env: {
-          STUB_FINGERPRINT_HASH: 'feedfacefeedfacefeedfacefeedfacefeedface',
-          STUB_EAS_BUILDS: finishedEasBuild('build-old', 'other'),
-        },
+      const server = spawnAgentCli(projectRoot, ['start', '--port', port], {
+        env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' },
+      });
+      try {
+        await waitForDevLockAsync(projectRoot);
+        const answers = () =>
+          fetch(`http://127.0.0.1:${port}/status`).then(
+            ({ ok }) => ok,
+            () => false
+          );
+        expect(await waitForAsync(answers, 15_000)).toBe(true);
+
+        const plan = await planAsync(['--port', port]);
+        expect(plan.argvs).toEqual([
+          ['eas', ...easBuildArgs(platform)],
+          ['expo', 'start', '--dev-client', '--tunnel', '--port', port],
+        ]);
+        expect(plan.followups).toEqual([
+          expect.objectContaining({
+            id: 'dev-server-restart',
+            command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --port ${port} --detach --wait-ready`,
+          }),
+        ]);
+
+        // A lookup that failed does not prove that the build is stale.
+        const refused = await planAsync([], {
+          STUB_EAS_BUILD_LIST_EXIT: '1',
+          STUB_EAS_BUILD_LIST_STDOUT: 'Access denied',
+        });
+        expect(refused.argvs).toEqual([]);
+        expect(refused.easLookupFailure).toContain('Access denied');
+        expect(refused.followups[0].command).toBe(`npx @expo/agent-cli smoke --${platform} --eas`);
+      } finally {
+        await killAsync(server);
       }
-    );
-
-    const plan = JSON.parse(result.stdout);
-    expect(plan.easBuild).toBeUndefined();
-    expect(plan.steps.map((step: { argv: string[] }) => step.argv[1])).toContain('build');
-  });
+    }
+  );
 });
 
 // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
