@@ -6,6 +6,8 @@ import { startCommands, upstreamBranch } from '../upstream';
 // Real git in a real directory: memfs cannot hold a repository.
 vi.unmock('fs');
 vi.unmock('node:fs');
+// One test starts about 15 git processes, which can exceed the default 5 s on Windows.
+vi.setConfig({ testTimeout: 30_000 });
 
 const os = await vi.importActual<typeof import('os')>('os');
 const { execFileSync } = await vi.importActual<typeof import('child_process')>('child_process');
