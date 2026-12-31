@@ -47,6 +47,8 @@ export function parseIosCrash(
   ) {
     return null;
   }
+  // @ref llp/0038-native-crash-evidence.rfc.md. Apple documents both keys as "this isn't a crash".
+  if (crash.isSimulated || crash.isNonFatal) return null;
   const timestamp = typeof crash.captureTime === 'string' ? Date.parse(crash.captureTime) : NaN;
   if (!Number.isFinite(timestamp) || timestamp < since) return null;
   const exception = object(crash.exception);
