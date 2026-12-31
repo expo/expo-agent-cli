@@ -9,6 +9,7 @@ import {
   resolveTreeOptions,
   resolveTypeOptions,
 } from '../resolveOptions';
+import { runtimeTapHelp } from '../tap';
 
 describe(resolveTreeOptions, () => {
   it(`defaults to the focused screen, the interactive projection and a bounded node count`, () => {
@@ -95,6 +96,12 @@ describe(resolveTapOptions, () => {
       bundleCheck: true,
       followups: true,
     });
+  });
+
+  it(`names its default change limit in the help`, () => {
+    expect(runtimeTapHelp.options.join('\n')).toContain(
+      `Changes shown by --verify (default: ${DEFAULT_MAX_VERIFY_CHANGES})`
+    );
   });
 
   it(`takes an index, a scope, a force and a verify`, () => {

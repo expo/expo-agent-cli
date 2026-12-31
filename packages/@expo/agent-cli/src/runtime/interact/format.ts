@@ -314,7 +314,9 @@ function verifyLines(verify: TapVerifyJson): string[] {
     lines.push(`  Row order changed.`);
   }
   if (verify.omittedChanges > 0) {
-    lines.push(`  ${verify.omittedChanges} more change(s) omitted from the report.`);
+    lines.push(
+      `  ${verify.omittedChanges} more change(s) omitted from the report; --max-nodes sets the limit.`
+    );
   }
   return lines;
 }
@@ -587,7 +589,9 @@ export function explainBundleRefusal(
 }
 
 /** Bound the change details in JSON even when a single row contains a long string. */
-const MAX_VERIFY_DETAIL_BYTES = 8 * 1024;
+const MIN_VERIFY_DETAIL_BYTES = 8 * 1024;
+/** Room for one change of a usual size, so that a higher change limit does show more changes. */
+const VERIFY_BYTES_PER_CHANGE = 512;
 
 /**
  * What makes a node of one walk the same node in the other.
@@ -676,7 +680,7 @@ export function diffSnapshots(
       if (was.value !== node.value) {
         changedValue.push({
           key: label,
-          ...(node.within != null ? { within: node.within } : {}),
+          within: node.within ?? null,
           before: was.value,
           after: node.value,
         });
@@ -698,7 +702,7 @@ export function diffSnapshots(
     changedValue: [],
   };
   let shownCount = 0;
-  let bytesLeft = MAX_VERIFY_DETAIL_BYTES;
+  let bytesLeft = Math.max(MIN_VERIFY_DETAIL_BYTES, maxChanges * VERIFY_BYTES_PER_CHANGE);
   const show = <T>(change: T | undefined, list: T[]) => {
     if (change === undefined || shownCount >= maxChanges) return;
     // The report nests each entry six spaces in, followed by a comma and newline.
@@ -720,7 +724,7 @@ export function diffSnapshots(
   return {
     waitedMs,
     changed: total > 0 || reordered,
-    ...(reordered ? { reordered } : {}),
+    reordered,
     omittedChanges: total - shownCount,
     ...shown,
   };

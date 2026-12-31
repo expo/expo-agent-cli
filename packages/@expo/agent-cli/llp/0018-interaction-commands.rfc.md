@@ -195,14 +195,14 @@ carry their text on one repeated testID, or a testID made from their position, a
 elements after a sort, so a sort of them is reported as text changes. A mark that moves
 between rows with no testID is reported as a reorder, because nothing tells the rows apart.
 
-`changed: false` means that no element, text, switch value or row order changed. The handler may still
-have changed another prop, such as `disabled`, made a network call, or changed something
-outside this projection.
+`changed: false` means that no element, text, switch value or row order changed. The
+handler may still have changed another prop, such as `disabled`, made a network call, or
+changed something outside this projection.
 
 `--max-nodes` limits the number of diff entries shown and defaults to 20 for tap
-verification. A size limit also applies to the reported details. The entries shown are
-taken from each kind of change in turn. Text and JSON report how many entries were
-omitted, and `changed` includes those entries.
+verification. A size limit also applies to the reported details, and it grows with
+`--max-nodes`. The entries shown are taken from each kind of change in turn. Text and JSON
+report how many entries were omitted, and `changed` includes those entries.
 
 Without `--verify`, the only claim is that the handler was called. Nothing reports an
 effect it did not observe.

@@ -285,6 +285,7 @@ describe(formatTap, () => {
         verify: {
           waitedMs: 1000,
           changed: true,
+          reordered: false,
           omittedChanges: 3,
           added: [node({ component: 'RCTText', testID: null, text: 'a new note' })],
           removed: [],
@@ -326,6 +327,7 @@ describe(formatTap, () => {
         verify: {
           waitedMs: 1000,
           changed: false,
+          reordered: false,
           omittedChanges: 0,
           added: [],
           removed: [],
@@ -546,6 +548,7 @@ describe(diffSnapshots, () => {
     expect(diffSnapshots(before, [...before], 1000)).toEqual({
       waitedMs: 1000,
       changed: false,
+      reordered: false,
       omittedChanges: 0,
       added: [],
       removed: [],
@@ -649,7 +652,7 @@ describe(diffSnapshots, () => {
     ])(`does not report %s as reordered`, (_, before, after) => {
       const diff = diffSnapshots(before, after, 1000);
 
-      expect(diff).not.toHaveProperty('reordered');
+      expect(diff.reordered).toBe(false);
       expect(diff.changedText).toEqual([]);
     });
   });
@@ -667,6 +670,7 @@ describe(diffSnapshots, () => {
     expect(verify).toEqual({
       waitedMs: 1000,
       changed: true,
+      reordered: false,
       omittedChanges: 0,
       added: [mark('dark')],
       removed: [mark('light')],
@@ -696,14 +700,26 @@ describe(diffSnapshots, () => {
     ];
     const diff = diffSnapshots(rows('old', false), rows('new', true), 1000, limit);
 
-    expect(diff.changedValue).toEqual([{ key: 'reminders', before: false, after: true }]);
+    expect(diff.changedValue).toEqual([
+      { key: 'reminders', within: null, before: false, after: true },
+    ]);
     expect(diff.omittedChanges).toBe(62 - limit);
   });
 
-  it(`counts a change that is too large to show even with a raised row limit`, () => {
+  it.each([20, 100])(`shows %i changes of a usual size when that is the limit`, (limit) => {
+    const rows = Array.from({ length: 100 }, (_, i) =>
+      node({ testID: null, component: 'RCTText', text: `Row ${i}`, within: 'list' })
+    );
+    const diff = diffSnapshots([], rows, 1000, limit);
+
+    expect(diff.added).toHaveLength(limit);
+    expect(diff.omittedChanges).toBe(100 - limit);
+  });
+
+  it(`counts a change that is too large to show`, () => {
     const short = node({ testID: 'short' });
     const large = node({ testID: 'large', text: '👋'.repeat(4096) });
-    const diff = diffSnapshots([], [large, short], 1000, 1e100);
+    const diff = diffSnapshots([], [large, short], 1000);
 
     expect(diff).toMatchObject({ changed: true, omittedChanges: 1, added: [short] });
   });

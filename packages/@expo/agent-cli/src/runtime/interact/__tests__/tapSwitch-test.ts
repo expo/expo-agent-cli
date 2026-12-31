@@ -293,10 +293,10 @@ describe('a tap on a switch', () => {
     it(`reports two switches that trade values as values, not as a reorder`, () => {
       const diff = diffOf([control(true), control(false)], [control(false), control(true)]);
 
-      expect(diff).not.toHaveProperty('reordered');
+      expect(diff.reordered).toBe(false);
       expect(diff.changedValue).toEqual([
-        { key: '@Switch', before: true, after: false },
-        { key: '@Switch#1', before: false, after: true },
+        { key: '@Switch', within: null, before: true, after: false },
+        { key: '@Switch#1', within: null, before: false, after: true },
       ]);
     });
 

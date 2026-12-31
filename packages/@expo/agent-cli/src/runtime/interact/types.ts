@@ -174,8 +174,8 @@ export interface TapVerifyJson {
   waitedMs: number;
   /** Whether an element, a text, a switch value or the row order changed, including omitted changes. */
   changed: boolean;
-  /** Present when nodes that both walks have changed their relative order. */
-  reordered?: true;
+  /** Whether nodes that both walks have changed their relative order. */
+  reordered: boolean;
   /** Number of changes omitted from the arrays to keep the report short. */
   omittedChanges: number;
   /** Nodes the second walk had and the first did not. */
@@ -187,8 +187,8 @@ export interface TapVerifyJson {
   /** Nodes both walks had, whose boolean `value` differs: a switch that was toggled. */
   changedValue: {
     key: string;
-    /** The testID of the element that contains a switch with no testID, if any. */
-    within?: string;
+    /** The testID of the element that contains a switch with no testID, or null. */
+    within: string | null;
     before: boolean | null;
     after: boolean | null;
   }[];
