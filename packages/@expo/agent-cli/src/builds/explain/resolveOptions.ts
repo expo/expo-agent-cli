@@ -1,6 +1,5 @@
 // @ref llp/0012-build-explain.rfc.md §What ships
-// Argument resolution for `@expo/agent-cli inspect:build-log`. A positional argument
-// names a local file when one exists, otherwise it names an EAS build.
+// Argument resolution for `@expo/agent-cli inspect:build-log`.
 
 import path from 'node:path';
 
@@ -10,6 +9,7 @@ import { PROGRAM_PREFIX } from '../../programName';
 import { parseArgsOrThrow } from '../../utils/args';
 import { fileExistsSync } from '../../utils/dir';
 import { CommandError } from '../../utils/errors';
+import { isUuid } from '../../utils/uuid';
 import { DEFAULT_CONTEXT_AFTER, DEFAULT_CONTEXT_BEFORE } from './extract';
 
 export type ExplainSourceOption =
@@ -112,6 +112,7 @@ export function resolveExplainOptions(
   };
 }
 
+/** EAS refuses a build id that is not a UUID, so any other argument is a path, also of a missing log. */
 function resolvePositionalSource(
   positional: string[],
   cwd: string
@@ -122,19 +123,13 @@ function resolvePositionalSource(
       `${positional.length} arguments were passed, and inspect:build-log reads one log path or EAS build id. Run "${PROGRAM_PREFIX} inspect:build-log ${positional[0]}".`
     );
   }
-  const input = positional[0];
-  if (input === undefined) return null;
-
-  const logPath = path.resolve(cwd, input);
-  try {
-    if (fileExistsSync(logPath)) {
-      return { kind: 'file', path: logPath };
-    }
-  } catch {
-    // If the path cannot be statted, keep the EAS build ID fallback.
-  }
+  const input = positional[0] ?? '';
   const buildId = input.trim();
-  return buildId ? { kind: 'eas', buildId } : null;
+  if (!buildId) return null;
+  const logPath = path.resolve(cwd, input);
+  return isUuid(buildId) && !fileExistsSync(logPath)
+    ? { kind: 'eas', buildId }
+    : { kind: 'file', path: logPath };
 }
 
 function resolveLastSource(

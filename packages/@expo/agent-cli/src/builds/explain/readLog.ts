@@ -238,7 +238,7 @@ export async function readLogFileAsync(filePath: string): Promise<ReadLogResult>
     throw unreadable(
       filePath,
       'there is nothing at that path',
-      'Check the path, or pipe the log in with "--stdin" instead.'
+      'Check the path, or pipe the log in with "--stdin" instead. For an EAS build, pass its id: the UUID at the end of its expo.dev URL.'
     );
   }
   if (stats.isDirectory()) {
