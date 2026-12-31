@@ -79,10 +79,17 @@ an agent CLI anonymous UUID separately, with atomic exclusive publication and ow
 permissions. A read-only home or filesystem without hard-link support falls back to a per-run
 anonymous ID.
 
-A readable but corrupt agent CLI identity file is repaired under an exclusive directory lock.
-Workers reread the file after taking the lock and preserve any valid ID another worker published.
-Contenders wait at most 250 ms for the repair. Unreadable files are left alone, and a lock left
-by an interrupted repair is never stolen; these cases keep the per-run fallback.
+The identity is in `agent-cli-telemetry-id` in the Expo home. A worker never deletes or replaces that
+file, also when its content is corrupt: on Windows, a worker that opens a file during its deletion
+gets `EPERM`, and then sends a per-run ID [observed on Windows CI, 2026-12-31]. Workers leave a corrupt
+file and use the next name, `agent-cli-telemetry-id-2` and so on, published the same way. So
+concurrent workers send one ID without a lock. `identity-test.ts` enforces that the corrupt files
+do not change, and `identity-concurrency-test.ts` runs concurrent lookups on a real file system.
+A file that cannot be read gives a per-run ID.
+
+Rejected for a corrupt file, because both replace a file that other workers read: a new random ID,
+with which concurrent workers also send different IDs; and an ID derived from the corrupt file, which
+also needs file metadata so that two machines with an empty file do not share one ID.
 
 `EXPO_NO_TELEMETRY`, `DO_NOT_TRACK`, and `EXPO_OFFLINE` disable telemetry before the spawn and are
 rechecked by the worker. The shared privacy check in `src/utils/env.ts` treats an unset opt-out

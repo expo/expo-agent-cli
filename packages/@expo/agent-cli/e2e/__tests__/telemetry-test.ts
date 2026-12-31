@@ -294,7 +294,7 @@ describe('@expo/agent-cli telemetry', () => {
     expect(telemetry.readEvents().filter((event) => event.type === 'settled')).toHaveLength(1);
   });
 
-  it('repairs a corrupt identity once across concurrent bundled workers', async () => {
+  it('sends one identity from concurrent bundled workers when the saved one is corrupt', async () => {
     const home = telemetry.env.__UNSAFE_EXPO_HOME_DIRECTORY;
     const filename = path.join(home, 'agent-cli-telemetry-id');
     await fs.promises.unlink(path.join(home, 'state.json'));
@@ -311,7 +311,7 @@ describe('@expo/agent-cli telemetry', () => {
     );
 
     expect(await waitForAsync(() => telemetry.readRequests().length === 4, 10_000)).toBe(true);
-    const saved = await fs.promises.readFile(filename, 'utf8');
+    const saved = await fs.promises.readFile(`${filename}-2`, 'utf8');
     expect(saved).toMatch(/^[a-f0-9-]{36}$/);
     expect(telemetry.readRequests().map((request) => request.body.batch[0]!.anonymousId)).toEqual(
       Array(4).fill(saved)
