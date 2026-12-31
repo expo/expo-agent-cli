@@ -253,44 +253,40 @@ const PRELUDE = `
   }
 
   /**
-   * A switch's state: the boolean \`value\` prop, or null.
+   * The element's switch: its state, and the fiber whose \`onValueChange\` sets that state.
    *
-   * React Native shows a \`Switch\` with no \`value\` as off, and only its host view says so: in
-   * \`value\` on iOS, in \`on\` on Android. So a fiber with \`onValueChange\` and no state of its own
-   * takes the state below it, up to the next fiber that has \`onValueChange\` itself.
+   * The state is a boolean \`value\` (\`on\` in Android's host view) of the handler's fiber or of one
+   * below it. Only the host view has it when a \`Switch\` has no \`value\`, which shows as off. A
+   * boolean above the handler is a different fact of an app component. \`f\` is null for a switch
+   * that only shows a state.
    */
-  function booleanValueOf(f) {
-    var p = propsOf(f);
-    if (!p) return null;
-    if (typeof p.value === 'boolean') return p.value;
-    var target = testIDOf(f);
-    if (typeof p.onValueChange !== 'function' || target == null) return null;
-    var group = groupOf(f, target);
-    for (var i = 1; i < group.length; i++) {
-      var below = propsOf(group[i].f);
-      if (typeof below.onValueChange === 'function') return null;
-      if (typeof below.value === 'boolean') return below.value;
-      if (typeof below.on === 'boolean') return below.on;
+  function findSwitch(group) {
+    var f = null;
+    var shown = null;
+    for (var i = 0; i < group.length; i++) {
+      var p = propsOf(group[i].f);
+      if (!p) continue;
+      if (typeof p.onValueChange === 'function') f = group[i].f;
+      var state = typeof p.value === 'boolean' ? p.value : p.on;
+      if (typeof state !== 'boolean') continue;
+      if (f) return { f: f, state: state };
+      if (shown == null) shown = state;
     }
-    return null;
+    return f || shown == null ? null : { f: null, state: shown };
   }
 
   /**
    * What \`runtime:tap\` calls: the group's \`onPress\`, else its switch, else an ancestor's \`onPress\`.
    *
-   * A switch is a fiber of the group with an \`onValueChange\` function and a boolean state.
-   * Never an ancestor's: a touch on a switch in a pressable row does not press the row
+   * Never an ancestor's switch: a touch on a switch in a pressable row does not press the row
    * (llp/0018-interaction-commands.rfc.md §A tap on a switch toggles it).
    */
   function findTapHandler(group) {
     var press = findHandler(group, 'onPress');
     if (press && !press.outside) return press;
-    for (var i = 0; i < group.length; i++) {
-      var p = propsOf(group[i].f);
-      var state = booleanValueOf(group[i].f);
-      if (p && typeof p.onValueChange === 'function' && state != null) {
-        return { f: group[i].f, outside: false, prop: 'onValueChange', next: !state };
-      }
+    var control = findSwitch(group);
+    if (control && control.f) {
+      return { f: control.f, outside: false, prop: 'onValueChange', next: !control.state };
     }
     return press;
   }
@@ -381,8 +377,15 @@ const PRELUDE = `
     return p && typeof p.placeholder === 'string' ? p.placeholder : null;
   }
 
+  /** The fibers of the element under one fiber. A fiber with no testID is its own element. */
+  function elementOf(f) {
+    var target = testIDOf(f);
+    return target == null ? [{ f: f, d: 0 }] : groupOf(f, target);
+  }
+
   /** One node of the report, as both the tree and the verify snapshot project it. */
-  function project(f, depth, screen) {
+  function project(f, depth, screen, group) {
+    var control = findSwitch(group);
     var p = propsOf(f);
     var handlers = handlersOf(f);
     var disabled = disabledOn(f);
@@ -396,7 +399,7 @@ const PRELUDE = `
           : p && typeof p.role === 'string' ? p.role : null,
       text: textOf(f),
       placeholder: placeholderOf(f),
-      value: booleanValueOf(f),
+      value: control ? control.state : null,
       handlers: handlers,
       interactive: handlers.length > 0,
       disabled: disabled != null,
@@ -423,11 +426,10 @@ const PRELUDE = `
    * identifies it, and a node with a handler and no testID is only reachable through this listing.
    */
   function projectElement(entry) {
-    var node = project(entry.f, entry.d, entry.s);
-    var target = node.testID;
-    if (target == null) return node;
+    var group = elementOf(entry.f);
+    var node = project(entry.f, entry.d, entry.s, group);
+    if (node.testID == null) return node;
 
-    var group = groupOf(entry.f, target);
     node.groupSize = group.length;
     var found = [];
     for (var i = 0; i < group.length; i++) {
@@ -439,7 +441,6 @@ const PRELUDE = `
       // change what the row says.
       if (node.text == null) node.text = textOf(group[i].f);
       if (node.placeholder == null) node.placeholder = placeholderOf(group[i].f);
-      if (node.value == null) node.value = booleanValueOf(group[i].f);
     }
     // In HANDLER_PROPS order, so two elements with the same handlers report them the same way.
     var handlers = [];
@@ -567,7 +568,7 @@ export function buildTreeExpression({
       // The element's own subtree, so "what is inside this button" is answerable in one call. The
       // match itself is always reported, whatever the projection says about it.
       walkSubtree(element.f, function (f, d) {
-        var subNode = project(f, element.d + d, element.s);
+        var subNode = project(f, element.d + d, element.s, elementOf(f));
         if (d === 0 || keep(subNode, FULL)) nodes.push(subNode);
       });
     }

@@ -8,6 +8,7 @@ A user reads and drives the running app from the terminal. `runtime:reload` puts
 - `runtime-tree` lists the elements with a handler or a `testID`.
 - `runtime-tree-all` lists labels, roles and text as well.
 - `runtime-tap` calls the `onPress` of the element with a `testID`.
+- `runtime-tap-switch` toggles the switch with a `testID`.
 - `runtime-tap-missing` fails for a `testID` that no element has.
 - `runtime-eval` prints the value of an expression in the app.
 - `runtime-errors` reports the errors of a time window.
@@ -28,10 +29,11 @@ Preconditions:
 - The baseline of [README.md](./README.md).
 - [dev-server.md](./dev-server.md) `dev-start` and [navigate.md](./navigate.md) `navigate-open` are done for `$PF`. `runtime:tree --all --$PF` shows `EAS Example home`.
 
-- **Interactive tree.** List what can be driven. Run `node $V run --label runtime-tree-$PF -- runtime:tree --$PF`. Exit code `0`. stderr has `Scoped to $PF:`, and the untrusted block on stdout has `testID=home-title`, `testID=counter-button  onPress`, `testID=counter-value` with `text="Count: 0"`, and `testID=explore-link  onPress`.
+- **Interactive tree.** List what can be driven. Run `node $V run --label runtime-tree-$PF -- runtime:tree --$PF`. Exit code `0`. stderr has `Scoped to $PF:`, and the untrusted block on stdout has `testID=home-title`, `testID=counter-button  onPress`, `testID=counter-value` with `text="Count: 0"`, `testID=reminders-switch  onValueChange` with `value=false`, and `testID=explore-link  onPress`.
 - **Full tree.** Read the text too. Run `node $V run --label runtime-tree-all-$PF -- runtime:tree --all --$PF`. Exit code `0`. stdout has `full projection` and `screen=index`.
 - **Tap.** Call the handler and read the change. Run `node $V run --label runtime-tap-$PF -- runtime:tap counter-button --$PF --verify`. Exit code `0`. The untrusted block has `called onPress on Pressable` and `~ counter-value: "Count: 0" -> "Count: 1"`.
 - **Second view.** Run `node $V run --until "Count: 1" -- runtime:tree --all --$PF`. It matches.
+- **Toggle a switch.** Run `node $V run --label runtime-tap-switch-$PF -- runtime:tap reminders-switch --$PF --verify`. Exit code `0`. stdout has `Toggled reminders-switch: called onValueChange(true)`, and the untrusted block has `~ reminders-switch: value false -> true`.
 - **Missing testID.** Tap an element that does not exist. Run `node $V run --label runtime-tap-missing-$PF -- runtime:tap nope --$PF`. Exit code `20`. stderr has `No element carrying the testID nope was found, so nothing was tapped`.
 - **Eval.** Evaluate an expression. Run `node $V run --label runtime-eval-$PF -- runtime:eval '1 + 1' --$PF`. Exit code `0`. stdout has `Result type: number.` and `2` in the untrusted block.
 - **Edit.** In `APP/src/app/index.tsx`, replace `EAS Example home` with `Verify marker 42`.

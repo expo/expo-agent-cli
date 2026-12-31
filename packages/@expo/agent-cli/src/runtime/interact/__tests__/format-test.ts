@@ -315,6 +315,8 @@ describe(formatTap, () => {
   });
 });
 
+const NO_DEVICE = { device: null, appId: null };
+
 describe(explainTapFailure, () => {
   it.each([
     ['no-match', /no element/i, 'npx @expo/agent-cli runtime:tree'],
@@ -329,7 +331,8 @@ describe(explainTapFailure, () => {
         called: false,
         matched: reason === 'no-match' ? 0 : 2,
         ok: false,
-      })
+      }),
+      NO_DEVICE
     );
 
     expect(failure.message).toMatch(matcher);
@@ -338,14 +341,17 @@ describe(explainTapFailure, () => {
 
   it(`quotes a testID only when a shell would split it`, () => {
     expect(
-      explainTapFailure(tap({ testID: 'a row', reason: 'ambiguous', matched: 2, ok: false }))
-        .suggestedCommand
+      explainTapFailure(
+        tap({ testID: 'a row', reason: 'ambiguous', matched: 2, ok: false }),
+        NO_DEVICE
+      ).suggestedCommand
     ).toBe('npx @expo/agent-cli runtime:tap "a row" --index 0');
   });
 
   it(`points a run that found nothing on the focused screen at --all-screens`, () => {
     const failure = explainTapFailure(
-      tap({ reason: 'no-match', matched: 0, called: false, ok: false, focusedScreen: 'notes' })
+      tap({ reason: 'no-match', matched: 0, called: false, ok: false, focusedScreen: 'notes' }),
+      NO_DEVICE
     );
 
     expect(failure.message).toContain('--all-screens');
@@ -392,6 +398,28 @@ describe('the touch route of a tap with no handler', () => {
     });
 
     expect(failure.suggestedCommand).toBe(route);
+  });
+
+  it(`names only the element that --index chose, because another one can have a handler`, () => {
+    const { message } = explainTapFailure(
+      tap({
+        testID: 'row',
+        reason: 'no-handler',
+        called: false,
+        ok: false,
+        matched: 2,
+        index: 1,
+        candidates: [
+          { index: 0, component: 'Pressable', screen: null, handler: 'onPress' },
+          { index: 1, component: 'View', screen: null, handler: null },
+        ],
+      }),
+      NO_DEVICE
+    );
+
+    expect(message).toContain('The element carrying row has no onPress and no switch');
+    expect(message).toContain('[1] View');
+    expect(message).not.toContain('[0] Pressable');
   });
 });
 

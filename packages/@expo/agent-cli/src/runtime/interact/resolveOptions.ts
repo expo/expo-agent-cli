@@ -248,7 +248,7 @@ export function resolveTapOptions(argv: string[]): RuntimeTapOptions {
       [
         `Missing testID. "${PROGRAM_NAME} runtime:tap" taps the element carrying a testID, and none was named.`,
         `Why: there is no other way to say which element to tap — this walks the app's own component tree, so the testID in the JSX is the address.`,
-        `How: pass it as the first argument: ${PROGRAM_PREFIX} runtime:tap <testID>. Run "${PROGRAM_PREFIX} runtime:tree" for the testIDs the screen is carrying.`,
+        `How: pass it as the first argument or with --testID: ${PROGRAM_PREFIX} runtime:tap <testID>. Run "${PROGRAM_PREFIX} runtime:tree" for the testIDs the screen is carrying.`,
       ].join('\n')
     );
   }

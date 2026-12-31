@@ -41,8 +41,8 @@ export interface TreeFollowUpNode {
   testID: string | null;
   handlers: string[];
   disabled: boolean;
-  /** A switch's boolean `value`, or null. */
-  value?: boolean | null;
+  /** The state of the element's switch, or null when it has none. */
+  value: boolean | null;
 }
 
 export interface TreeFollowUpInput {
@@ -60,9 +60,9 @@ function tappable(node: TreeFollowUpNode): boolean {
   );
 }
 
-/** A row `runtime:tap` toggles: `onValueChange` with a boolean `value`. */
+/** A row `runtime:tap` toggles. A switch with no `onValueChange` only shows its state. */
 function isSwitch(node: TreeFollowUpNode): boolean {
-  return node.handlers.includes('onValueChange') && typeof node.value === 'boolean';
+  return node.handlers.includes('onValueChange') && node.value != null;
 }
 
 /** Whether an element takes text. */

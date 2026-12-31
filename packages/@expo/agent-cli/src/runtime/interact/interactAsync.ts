@@ -52,7 +52,6 @@ import {
   diffSnapshots,
   explainBundleRefusal,
   explainTapFailure,
-  type TouchTarget,
   explainTypeFailure,
   formatTap,
   formatTree,
@@ -61,6 +60,7 @@ import {
   UNTRUSTED_TREE_FIELDS,
 } from './format';
 import type { RuntimeTapOptions, RuntimeTreeOptions, RuntimeTypeOptions } from './resolveOptions';
+import type { TouchTarget } from './touchRoute';
 import type {
   RuntimeTapJson,
   RuntimeTreeJson,
@@ -631,6 +631,7 @@ export async function runtimeTapAsync(
     testID: report.testID,
     matched: report.matched,
     index: report.index,
+    handler: report.handler,
     handlerOn: report.handlerOn,
     handlerOutsideMatch: report.handlerOutsideMatch,
     disabled: report.disabled,

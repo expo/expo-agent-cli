@@ -48,7 +48,7 @@ export interface TreeNodeJson {
    * the two indistinguishable.
    */
   placeholder: string | null;
-  /** A switch's state: the first boolean `value` of the element, or null when it has none. */
+  /** The state of the element's switch, or null when it has none. */
   value: boolean | null;
   /**
    * The handler props this element carries, e.g. `["onPress"]`, in a fixed order.

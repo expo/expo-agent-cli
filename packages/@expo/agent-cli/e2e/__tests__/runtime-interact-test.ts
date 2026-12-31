@@ -11,6 +11,7 @@
 // spike-view-tree/` recorded. What the expression *computes* is not under test here — it has its
 // own suite, which runs it against fibers.
 
+import { shellLine } from '../../src/utils/shellLine';
 import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
 
@@ -561,7 +562,7 @@ describe('a tap on a switch', () => {
       expect(JSON.parse(result.stdout)).toMatchObject({ reason: 'no-handler', toggledTo: null });
       expect(result.stderr).toContain('has no onPress and no switch');
       expect(result.stderr).toMatch(/^Try: npx agent-device@latest open host\.exp\.Exponent$/m);
-      expect(result.stderr).toContain('press @eN --settle');
+      expect(result.stderr).toContain(shellLine(['press', '@eN', '--settle']));
       expect(result.stderr).toMatch(
         /simulator:exec npx agent-device@latest open host\.exp\.Exponent/
       );

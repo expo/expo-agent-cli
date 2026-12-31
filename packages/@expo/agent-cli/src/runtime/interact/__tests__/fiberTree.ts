@@ -165,3 +165,13 @@ export function evaluateExpression<T>(expression: string): T {
   // oxlint-disable-next-line no-new-func -- the subject of the test is a source string.
   return new Function(`return (${expression});`)() as T;
 }
+
+/** Install a hook over one tree, evaluate an expression against it, and take the hook away. */
+export function against<T>(tree: FiberSpec, expression: string): T {
+  const restore = installHook(tree);
+  try {
+    return evaluateExpression<T>(expression);
+  } finally {
+    restore();
+  }
+}

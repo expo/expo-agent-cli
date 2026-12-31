@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Active
-**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `types.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
+**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
 **Author:** Tuft agent (implementation of the [[0014-interaction-spike]] spike, for Kudo)
 **Date:** 2026-08-26 · finalized 2026-08-28
 **Revised:** 2026-08-30
@@ -152,8 +152,9 @@ when any fiber of it is disabled, the first text any of them has, and `groupSize
 node with a handler and no testID is still a row, grouped by its own fiber identity. The
 row's `handlers` are the element's own, never an ancestor's. `runtime:tap` walks up when
 the group has no `onPress` and no switch, and says `handlerOutsideMatch: true` about it.
-The row's `value` is the first boolean `value` of the group, or null: the state of a
-switch. A `Switch` with a testID and no `value` prop is `false`.
+The row's `value` is the state of the element's switch, or null. A `Switch` with a testID
+and no `value` prop is `false`. When an app component around a switch has a boolean
+`value` of its own, the row shows the state that a tap changes, not that one.
 
 `nodeCount` is what came back. `nodesBeforeTruncation` is what the projection produced.
 
@@ -218,7 +219,7 @@ its refs, then `press @eN --settle`. A bare `agent-device` command refuses when 
 simulators are booted, so the device is named. It does not name `runtime:tree`: the agent
 has usually read the tree already, so that line sends it back in a loop.
 
-Tests: `expression-test.ts` "a tap on a switch" (the search order and the shapes that are
+Tests: `tapSwitch-test.ts` (the search order and the shapes that are
 refused), and `e2e/__tests__/runtime-interact-test.ts` "a tap on a switch" (the report,
 the `--verify` diff and the refusal through the published bin).
 
