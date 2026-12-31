@@ -256,8 +256,9 @@ const PRELUDE = `
    * The element's switch: its state, and the fiber whose \`onValueChange\` a touch calls.
    *
    * That is the deepest one with a boolean \`value\` on it or below it: a component around a switch
-   * can take the same props and call its own callback with other arguments. A function that a host
-   * view has too takes an event, not a boolean (@expo/ui of SDK 54), so it is only the last choice.
+   * can take the same props and call its own callback with other arguments. A host view with no
+   * \`onChange\` gives its event to \`onValueChange\` (@expo/ui of SDK 54). That function takes no
+   * boolean, so it is only the last choice.
    *
    * A \`Switch\` with no \`value\` shows as off, and only its host view says so: in \`value\` on iOS,
    * in \`on\` on Android. \`f\` is null for a switch that only shows a state, which its host view has.
@@ -267,7 +268,7 @@ const PRELUDE = `
     var state = null;
     var shown = null;
     var takesValue = false;
-    var hostHandler = null;
+    var eventHandler = null;
     for (var i = group.length - 1; i >= 0; i--) {
       var p = propsOf(group[i].f);
       if (!p) continue;
@@ -279,10 +280,10 @@ const PRELUDE = `
       }
       if (typeof p.onValueChange !== 'function') continue;
       takesValue = true;
-      if (host) hostHandler = p.onValueChange;
+      if (host && typeof p.onChange !== 'function') eventHandler = p.onValueChange;
       if (state == null) continue;
       found = { f: group[i].f, state: state };
-      if (p.onValueChange !== hostHandler) return found;
+      if (p.onValueChange !== eventHandler) return found;
     }
     if (takesValue || shown == null) return found;
     return { f: null, state: shown };

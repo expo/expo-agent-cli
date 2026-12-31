@@ -199,9 +199,11 @@ looks for its handler in this order:
 1. `onPress` on a fiber of the group.
 2. The switch: the deepest fiber of the group with an `onValueChange` function and a boolean
    `value`. A component around a `Switch` can take the same props and give its own callback
-   other arguments, and a touch calls the function of the `Switch`. A `Switch` with no
-   `value` prop is one too: React Native shows it as off, and a touch calls
-   `onValueChange(true)`.
+   other arguments, and a touch calls the function of the `Switch`. A function that takes
+   the event of a native view is passed over. The search sees only fibers with the testID:
+   when the `Switch` in a component does not have it, the tap calls the function of the
+   component. A `Switch` with no `value` prop is one too: React Native shows it as off, and
+   a touch calls `onValueChange(true)`.
 3. `onPress` on an ancestor.
 
 Rule 2 is before rule 3: a touch on a switch in a pressable row toggles the switch and

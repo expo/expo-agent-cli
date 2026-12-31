@@ -107,6 +107,31 @@ describe('a tap on a switch', () => {
       toggledTo: true,
     },
     {
+      shape: 'whose native view has the function too, and takes the event in onChange',
+      host: 'android',
+      props: { value: false },
+      around: ({ props }) => ({
+        name: 'CheckboxField',
+        props: { testID: 'reminders', value: false, onValueChange: () => calls.push('field') },
+        children: [
+          {
+            name: 'CheckBox',
+            props,
+            children: [
+              {
+                name: 'AndroidCheckBox',
+                host: true,
+                props: { ...(props as object), on: false, onChange: () => {} },
+              },
+            ],
+          },
+        ],
+      }),
+      call: 'onValueChange(true)',
+      toggledTo: true,
+      handlerOn: 'AndroidCheckBox',
+    },
+    {
       shape: 'whose native view takes onValueChange with an event (@expo/ui, SDK 54)',
       around: ({ props }) => {
         const native = {
