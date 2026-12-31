@@ -3,6 +3,7 @@
 // The decisions are in `phases.ts` and `walk/*`, given the deps so they can be tested against fakes.
 
 import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
+import { liveCloudBindings } from '../deviceBinding/cloud';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
@@ -14,6 +15,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { REFUSED_QUESTION_REMEDY } from '../runtime/appLoadedText';
 import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
 import { describeSkippedApps, scopeJson } from '../runtime/targetSelection';
+import { quoteArgument } from '../utils/shellLine';
 import { createAppDeps, waitForStableTargets } from './deps/app';
 import { createDeviceDeps } from './deps/device';
 import { createDevServerDeps } from './deps/devServer';
@@ -49,7 +51,7 @@ export async function smokeAsync(
   if (options.cloud === 'required') {
     await assertEasProjectConfiguredAsync(projectRoot);
   }
-  const run = await runSmokePhasesAsync(buildSmokeDeps(projectRoot, options), options);
+  const run = await runSmokePhasesAsync(buildSmokeDeps(projectRoot, options, argv), options);
   // Once per run, from the connection the verdict rests on, not once per wait.
   if (run.appsConnected != null && run.appsConnected > 0 && run.skippedApps.length > 0) {
     Log.progress(describeSkippedApps(run.skippedApps));
@@ -205,7 +207,11 @@ function explainNextStep(
 }
 
 // Each phase cites the function the command that owns that question calls, never a second reading.
-export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): SmokeDeps {
+export function buildSmokeDeps(
+  projectRoot: string,
+  options: SmokeOptions,
+  argv: readonly string[] = [`--${options.platform}`]
+): SmokeDeps {
   const cloudRoute: CloudRouteCell = { current: options.cloud };
   const ctx = createSmokeDepsContext(projectRoot, options, cloudRoute);
   return {
@@ -232,7 +238,22 @@ export function buildSmokeDeps(projectRoot: string, options: SmokeOptions): Smok
     },
     waitForStableTargets,
     // @ref llp/0005-runtime-loop-tools.rfc.md §The gate says what it is doing while it does it
-    progress: buildSmokeProgress(options, { installKind: () => ctx.installKind }),
+    progress: buildSmokeProgress(options, {
+      installKind: () => ctx.installKind,
+      sessionBeside: () => {
+        const device = ctx.lastTargetSelection()?.device;
+        if (device == null || device.backend === 'cloud') return null;
+        const session = liveCloudBindings(projectRoot).find(
+          (binding) => binding.device.platform === options.platform
+        );
+        return session == null
+          ? null
+          : {
+              id: session.device.id,
+              command: `${PROGRAM_PREFIX} smoke ${[...argv, '--eas'].map(quoteArgument).join(' ')}`,
+            };
+      },
+    }),
     now: () => Date.now(),
   };
 }
