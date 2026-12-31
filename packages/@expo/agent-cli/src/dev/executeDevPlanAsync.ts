@@ -19,7 +19,7 @@ import { event as planEvent } from '../plan/events';
 import { recordLastBuildFingerprint } from '../plan/lastBuild';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
-import { clearFingerprintMemo } from '../project/fingerprint';
+import { clearFingerprintMemo, generateFingerprintAsync } from '../project/fingerprint';
 import { clearFingerprintCache } from '../project/fingerprintCache';
 import type { PlanStep, ProjectState, StartPlan } from '../project/types';
 import { type DevServerRun } from '../start/startAsync';
@@ -44,6 +44,7 @@ import { appReachedDevice } from './buildEvidence';
 import { event as devEvent } from './events';
 import { isDevServerStep, resolveBuildPlatform } from './forwardedArgs';
 import { prepareBuildLog, removeBuildLog } from './logFile';
+import type { SessionBuild } from './openAppEas';
 import type { DevOptions } from './resolveOptions';
 import { DevServerStepRunner } from './runDevServerStep';
 import { withRunAsync, type RunSteps } from './runSteps';
@@ -208,7 +209,7 @@ async function runPlanStepsAsync(
   { status: 'completed'; serving: ServingStep | null } | { status: 'failed'; failure: StepFailure }
 > {
   // @ref llp/0027-everything-on-eas.rfc.md §The open is a session
-  let easBuildId = plan.easBuild?.id ?? null;
+  let easBuild: SessionBuild = { buildId: plan.easBuild?.id ?? null };
   let serving: ServingStep | null = null;
   for (const [index, step] of plan.steps.entries()) {
     assertRunnableStep(step);
@@ -224,10 +225,11 @@ async function runPlanStepsAsync(
       ...progress,
     });
     prepareEasBuildStep(projectRoot, step, options);
+    const buildFingerprint = await easBuildFingerprintAsync(projectRoot, step, options);
     const devServerStep = isDevServerStep(step);
     let result: StepResult;
     if (devServerStep) {
-      const attempt = await server.runAsync(step, args, easBuildId, scope);
+      const attempt = await server.runAsync(step, args, easBuild, scope);
       serving = { index, ...attempt };
       args = attempt.args;
       result = attempt.result;
@@ -276,7 +278,7 @@ ${outcome.stderr}`
     if (step.id === 'eas-build') {
       dropEasNoneEntry(projectRoot, resolveEasBuildPlatform(step));
       if (options.deviceBackend === 'eas') {
-        easBuildId = await findBuiltEasIdAsync(projectRoot, step);
+        easBuild = { buildId: await findBuiltEasIdAsync(projectRoot, step), buildFingerprint };
       }
     }
     // @ref llp/0023-fingerprint-caching.rfc.md §What invalidates an answer
@@ -296,6 +298,22 @@ function prepareEasBuildStep(projectRoot: string, step: PlanStep, options: DevOp
     devEvent('eas_json_profile_added', { profile: EAS_SIMULATOR_PROFILE });
     Log.progress(`Added the "${EAS_SIMULATOR_PROFILE}" build profile to eas.json.`);
   }
+}
+
+/** Read before the build, which takes minutes: an edit made during it is not in the app. */
+async function easBuildFingerprintAsync(
+  projectRoot: string,
+  step: PlanStep,
+  options: DevOptions
+): Promise<string | null> {
+  if (step.id !== 'eas-build' || options.deviceBackend !== 'eas') return null;
+  // The profile that the run adds to eas.json can be a part of the hash.
+  clearFingerprintMemo(projectRoot);
+  const { hash } = await generateFingerprintAsync(projectRoot, {
+    platform: resolveEasBuildPlatform(step),
+    cache: options.fingerprintCache,
+  });
+  return hash;
 }
 
 function settleStepFailure(

@@ -12,6 +12,7 @@ import {
   installStubEasAsync,
   readStubEasInvocations,
   stubEasArgs,
+  stubEasCommands,
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
@@ -291,6 +292,76 @@ it('reopens an ended session using the matching EAS build when the native projec
   );
   expect(args.some((a) => a[0] === 'build')).toBe(false);
 });
+// @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
+// The stub build carries no fingerprint, so `build:list` never matches it: a build whose profile
+// environment changes the app config looks the same to this CLI.
+it.each([
+  ['ios', 8780],
+  ['android', 8781],
+] as const)(
+  'refuses to reopen an %s session whose app is older than the project, and reuses it after a revert',
+  async (platform, port) => {
+    const root = await project('dev-client-fresh-app');
+    const configPath = path.join(root, 'app.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    config.expo.scheme = 'myapp';
+    const builtConfig = JSON.stringify(config);
+    config.expo.name = 'Edited';
+    const editedConfig = JSON.stringify(config);
+    fs.writeFileSync(configPath, builtConfig);
+    const env = {
+      ...envFor(root, platform),
+      STUB_FINGERPRINT_HASH_FROM_PROJECT: '1',
+      STUB_EAS_BUILD_DELAY_MS: '5000',
+      STUB_EXPO_DEV_SERVER_PORT: String(port),
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '90000',
+      STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example',
+    };
+    const args = ['dev', `--${platform}`, '--eas', '--detach', '--json', '--no-fingerprint-cache'];
+    const dev = (...flags: string[]) =>
+      executeAgentCliAsync(root, [...args, ...flags], { env, reject: false });
+
+    const building = await dev();
+    expect(JSON.parse(building.stdout)).toMatchObject({ phase: 'building' });
+    expect(await waitForAsync(() => stubEasCommands(root).includes('build'), 20_000)).toBe(true);
+    fs.writeFileSync(configPath, editedConfig);
+    const started = await dev('--wait-ready');
+    expect(started.exitCode, started.stdout).toBe(0);
+    if (platform === 'android') {
+      // `--wait-ready` can return before the first run sends its own open to a new Android session.
+      const opened = () => stubEasCommands(root).includes('simulator:exec');
+      expect(await waitForAsync(opened, 15_000)).toBe(true);
+    }
+
+    const binding = readBinding(root, platform);
+    const before = stubEasCommands(root).length;
+    const stale = await dev();
+    expect(stale.exitCode, stale.stdout).toBe(20);
+    expect(JSON.parse(stale.stdout).error).toMatchObject({
+      code: 'DEV_SERVER_RUNNING',
+      message: expect.stringContaining('after the EAS Simulator session installed its app'),
+      suggestedCommand: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli ${args.join(' ')}`,
+      data: { rebuild: 'proven' },
+    });
+    expect(readBinding(root, platform).device).toEqual(binding.device);
+    expect(
+      stubEasCommands(root)
+        .slice(before)
+        .filter((command) => !['build:list', 'simulator:list', 'simulator:get'].includes(command))
+    ).toEqual([]);
+
+    fs.writeFileSync(configPath, builtConfig);
+    const fresh = await dev();
+    expect(fresh.exitCode, fresh.stdout).toBe(0);
+    expect(JSON.parse(fresh.stdout)).toMatchObject({
+      alreadyRunning: true,
+      pid: JSON.parse(building.stdout).pid,
+      eas: { sessionId: binding.device.backend === 'cloud' && binding.device.id },
+    });
+  }
+);
+
 it('an expired binding only permits a fresh dotenv session', async () => {
   const root = await project();
   await writeCloudBindingAsync(expoHome, root, { id: 'A' });

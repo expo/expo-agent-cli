@@ -38,6 +38,9 @@ export type OpenAppOnEasOptions = EnsureEasSessionOptions & {
   readStaleTargets?: boolean;
 };
 
+/** The build a new session installs. */
+export type SessionBuild = Pick<EnsureEasSessionOptions, 'buildId' | 'buildFingerprint'>;
+
 export interface OpenAppOnEasReport {
   opened: boolean;
   sessionId: string | null;
@@ -254,7 +257,7 @@ export function easRunLifecycle(
 ): {
   platform: NativePlatform;
   /** A failed open never stops Metro. */
-  open(run: { devServerUrl: string; stillWanted: () => boolean; buildId: string | null }): void;
+  open(run: { devServerUrl: string; stillWanted: () => boolean } & SessionBuild): void;
   /** Never resolves without an open. */
   finished: Promise<void>;
   /** Waits for the open, so an in-flight session start cannot escape cleanup. */
@@ -266,12 +269,13 @@ export function easRunLifecycle(
   return {
     platform,
     finished,
-    open({ devServerUrl, stillWanted, buildId }) {
+    open({ devServerUrl, stillWanted, buildId, buildFingerprint }) {
       task = openAppOnEasForRunAsync(projectRoot, {
         platform,
         expoGo,
         devServerUrl,
         buildId,
+        buildFingerprint,
         fingerprintCache,
         stillWanted,
         keepSession,

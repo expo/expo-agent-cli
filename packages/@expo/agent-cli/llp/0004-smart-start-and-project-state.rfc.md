@@ -354,14 +354,17 @@ A stale app under a plan that only serves is `none`: `dev` would not build it, s
 
 **Who reads it.** `proven` and `likely` change the Next command. Only `proven` changes a verdict.
 
-| Reader                          | `likely` or `proven`                                                                    |
-| ------------------------------- | --------------------------------------------------------------------------------------- |
-| `status`                        | `next` is `dev:stop && dev --<platform> …`, with the saved request's flags and port     |
-| `dev --plan`                    | `devServerPort.rebuild`, a reason, and the one follow-up `dev-server-restart`           |
-| `dev`, foreground or `--detach` | `DEV_SERVER_RUNNING` names `dev:stop && <the caller's own dev command>` in How and Try  |
-| `smoke` (`proven` only)         | `inconclusive`, exit 22, `appMismatchKind: "stale-build"` ([[0005-runtime-loop-tools]]) |
+| Reader                          | `likely` or `proven`                                                                                                         |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `status`                        | `next` is `dev:stop && dev --<platform> …`, with the saved request's flags and port                                          |
+| `dev --plan`                    | `devServerPort.rebuild`, a reason, and the one follow-up `dev-server-restart`                                                |
+| `dev`, foreground or `--detach` | `DEV_SERVER_RUNNING` names `dev:stop && <the caller's own dev command>` in How and Try                                       |
+| `dev --eas --detach`            | the same with `dev:stop --eas`, from the app the session started with ([[0035-one-device-per-worktree]] §Preserved sessions) |
+| `smoke` (`proven` only)         | `inconclusive`, exit 22, `appMismatchKind: "stale-build"` ([[0005-runtime-loop-tools]])                                      |
 
 The rule holds only beside this project's own `serving` dev server that runs no EAS session, and for a run on a local device. The stop of a server with an EAS session ends a billed session, which no Next command does unasked. The device is asked only when the plan builds, so a current project pays nothing. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read of the refusal has one deadline of 20 s; past it the refusal names `smoke`.
+
+**The exception is `dev --eas --detach`.** It opens the app on the session, so an old app there is a wrong result. It compares the app that the session recorded with the project, and does not read the plan. Its refusal names `dev:stop --eas`, says that this ends the session, and says how to keep the session.
 
 **Rejected.**
 

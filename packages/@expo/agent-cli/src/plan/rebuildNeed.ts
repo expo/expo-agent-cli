@@ -1,6 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
 
 import { devicesDisabled } from '../deviceBinding';
+import type { SessionApp } from '../deviceBinding/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
 import { checkInstalledAppAsync, type CheckStatus } from '../installedApp/installedAppAsync';
 import type { PlanStep, StartPlan } from '../project/types';
@@ -22,6 +23,19 @@ export function rebuildNeed(plan: RebuildPlan | null, installed: CheckStatus | n
   if (location == null) return 'none';
   if (location.runsOn === 'eas' && location.selection?.implicit) return 'none';
   return installed === 'rebuild-required' ? 'proven' : 'likely';
+}
+
+/**
+ * The same question for an EAS session, which keeps the app it was started with. The binding holds
+ * the answer, so a build lookup that fails cannot make a current app look old.
+ */
+export function sessionRebuildNeed(
+  app: SessionApp,
+  project: { expoGo: boolean; fingerprint: string | null }
+): RebuildNeed {
+  if (project.expoGo) return 'none';
+  if (app === 'expo-go') return 'proven';
+  return project.fingerprint == null || app.fingerprint === project.fingerprint ? 'none' : 'proven';
 }
 
 /** Null when the device was not asked. Never throws. */
