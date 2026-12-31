@@ -55,10 +55,9 @@ export async function planDevServerPortAsync(
     // Only a plan gets here with a live lock; a run stopped on it before the probe.
     const running = await runningDevServerAsync(projectRoot, lock, {
       readRebuildNeed: () => readRebuildNeedAsync(projectRoot, platform, forwardedPlan, options),
-      readSessionNeed:
-        eas && platform !== 'web'
-          ? () => readPlanSessionNeedAsync(projectRoot, options, lock, platform, expoGo)
-          : undefined,
+      readSessionNeed: eas
+        ? () => readPlanSessionNeedAsync(projectRoot, options, lock, expoGo)
+        : undefined,
     });
     const restarted =
       options.port == null ? forwardedPlan : withDevServerPort(forwardedPlan, options.port);

@@ -10,7 +10,7 @@ import { rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform, RebuildNeed } from '../plan/types';
 import { generateFingerprintAsync } from '../project/fingerprint';
 import type { EnsureEasSessionOptions } from './easSession';
-import type { DevOptions } from './resolveOptions';
+import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { devServerRunningError } from './runningDevServer';
 
 export async function sessionAppAsync(
@@ -47,24 +47,31 @@ async function readSessionNeedAsync(
 /**
  * What `dev --eas --plan` beside a dev server needs, by the checks of a detached run in the same
  * state. Null when no session is up: a new one needs a build, so the plan decides.
+ *
+ * @throws {Error} with the reason, when the session could not be read.
  */
 export async function readPlanSessionNeedAsync(
   projectRoot: string,
   options: DevOptions,
   lock: DevServerLockInfo,
-  platform: NativePlatform,
   expoGo: boolean
 ): Promise<RebuildNeed | null> {
+  // A run that opens nothing reuses the server.
+  const platform = easOpenPlatform(options);
+  if (!platform) return 'none';
   // The server's own run still starts its session, and a restart would end that start.
   if (lock.easPlatform != null && !lock.easOpenFinished) return 'none';
-  const bindings = claimable(readCloudBindings(projectRoot).bindings, platform, new Date());
+  const { bindings, unreadable } = readCloudBindings(projectRoot);
+  const broken = unreadable.find((file) => file.platform === platform);
+  if (broken) throw new Error(`the EAS binding at ${broken.path} cannot be read`);
   const probe = await probeCloudSessionAsync({
     projectRoot,
     platform,
-    boundIds: bindings.map(({ device }) => device.id),
+    boundIds: claimable(bindings, platform, new Date()).map(({ device }) => device.id),
   });
+  if (probe.state === 'unknown' || probe.state === 'unavailable') throw new Error(probe.reason);
   if (probe.state === 'none' || probe.state === 'inactive') return null;
-  if (probe.state !== 'active' || !options.open) return 'none';
+  if (probe.state !== 'active') return 'none';
   const { fingerprintCache } = options;
   const session = await readSessionNeedAsync(projectRoot, platform, { expoGo, fingerprintCache });
   return session?.id === probe.session.id ? session.rebuild : 'none';

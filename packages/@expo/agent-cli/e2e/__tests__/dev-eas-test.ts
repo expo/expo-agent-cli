@@ -1365,6 +1365,9 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
         const plan = JSON.parse(result.stdout);
         return { ...plan, argvs: plan.steps.map((step: { argv: string[] }) => step.argv) };
       };
+      const unopened = await planAsync(['--no-open']);
+      expect(unopened.steps.at(-1).reason).toContain('does not start an EAS Simulator session');
+
       const server = spawnAgentCli(projectRoot, ['start', '--port', port], {
         env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' },
       });
@@ -1388,9 +1391,6 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
             command: `npx @expo/agent-cli dev:stop --eas && npx @expo/agent-cli dev --${platform} --eas --json --port ${port} --detach --wait-ready`,
           }),
         ]);
-
-        const noOpen = await planAsync(['--no-open']);
-        expect(noOpen.steps.at(-1).reason).toContain('does not start an EAS Simulator session');
 
         // A lookup that failed does not prove that the build is stale.
         const refused = await planAsync([], {

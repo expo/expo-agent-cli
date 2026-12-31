@@ -55,7 +55,8 @@ export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
   acquireDevice?: (draft: StartPlan) => Promise<AcquireResult | null>;
   /**
    * Injected by tests, and by `status`: whether EAS has a
-   * finished simulator build of this fingerprint. It rejects when EAS could not be asked.
+   * finished simulator build of this fingerprint. A rejection says why EAS could not be asked, and
+   * the plan reports it. The lookup of `status` gives null instead.
    *
    * @ref llp/0027-everything-on-eas.rfc.md §Reuse
    */

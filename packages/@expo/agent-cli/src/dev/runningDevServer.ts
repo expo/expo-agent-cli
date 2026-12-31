@@ -36,6 +36,8 @@ export type RunningDevServer = {
   lock: DevServerLockInfo;
   phase: RunningDevServerPhase;
   rebuild: RebuildNeed;
+  /** Why the read of `rebuild` failed. `rebuild` is then `none`, and proves nothing. */
+  unread?: string;
 };
 
 /** The fingerprint, the plan and the device read together: a stalled one must not hold the refusal. */
@@ -72,18 +74,21 @@ export async function runningDevServerAsync(
   return {
     lock,
     phase: 'serving',
-    rebuild: await settleRebuildNeedAsync(
+    ...(await settleRebuildNeedAsync(
       async () => (await readSessionNeed()) ?? (await readRebuildNeed())
-    ),
+    )),
   };
 }
 
 /** A read that fails, or outlasts its deadline, leaves the refusal as it was. */
-async function settleRebuildNeedAsync(read: () => Promise<RebuildNeed>): Promise<RebuildNeed> {
+async function settleRebuildNeedAsync(
+  read: () => Promise<RebuildNeed>
+): Promise<Pick<RunningDevServer, 'rebuild' | 'unread'>> {
+  const late = `the check did not finish within ${REBUILD_READ_TIMEOUT_MS / 1000} s`;
   try {
-    return await withSubprocessDeadlineAsync(REBUILD_READ_TIMEOUT_MS, 'timed out', read);
-  } catch {
-    return 'none';
+    return { rebuild: await withSubprocessDeadlineAsync(REBUILD_READ_TIMEOUT_MS, late, read) };
+  } catch (error) {
+    return { rebuild: 'none', unread: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -127,13 +132,16 @@ export async function devServerRunningStopAsync(
 
 /** One sentence for the plan's `Why` list, when the run stops instead of starting a second server. */
 export function devServerRunningReason(
-  { lock, phase, rebuild }: RunningDevServer,
+  { lock, phase, rebuild, unread }: RunningDevServer,
   { eas = false } = {}
 ): string {
   const row = RUN_PHASE[phase];
+  const unknown = unread
+    ? ` Nothing says if the app on ${eas ? 'an EAS Simulator session' : 'the device'} matches this project: ${unread}.`
+    : '';
   return `${row.state(lock)}; the run stops instead of starting a second ${row.second}.${
     rebuild === 'none'
-      ? ''
+      ? unknown
       : rebuild === 'stored'
         ? ' The dev server must stop before dev installs the stored development build.'
         : eas && rebuild === 'proven'

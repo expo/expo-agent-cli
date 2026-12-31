@@ -371,7 +371,7 @@ A stale app under a plan that only serves is `none`: `dev` would not build it, s
 | `dev --eas --detach`            | the same with `dev:stop --eas`, from the app the session started with ([[0035-one-device-per-worktree]] §Preserved sessions) |
 | `smoke` (`proven` only)         | `inconclusive`, exit 22, `appMismatchKind: "stale-build"` ([[0005-runtime-loop-tools]])                                      |
 
-The rule holds only beside this project's own `serving` dev server that runs no EAS session. The stop of a server with an EAS session ends a billed session. Only a run that opens its app on that session can suggest it, and only when the session's own app does not match the project.
+The rule holds only beside this project's own `serving` dev server. A run for a local device suggests no stop of a server with an EAS session, because that stop ends a billed session. Only a run that opens its app on that session can suggest it, and only when the session's own app does not match the project.
 
 **A plan for EAS.** `dev --plan --eas` beside such a server follows the same rule, with three differences:
 
@@ -383,18 +383,19 @@ Only the plan reads this rule for EAS. The refusal of a foreground `dev --eas` n
 
 **An EAS session answers before the build list.** "Would `dev` build?" and "is the app of the session old?" are different questions. EAS hashes the project with the environment of the build profile, and this CLI does not. So a current app can have no match in the build list, and that list would then end a good session and pay for a build. `dev --plan --eas` therefore makes the checks that `dev --eas --detach` makes, in the same order:
 
-| State of the session                                                 | `rebuild` in the plan              | `dev --eas --detach`           |
-| -------------------------------------------------------------------- | ---------------------------------- | ------------------------------ |
-| The server's own run still starts it                                 | `none`                             | follows that start             |
-| Up, with a recorded app that does not match the project              | `proven`                           | refuses, exit 20               |
-| Up, with a current app or no recorded app                            | `none`, also when no build matches | reuses the session             |
-| Up, and the run has `--no-open`                                      | `none`                             | reuses the server only         |
-| Not up yet, on the other platform, or EAS does not list the sessions | `none`                             | refuses, and names the cause   |
-| No session is up                                                     | from the build list                | starts one, if a build matches |
+| State of the session                                    | `rebuild` in the plan              | `dev --eas --detach`           |
+| ------------------------------------------------------- | ---------------------------------- | ------------------------------ |
+| Any, and the run has `--no-open`                        | `none`, and no session is read     | reuses the server only         |
+| The server's own run still starts it                    | `none`                             | follows a detached run's start |
+| The binding file or the list of sessions cannot be read | `none`, and a reason says why      | refuses, and names the cause   |
+| Not up yet, or on the other platform                    | `none`                             | refuses, and names the cause   |
+| Up, with a recorded app that does not match the project | `proven`                           | refuses, exit 20               |
+| Up, with a current app or no recorded app               | `none`, also when no build matches | reuses the session             |
+| No session is up                                        | from the build list                | starts one, if a build matches |
 
-`e2e/__tests__/cloud-binding-test.ts` ("whose app is older than the project", "session start in progress") holds the rows for a start in progress, an app that does not match, a current app, `--no-open` and no session.
+`e2e/__tests__/cloud-binding-test.ts` ("whose app is older than the project", "session start in progress") holds each row but "not up yet, or on the other platform" and "no recorded app".
 
-The device is asked only when the plan builds, so a current project pays nothing. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read of the refusal has one deadline of 20 s; past it the refusal names `smoke`.
+The device is asked only when the plan builds, so a current project pays nothing. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read has one deadline of 20 s; past it the refusal names `smoke`, and the plan also says that the check did not finish.
 
 **`dev --eas --detach` reads only the session.** It opens the app there, so an old app is a wrong result. It compares the app that the session recorded with the project, and does not read the plan. Its refusal names `dev:stop --eas`, says that this ends the session, and says how to keep the session.
 

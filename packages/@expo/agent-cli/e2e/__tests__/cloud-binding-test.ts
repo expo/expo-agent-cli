@@ -321,10 +321,15 @@ it.each([
     const args = ['dev', `--${platform}`, '--eas', '--detach', '--json', '--no-fingerprint-cache'];
     const dev = (...flags: string[]) =>
       executeAgentCliAsync(root, [...args, ...flags], { env, reject: false });
-    const planAsync = async (...flags: string[]) => {
+    const planJsonAsync = async (flags: string[], extra: Record<string, string> = {}) => {
       const planArgs = args.filter((arg) => arg !== '--detach');
-      const planned = await executeAgentCliAsync(root, [...planArgs, '--plan', ...flags], { env });
-      const { steps, devServerPort, followups } = JSON.parse(planned.stdout);
+      const planned = await executeAgentCliAsync(root, [...planArgs, '--plan', ...flags], {
+        env: { ...env, ...extra },
+      });
+      return JSON.parse(planned.stdout);
+    };
+    const planAsync = async (...flags: string[]) => {
+      const { steps, devServerPort, followups } = await planJsonAsync(flags);
       return {
         steps: steps.map(({ argv }: { argv: string[] }) => argv.slice(0, 2).join(' ')),
         rebuild: devServerPort.rebuild,
@@ -374,14 +379,32 @@ it.each([
       steps: ['eas build', 'expo start'],
       rebuild: 'likely',
     });
-    fs.writeFileSync(env.STUB_SIM_STORE, store);
-    // A run that opens nothing leaves the session alone.
+    // A run that opens nothing reuses the server, with or without a session.
     const reusesServer = {
       steps: [],
       rebuild: 'none',
       next: `npx @expo/agent-cli smoke --${platform} --eas`,
     };
     expect(await planAsync('--no-open')).toEqual(reusesServer);
+    expect((await dev('--no-open')).exitCode).toBe(0);
+    fs.writeFileSync(env.STUB_SIM_STORE, store);
+    // A session that cannot be read proves nothing, and the plan names the cause.
+    const unlisted = await planJsonAsync([], {
+      STUB_SIM_GET_EXIT: '1',
+      STUB_SIM_STDERR: 'Expected --status to be one of: new, in-progress',
+    });
+    const file = bindingFile(root, platform);
+    const bound = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, '{');
+    const unbound = await planJsonAsync([]);
+    fs.writeFileSync(file, bound);
+    for (const [plan, cause] of [
+      [unlisted, 'Expected --status'],
+      [unbound, file],
+    ]) {
+      expect(plan).toMatchObject({ steps: [], devServerPort: { rebuild: 'none' } });
+      expect(plan.reasons).toContainEqual(expect.stringContaining(cause));
+    }
 
     fs.writeFileSync(configPath, builtConfig);
     // No EAS build matches the fingerprint here either, and the app is current.
