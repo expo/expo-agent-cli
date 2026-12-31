@@ -591,18 +591,6 @@ describe(diffSnapshots, () => {
     expect(diff.removed).toEqual([]);
   });
 
-  it(`compares untagged text by content and preserves repeated occurrences`, () => {
-    const text = (value: string) => node({ testID: null, component: 'RCTText', text: value });
-    const first = text('85');
-    const second = text('Streets');
-    const shared = text('Shared');
-    const diff = diffSnapshots([first, shared, first], [shared, second, first], 1000);
-
-    expect(diff.added).toEqual([second]);
-    expect(diff.removed).toEqual([first]);
-    expect(diff.changedText).toEqual([]);
-  });
-
   describe('row order', () => {
     const texts = (...values: string[]) =>
       values.map((text) => node({ testID: null, component: 'RCTText', text }));

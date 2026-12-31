@@ -205,6 +205,9 @@ Limits of the comparison:
   are the same elements after a sort, so a sort of them is reported as text changes.
 - A sort of rows with no testID, together with another change in the same element, is
   reported as additions and removals.
+- A switch with no testID is paired by the texts around it. When those texts change in the
+  same tap, or when the switch is before its label and a row is removed, the report can name
+  another switch as added, removed or changed. A switch with its own testID has no such limit.
 - When one element has thousands of untagged nodes that differ, a text that only moved in it
   is not reported (test: "counts the changes of a list that is too long to align").
 - When a testID holds a state, such as `card-open`, the new testID is a new element. Its
