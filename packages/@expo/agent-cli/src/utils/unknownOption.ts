@@ -107,7 +107,7 @@ function missingOptionValueError(command: string, option: string, longName: stri
     'BAD_ARGS',
     [
       `${option} was passed to "${PROGRAM_NAME} ${command}" with no value, so nothing ran.`,
-      `Why: this option carries a value, and the next argument is the value. An argument that starts with "-" is read as another option.`,
+      `Why: this option carries a value, and the next argument is the value. An argument that starts with "-" is read as another option, unless a digit comes next.`,
       `How: give it one, as in "${PROGRAM_PREFIX} ${command} ${option} <value>". For a value that starts with "-", pass "${longName}=<value>". Run "${PROGRAM_PREFIX} ${command} --help" for what this option accepts.`,
     ].join('\n')
   );

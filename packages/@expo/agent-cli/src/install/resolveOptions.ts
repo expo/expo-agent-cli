@@ -11,7 +11,7 @@ const AGENT_CLI_ONLY_FLAGS = [
 ];
 
 /**
- * The flags `expo install` accepts, in its own order.
+ * The flags `expo install` accepts, in its own order, without `--help`/`-h`.
  *
  * Source of truth: `packages/@expo/cli/src/install/resolveOptions.ts` [observed — 2026-08-23]. A
  * hand-kept list, like `forwardedCommands` in `src/commandRegistry.ts`, and for the same reason:
