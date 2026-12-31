@@ -356,6 +356,8 @@ describe(checkInstalledAppAsync, () => {
       reason: 'check-failed',
       recommendation: expect.stringContaining('adb went away'),
     });
+    // A failed check says nothing about the build, so it must not send an agent to a rebuild.
+    expect(report.platforms.android!.recommendation).not.toContain('rebuild');
     expect(report.platforms.ios).toMatchObject({ reason: 'hash-match' });
     expect(report).toMatchObject({ outcome: 'unknown' });
   });
