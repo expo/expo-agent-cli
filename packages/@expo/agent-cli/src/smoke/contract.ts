@@ -72,6 +72,8 @@ export interface SmokeEvaluateResult {
    */
   unsupported: boolean;
   reason: string | null;
+  /** Asks the app that answered. Never rejects: a screen that cannot be read is null. */
+  readFocusedScreen?: () => Promise<string | null>;
 }
 
 /**
@@ -229,6 +231,7 @@ export interface SmokeRun {
   deviceId: string | null;
   deviceBackend: DeviceBackend | null;
   runtimeSupported: boolean | null;
+  focusedScreen: string | null;
   observation?: RuntimeAppObservation;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reload: SmokeReloadJson;

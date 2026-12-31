@@ -8,6 +8,7 @@ import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoa
 import { NO_BUNDLE_STATES } from '../../runtime/appLoadedText';
 import { CdpClient, isMethodNotFoundError } from '../../runtime/cdpClient';
 import { probeDevServerAsync } from '../../runtime/devServer';
+import { FOCUSED_SCREEN_EXPRESSION } from '../../runtime/interact/expression';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
@@ -17,6 +18,7 @@ import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
 import type { SmokeAppFit, SmokeDeps } from '../contract';
+import { FOCUSED_SCREEN_TIMEOUT_MS } from '../timeouts';
 import { expoGoVersionMismatch } from './device';
 import type { SmokeDepsContext } from './shared';
 
@@ -194,11 +196,13 @@ async function evaluate(
       };
     }
     const app = client.selectedApp;
+    const answered = client;
     return {
       ok: true,
       observation: app && { ...app, answeredAt: Date.now() },
       unsupported: false,
       reason: null,
+      readFocusedScreen: () => readFocusedScreen(answered),
     };
   } catch (error: unknown) {
     // Expo Go Android: no CDP debugger, so the error window will report nothing either.
@@ -216,6 +220,19 @@ async function evaluate(
       observation: client?.selectedApp,
       reason: debuggerFailureReason(error),
     };
+  }
+}
+
+/** The client keeps the target that it chose, so this needs no second selection. */
+async function readFocusedScreen(client: CdpClient): Promise<string | null> {
+  try {
+    const { value } = await client.evaluateAsync(FOCUSED_SCREEN_EXPRESSION, {
+      awaitPromise: false,
+      timeoutMs: FOCUSED_SCREEN_TIMEOUT_MS,
+    });
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
   }
 }
 

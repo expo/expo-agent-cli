@@ -1,5 +1,6 @@
 // @ref llp/0018-interaction-commands.rfc.md
-// The three expressions `runtime:tree`, `runtime:tap` and `runtime:type` send to the app, as source.
+// The expressions that `runtime:tree`, `runtime:tap`, `runtime:type` and `smoke` send to the app, as
+// source.
 //
 // Every rule of this feature lives here rather than in TypeScript, because the fiber tree only
 // exists inside the app: one `Runtime.evaluate` walks it, decides, and answers with a value. The
@@ -430,6 +431,12 @@ const PRELUDE = `
 function literal(value: string | number | boolean | null): string {
   return JSON.stringify(value);
 }
+
+/** The name of the focused screen, or null. `{supported: false}` when the app has no hook. */
+export const FOCUSED_SCREEN_EXPRESSION = `(function () {${PRELUDE}
+  walkAll(function () {});
+  return focusedScreen;
+})()`;
 
 export interface TreeExpressionOptions {
   /** The full projection (`--all`) instead of the interactive one. */

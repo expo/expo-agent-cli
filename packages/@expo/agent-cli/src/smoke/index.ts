@@ -63,6 +63,7 @@ export const smokeHelp: CommandHelp = {
       'deviceId',
       'deviceBackend',
       'runtimeSupported',
+      'focusedScreen',
       'reload',
       'appMismatch',
       'appMismatchKind',
