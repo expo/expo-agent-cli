@@ -675,7 +675,7 @@ A stale Expo Go registers no debugger target, so the attach wait expires with on
 
 A mismatch is a value, not only a sentence: `appMismatch` (the sentence) and `appMismatchKind` (the kind), in the report and in `--json`. The follow-ups pick the next action from the kind, never from the English ([[0021-honest-reports]] §The rules).
 
-The `app` phase sets the row and the kind. The first row that matches decides:
+On an EAS session, the recorded app is judged first: when it does not match the project, the kind is `stale-build` (§The app under test is the build of the project on disk). Else the `app` phase sets the row and the kind. The first row that matches decides:
 
 | #   | `app` phase observed                                                 | `app` row      | `appMismatchKind`         |
 | --- | -------------------------------------------------------------------- | -------------- | ------------------------- |
@@ -706,13 +706,13 @@ The device that was read decides the `expo-go-incompatible` follow-up, not the `
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | a bound local device                     | `runtime:stop --<platform> --app-id <Expo Go id> && runtime:stop --<platform> && smoke <the same arguments>`, with `--port` |
 | no bound device, or one the run released | `dev:stop && dev --<platform> --detach --wait-ready`; no `dev:stop &&` after the run stopped its own server                 |
-| an EAS session                           | `dev --<platform> --eas --detach --wait-ready`, with `--port`                                                               |
+| an EAS session with no recorded app      | `dev --<platform> --eas --detach --wait-ready`, with `--port`                                                               |
 
 **Bound device.** While Expo Go is attached, each `smoke` reads it. The second stop ends a build that runs behind Expo Go: iOS suspends it, it stays attached, and `smoke` cannot read it there. It exits 0 when no build runs. With nothing attached, `smoke` opens the development build, and installs it unless the caller passed `--no-start`. Rejected: `dev --<platform>`. Beside the dev server that Expo Go is attached to, `dev` starts nothing and sends the caller back to `smoke` (`e2e/__tests__/smoke-expo-go-recovery-test.ts`).
 
 **No bound device.** `smoke` reads each attached app of the platform, for example an Expo Go that `npx expo start --ios` opened, or one on a device whose lease ended. `runtime:stop` drives only a bound device, so it exits 20 there. `dev` binds a device and opens the build, but not beside a running dev server ([[0035-one-device-per-worktree]] §Lifecycle output). It has `--local` when the run released its device or the last `dev` used `--local`, so a config that names EAS does not start a billed build. It has no `--port`: `dev:stop` leaves a server of `expo start` running, and that server keeps its port (`smoke-expo-go-recovery-test.ts` "binds a device first").
 
-**EAS session.** On a session `smoke` installs nothing, so the stops cannot help. The detached `dev --eas` opens the build, or its refusal names `dev:stop --eas` when the session was started with Expo Go ([[0035-one-device-per-worktree]] §Preserved sessions). The follow-up does not name `dev:stop --eas` itself, because it did not prove what the session holds. Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
+**EAS session with no recorded app.** On a session `smoke` installs nothing, so the stops cannot help. The detached `dev --eas` opens the build. The follow-up does not name `dev:stop --eas`, because nothing proves what the session holds. A session that this CLI started with Expo Go has that proof, so it is a `stale-build` and its follow-up names the restart ([[0035-one-device-per-worktree]] §Preserved sessions). Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
 
 The other two `smoke` follow-ups drop `--no-start` whether or not the caller passed it, because `--no-start` is the flag that forbids the install. The `expo-go-version` row also changes the inconclusive How line: looking again reads the same wrong runtime, and a run without `--no-start` installs the right one.
 

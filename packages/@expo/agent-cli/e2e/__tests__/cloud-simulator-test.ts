@@ -1442,12 +1442,13 @@ describe.concurrent('@expo/agent-cli smoke --eas brings its own session', () => 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Two mismatches, two next actions
   // Without --eas, the run reads the session that the last `dev` opened.
   it.skipIf(process.platform !== 'darwin').each([
-    { name: 'without --eas', flags: [] },
-    { name: 'with --eas', flags: ['--eas'] },
-  ])(`leaves Expo Go on the session, $name`, async ({ flags }) => {
+    { name: 'without --eas', flags: [], app: 'expo-go' },
+    { name: 'with --eas', flags: ['--eas'], app: 'expo-go' },
+    { name: 'with no recorded app', flags: ['--eas'], app: undefined },
+  ] as const)(`leaves Expo Go on the session, $name`, async ({ flags, app }) => {
     const projectRoot = await setupLastDevSessionAsync('ios', {
       fixtureName: 'dev-client-fresh-app',
-      app: 'expo-go',
+      app,
     });
     const stub = await startStubDevServerAsync({
       targets: [runtimeTarget('1', { ...EXPO_GO_TARGET, deviceName: 'EAS iPhone' })],
@@ -1473,14 +1474,12 @@ describe.concurrent('@expo/agent-cli smoke --eas brings its own session', () => 
         '100ms',
       ]);
       const report = JSON.parse(smoke.stdout);
-      expect(report.appMismatchKind, smoke.all).toBe('expo-go-incompatible');
-      const leave: string = report.followups[0].command;
-      expect(leave).toMatch(/^npx @expo\/agent-cli dev --ios --eas /);
-
-      const dev = await runAsync(leave.replace('npx @expo/agent-cli ', '').split(' '));
-      expect(dev.exitCode, dev.all).toBe(20);
-      expect(JSON.parse(dev.stdout).error.suggestedCommand).toMatch(
-        /^npx @expo\/agent-cli dev:stop --eas && npx @expo\/agent-cli dev --ios --eas /
+      // The record proves that a new session is necessary. Without it, `dev` decides.
+      expect(report.appMismatchKind, smoke.all).toBe(app ? 'stale-build' : 'expo-go-incompatible');
+      expect(report.followups[0].command).toMatch(
+        app
+          ? /^npx @expo\/agent-cli dev:stop --eas && npx @expo\/agent-cli dev --ios --eas /
+          : /^npx @expo\/agent-cli dev --ios --eas /
       );
     } finally {
       release();
