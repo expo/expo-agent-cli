@@ -28,8 +28,8 @@ export type CommandLoader = () => Promise<Command>;
  * Loads one command's help spec on demand.
  *
  * Separate from {@link CommandLoader} and pointing at the same module: the spec is data
- * (`src/help/types.ts`), so the template test can load every one of them and check the sections
- * without running a command or spawning a process. Required on every entry, so a new command
+ * (`src/help/types.ts`), so the launcher and `help` print it without running the command, and the
+ * template test can check the sections of every one of them. Required on every entry, so a new command
  * cannot ship with a `--help` that is whatever its author felt like writing.
  */
 export type HelpLoader = () => Promise<CommandHelp>;

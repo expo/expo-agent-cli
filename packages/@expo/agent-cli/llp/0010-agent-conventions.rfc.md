@@ -174,7 +174,7 @@ A failed `dev` plan step raises an error. The plan object prints only when every
 
 ## The `--json` error envelope
 
-A command with its own `--json` prints one JSON object on stdout under `--json`, success or failure. `--help` or `-h`, before any `--`, prints the help and exits `0`, whatever else the line holds: the launcher answers it, so no command reads it (e2e `help-test.ts`). `start` and forwarded `expo` commands have no `--json`. The failure object:
+A command with its own `--json` prints one JSON object on stdout under `--json`, success or failure. `--help` or `-h` before any `--` prints the help of the command and exits `0`, whatever its other arguments are: the launcher answers it, so no command reads it (e2e `help-test.ts`). `start` and forwarded `expo` commands have no `--json`. The failure object:
 
 ```json
 {

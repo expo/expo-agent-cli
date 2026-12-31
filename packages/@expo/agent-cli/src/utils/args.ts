@@ -40,28 +40,43 @@ export function isNegativeNumber(argument: string | undefined): boolean {
   return argument != null && /^-\d/.test(argument);
 }
 
+/** Stands before a value while `arg` runs. An argument cannot hold a NUL, so no typed value has one. */
+const VALUE_MARK = '\0';
+
 /**
- * Give a negative number to the option before it: `--tail -1` becomes `--tail=-1`.
+ * Mark the values that `arg` reads wrong, so that it takes each one as it is.
  *
- * `arg` does that only for an option of type `Number`. The options here are strings, so that an error
- * can quote the value as typed.
+ * - `--tail -1`: `arg` reads `-1` as an option, unless the option is a `Number`. The options here are
+ *   strings, so that an error can quote the value as typed.
+ * - `--message=<text>`: `arg` drops the text after the first line.
  */
-function joinNegativeNumbers(schema: arg.Spec, argv: string[]): string[] {
-  const joined: string[] = [];
+function markValues(schema: arg.Spec, argv: string[]): string[] {
+  const marked: string[] = [];
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index]!;
     if (argument === '--') {
-      return [...joined, ...argv.slice(index)];
+      return [...marked, ...argv.slice(index)];
     }
-    const option = longNameOf(schema, argument);
-    const type = schema[option];
-    if (type != null && type !== Boolean && isNegativeNumber(argv[index + 1])) {
-      joined.push(`${option}=${argv[++index]}`);
+    const equals = argument.startsWith('--') ? argument.indexOf('=') : -1;
+    const option = equals < 0 ? argument : argument.slice(0, equals);
+    const type = option.startsWith('-') ? schema[longNameOf(schema, option)] : undefined;
+    const takesValue = type != null && type !== Boolean;
+    if (takesValue && equals >= 0) {
+      marked.push(option, VALUE_MARK + argument.slice(equals + 1));
+    } else if (takesValue && isNegativeNumber(argv[index + 1])) {
+      marked.push(option, VALUE_MARK + argv[++index]);
     } else {
-      joined.push(argument);
+      marked.push(argument);
     }
   }
-  return joined;
+  return marked;
+}
+
+function withoutMark(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withoutMark);
+  }
+  return typeof value === 'string' ? value.replace(VALUE_MARK, '') : value;
 }
 
 /**
@@ -72,7 +87,10 @@ function joinNegativeNumbers(schema: arg.Spec, argv: string[]): string[] {
  */
 function parse(schema: arg.Spec, argv: string[], command: string): arg.Result<arg.Spec> {
   try {
-    return arg(schema, { argv: joinNegativeNumbers(schema, argv) });
+    const result = arg(schema, { argv: markValues(schema, argv) });
+    return Object.fromEntries(
+      Object.entries(result).map(([name, value]) => [name, withoutMark(value)])
+    ) as arg.Result<arg.Spec>;
   } catch (error: any) {
     // Only errors from `arg` that do not start with `ARG_CONFIG_` are user input errors. The rest
     // are mistakes in this CLI's own schema.

@@ -9,9 +9,9 @@ import {
   unknownCommandMessage,
   unknownCommandSuggestion,
 } from './commandErrors';
-import { commandGroups, commandWord, resolveCommand } from './commandRegistry';
+import { commandWord, resolveCommand } from './commandRegistry';
 import { EXIT_OK, exitAsync, type CommandExit } from './exitCodes';
-import { printCommandHelp } from './help/format';
+import { printCommandHelp, printGroupHelp } from './help/format';
 import { formatGroupHelp, formatTopLevelHelp } from './help/listing';
 import * as Log from './log';
 import { feedbackOfferLine, setFeedbackOfferSubject } from './feedback/offer';
@@ -20,7 +20,8 @@ import { markAsParentCommand } from './telemetry/parentCommand';
 import { configureColor } from './utils/color';
 import { CommandError, handleUncaughtException, reportCmdError } from './utils/errors';
 import { DETACHED_EVENT_DEBUG_ENV } from './utils/eventLogEnv';
-import { argvHasOption, argvRequestsJson, setJsonRequested } from './utils/jsonMode';
+import { argvHasOption } from './utils/argv';
+import { argvRequestsJson, setJsonRequested } from './utils/jsonMode';
 
 process.on('uncaughtException', handleUncaughtException);
 
@@ -185,16 +186,9 @@ function dispatch(resolution: NonNullable<ReturnType<typeof resolveCommand>>): v
     // so a caller checking the help of the command it was about to run never learned that `--plan`
     // exists — the one flag that makes `@expo/agent-cli dev` safe to run unattended. A group whose bare name
     // does something has to document what that something takes.
-    case 'group-help': {
-      const { defaultAction, actions } = commandGroups[resolution.group]!;
-      Log.log(formatGroupHelp(resolution.group));
-      if (!defaultAction) {
-        void exitAsync(EXIT_OK);
-        break;
-      }
-      runCommand(actions[defaultAction]!.help().then(printCommandHelp));
+    case 'group-help':
+      runCommand(printGroupHelp(resolution.group));
       break;
-    }
 
     // The listing comes first and the error last: the last line is what a driving agent acts on
     // (llp/0006 "errors are prompts").

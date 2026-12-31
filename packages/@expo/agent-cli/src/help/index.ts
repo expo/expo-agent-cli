@@ -54,7 +54,7 @@ export const agentCliHelp: Command = async (argv) => {
   const { EXIT_OK } = require('../exitCodes') as typeof import('../exitCodes');
   const registry = require('../commandRegistry') as typeof import('../commandRegistry');
   const listing = require('./listing') as typeof import('./listing');
-  const { printCommandHelp } = require('./format') as typeof import('./format');
+  const { printCommandHelp, printGroupHelp } = require('./format') as typeof import('./format');
   const errors = require('../commandErrors') as typeof import('../commandErrors');
 
   return (async () => {
@@ -74,21 +74,12 @@ export const agentCliHelp: Command = async (argv) => {
       return EXIT_OK;
     }
 
-    // Everything else is a command name, answered by that command rather than about it.
     const resolution = registry.resolveCommand(asked, ['--help']);
     switch (resolution.kind) {
       case 'command':
         return printCommandHelp(await resolution.help());
-      // A bare group is its listing, exactly as `@expo/agent-cli runtime --help` prints it, plus the
-      // options of the action the bare name runs when it has one.
-      case 'group-help': {
-        Log.log(listing.formatGroupHelp(resolution.group));
-        const { defaultAction, actions } = registry.commandGroups[resolution.group]!;
-        if (!defaultAction) {
-          return EXIT_OK;
-        }
-        return printCommandHelp(await actions[defaultAction]!.help());
-      }
+      case 'group-help':
+        return printGroupHelp(resolution.group);
       // An `expo` command this CLI forwards: its help is that CLI's to print, so it prints it.
       case 'passthrough': {
         const { agentCliPassthrough } =

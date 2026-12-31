@@ -274,8 +274,7 @@ function findConstObject(
 /**
  * Every command's option list, by the name of the command.
  *
- * Each command has one parse. `start` and `install` have none: they forward what they do not own, so
- * their options are not checked.
+ * Each command has one parse. `start` and `install` have none, so their options are not checked.
  */
 export function mergeFlagSpecs(specs: readonly CommandFlagSpec[]): Map<string, CommandFlagSpec> {
   const merged = new Map(specs.map((spec) => [spec.command, spec]));
@@ -293,10 +292,9 @@ export function mergeFlagSpecs(specs: readonly CommandFlagSpec[]): Map<string, C
   });
   merged.set('dev:run', { ...merged.get('dev')!, command: 'dev:run' });
 
-  // A group whose actions are one module parses them all under the bare group name (`skills`,
-  // `runtime` — the `withAction` shape of llp/0006), so the schema found for the group is the
-  // schema of each of its actions. Only where the action has none of its own: `dev` is a group too,
-  // and its `run` action's options are not `dev:stop`'s.
+  // A group whose actions are one module can parse them all under the bare group name (`skills`), so
+  // the schema found for the group is the schema of each of its actions. Only where the action has
+  // none of its own: `dev` is a group too, and its `run` action's options are not `dev:stop`'s.
   for (const [group, entry] of Object.entries(commandGroups)) {
     const groupSpec = merged.get(group);
     if (!groupSpec) {

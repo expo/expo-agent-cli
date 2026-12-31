@@ -8,6 +8,8 @@
 // question once, from the raw argv, and `reportCmdError` and `handleUncaughtException` read the
 // answer here. The second runs from a process handler, where no argument can reach it.
 
+import { argvHasOption } from './argv';
+
 /** Set by the launcher, read by the error path. `false` until something says otherwise. */
 let jsonRequested = false;
 
@@ -35,11 +37,4 @@ export function setJsonRequested(value: boolean): void {
  */
 export function argvRequestsJson(argv: string[]): boolean {
   return argvHasOption(argv, ['--json']);
-}
-
-/** Whether one of the names of an option is an argument of its own, before a `--` separator. */
-export function argvHasOption(argv: string[], names: string[]): boolean {
-  const separator = argv.indexOf('--');
-  const own = separator >= 0 ? argv.slice(0, separator) : argv;
-  return own.some((argument) => names.includes(argument));
 }

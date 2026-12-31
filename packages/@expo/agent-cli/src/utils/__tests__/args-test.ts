@@ -94,7 +94,15 @@ describe(parseArgsOrThrow, () => {
     expect(parse(...argv)).toEqual(parsed);
   });
 
-  it.each([[['-1']], [['--json', '-1']], [['--tail', '5', '-1']]])(
+  it.each([
+    [['--agent', '-1 a\nb', '--agent=- c\nd'], { _: [], '--agent': ['-1 a\nb', '- c\nd'] }],
+    [['--tail=a=b\n'], { _: [], '--tail': 'a=b\n' }],
+    [['--tail='], { _: [], '--tail': '' }],
+  ])(`keeps the whole value in %j`, (argv, parsed) => {
+    expect(parse(...argv)).toEqual(parsed);
+  });
+
+  it.each([[['-1']], [['--json', '-1']], [['--tail', '5', '-1']], [['constructor', '-1']]])(
     `refuses the negative number in %j, which no option takes`,
     (argv) => {
       expect(() => parse(...argv)).toThrow('Unknown option -1');
