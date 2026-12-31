@@ -586,7 +586,7 @@ function describeDevClient(state: ProjectState): string {
     : 'expo-dev-client is not a dependency.';
 }
 
-function describeExpoGo(state: ProjectState): string {
+export function describeExpoGo(state: ProjectState): string {
   if (state.expoGo.compatible) {
     return 'Expo Go can run this project.';
   }

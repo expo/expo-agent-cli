@@ -10,6 +10,7 @@ describe('otherPlatformSessionError', () => {
       wanted: 'ios',
       sessionId: 's1',
       devServerRunning: true,
+      drivable: true,
     });
 
     expect(message).toContain('navigate / --eas --android');
@@ -21,9 +22,22 @@ describe('otherPlatformSessionError', () => {
       wanted: 'ios',
       sessionId: 's1',
       devServerRunning: false,
+      drivable: true,
     });
 
     expect(message).toContain('dev --android --eas --detach');
+  });
+
+  it('names no way to reuse a session the dotenv does not name', () => {
+    const { message } = otherPlatformSessionError('android', {
+      wanted: 'ios',
+      sessionId: 's1',
+      devServerRunning: true,
+      drivable: false,
+    });
+
+    expect(message).not.toContain('navigate');
+    expect(message).toContain('How: "npx @expo/agent-cli dev:stop --eas"');
   });
 
   it.each([
@@ -34,6 +48,7 @@ describe('otherPlatformSessionError', () => {
       wanted,
       sessionId: 's1',
       devServerRunning: true,
+      drivable: true,
     });
 
     expect(message).toContain(text);
@@ -65,6 +80,7 @@ describe('smokeSessionResult', () => {
       wanted: 'ios',
       sessionId: 's1',
       devServerRunning: true,
+      drivable: true,
     });
 
     const result = smokeSessionResult({

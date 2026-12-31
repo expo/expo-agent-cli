@@ -19,14 +19,16 @@ import { buildStartPlanFollowUps, followUpsEnabled, reportFollowUps } from '../f
 import { previewLocalBuildAsync } from '../localBuilds/plan';
 import { Log } from '../log';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
+import { decideStartPlan, describeExpoGo } from '../plan/decide';
 import { emitStartPlan } from '../plan/emit';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import { selectRunTarget } from '../plan/runTarget';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { probeProjectStateAsync } from '../project/probe';
 import type { ProjectState, StartPlan } from '../project/types';
-import { CONFIG_LOCATION } from '../settings/read';
+import { CONFIG_LOCATION, readAgentCliSettings } from '../settings/read';
 import {
   EAS_REQUIREMENT,
   EAS_WHERE,
@@ -35,6 +37,7 @@ import {
   localTool,
 } from '../toolchain/runsOn';
 import { CommandError } from '../utils/errors';
+import { currentTunnelUrlAsync } from './advertisedUrl';
 import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
 import {
@@ -48,11 +51,17 @@ import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
 import { claimDetachedLog } from './logFile';
+import { mayHaveOtherPlatformSession } from './openAppEas';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
-import { localOpenPlatform, type DevOptions } from './resolveOptions';
+import { easOpenRefusalAsync } from './reopenEas';
+import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
-import { reserveRunLockAsync } from './runningDevServer';
+import {
+  reserveRunLockAsync,
+  runningDevServerAsync,
+  type RunningDevServer,
+} from './runningDevServer';
 import { assertSessionAppAsync } from './sessionApp';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -93,6 +102,13 @@ async function planOrRunAsync(
   options: DevOptions,
   runLock: RunLock
 ): Promise<ExecutedDevPlan | null> {
+  const refused = await easRefusalAsync(projectRoot, options);
+  if (refused) {
+    if (options.mode === 'run') throw refused.refusal;
+    await emitRefusedPlanAsync(projectRoot, options, refused);
+    return null;
+  }
+
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   // A run holds the lock's address from here, so a run that comes second stops before the
   // last-request record and the device. A plan reads the lock, goes on, and stops in its port block.
@@ -204,6 +220,83 @@ async function planOrRunAsync(
   );
 }
 
+interface EasRefusal {
+  refusal: CommandError;
+  /** This project's dev server, when one runs. */
+  running: RunningDevServer | null;
+}
+
+/**
+ * Whether a session on another platform stops this run, asked before the lock, a build or a port.
+ * Null leaves the run and its plan as they are, also beside a run that builds, starts, or opens its
+ * own session for this platform. The parent of a detached child asked before the spawn.
+ */
+// @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree at the open
+async function easRefusalAsync(
+  projectRoot: string,
+  options: DevOptions
+): Promise<EasRefusal | null> {
+  const platform = options.detachedChild ? null : easOpenPlatform(options);
+  if (!platform || !mayHaveOtherPlatformSession(projectRoot, platform)) return null;
+  const lock = await readDevServerLockAsync(projectRoot);
+  if (lock?.easPlatform === platform && !lock.easOpenFinished) return null;
+  const running = lock && (await runningDevServerAsync(projectRoot, lock));
+  if (running && running.phase !== 'serving') return null;
+  const refusal = await easOpenRefusalAsync(
+    projectRoot,
+    platform,
+    lock && { lock, tunnelUrl: await currentTunnelUrlAsync(projectRoot) }
+  );
+  return refusal && { refusal, running };
+}
+
+/** The `--plan` of a run that {@link easRefusalAsync} stops: no steps, and the way out. */
+async function emitRefusedPlanAsync(
+  projectRoot: string,
+  options: DevOptions,
+  { refusal, running }: EasRefusal
+): Promise<void> {
+  const state = await probeProjectStateAsync(projectRoot, {
+    fingerprintCache: options.fingerprintCache,
+  });
+  const { settings } = readAgentCliSettings(projectRoot);
+  const runTarget = selectRunTarget({ requested: options.runTarget, configured: settings.target });
+  const plan: StartPlan = {
+    target: decideStartPlan(state, { platform: options.platform, runTarget }).target,
+    rule: 'eas-open-refused',
+    steps: [],
+    buildLocation: null,
+    ...(running && {
+      devServerPort: {
+        port: running.lock.port,
+        movedFrom: null,
+        state: 'running',
+        phase: running.phase,
+        rebuild: running.rebuild,
+      },
+    }),
+    reasons: [
+      ...`Will refuse — ${refusal.message}`.split('\n'),
+      ...(runTarget ? [runTarget.why] : []),
+      describeExpoGo(state),
+    ],
+  };
+  const followups =
+    followUpsEnabled(options.followups) && refusal.suggestedCommand
+      ? [
+          {
+            id: 'eas-open-refused',
+            command: refusal.suggestedCommand,
+            why:
+              refusal.code === 'CLOUD_SIMULATOR_PLATFORM_MISMATCH'
+                ? 'Ends the EAS Simulator session and any dev server of this project. Then this worktree can start a session on the other platform.'
+                : 'Stops the dev server, which has no tunnel.',
+          },
+        ]
+      : [];
+  emitPlanOnly(plan, state, options, followups);
+}
+
 async function resolveDevPlanAsync(
   projectRoot: string,
   state: ProjectState,
@@ -253,13 +346,17 @@ async function reportRunResultAsync(
 }
 
 /** Print the `--plan` result with its follow-ups. */
-function emitPlanOnly(plan: StartPlan, state: ProjectState, options: DevOptions): void {
-  const followups = followUpsEnabled(options.followups)
+function emitPlanOnly(
+  plan: StartPlan,
+  state: ProjectState,
+  options: DevOptions,
+  followups = followUpsEnabled(options.followups)
     ? // The typed flag, not the resolved platform: the command that runs this plan asks for the same.
       buildStartPlanFollowUps(plan, state, options.platform, options.callerArgv, {
         eas: options.deviceBackend === 'eas',
       })
-    : [];
+    : []
+): void {
   emitStartPlan(plan, { mode: 'plan', json: options.json, followups });
   reportFollowUps('dev', followups, { json: options.json });
 }

@@ -17,7 +17,6 @@ import {
   readCloudSessionIdSync,
   CLOUD_SESSION_ENV_FILE,
   CLOUD_SESSION_TIMEOUT_MS,
-  type CloudPlatform,
   type CloudSessionProbe,
 } from '../device/cloudSimulator';
 import { otherPlatformSessionError } from '../device/cloudErrors';
@@ -268,13 +267,20 @@ async function releaseUnrecordedStartAsync(
 }
 
 /** @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree */
-export function otherPlatformSession(
+export function otherPlatformRefusal(
+  projectRoot: string,
   probe: CloudSessionProbe,
-  platform: NativePlatform
-): { sessionId: string; platform: CloudPlatform | null } | null {
-  return isLive(probe) && probe.session.platform !== platform
-    ? { sessionId: probe.session.id, platform: probe.session.platform }
-    : null;
+  wanted: NativePlatform,
+  { devServerRunning }: { devServerRunning: boolean }
+): CommandError | null {
+  if (!isLive(probe) || probe.session.platform === wanted) return null;
+  const { id, platform } = probe.session;
+  return otherPlatformSessionError(platform, {
+    wanted,
+    sessionId: id,
+    devServerRunning,
+    drivable: readCloudSessionIdSync(projectRoot) === id,
+  });
 }
 
 // oxlint-disable-next-line max-lines-per-function -- known debt: split this before it grows
@@ -347,16 +353,8 @@ async function ensureSessionAsync(
       `EAS Simulator session ${probe.session.id} is not up yet${probe.session.status ? ` (status ${probe.session.status})` : ''}; run this again in a minute`,
       { sessionId: probe.session.id }
     );
-  const other = otherPlatformSession(probe, platform);
-  if (other) {
-    return refused(
-      otherPlatformSessionError(other.platform, {
-        wanted: platform,
-        sessionId: other.sessionId,
-        devServerRunning: true,
-      })
-    );
-  }
+  const refusal = otherPlatformRefusal(projectRoot, probe, platform, { devServerRunning: true });
+  if (refusal) return refused(refusal);
   if (!stillWanted()) {
     return failed('the dev server stopped before a session was started');
   }

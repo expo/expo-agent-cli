@@ -8,7 +8,6 @@ import {
   probeCloudSessionAsync,
   readCloudSessionIdSync,
   CLOUD_SESSION_TIMEOUT_MS,
-  type CloudPlatform,
 } from '../device/cloudSimulator';
 import * as Log from '../log';
 import { openRouteAsync } from '../navigate/openRoute';
@@ -25,7 +24,7 @@ import { event } from './events';
 import {
   EAS_TUNNEL_WAIT_MS,
   ensureEasSessionAsync,
-  otherPlatformSession,
+  otherPlatformRefusal,
   resolveEasOpenUrlAsync,
   waitForTunnelHostAsync,
   type EnsureEasSessionOptions,
@@ -93,24 +92,41 @@ export async function findLatestSimulatorBuildIdAsync(
   return parseCachedBuild(result.stdout)?.id ?? null;
 }
 
-/**
- * Read-only check before a detached run starts. Null when discovery is unsure: the child then
- * decides. A session with no platform counts, so this agrees with `ensureSessionAsync`.
- */
-export async function otherPlatformSessionAsync(
+/** The bound ids a run for `platform` counts, and whether a file names a session that is not its own. */
+function recordedSessions(
   projectRoot: string,
   platform: NativePlatform
-): Promise<{ sessionId: string; platform: CloudPlatform | null } | null> {
+): { boundIds: string[]; other: boolean } {
   const bindings = claimable(readCloudBindings(projectRoot).bindings, platform, new Date());
-  const ids = bindings.map(({ device }) => device.id);
-  const askedIds = bindings.flatMap(({ device }) =>
-    device.platform === platform ? [device.id] : []
-  );
   const dotenvId = readCloudSessionIdSync(projectRoot);
-  if (ids.length === askedIds.length && (dotenvId == null || askedIds.includes(dotenvId))) {
-    return null;
-  }
-  const easCli = resolveEasCli(projectRoot);
+  const own = bindings.filter(({ device }) => device.platform === platform);
+  return {
+    boundIds: bindings.map(({ device }) => device.id),
+    other:
+      own.length < bindings.length ||
+      (dotenvId != null && !own.some(({ device }) => device.id === dotenvId)),
+  };
+}
+
+/** Whether another platform can have a session here, from this machine's files alone. */
+export function mayHaveOtherPlatformSession(
+  projectRoot: string,
+  platform: NativePlatform
+): boolean {
+  return recordedSessions(projectRoot, platform).other;
+}
+
+/**
+ * Read-only check before an open. Null when discovery is unsure: the open then decides. A session
+ * with no platform counts, so this agrees with `ensureSessionAsync`.
+ */
+export async function otherPlatformRefusalAsync(
+  projectRoot: string,
+  platform: NativePlatform,
+  server: { devServerRunning: boolean }
+): Promise<CommandError | null> {
+  const { boundIds, other } = recordedSessions(projectRoot, platform);
+  const easCli = other ? resolveEasCli(projectRoot) : null;
   if (!easCli) {
     return null;
   }
@@ -118,10 +134,10 @@ export async function otherPlatformSessionAsync(
     projectRoot,
     easCli,
     platform,
-    boundIds: ids,
+    boundIds,
     timeoutMs: CLOUD_SESSION_TIMEOUT_MS,
   });
-  return otherPlatformSession(probe, platform);
+  return otherPlatformRefusal(projectRoot, probe, platform, server);
 }
 
 export async function openAppOnEasAsync(

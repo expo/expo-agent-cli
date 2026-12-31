@@ -138,15 +138,23 @@ export function otherPlatformSessionError(
     wanted,
     sessionId,
     devServerRunning,
-  }: { wanted: CloudPlatform; sessionId: string; devServerRunning: boolean }
+    drivable,
+  }: {
+    wanted: CloudPlatform;
+    sessionId: string;
+    devServerRunning: boolean;
+    /** Whether the dotenv names this session. Every command that uses another session refuses. */
+    drivable: boolean;
+  }
 ): CommandError {
   const stop = `"${PROGRAM_PREFIX} dev:stop --eas" ends session ${sessionId} and the dev server; then "${PROGRAM_PREFIX} dev --${wanted} --eas --detach" starts ${platformLabel(wanted)} session.`;
   // Beside a running dev server `dev --eas --detach` only reports the server and opens nothing.
-  const reuse = platform
-    ? devServerRunning
-      ? `"${PROGRAM_PREFIX} navigate / --eas --${platform}"`
-      : `"${PROGRAM_PREFIX} dev --${platform} --eas --detach"`
-    : null;
+  const reuse =
+    platform && drivable
+      ? devServerRunning
+        ? `"${PROGRAM_PREFIX} navigate / --eas --${platform}"`
+        : `"${PROGRAM_PREFIX} dev --${platform} --eas --detach"`
+      : null;
   const error = new CommandError(
     'CLOUD_SIMULATOR_PLATFORM_MISMATCH',
     [

@@ -20,10 +20,14 @@ import {
   executeAgentCliAsync,
   getTemporaryPath,
   installStubFingerprintAsync,
+  killAsync,
+  readEvents,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
   waitForAsync,
+  waitForDevLockAsync,
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { installStubXcrunAsync } from './installedAppStubs';
@@ -592,20 +596,202 @@ it('a session the dotenv does not name is refused with dev:stop --eas, which end
   expect(stops).toEqual(expect.arrayContaining(['ios-A', 'android-B']));
   expect(fs.readFileSync(path.join(root, '.env.eas-simulator'), 'utf8')).not.toContain('=');
 });
+it.each([
+  ['ios', 'android', 'an Android'],
+  ['android', 'ios', 'an iOS'],
+] as const)(
+  'a plan for %s previews the refusal beside a %s session',
+  async (wanted, active, label) => {
+    const root = await project();
+    const id = 'existing-session';
+    await writeCloudBindingAsync(expoHome, root, { id, platform: active });
+    list([{ id, platform: active.toUpperCase() }]);
+    await writeCloudSessionFileAsync(root, id);
+    const binding = readBinding(root, active);
+    const dotenvPath = path.join(root, '.env.eas-simulator');
+    const dotenv = fs.readFileSync(dotenvPath, 'utf8');
+    const flags = ['dev', `--${wanted}`, '--eas'];
+    const eventsFile = path.join(root, 'events.jsonl');
+    const result = await executeAgentCliAsync(root, [...flags, '--plan', '--json'], {
+      env: { ...envFor(root), LOG_EVENTS: eventsFile },
+    });
+    const plan = JSON.parse(result.stdout);
+    expect(plan.reasons.join('\n')).toContain(`session ${id} is ${label} session`);
+    expect(plan.steps).toEqual([]);
+    expect(plan.devServerPort).toBeUndefined();
+    expect(readEvents(eventsFile).find((event) => event._e === 'cli:start_plan')).toMatchObject({
+      mode: 'plan',
+      steps: [],
+      reasons: plan.reasons,
+    });
+    expect(plan.followups.map((followup: { command: string }) => followup.command)).toEqual([
+      'npx @expo/agent-cli dev:stop --eas',
+    ]);
+    expect(
+      stubEasArgs(root)
+        .map(([verb]) => verb)
+        .filter((verb) => verb?.startsWith('simulator'))
+    ).toEqual(['simulator:list']);
+    expect(readBinding(root, active)).toEqual(binding);
+    expect(fs.readFileSync(dotenvPath, 'utf8')).toBe(dotenv);
+  }
+);
+
+// The first run leaves a tunnel in the detached log. A foreground run writes no log, so the log then
+// names a tunnel that is gone.
+it.each([
+  {
+    metro: 'with a tunnel',
+    foreground: null,
+    code: 'CLOUD_SIMULATOR_PLATFORM_MISMATCH',
+    stop: 'dev:stop --eas',
+    reason: 'is an iOS session',
+    unasked: ['build:list'],
+  },
+  {
+    metro: 'restarted in the foreground without its tunnel',
+    foreground: ['--web', '--no-open', '--localhost'],
+    code: 'DEVICE_UNAVAILABLE',
+    stop: 'dev:stop',
+    reason: 'has no tunnel',
+    unasked: ['build:list', 'simulator:list'],
+  },
+  {
+    metro: 'whose tunnel is still on its way to the other session',
+    foreground: ['--ios', '--eas'],
+    code: 'CLOUD_SIMULATOR_PLATFORM_MISMATCH',
+    stop: 'dev:stop --eas',
+    reason: 'is an iOS session',
+    unasked: ['build:list'],
+  },
+])(
+  'a plan and both runs give one refusal beside a Metro $metro',
+  async ({ foreground, code, stop, reason, unasked }) => {
+    const root = await project('dev-client-fresh-app');
+    const id = 'parked-ios';
+    await writeCloudBindingAsync(expoHome, root, { id });
+    list([{ id }]);
+    await writeCloudSessionFileAsync(root, id);
+    const env = {
+      ...envFor(root),
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '90000',
+      STUB_FINGERPRINT_HASH: 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344',
+    };
+    const web = ['dev', '--web', '--no-open', '--json'];
+    await executeAgentCliAsync(root, [...web, '--tunnel', '--detach', '--wait-ready'], {
+      env: { ...env, STUB_EXPO_TUNNEL_HOST: 'cloud.tunnel.example' },
+    });
+    let metro: ReturnType<typeof spawnAgentCli> | undefined;
+    try {
+      if (foreground) {
+        await executeAgentCliAsync(root, ['dev:stop', '--json'], { env });
+        metro = spawnAgentCli(root, ['dev', ...foreground], { env });
+        const lock = await waitForDevLockAsync(root);
+        const answers = () =>
+          fetch(`${lock?.url}/status`).then(
+            ({ ok }) => ok,
+            () => false
+          );
+        expect(await waitForAsync(answers, 15_000)).toBe(true);
+      }
+      const flags = ['dev', '--android', '--eas', '--go', '--json'];
+      const before = stubEasArgs(root).length;
+      const preview = await executeAgentCliAsync(
+        root,
+        [...flags, '--plan', '--no-fingerprint-cache'],
+        { env }
+      );
+      const plan = JSON.parse(preview.stdout);
+      const asked = stubEasArgs(root)
+        .slice(before)
+        .map(([command]) => command);
+      for (const command of unasked) expect(asked).not.toContain(command);
+      expect(plan).toMatchObject({ target: 'dev-client', rule: 'eas-open-refused', steps: [] });
+      expect(plan.reasons.join('\n')).toContain(reason);
+      expect(plan.reasons).toContain('--go asked for Expo Go.');
+      expect(plan.reasons.join('\n')).toContain('Expo Go cannot run this project');
+
+      const run = await executeAgentCliAsync(root, [...flags, '--detach'], { env, reject: false });
+      const { error } = JSON.parse(run.stdout);
+      expect(error).toMatchObject({
+        code,
+        suggestedCommand: `npx @expo/agent-cli ${stop}`,
+      });
+      expect(plan.reasons.join('\n')).toContain(error.message);
+      const attached = await executeAgentCliAsync(root, flags, { env, reject: false });
+      expect(JSON.parse(attached.stdout).error).toEqual(error);
+      expect(plan.followups.map(({ command }: { command: string }) => command)).toEqual([
+        error.suggestedCommand,
+      ]);
+    } finally {
+      if (metro) await killAsync(metro);
+    }
+  }
+);
+
+it.each([
+  {
+    phase: 'building',
+    other: 'is up, beside its own run that builds',
+    run: 'android',
+    listed: true,
+  },
+  {
+    phase: 'serving',
+    other: 'ended, beside a run that starts its session',
+    run: 'ios',
+    listed: false,
+  },
+] as const)(
+  'a plan keeps the advice of a $phase run when the other session $other',
+  async ({ phase, run, listed }) => {
+    const root = await project(phase === 'building' ? 'dev-client-fresh-app' : 'go-app');
+    const id = 'bound-android';
+    await writeCloudBindingAsync(expoHome, root, { id, platform: 'android' });
+    await writeCloudSessionFileAsync(root, id);
+    list(listed ? [{ id, platform: 'ANDROID' }] : []);
+    const env = {
+      ...envFor(root),
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '90000',
+      STUB_EAS_BUILD_DELAY_MS: '60000',
+      STUB_FINGERPRINT_HASH: 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344',
+    };
+    const running = spawnAgentCli(root, ['dev', `--${run}`, '--eas'], { env });
+    try {
+      let plan: { rule: string; devServerPort?: { phase?: string } } | undefined;
+      const reaches = async () => {
+        const args = ['dev', '--ios', '--eas', '--plan', '--json'];
+        plan = JSON.parse((await executeAgentCliAsync(root, args, { env })).stdout);
+        return plan!.devServerPort?.phase === phase;
+      };
+      expect(await waitForAsync(reaches, 15_000)).toBe(true);
+      expect(plan!.rule).not.toBe('eas-open-refused');
+    } finally {
+      await killAsync(running);
+    }
+  }
+);
+
 it('a start for the other platform beside a bound session refuses and spawns nothing', async () => {
   const root = await project();
   await writeCloudBindingAsync(expoHome, root, { id: 's-ios' });
   list([{ id: 's-ios' }]);
-  const result = await executeAgentCliAsync(
-    root,
-    ['dev', '--android', '--eas', '--detach', '--json'],
-    {
-      env: envFor(root),
-      reject: false,
-    }
-  );
-  expect(result.exitCode).not.toBe(0);
-  const { error } = JSON.parse(result.stdout);
+  const start = async (...flags: string[]) => {
+    const result = await executeAgentCliAsync(
+      root,
+      ['dev', '--android', '--eas', '--json', ...flags],
+      { env: envFor(root), reject: false }
+    );
+    expect(result.exitCode).not.toBe(0);
+    return JSON.parse(result.stdout);
+  };
+  // Without the dotenv no command can drive the session, so the refusal offers none that uses it.
+  expect((await start('--detach')).error.message).not.toContain('to use session');
+  await writeCloudSessionFileAsync(root, 's-ios');
+  const { error } = await start('--detach');
+  expect((await start()).error).toEqual(error);
   expect(error.code).toBe('CLOUD_SIMULATOR_PLATFORM_MISMATCH');
   expect(error.suggestedCommand).toContain('dev:stop --eas');
   // No dev server runs yet, so the way to reuse the session is a detached start for its platform.

@@ -23,7 +23,7 @@ import {
   easRunLifecycle,
   findLatestSimulatorBuildIdAsync,
   openAppOnEasAsync,
-  otherPlatformSessionAsync,
+  otherPlatformRefusalAsync,
   type OpenAppOnEasOptions,
 } from '../openAppEas';
 import {
@@ -569,23 +569,28 @@ describe(easRunLifecycle, () => {
 });
 
 // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
-describe(otherPlatformSessionAsync, () => {
+describe(otherPlatformRefusalAsync, () => {
+  const BESIDE_METRO = { devServerRunning: true };
+
   it.each([
     ['this worktree has no binding and no dotenv', false, null],
     ['the only binding and the dotenv are on the asked platform', true, 'a1'],
   ])(`asks nothing when %s`, async (_case, binding, dotenvId) => {
     if (binding) writeCloudBinding(projectRoot, 'android', 'a1');
     vi.mocked(readCloudSessionIdSync).mockReturnValue(dotenvId);
-    await expect(otherPlatformSessionAsync(projectRoot, 'android')).resolves.toBeNull();
+    await expect(
+      otherPlatformRefusalAsync(projectRoot, 'android', BESIDE_METRO)
+    ).resolves.toBeNull();
     expect(probeCloudSessionAsync).not.toHaveBeenCalled();
   });
 
   it(`names a session that reports no platform, as the open refuses it`, async () => {
     vi.mocked(readCloudSessionIdSync).mockReturnValue('x1');
     vi.mocked(probeCloudSessionAsync).mockResolvedValue(cloudProbe.active({ id: 'x1' }));
-    await expect(otherPlatformSessionAsync(projectRoot, 'android')).resolves.toEqual({
-      sessionId: 'x1',
-      platform: null,
+    await expect(
+      otherPlatformRefusalAsync(projectRoot, 'android', BESIDE_METRO)
+    ).resolves.toMatchObject({
+      data: { sessionId: 'x1', platform: null },
     });
 
     const report = await open({ platform: 'android' });
@@ -600,6 +605,8 @@ describe(otherPlatformSessionAsync, () => {
     writeCloudBinding(projectRoot, 'ios', 'i1', { expiresAt: '2999-01-01T00:00:00.000Z' });
     vi.mocked(readCloudSessionIdSync).mockReturnValue(null);
     vi.mocked(probeCloudSessionAsync).mockResolvedValue(cloudProbe.unknown());
-    await expect(otherPlatformSessionAsync(projectRoot, 'android')).resolves.toBeNull();
+    await expect(
+      otherPlatformRefusalAsync(projectRoot, 'android', BESIDE_METRO)
+    ).resolves.toBeNull();
   });
 });
