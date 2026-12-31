@@ -137,7 +137,7 @@ export async function checkInstalledAppAsync(
         }
         debugEvent('platform_check_failed', { platform, error: debugEvent.error(error as Error) });
         return verdict('check-failed', {
-          recommendation: `The check failed: ${(error as Error).message}. Fix the underlying issue, or rebuild to be safe. Run with EXPO_DEBUG=1 for details.`,
+          recommendation: `The check failed: ${(error as Error).message}. Fix the underlying issue, then run the check again. Run with EXPO_DEBUG=1 for details.`,
         });
       })
     )

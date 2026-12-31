@@ -14,7 +14,7 @@ import {
   type InstalledFingerprintResult,
 } from './installedFingerprint';
 
-/** ENOENT: what `simctl get_app_container` exits with when the simulator does not have the app. */
+/** `simctl get_app_container` exits 2 for a missing app [observed: Xcode 27.1 and 27.3]. */
 const APP_NOT_FOUND_EXIT_CODE = 2;
 
 export interface IosSimulatorReaderDependencies {
@@ -94,8 +94,9 @@ async function readSimulatorAsync(
   if (container.exitCode !== 0 || !containerPath) {
     const reason =
       container.exitCode == null
-        ? 'timed out'
-        : container.stderr.trim() || `exit code ${container.exitCode}`;
+        ? 'it was stopped before it finished'
+        : container.stderr.trim() ||
+          (container.exitCode === 0 ? 'it printed no path' : `exit code ${container.exitCode}`);
     throw new Error(`"xcrun simctl get_app_container" failed on ${device.name}: ${reason}`);
   }
 

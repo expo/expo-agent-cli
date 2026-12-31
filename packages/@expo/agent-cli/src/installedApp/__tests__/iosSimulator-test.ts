@@ -71,11 +71,14 @@ describe(readSimulatorsAsync, () => {
     });
   });
 
-  // Observed on a real simctl: 2 for a missing app, 53 for a simulator that is shut down, 148 for an
-  // unknown one. A null exit code is a timeout.
+  // A simulator that is shut down exits 53 on Xcode 27.3 and 149 on Xcode 27.1, so only the code for
+  // a missing app is matched. A null exit code is a process that a timeout or a signal stopped.
   it.each([
     { exitCode: 53, stderr: 'Software caused connection abort', message: /connection abort/ },
-    { exitCode: null, stderr: '', message: /timed out/ },
+    { exitCode: 149, stderr: 'Unable to lookup in current state: Shutdown', message: /Shutdown/ },
+    { exitCode: 1, stderr: '', message: /exit code 1/ },
+    { exitCode: 0, stderr: '', message: /printed no path/ },
+    { exitCode: null, stderr: '', message: /stopped before it finished/ },
   ])(
     `rejects when simctl fails with exit code $exitCode`,
     async ({ exitCode, stderr, message }) => {
