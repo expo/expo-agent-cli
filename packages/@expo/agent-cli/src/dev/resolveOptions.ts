@@ -14,10 +14,11 @@ import {
   type BuildBackend,
   type RunTarget,
 } from '../settings/types';
+import { resolveDuration } from '../utils/args';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { CALLER_ARGV_ENV, resolveDeviceOption, withoutDeviceArgs } from './deviceOption';
-import { withoutPortArgs } from './forwardedArgs';
+import { takeValueFlag, withoutPortArgs } from './forwardedArgs';
 import { assertKnownDevFlags } from './knownFlags';
 
 /**
@@ -79,6 +80,9 @@ export interface DevOptions {
   /** @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization */
   detach: boolean;
   waitReady: boolean;
+  /** `--timeout`: one budget for all the waits of `--wait-ready`. Null: each wait has its own. */
+  timeoutMs: number | null;
+  /** The time that the detached child gets to name its run on the lock. A short `--timeout` keeps it. */
   detachTimeoutMs: number;
   /** The child's command line. The resolver stays the one place that reads argv. */
   detachArgv: string[];
@@ -155,6 +159,9 @@ export function resolveDevOptions(
     throw detachWithPlan(example);
   }
 
+  const { value: timeout, rest: untimedArgv } = takeValueFlag(argv, ['--timeout']);
+  const timeoutMs = resolveTimeout(timeout, waitReady, example, argv);
+
   const buildBackend = resolveBuildBackend(argv, example);
   const runTarget = resolveRunTarget(argv, example);
   const port = resolvePort(argv, example);
@@ -182,7 +189,7 @@ export function resolveDevOptions(
     // open the app a second time (llp/0026).
     expoArgs: [
       ...withoutPortArgs(
-        withoutDeviceArgs(argv).filter(
+        withoutDeviceArgs(untimedArgv).filter(
           (arg) => !AGENT_CLI_ONLY_FLAGS.includes(arg) && !isNativePlatformFlag(arg)
         )
       ),
@@ -202,8 +209,9 @@ export function resolveDevOptions(
     port,
     detach,
     waitReady,
-    detachTimeoutMs: env.AGENT_CLI_DETACH_TIMEOUT_MS,
-    detachArgv: argv,
+    timeoutMs,
+    detachTimeoutMs: Math.max(timeoutMs ?? 0, env.AGENT_CLI_DETACH_TIMEOUT_MS),
+    detachArgv: untimedArgv,
     callerArgv: callerArgvOf(argv, detachedChild),
     detachedChild,
   };
@@ -338,7 +346,7 @@ function opposite(what: string, why: string, how: string, suggestedCommand: stri
 /** `--wait-ready` waits for a dev server this run would not have started. */
 function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandError {
   if (argv.includes('--plan')) {
-    const plan = rerunDevCommand(example, argv, { preserveRunMode: true });
+    const plan = planWithoutTimeout(example, argv);
     return opposite(
       '--wait-ready cannot be used with --plan.',
       'Why: a plan starts no dev server, so there is nothing to wait for.',
@@ -361,6 +369,42 @@ function waitReadyWithoutDetach(example: PlanPlatform, argv: string[]): CommandE
   return error;
 }
 
+function planWithoutTimeout(example: PlanPlatform, argv: string[]): string {
+  return rerunDevCommand(example, takeValueFlag(argv, ['--timeout']).rest, {
+    preserveRunMode: true,
+  });
+}
+
+/** `--timeout` in whole milliseconds, which the detached child reads as an integer, or null. */
+function resolveTimeout(
+  value: string | null | undefined,
+  waitReady: boolean,
+  example: PlanPlatform,
+  argv: string[]
+): number | null {
+  if (value === undefined) return null;
+  const timeoutMs = resolveDuration(value ?? '', '--timeout', 0, { allowZero: false });
+  if (!waitReady) {
+    const error = new CommandError(
+      'BAD_ARGS',
+      [
+        '--timeout only means something with --detach --wait-ready, and --wait-ready was not passed.',
+        'Why: --timeout is the budget of the waits of --wait-ready, and this run waits for nothing.',
+        'How: add --detach --wait-ready, or remove --timeout.',
+      ].join('\n')
+    );
+    // Without `--detach`, the re-run gets both flags.
+    error.suggestedCommand = argv.includes('--plan')
+      ? planWithoutTimeout(example, argv)
+      : rerunDevCommand(
+          example,
+          argv.filter((arg) => arg !== '--detach')
+        );
+    throw error;
+  }
+  return Math.ceil(timeoutMs);
+}
+
 /** `--plan` runs nothing, so there is nothing to detach. */
 function detachWithPlan(example: string): CommandError {
   const error = new CommandError(
@@ -377,21 +421,8 @@ function detachWithPlan(example: string): CommandError {
 
 /** The port `--port` asked for, or null. Only before `--`, where `readPortArg` stops too. */
 function resolvePort(argv: string[], example: string): number | null {
-  const separator = argv.indexOf('--');
-  const own = separator >= 0 ? argv.slice(0, separator) : argv;
-
-  let raw: string | undefined;
-  let named = false;
-  for (const [index, arg] of own.entries()) {
-    if (arg === '--port' || arg === '-p') {
-      named = true;
-      raw = own[index + 1];
-    } else if (/^(--port|-p)=/.test(arg)) {
-      named = true;
-      raw = arg.slice(arg.indexOf('=') + 1);
-    }
-  }
-  if (!named) {
+  const { value: raw } = takeValueFlag(argv, ['--port', '-p']);
+  if (raw === undefined) {
     return null;
   }
 

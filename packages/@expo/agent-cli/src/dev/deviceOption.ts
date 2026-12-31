@@ -1,6 +1,7 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Choice
 import type { ExplicitRequest } from '../deviceBinding/explicit';
 import { CommandError } from '../utils/errors';
+import { takeValueFlag } from './forwardedArgs';
 
 /** Set by a detached `dev` on its child, whose own argv lacks the parent's `--detach`, `--wait-ready` and `--json`. */
 export const CALLER_ARGV_ENV = '__EXPO_AGENT_CLI_CALLER_ARGV';
@@ -14,30 +15,15 @@ export function explicitRequestOf(
 }
 
 export function resolveDeviceOption(argv: string[]): string | undefined {
-  const separator = argv.indexOf('--');
-  const own = separator < 0 ? argv : argv.slice(0, separator);
-  let value: string | undefined;
-  for (const [index, arg] of own.entries()) {
-    if (arg === '--device' || arg.startsWith('--device=')) {
-      value = arg === '--device' ? own[index + 1] : arg.slice('--device='.length);
-      if (!value?.trim() || value.startsWith('-'))
-        throw new CommandError(
-          'BAD_ARGS',
-          '--device needs a simulator name or ID, or an Android serial or model.'
-        );
-    }
-  }
+  const { value } = takeValueFlag(argv, ['--device']);
+  if (value !== undefined && (!value?.trim() || value.startsWith('-')))
+    throw new CommandError(
+      'BAD_ARGS',
+      '--device needs a simulator name or ID, or an Android serial or model.'
+    );
   return value;
 }
 
 export function withoutDeviceArgs(argv: readonly string[]): string[] {
-  const separator = argv.indexOf('--');
-  const own = separator < 0 ? argv : argv.slice(0, separator);
-  const kept: string[] = [];
-  for (let index = 0; index < own.length; index++) {
-    const arg = own[index]!;
-    if (arg === '--device') index++;
-    else if (!arg.startsWith('--device=')) kept.push(arg);
-  }
-  return separator < 0 ? kept : [...kept, ...argv.slice(separator)];
+  return takeValueFlag(argv, ['--device']).rest;
 }

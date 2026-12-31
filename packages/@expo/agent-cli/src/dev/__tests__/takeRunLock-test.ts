@@ -19,6 +19,7 @@ const options = {
   platform: 'ios',
   deviceBackend: 'local',
   callerArgv: ['--ios'],
+  timeoutMs: null,
   detachTimeoutMs: 120_000,
 } as DevOptions;
 const planned = { port: 8341, phase: 'building', easPlatform: null } as const;

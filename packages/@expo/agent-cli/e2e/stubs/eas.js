@@ -82,6 +82,7 @@
 //   `--json` the dotenv names the billed id, which the real command writes right after the create
 //   mutation (`commands/simulator/index.js` 276-281) and leaves after a failed wait; the session is
 //   remembered as stopped
+// - STUB_SIM_START_DELAY_MS: how long the start takes before it does any of that
 // - STUB_SIM_START_REJECT_FLAG: a flag this eas-cli does not know. A start that names it is refused
 //   at flag parsing, before it creates a session: `Nonexistent flag: <flag>` and `See more help
 //   with --help` on stdout, `Error: simulator command failed.` on stderr, exit 1 [observed —
@@ -487,6 +488,8 @@ if (command === 'simulator:get') {
 }
 
 if (command === 'simulator' || command === 'simulator:start') {
+  const delayMs = Number(process.env.STUB_SIM_START_DELAY_MS || 0);
+  if (delayMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
   const exitCode = Number(process.env.STUB_SIM_START_EXIT || 0);
   const id = process.env.STUB_SIM_START_ID || 'sess-e2e-started';
   const json = has('--json');

@@ -14,7 +14,10 @@ const LOCK_POLL_INTERVAL_MS = 200;
  * last building lock; a deadline uses the current answer, even when it is null.
  *
  * While the lock says `building`, the deadline is the build budget. Each `building` read moves
- * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait.
+ * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait. With no
+ * build budget, a build moves nothing: `readyBy` ends the whole wait.
+ *
+ * With no lock, a new run has until `nameBy` to name itself: before that, `dev:stop` cannot find it.
  *
  * With `follows`, a lock of another pid, or on another port than a named one, ends the wait at
  * once: the followed run is not the one the caller asked for any more.
@@ -23,6 +26,7 @@ async function waitForLockAsync(
   projectRoot: string,
   {
     readyBy: initialReadyBy,
+    nameBy,
     timeoutMs,
     buildTimeoutMs,
     hasExited,
@@ -31,8 +35,9 @@ async function waitForLockAsync(
     onSharedBuildWait,
   }: {
     readyBy: number;
+    nameBy: number;
     timeoutMs: number;
-    buildTimeoutMs: number;
+    buildTimeoutMs: number | null;
     hasExited: () => boolean;
     acceptBuilding: boolean;
     follows: Follows | null;
@@ -49,8 +54,10 @@ async function waitForLockAsync(
     if (lock?.phase === 'building') {
       building = lock;
       if (lock.sharedBuildWaiting) onSharedBuildWait?.();
-      buildBy ??= Date.now() + buildTimeoutMs;
-      readyBy = Date.now() + timeoutMs;
+      if (buildTimeoutMs != null) {
+        buildBy ??= Date.now() + buildTimeoutMs;
+        readyBy = Date.now() + timeoutMs;
+      }
     }
     if (lock?.phase === 'building' && acceptBuilding) return { lock, readyBy };
     if (lock && lock.phase !== 'building') {
@@ -63,7 +70,8 @@ async function waitForLockAsync(
     if (hasExited()) {
       return { lock: lock ?? building, readyBy };
     }
-    const deadline = lock?.phase === 'building' && buildBy != null ? buildBy : readyBy;
+    const lockBy = lock?.phase === 'building' && buildBy != null ? buildBy : readyBy;
+    const deadline = lock == null ? Math.max(readyBy, nameBy) : lockBy;
     if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
       return { lock, readyBy };
     }
@@ -108,12 +116,15 @@ export async function waitForDetachedStartupAsync(
   {
     startedAt,
     readyBy,
+    nameBy = readyBy,
     hasExited,
     follows = null,
     onSharedBuildWait,
   }: {
     startedAt: number;
     readyBy: number;
+    /** Only for a run that this process started; a followed run has its name. */
+    nameBy?: number;
     hasExited: () => boolean;
     follows?: Follows | null;
     onSharedBuildWait?: () => void;
@@ -129,8 +140,9 @@ export async function waitForDetachedStartupAsync(
 > {
   const wait = await waitForLockAsync(projectRoot, {
     readyBy,
+    nameBy,
     timeoutMs: options.detachTimeoutMs,
-    buildTimeoutMs: env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS,
+    buildTimeoutMs: options.timeoutMs == null ? env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS : null,
     hasExited,
     acceptBuilding: !options.waitReady,
     follows,

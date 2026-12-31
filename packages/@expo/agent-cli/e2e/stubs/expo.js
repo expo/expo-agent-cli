@@ -53,6 +53,8 @@
 // - STUB_EXPO_EMPTY_POLLS_AFTER_OPEN: with STUB_EXPO_TARGETS_AFTER_EAS_OPEN, after each open the
 //   list stays empty for this many `GET /json/list` requests, whoever sends them, then shows the
 //   targets. Only a reader that asks again after an empty answer sees the app.
+// - STUB_EXPO_LIST_DELAY_MS: `GET /json/list` blocks the server this long before its answer, as a
+//   Metro that transforms a first bundle does.
 // - STUB_EXPO_RUN_LAUNCH_FAILS: `run:ios` / `run:android` print what the real CLI prints for a
 //   build that compiled and installed the app, then fail at the *launch* the way F121's own run
 //   did. Nothing else is affected, which is the point: `prebuild` in the same plan still exits 0.
@@ -393,6 +395,9 @@ function listen(port) {
     // which is what a real dev server with no app attached answers, and enough to make a detached
     // stub a dev server other commands can find.
     if (route === '/json/list') {
+      const listDelayMs = Number(process.env.STUB_EXPO_LIST_DELAY_MS || 0);
+      if (listDelayMs > 0)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, listDelayMs);
       response.writeHead(200, { 'Content-Type': 'application/json' });
       const openedFile = path.join(cwd, 'stub-eas-app-opened');
       const opens = fs.existsSync(openedFile)
