@@ -49,7 +49,6 @@ import {
   buildTypeExpression,
 } from './expression';
 import {
-  diffSnapshots,
   explainBundleRefusal,
   explainTapFailure,
   explainTypeFailure,
@@ -68,6 +67,7 @@ import type {
   TreeMatchJson,
   TreeNodeJson,
 } from './types';
+import { diffSnapshots } from './verifyDiff';
 import type { OutcomeExitCode } from '../../exitCodes';
 
 /**
@@ -467,15 +467,15 @@ export async function runtimeTreeAsync(
   return EXIT_OK;
 }
 
-/** Read the interactive projection, for the two walks `--verify` compares. */
+/** Read the full projection for the two walks `--verify` compares. */
 async function snapshotAsync(
   client: CdpClient,
   devServerUrl: string,
-  options: { allScreens: boolean; maxNodes: number }
+  options: { allScreens: boolean }
 ): Promise<TreeNodeJson[]> {
   const answer = await askAppAsync(
     client,
-    buildSnapshotExpression({ allScreens: options.allScreens, maxNodes: options.maxNodes }),
+    buildSnapshotExpression({ allScreens: options.allScreens }),
     devServerUrl
   );
   return nodesOf(answer, 'nodes');
@@ -607,7 +607,7 @@ export async function runtimeTapAsync(
   if (before != null && fields.called) {
     await delayAsync(VERIFY_SETTLE_MS);
     const after = await snapshotAsync(client, devServerUrl, options);
-    verify = diffSnapshots(before, after, VERIFY_SETTLE_MS);
+    verify = diffSnapshots(before, after, VERIFY_SETTLE_MS, options.maxNodes);
   }
 
   const report: RuntimeTapJson = {

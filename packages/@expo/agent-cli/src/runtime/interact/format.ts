@@ -1,6 +1,6 @@
 // @ref llp/0008-guardrails.rfc.md §Untrusted-content marking
 // @ref llp/0018-interaction-commands.rfc.md
-// Rendering for the interaction commands, and the diff `--verify` reports.
+// Rendering for the interaction commands.
 //
 // Everything these commands print about the app came *from* the app: a component name is whatever
 // the developer called their component, a testID is a string in their JSX, and the text of a node is
@@ -111,6 +111,9 @@ function nodeLine(node: TreeNodeJson): string {
   // Its own key, never `text`: a placeholder is what an empty input shows (F70).
   if (node.placeholder != null) {
     parts.push(`placeholder=${JSON.stringify(node.placeholder)}`);
+  }
+  if (node.within != null) {
+    parts.push(`in=${node.within}`);
   }
   if (node.screen != null) {
     parts.push(`screen=${node.screen}`);
@@ -287,7 +290,7 @@ function candidateBlock(report: RuntimeTapJson | RuntimeTypeJson): string {
 function verifyLines(verify: TapVerifyJson): string[] {
   if (!verify.changed) {
     return [
-      `Verified after ${verify.waitedMs}ms: nothing in the interactive projection changed. The handler ran; whatever it did is not visible in the component tree — it may have been a network call, a navigation this walk cannot see, or nothing at all.`,
+      `Verified after ${verify.waitedMs}ms: no element, text, switch value or row order changed. The handler ran; whatever it did is not in this comparison — it may have been a change to another prop, such as disabled, a network call, a navigation this walk cannot see, or nothing at all.`,
     ];
   }
   const lines = [`Verified after ${verify.waitedMs}ms, and the screen changed:`];
@@ -303,7 +306,16 @@ function verifyLines(verify: TapVerifyJson): string[] {
     );
   }
   for (const change of verify.changedValue) {
-    lines.push(`  ~ ${change.key}: value ${change.before} -> ${change.after}`);
+    const where = change.within == null ? '' : `  in=${change.within}`;
+    lines.push(`  ~ ${change.key}${where}: value ${change.before} -> ${change.after}`);
+  }
+  if (verify.reordered) {
+    lines.push(`  Order changed: rows moved, or texts traded places.`);
+  }
+  if (verify.omittedChanges > 0) {
+    lines.push(
+      `  ${verify.omittedChanges} more change(s) omitted from the report; --max-nodes sets the limit.`
+    );
   }
   return lines;
 }
@@ -572,66 +584,5 @@ export function explainBundleRefusal(
       ...(error?.snippet ? [error.snippet] : []),
     ].join('\n'),
     suggestedCommand: `${PROGRAM_PREFIX} runtime:reload`,
-  };
-}
-
-/**
- * What changed between the walk before a tap and the walk after it.
- *
- * Nodes are keyed by their testID, or by their component name when they have none, plus their
- * position among nodes with the same key — so two list rows with one testID are two nodes rather
- * than one node whose text changed twice.
- */
-export function diffSnapshots(
-  before: TreeNodeJson[],
-  after: TreeNodeJson[],
-  waitedMs: number
-): TapVerifyJson {
-  const keyed = (nodes: TreeNodeJson[]): Map<string, TreeNodeJson> => {
-    const seen = new Map<string, number>();
-    const out = new Map<string, TreeNodeJson>();
-    for (const node of nodes) {
-      const base = node.testID ?? `@${node.component}`;
-      const ordinal = seen.get(base) ?? 0;
-      seen.set(base, ordinal + 1);
-      out.set(ordinal === 0 ? base : `${base}#${ordinal}`, node);
-    }
-    return out;
-  };
-
-  const first = keyed(before);
-  const second = keyed(after);
-  const added: TreeNodeJson[] = [];
-  const removed: TreeNodeJson[] = [];
-  const changedText: TapVerifyJson['changedText'] = [];
-  const changedValue: TapVerifyJson['changedValue'] = [];
-
-  for (const [key, node] of second) {
-    const was = first.get(key);
-    if (!was) {
-      added.push(node);
-    } else {
-      if (was.text !== node.text) {
-        changedText.push({ key, before: was.text, after: node.text });
-      }
-      if (was.value !== node.value) {
-        changedValue.push({ key, before: was.value, after: node.value });
-      }
-    }
-  }
-  for (const [key, node] of first) {
-    if (!second.has(key)) {
-      removed.push(node);
-    }
-  }
-
-  return {
-    waitedMs,
-    changed:
-      added.length > 0 || removed.length > 0 || changedText.length > 0 || changedValue.length > 0,
-    added,
-    removed,
-    changedText,
-    changedValue,
   };
 }

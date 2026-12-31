@@ -4,10 +4,12 @@
 import { CommandError } from '../../../utils/errors';
 import {
   DEFAULT_MAX_NODES,
+  DEFAULT_MAX_VERIFY_CHANGES,
   resolveTapOptions,
   resolveTreeOptions,
   resolveTypeOptions,
 } from '../resolveOptions';
+import { runtimeTapHelp } from '../tap';
 
 describe(resolveTreeOptions, () => {
   it(`defaults to the focused screen, the interactive projection and a bounded node count`, () => {
@@ -87,13 +89,19 @@ describe(resolveTapOptions, () => {
       allScreens: false,
       force: false,
       verify: false,
-      maxNodes: DEFAULT_MAX_NODES,
+      maxNodes: DEFAULT_MAX_VERIFY_CHANGES,
       devServerUrl: null,
       platform: undefined,
       json: false,
       bundleCheck: true,
       followups: true,
     });
+  });
+
+  it(`names its default change limit in the help`, () => {
+    expect(runtimeTapHelp.options.join('\n')).toContain(
+      `Changes shown by --verify (default: ${DEFAULT_MAX_VERIFY_CHANGES})`
+    );
   });
 
   it(`takes an index, a scope, a force and a verify`, () => {

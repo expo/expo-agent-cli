@@ -4,7 +4,6 @@
 import type { BundleCheckJson } from '../../bundleCheck';
 import { UNTRUSTED_OUTPUT_BEGIN, UNTRUSTED_OUTPUT_END } from '../../untrusted';
 import {
-  diffSnapshots,
   explainBundleRefusal,
   explainTapFailure,
   explainTypeFailure,
@@ -12,6 +11,7 @@ import {
   formatTree,
   formatType,
 } from '../format';
+import { diffSnapshots } from '../verifyDiff';
 import { easCommandPrefix } from '../../../utils/easCli';
 import type { RuntimeTapJson, RuntimeTreeJson, RuntimeTypeJson, TreeNodeJson } from '../types';
 
@@ -285,24 +285,30 @@ describe(formatTap, () => {
         verify: {
           waitedMs: 1000,
           changed: true,
+          reordered: false,
+          omittedChanges: 3,
           added: [node({ component: 'RCTText', testID: null, text: 'a new note' })],
           removed: [],
           changedText: [{ key: 'note-input', before: 'a new note', after: '' }],
-          changedValue: [],
+          changedValue: [{ key: '@Switch', within: 'wifi', before: false, after: true }],
         },
       })
     );
 
     expect(output).toMatch(/verif/i);
     expect(output).toContain('a new note');
+    expect(output).toContain('~ @Switch  in=wifi: value false -> true');
+    expect(output).toContain('3 more change(s) omitted');
   });
 
-  it(`says --verify saw nothing change, which is a real answer`, () => {
+  it(`says a tap that only sorted rows changed the row order`, () => {
     const output = formatTap(
       tap({
         verify: {
           waitedMs: 1000,
-          changed: false,
+          changed: true,
+          reordered: true,
+          omittedChanges: 0,
           added: [],
           removed: [],
           changedText: [],
@@ -311,7 +317,27 @@ describe(formatTap, () => {
       })
     );
 
-    expect(output).toMatch(/nothing.*chang|no.*chang/i);
+    expect(output).toContain('the screen changed');
+    expect(output).toContain('Order changed: rows moved, or texts traded places.');
+  });
+
+  it(`says --verify saw nothing change, which is a real answer`, () => {
+    const output = formatTap(
+      tap({
+        verify: {
+          waitedMs: 1000,
+          changed: false,
+          reordered: false,
+          omittedChanges: 0,
+          added: [],
+          removed: [],
+          changedText: [],
+          changedValue: [],
+        },
+      })
+    );
+
+    expect(output).toContain('no element, text, switch value or row order changed');
   });
 });
 
@@ -522,6 +548,8 @@ describe(diffSnapshots, () => {
     expect(diffSnapshots(before, [...before], 1000)).toEqual({
       waitedMs: 1000,
       changed: false,
+      reordered: false,
+      omittedChanges: 0,
       added: [],
       removed: [],
       changedText: [],
@@ -561,6 +589,192 @@ describe(diffSnapshots, () => {
     ]);
     expect(diff.added).toEqual([]);
     expect(diff.removed).toEqual([]);
+  });
+
+  describe('row order', () => {
+    const texts = (...values: string[]) =>
+      values.map((text) => node({ testID: null, component: 'RCTText', text }));
+    const tagged = (...ids: string[]) => ids.map((testID) => node({ testID }));
+    const inside = (within: string, ...values: string[]) => [
+      node({ testID: within }),
+      ...texts(...values).map((text) => ({ ...text, within })),
+    ];
+    const brew = (id: string, method: string) => inside(id, method, '15 g · 250 g', '★★★');
+    const chips = texts('All', 'V60', 'French press');
+    const link = node({ testID: null, component: 'Pressable' });
+
+    it.each([
+      ['untagged rows sorted', texts('Bravo', 'Alpha'), texts('Alpha', 'Bravo'), 0],
+      ['tagged rows sorted', tagged('b', 'a'), tagged('a', 'b'), 0],
+      [
+        'rows that share one testID sorted',
+        [...inside('row', 'B'), ...inside('row', 'A')],
+        [...inside('row', 'A'), ...inside('row', 'B')],
+        0,
+      ],
+      ['a sort that also adds a row', tagged('b', 'a'), tagged('a', 'new', 'b'), 1],
+      [
+        'rows sorted while a text of another element changes',
+        [...inside('sort', 'By name'), ...texts('B', 'A')],
+        [...inside('sort', 'By date'), ...texts('A', 'B')],
+        2,
+      ],
+      [
+        'a mark that moves over tagged rows',
+        [...tagged('a'), ...texts('…'), ...tagged('b')],
+        [...tagged('a', 'b'), ...texts('…')],
+        0,
+      ],
+    ])(`reports %s as reordered`, (_, before, after, edits) => {
+      const diff = diffSnapshots(before, after, 1000);
+
+      expect(diff).toMatchObject({ changed: true, reordered: true, changedText: [] });
+      expect(diff.added.length + diff.removed.length).toBe(edits);
+    });
+
+    it.each([
+      ['a row inserted first', texts('A', 'B'), texts('New', 'A', 'B')],
+      // Every row repeats its texts, and a filter chip repeats one of them too.
+      [
+        'a filter that keeps the middle row',
+        [
+          ...chips,
+          ...brew('r1', 'French press'),
+          ...brew('r2', 'French press'),
+          ...brew('r3', 'V60'),
+        ],
+        [...chips, ...brew('r2', 'French press')],
+      ],
+      [
+        'an open panel that moves to another header',
+        [...tagged('faq-1'), ...texts('Answer 1'), link, ...tagged('faq-2')],
+        [...tagged('faq-1', 'faq-2'), ...texts('Answer 2'), link],
+      ],
+      [
+        'a screen change between layouts that share testIDs',
+        [node({ testID: 'title', screen: 'list' }), node({ testID: 'back', screen: 'list' })],
+        [node({ testID: 'back', screen: 'detail' }), node({ testID: 'title', screen: 'detail' })],
+      ],
+    ])(`does not report %s as reordered`, (_, before, after) => {
+      const diff = diffSnapshots(before, after, 1000);
+
+      expect(diff.reordered).toBe(false);
+      expect(diff.changedText).toEqual([]);
+    });
+  });
+
+  // A value is not a row: the new value of one text can be the old value of another.
+  describe('texts of one element that change', () => {
+    const list = (...values: string[]) =>
+      values.map((text) => node({ testID: null, component: 'RCTText', text, within: 'list' }));
+
+    it.each([
+      {
+        change: 'a quantity and its total',
+        before: ['Quantity', '1', 'Total', '2'],
+        after: ['Quantity', '2', 'Total', '4'],
+        added: ['2', '4'],
+        removed: ['1', '2'],
+      },
+      {
+        change: 'a page of rows that repeat a status',
+        before: ['Acme', 'Paid', 'Bolt', 'Pending', 'Cora', 'Paid'],
+        after: ['Dune', 'Pending', 'Echo', 'Paid', 'Fern', 'Paid'],
+        added: ['Dune', 'Echo', 'Paid', 'Fern'],
+        removed: ['Acme', 'Paid', 'Bolt', 'Cora'],
+      },
+      {
+        change: 'a removed first row that repeats a status',
+        before: ['Acme', 'Paid', 'Bolt', 'Paid', 'Cora', 'Due'],
+        after: ['Bolt', 'Paid', 'Cora', 'Due'],
+        added: [],
+        removed: ['Acme', 'Paid'],
+      },
+    ])(`names the old and the new texts of $change`, ({ before, after, added, removed }) => {
+      const diff = diffSnapshots(list(...before), list(...after), 1000);
+
+      expect(diff.added.map((entry) => entry.text)).toEqual(added);
+      expect(diff.removed.map((entry) => entry.text)).toEqual(removed);
+      expect(diff).toMatchObject({ reordered: false, changedText: [] });
+    });
+
+    it(`counts the changes of a list that is too long to align`, () => {
+      const rows = (prefix: string) => Array.from({ length: 5000 }, (_, i) => `${prefix} ${i}`);
+      const diff = diffSnapshots(
+        list(...rows('Old'), 'Kept', 'x'),
+        list(...rows('New'), 'Kept', 'y'),
+        1000
+      );
+
+      expect(diff).toMatchObject({ reordered: false, omittedChanges: 10_002 - 20 });
+    });
+  });
+
+  it(`names the elements that a mark moved between, and not a row reorder`, () => {
+    const option = (testID: string) => node({ testID });
+    const mark = (within: string) =>
+      node({ testID: null, component: 'RCTText', text: '✓', handlers: [], within });
+    const verify = diffSnapshots(
+      [option('light'), mark('light'), option('dark')],
+      [option('light'), option('dark'), mark('dark')],
+      1000
+    );
+
+    expect(verify).toEqual({
+      waitedMs: 1000,
+      changed: true,
+      reordered: false,
+      omittedChanges: 0,
+      added: [mark('dark')],
+      removed: [mark('light')],
+      changedText: [],
+      changedValue: [],
+    });
+    const output = formatTap(tap({ verify }));
+    expect(output).toMatch(/\+ RCTText .*in=dark/);
+    expect(output).toMatch(/- RCTText .*in=light/);
+  });
+
+  it(`shows a part of each kind of change when the limit hides some`, () => {
+    const rows = (prefix: string) =>
+      Array.from({ length: 30 }, (_, i) => node({ testID: `${prefix}-${i}` }));
+    const diff = diffSnapshots(rows('old'), rows('new'), 1000, 10);
+
+    expect(diff.added).toHaveLength(5);
+    expect(diff.removed).toHaveLength(5);
+    expect(diff.omittedChanges).toBe(50);
+  });
+
+  it.each([1, 10])(`shows the value of a toggled switch within a limit of %i`, (limit) => {
+    const rows = (prefix: string, value: boolean) => [
+      ...Array.from({ length: 30 }, (_, i) => node({ testID: `${prefix}-${i}` })),
+      node({ testID: 'status', text: String(value) }),
+      node({ testID: 'reminders', component: 'Switch', value }),
+    ];
+    const diff = diffSnapshots(rows('old', false), rows('new', true), 1000, limit);
+
+    expect(diff.changedValue).toEqual([
+      { key: 'reminders', within: null, before: false, after: true },
+    ]);
+    expect(diff.omittedChanges).toBe(62 - limit);
+  });
+
+  it.each([20, 100])(`shows %i changes of a usual size when that is the limit`, (limit) => {
+    const rows = Array.from({ length: 100 }, (_, i) =>
+      node({ testID: null, component: 'RCTText', text: `Row ${i}`, within: 'list' })
+    );
+    const diff = diffSnapshots([], rows, 1000, limit);
+
+    expect(diff.added).toHaveLength(limit);
+    expect(diff.omittedChanges).toBe(100 - limit);
+  });
+
+  it(`counts a change that is too large to show`, () => {
+    const short = node({ testID: 'short' });
+    const large = node({ testID: 'large', text: '👋'.repeat(4096) });
+    const diff = diffSnapshots([], [large, short], 1000);
+
+    expect(diff).toMatchObject({ changed: true, omittedChanges: 1, added: [short] });
   });
 
   // Two rows with the same testID must not read as one node whose text changed twice.

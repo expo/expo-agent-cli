@@ -77,6 +77,8 @@ export interface TreeNodeJson {
   depth: number;
   /** The React Navigation screen this node is on, or null when none could be named. */
   screen: string | null;
+  /** In a `--verify` report: the testID of the element that contains this untagged node, if any. */
+  within?: string;
 }
 
 /** One element carrying a testID, and what a tap on it would find. */
@@ -170,8 +172,12 @@ export interface RuntimeTreeJson {
 export interface TapVerifyJson {
   /** How long the command waited for React to commit before looking again. */
   waitedMs: number;
-  /** Whether anything in the interactive projection differed. */
+  /** Whether an element, a text, a switch value or the row order changed, including omitted changes. */
   changed: boolean;
+  /** Whether nodes that both walks have changed their relative order. */
+  reordered: boolean;
+  /** Number of changes omitted from the arrays to keep the report short. */
+  omittedChanges: number;
   /** Nodes the second walk had and the first did not. */
   added: TreeNodeJson[];
   /** Nodes the first walk had and the second did not. */
@@ -179,7 +185,13 @@ export interface TapVerifyJson {
   /** Nodes both walks had, whose text differs. */
   changedText: { key: string; before: string | null; after: string | null }[];
   /** Nodes both walks had, whose boolean `value` differs: a switch that was toggled. */
-  changedValue: { key: string; before: boolean | null; after: boolean | null }[];
+  changedValue: {
+    key: string;
+    /** The testID of the element that contains a switch with no testID, or null. */
+    within: string | null;
+    before: boolean | null;
+    after: boolean | null;
+  }[];
 }
 
 /** What a tap and a type report in common. */

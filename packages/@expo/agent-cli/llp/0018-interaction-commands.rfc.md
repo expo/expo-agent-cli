@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Active
-**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
+**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `verifyDiff.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
 **Author:** Tuft agent (implementation of the [[0014-interaction-spike]] spike, for Kudo)
 **Date:** 2026-08-26 · finalized 2026-08-28
 **Revised:** 2026-08-30
@@ -87,7 +87,7 @@ this section.
 
 ## Eight shipped decisions
 
-1. `--max-nodes` defaults to 200. A flag alone is not a bound, because the size of an
+1. `--max-nodes` defaults to 200 for a tree. A flag alone is not a bound, because the size of an
    unbounded report is a property of the app. The spike's full projection of one screen
    was 12 KB, and 241 KB with 300 more list rows. 200 is far above what a normal screen
    produces and still bounds the pathological one. A run that hits it says
@@ -174,18 +174,53 @@ A pre-scan of the caller's argv catches `--index` and `--max-nodes` values match
 
 ## What `--verify` claims
 
-It walks the full projection before and after, keys each node by its testID (or its
-component name) plus its position among nodes with the same key, and reports what was
-added, what was removed, whose text changed, and whose boolean `value` changed. The interactive projection is the wrong
-choice for a diff: the row a tap appends is often a `Text` with no testID and no
-handler.
+It compares the full projection before and after the tap, including nodes beyond the
+tree listing limit.
 
-`changed: false` is a real answer and is printed as one: the handler ran, and whatever
-it did is not visible in the component tree. That covers a network call, a navigation
-this walk cannot see, or nothing at all. It is never rendered as "the tap did nothing".
+A node with a testID is found again by that testID, and by occurrence for a repeated one.
+Its text and its boolean `value` are compared, in `changedText` and `changedValue`.
 
-The full projection is bounded by the same `--max-nodes`. Nothing prints a snapshot,
-only the diff between two of them.
+A node with no testID is not found again: its text is a value, and the new value of one text
+can be the old value of another. Such nodes are compared as a sequence, inside the nearest
+tagged element that contains them. That element is `within` in the report.
+
+| The nodes in one element  | The report                                                    |
+| ------------------------- | ------------------------------------------------------------- |
+| Same texts, same order    | Nothing, or the switches whose value changed                  |
+| Same texts, another order | `reordered: true`                                             |
+| Other texts               | The texts that are out of sequence, as additions and removals |
+
+Thus a check mark that moves to another option names both options, and a quantity that
+changes does not look like a row that moved (tests: "names the elements that a mark moved
+between", "names the old and the new texts of").
+
+`reordered: true` means that the same elements or texts are in a different order. Text output
+says "Order changed: rows moved, or texts traded places.", because the two walks are the same
+for both. The field does not say which node moved. An insertion or a removal alone is not a
+reorder.
+
+Limits of the comparison:
+
+- Rows that carry their text on one repeated testID, or a testID made from their position,
+  are the same elements after a sort, so a sort of them is reported as text changes.
+- A sort of rows with no testID, together with another change in the same element, is
+  reported as additions and removals.
+- A switch with no testID is paired by the texts around it. When those texts change in the
+  same tap, or when the switch is before its label and a row is removed, the report can name
+  another switch as added, removed or changed. A switch with its own testID has no such limit.
+- When one element has thousands of untagged nodes that differ, a text that only moved in it
+  is not reported (test: "counts the changes of a list that is too long to align").
+- When a testID holds a state, such as `card-open`, the new testID is a new element. Its
+  content is reported as added, and the content of the old one as removed.
+
+`changed: false` means that no element, text, switch value or row order changed. The
+handler may still have changed another prop, such as `disabled`, made a network call, or
+changed something outside this projection.
+
+`--max-nodes` limits the number of diff entries shown and defaults to 20 for tap
+verification. A size limit also applies to the reported details, and it grows with
+`--max-nodes`. The entries shown are taken from each kind of change in turn. Text and JSON
+report how many entries were omitted, and `changed` includes those entries.
 
 Without `--verify`, the only claim is that the handler was called. Nothing reports an
 effect it did not observe.

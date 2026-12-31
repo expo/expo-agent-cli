@@ -1,4 +1,5 @@
 import { buildSnapshotExpression, buildTapExpression, buildTreeExpression } from '../expression';
+import { diffSnapshots } from '../verifyDiff';
 import type { RuntimeTapJson, RuntimeTreeJson } from '../types';
 import { against, type FiberSpec } from './fiberTree';
 
@@ -249,9 +250,92 @@ describe('a tap on a switch', () => {
   ])(`the row of $shape has the value $value, which --verify compares`, ({ tree, value }) => {
     const answer = against<RuntimeTreeJson>(
       { name: 'Root', props: {}, children: [tree] },
-      buildSnapshotExpression({ allScreens: true, maxNodes: 200 })
+      buildSnapshotExpression({ allScreens: true })
     );
 
     expect(answer.nodes.find((node) => node.testID === 'reminders')).toMatchObject({ value });
+  });
+
+  describe('--verify over switches that have no testID', () => {
+    const control = (value: boolean): FiberSpec => ({
+      name: 'Switch',
+      props: { value, onValueChange: () => {} },
+    });
+    const row = (testID: string, value: boolean): FiberSpec => ({
+      name: 'View',
+      props: { testID },
+      children: [control(value)],
+    });
+    const diffOf = (before: FiberSpec[], after: FiberSpec[]) => {
+      const [first, second] = [before, after].map(
+        (children) =>
+          against<RuntimeTreeJson>(
+            { name: 'Root', props: {}, children },
+            buildSnapshotExpression({ allScreens: true })
+          ).nodes
+      );
+      return diffSnapshots(first!, second!, 1000);
+    };
+
+    it(`names the row of each switch that changed`, () => {
+      const diff = diffOf(
+        [row('wifi', false), row('bluetooth', true), row('nfc', false)],
+        [row('wifi', true), row('bluetooth', true), row('nfc', true)]
+      );
+
+      expect(diff).toMatchObject({ added: [], removed: [], omittedChanges: 0 });
+      expect(diff.changedValue).toEqual([
+        { key: '@Switch', within: 'wifi', before: false, after: true },
+        { key: '@Switch', within: 'nfc', before: false, after: true },
+      ]);
+    });
+
+    it(`reports two switches that trade values as values, not as a reorder`, () => {
+      const diff = diffOf([control(true), control(false)], [control(false), control(true)]);
+
+      expect(diff.reordered).toBe(false);
+      expect(diff.changedValue).toEqual([
+        { key: '@Switch', within: null, before: true, after: false },
+        { key: '@Switch#1', within: null, before: false, after: true },
+      ]);
+    });
+
+    const labelled = (label: string, value: boolean): FiberSpec[] => [
+      { name: 'RCTText', props: { children: label } },
+      control(value),
+    ];
+
+    it.each([
+      {
+        change: 'a removed row',
+        before: [...labelled('Wi-Fi', true), ...labelled('NFC', false), ...labelled('GPS', false)],
+        after: [...labelled('NFC', false), ...labelled('GPS', false)],
+        expected: {
+          added: [],
+          removed: [{ text: 'Wi-Fi' }, { component: 'Switch', value: true }],
+          changedValue: [],
+          reordered: false,
+        },
+      },
+      {
+        change: 'a toggle that shows another row',
+        before: labelled('Alerts', false),
+        after: [...labelled('Alerts', true), ...labelled('Sound', false)],
+        expected: {
+          added: [{ text: 'Sound' }, { component: 'Switch', value: false }],
+          removed: [],
+          changedValue: [{ key: '@Switch', before: false, after: true }],
+          reordered: false,
+        },
+      },
+      {
+        change: 'a sort',
+        before: [...labelled('Wi-Fi', true), ...labelled('NFC', false)],
+        after: [...labelled('NFC', false), ...labelled('Wi-Fi', true)],
+        expected: { added: [], removed: [], changedValue: [], reordered: true },
+      },
+    ])(`uses the labels to pair the switches after $change`, ({ before, after, expected }) => {
+      expect(diffOf(before, after)).toMatchObject(expected);
+    });
   });
 });

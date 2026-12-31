@@ -14,7 +14,7 @@ export const runtimeTapHelp: CommandHelp = {
     `--all-screens             Look on every mounted screen, not only the focused one`,
     `--verify                  Walk the tree again afterwards and report what changed`,
     `--force                   Tap an element the app reports as disabled`,
-    `--max-nodes <n>           Nodes per --verify walk (default: 200)`,
+    `--max-nodes <n>           Changes shown by --verify (default: 20)`,
     `--dev-server-url <url>    Dev server to talk to (default: the project's own, then 8081)`,
     `--port <number>           Dev server on this port, short for --dev-server-url`,
     `--ios, --android          Drive the app on this platform (default: whichever is connected)`,
