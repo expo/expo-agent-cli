@@ -409,8 +409,7 @@ describe(`${preflightRuntimeAsync.name} scoped to a platform`, () => {
       need: 'debugger-target',
       devServerUrl,
       platform: 'android',
-      // Empty on purpose: the device tools have nothing to say about this device either.
-      deviceInventory: makeDeviceInventory(),
+      deviceInventory: makeDeviceInventory({ androidDevices: null }),
     }).catch((e) => e);
 
     expect(error.code).toBe('NO_APP_CONNECTED');

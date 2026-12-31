@@ -17,7 +17,7 @@ import { CHURN_NOT_ASKED, prepareRungOne } from '../rungOne';
 const own = makeTarget({ id: 'own-1', deviceName: 'Own sim', appId: 'host.exp.Exponent' });
 const clone = makeTarget({ id: 'clone-1', deviceName: 'Clone sim', appId: 'host.exp.Exponent' });
 /** A device no rule places: a broadcast may reach it, and it could fetch any bundle. */
-const elsewhere = makeTarget({ id: 'far-1', deviceName: 'Ada’s phone' });
+const elsewhere = makeTarget({ id: 'far-1', deviceName: 'Unknown' });
 const targetSelection = makeTargetSelection({
   platform: { value: 'ios', by: 'flag' },
   device: { backend: 'local-ios', udid: 'OWN', name: 'Own sim' },

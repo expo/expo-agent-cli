@@ -281,8 +281,8 @@ function noAppOnPlatformError(
         ].join('\n')
       : [
           `No app connected to the Expo dev server at ${devServerUrl} could be shown to be running on ${platform}.`,
-          `Why: its debugger target list names ${scoped.undetermined.length} app${scoped.undetermined.length === 1 ? '' : 's'}, and nothing in ${scoped.undetermined.length === 1 ? 'its target' : 'their targets'} says which platform ${scoped.undetermined.length === 1 ? 'it is' : 'they are'} on — the dev server does not label them, so this is read from the device name and the app id. A development build on a physical device can look like this.${scopeWhy}`,
-          `How: ${bound ? '' : `drop --${platform} to read the app that is connected, which is the honest command when only one is. Or `}connect the device where this machine's device tools can see it ("adb devices -l", "xcrun simctl list devices booted"), so its platform is recognised.`,
+          `Why: its debugger target list names ${scoped.undetermined.length} app${scoped.undetermined.length === 1 ? '' : 's'}, and nothing in ${scoped.undetermined.length === 1 ? 'its target' : 'their targets'} says which platform ${scoped.undetermined.length === 1 ? 'it is' : 'they are'} on — the dev server does not label them, so this is read from the device name, the app id and the devices that adb lists. This can happen when adb gives no answer.${scopeWhy}`,
+          `How: ${bound ? '' : `drop --${platform} to read the app that is connected, which is the honest command when only one is. Or `}run "adb devices -l" and correct its error, so the platform is recognised.`,
         ].join('\n')
   );
   error.suggestedCommand =

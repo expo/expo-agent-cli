@@ -8,6 +8,7 @@ import { makeDeviceInventory, makeTarget, makeTargetSelection } from './targetSe
 // simulator's model name, which no local tool on this machine reports.
 describe('classifyTargets on an EAS Simulator session', () => {
   const expoGo = { appId: 'host.exp.Exponent', deviceName: 'iPhone 17' } as CdpTarget;
+  const developmentBuild = { appId: 'dev.vonovak.cyclable', deviceName: 'iPhone 17' } as CdpTarget;
   // An EAS Android session runs an x86_64 image; a local emulator on Apple Silicon is arm64.
   const androidSession = {
     appId: 'dev.vonovak.cyclable',
@@ -39,6 +40,15 @@ describe('classifyTargets on an EAS Simulator session', () => {
       inventory: makeDeviceInventory({ androidDevices: null }),
       read: [],
       undetermined: [localEmulator, androidSession],
+    },
+    {
+      name: "does not read the session's development build beside one on a physical iPhone",
+      targets: [developmentBuild, { ...developmentBuild, deviceName: 'Ada’s iPhone' }],
+      platform: 'ios' as const,
+      eas: true,
+      inventory: undefined,
+      read: [],
+      undetermined: [developmentBuild, { ...developmentBuild, deviceName: 'Ada’s iPhone' }],
     },
   ])('$name', ({ targets, platform, eas, read, undetermined, inventory }) => {
     expect(

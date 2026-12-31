@@ -26,8 +26,8 @@ function target(id: string, deviceName: string): CdpTarget {
 const ownIos = target('own-ios', 'iPhone 17');
 const ownAndroid = target('own-android', 'sdk_gphone64_arm64 - 15 - API 35');
 const onClone = target('clone-1', CLONE);
-/** A device no rule places, which a scope on another simulator skips. */
-const elsewhere = target('far-1', 'Ada’s phone');
+/** An app that sent no device name. No rule places it, and a scope on a simulator skips it. */
+const elsewhere = target('far-1', 'Unknown');
 const expoGoIos = { ...target('go-ios', 'iPhone 17'), appId: 'host.exp.Exponent' };
 const expoGoAndroid = {
   ...target('go-android', 'sdk_gphone64_arm64 - 15 - API 35'),

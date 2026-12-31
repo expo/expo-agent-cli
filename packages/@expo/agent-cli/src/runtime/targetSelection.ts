@@ -238,7 +238,9 @@ export function silentTool(
 ): 'simctl' | 'adb' | null {
   const platform = targetSelection.platform?.value;
   if (platform !== 'android' && deviceInventory.bootedStatus === 'unknown') return 'simctl';
-  if (platform !== 'ios' && deviceInventory.androidDevices == null) return 'adb';
+  // Without a device, an iOS run reads an app that `adb` shows to be on no Android device.
+  const readsAdb = platform !== 'ios' || targetSelection.device == null;
+  if (readsAdb && deviceInventory.androidDevices == null) return 'adb';
   return null;
 }
 
@@ -347,7 +349,11 @@ function classifyTarget(
     if (unprovenOffMachine(target, targetSelection, deviceInventory)) {
       return { group: 'undetermined' };
     }
-    return platform == null ? { group: 'undetermined' } : { group: 'read' };
+    // The tools of this machine do not know the session's device, so only the target's own evidence
+    // counts here: an iPhone's development build must not read as a second app of the session.
+    return platformOfTarget(target).platform == null
+      ? { group: 'undetermined' }
+      : { group: 'read' };
   }
   return targetSelection.platform != null && platform == null
     ? { group: 'undetermined' }

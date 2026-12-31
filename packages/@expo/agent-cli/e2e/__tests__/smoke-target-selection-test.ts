@@ -248,6 +248,43 @@ describe.concurrent("smoke beside the other platform's app", () => {
     });
   });
 
+  // Both apps are one development build, so the app id places neither. `adb` knows the emulator,
+  // and the other device name is not Android's.
+  it.each(['smoke', 'runtime:reload'] as const)(
+    '%s --android reloads only its own app beside a development build on a physical iPhone',
+    async (command) => {
+      const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+      const appId = 'com.example.devclient';
+      const { env } = await installStubAdbAsync(root, appId, { bound: false });
+      const server = await startStubDevServerAsync({
+        projectRoot: root,
+        targets: [
+          runtimeTarget('phone', { appId, deviceName: 'iPhone' }),
+          runtimeTarget('android', { appId, deviceName: android.deviceName }),
+        ],
+        messagePeers: { 'socket#1': 'role=ios', 'socket#2': 'role=android' },
+        reloadTargets: 'stale',
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+      });
+      const args =
+        command === 'smoke'
+          ? [...attachArgs(server.url), '--no-start']
+          : ['--dev-server-url', server.url, '--json', '--no-followups'];
+      try {
+        const result = await executeAgentCliAsync(
+          root,
+          [command, '--android', ...args, '--timeout', '10s'],
+          { env, reject: false }
+        );
+        expect(result.exitCode, result.all).toBe(0);
+        expect(server.pageReloads()).toEqual(['android']);
+        expect(server.broadcasts()).toBe(0);
+      } finally {
+        await server.close();
+      }
+    }
+  );
+
   // The other app is not the cause when this app took Page.reload and did not prove it.
   it('names no runtime:stop when its own app answered Page.reload and kept its context', async () => {
     const { result, reload, pageReloads } = await smokeAsync('android', {
