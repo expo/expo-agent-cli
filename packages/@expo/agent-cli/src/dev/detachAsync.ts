@@ -40,14 +40,13 @@ import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatformAsync, statedSmokePlatform } from '../smoke/suggest';
-import { requestsTunnel } from '../start/followUps';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import { SHARED_BUILD_TIMEOUT_CODE, SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
-import { fetchAdvertisedUrlAsync, readDevServerLogSync } from './advertisedUrl';
+import { currentTunnelUrlAsync, TUNNEL_URL_WAIT_MS, waitForTunnelUrlAsync } from './detachTunnel';
 import {
   childOpensPlatform,
   parseDetachedChildPid,
@@ -139,7 +138,10 @@ interface DetachContext {
   projectRoot: string;
   options: DevOptions;
   startedAt: number;
-  /** The deadline of the dev-server and app waits: `detachTimeoutMs` after the start or a build. */
+  /**
+   * The deadline of the dev-server wait: `detachTimeoutMs` after the start or a build. With
+   * `--timeout`, the one deadline of every wait.
+   */
   readyBy: number;
   print: boolean;
   printLogPath: boolean;
@@ -202,6 +204,7 @@ export async function devDetachAsync(
     preserveEasRequest,
     onSpawn,
   };
+  const heartbeat = options.timeoutMs == null ? undefined : reportWaitEachMinute(context);
   try {
     if (!running) return await startDetachedAsync(context);
     if (printLogPath && running.phase === 'building' && logNamesRun(projectRoot, running.pid)) {
@@ -215,7 +218,19 @@ export async function devDetachAsync(
       onSharedBuildWait();
     }
     throw error;
+  } finally {
+    clearInterval(heartbeat);
   }
+}
+
+function reportWaitEachMinute({ startedAt, readyBy }: DetachContext) {
+  const seconds = (ms: number) => Math.round(ms / 1000);
+  return setInterval(() => {
+    const waited = seconds(Date.now() - startedAt);
+    Log.progress(
+      `Still waiting for the detached run (${waited} s of ${seconds(readyBy - startedAt)} s).`
+    );
+  }, 60_000).unref();
 }
 
 /** Whether the detached log is the one the run with `pid` writes; a foreground run writes none. */
@@ -418,17 +433,44 @@ async function sessionForExistingRunAsync(
           knownId: knownSessionIdSync(projectRoot, sessionPlatform),
           hasExited,
           callerArgv: options.callerArgv,
+          timeoutMs: waitBudgetMs(context, env.AGENT_CLI_EAS_SESSION_WAIT_MS),
         })
       : null;
     return { kind: 'followed', sessionId };
   }
-  const reopen = await reopenEasAsync(projectRoot, options, lock, tunnelUrl);
+  const reopen = await reopenPastDeadlineAsync(context, lock, tunnelUrl);
   return {
     kind: 'reopened',
     sessionId: reopen?.sessionId ?? null,
     staleTargetIds: reopen?.staleTargetIds ?? [],
   };
 }
+
+/**
+ * `--timeout` ends waits, not a session start. This process owns the start until the session is
+ * bound, and only a bound session is one that `dev:stop --eas` and the next run can find.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+ */
+async function reopenPastDeadlineAsync(
+  context: DetachContext,
+  lock: DevServerLockInfo,
+  tunnelUrl: string | null
+) {
+  const { projectRoot, options } = context;
+  const late =
+    options.timeoutMs == null
+      ? undefined
+      : setTimeout(() => Log.progress(REOPEN_PAST_DEADLINE), remainingMs(context));
+  try {
+    return await reopenEasAsync(projectRoot, options, lock, tunnelUrl);
+  } finally {
+    clearTimeout(late);
+  }
+}
+
+const REOPEN_PAST_DEADLINE =
+  'The --timeout budget ended while this command opens the app on EAS. It finishes the open first, because a session start that is cut off can leave a session that bills and that "dev:stop --eas" does not find.';
 
 function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: DetachContext) {
   const { logFile, fd, env: logEnv } = openDetachedLogSync(projectRoot);
@@ -489,6 +531,11 @@ function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: Detach
 /** The time left until {@link DetachContext.readyBy}. */
 function remainingMs({ readyBy }: DetachContext): number {
   return Math.max(0, readyBy - Date.now());
+}
+
+/** The time that a wait after the dev-server wait gets: its own budget, or the rest of `--timeout`. */
+function waitBudgetMs(context: DetachContext, ownBudgetMs: number): number {
+  return context.options.timeoutMs == null ? ownBudgetMs : remainingMs(context);
 }
 
 async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
@@ -563,7 +610,12 @@ async function reportNamedChildAsync(
   const ready = readiness.status === 'ready' ? true : null;
   const projectRootMatched = readiness.status === 'ready' ? readiness.projectRootMatched : null;
 
-  const tunnelUrl = await waitForTunnelUrlAsync(projectRoot, options, childIsGone);
+  const tunnelUrl = await waitForTunnelUrlAsync(
+    projectRoot,
+    options,
+    childIsGone,
+    Math.min(TUNNEL_URL_WAIT_MS, waitBudgetMs(context, TUNNEL_URL_WAIT_MS))
+  );
   const device = await boundDeviceAsync(projectRoot, options);
 
   const log = await checkSpawnedHealthAsync(context, lock, child, childIsGone, ready);
@@ -579,6 +631,7 @@ async function reportNamedChildAsync(
       knownId: keptSessionId,
       hasExited: childIsGone,
       callerArgv: options.callerArgv,
+      timeoutMs: waitBudgetMs(context, env.AGENT_CLI_EAS_SESSION_WAIT_MS),
     });
     if (sessionId == null) throw await childGoneErrorAsync(context, lock, child, eas, 'exited');
     eas = { sessionId };
@@ -716,7 +769,7 @@ async function appWaitAsync(
   const result = await waitForDevAppAsync(context.projectRoot, {
     lock,
     opened,
-    budgetMs: env.AGENT_CLI_DEV_APP_WAIT_MS,
+    budgetMs: waitBudgetMs(context, env.AGENT_CLI_DEV_APP_WAIT_MS),
     stillWanted,
   });
   if ('gone' in result) throw await serverGoneAsync(result.gone);
@@ -883,63 +936,6 @@ function relayChildWait(logFile: string): () => void {
   }, CHILD_WAIT_POLL_MS);
   timer.unref();
   return () => clearInterval(timer);
-}
-
-/**
- * How long a `--tunnel` run waits for its tunnel URL. The tunnel comes up after `/status` answers,
- * so without this wait a `navigate --print-url` gets this machine's address. Bounded, so a tunnel
- * that fails does not hold a dev server that came up: the run reports `tunnelUrl: null`.
- */
-export const TUNNEL_URL_WAIT_MS = 20_000;
-
-const TUNNEL_URL_POLL_MS = 250;
-
-/** The tunnel this project's dev server currently advertises, or null. */
-function currentTunnelUrlSync(projectRoot: string): string | null {
-  const captured = readDevServerLogSync(projectRoot);
-  return captured?.advertised?.hostType === 'tunnel' ? captured.advertised.url : null;
-}
-
-/**
- * The tunnel host, from the log or else from the dev server's manifest. The log costs nothing, but
- * it can hold no host while the tunnel is up.
- */
-async function currentTunnelUrlAsync(
-  projectRoot: string,
-  devServerUrl: string
-): Promise<string | null> {
-  const fromLog = currentTunnelUrlSync(projectRoot);
-  if (fromLog != null) {
-    return fromLog;
-  }
-  const advertised = await fetchAdvertisedUrlAsync(devServerUrl);
-  return advertised?.hostType === 'tunnel' ? advertised.url : null;
-}
-
-/**
- * Wait for the tunnel URL, only for a run that asked for one. `hasExited` ends the wait early: a
- * tunnel cannot arrive from a process that is gone.
- */
-async function waitForTunnelUrlAsync(
-  projectRoot: string,
-  options: DevOptions,
-  hasExited: () => boolean = () => false
-): Promise<string | null> {
-  if (!requestsTunnel(options.expoArgs)) {
-    return null;
-  }
-  const lock = await readDevServerLockAsync(projectRoot);
-  const deadline = Date.now() + TUNNEL_URL_WAIT_MS;
-  for (;;) {
-    const url =
-      lock == null
-        ? currentTunnelUrlSync(projectRoot)
-        : await currentTunnelUrlAsync(projectRoot, lock.url);
-    if (url != null || hasExited() || Date.now() >= deadline) {
-      return url;
-    }
-    await new Promise((resolve) => setTimeout(resolve, TUNNEL_URL_POLL_MS));
-  }
 }
 
 /** Read from the binding file, under the same conditions `dev` binds under. */

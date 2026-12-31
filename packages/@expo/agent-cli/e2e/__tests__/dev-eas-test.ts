@@ -1120,6 +1120,44 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
     }
   });
 
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — an explicit wait budget.
+  it('a timed EAS re-run waits out its session start, so dev:stop --eas finds the session', async () => {
+    const projectRoot = await setupAsync('go-app');
+    const env = {
+      ...easRunEnv(projectRoot, await freePortAsync()),
+      STUB_EXPO_TARGETS: '[]',
+      STUB_SIM_START_DELAY_MS: '6000',
+    };
+    const args = ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--json'];
+    try {
+      const first = await executeAgentCliAsync(projectRoot, [...args, '--no-open'], { env });
+      const startedAt = Date.now();
+      const rerun = await executeAgentCliAsync(projectRoot, [...args, '--timeout', '3s'], {
+        env,
+        reject: false,
+      });
+
+      // The app wait gets no budget of its own after the late start.
+      expect(Date.now() - startedAt).toBeLessThan(30_000);
+      expect(rerun.exitCode, rerun.all).toBe(22);
+      expect(rerun.stderr).toContain('The --timeout budget ended');
+      expect(JSON.parse(rerun.stdout).error).toMatchObject({
+        code: 'DEV_DETACH_APP_NOT_ATTACHED',
+        data: { pid: JSON.parse(first.stdout).pid },
+      });
+
+      const stop = await executeAgentCliAsync(projectRoot, ['dev:stop', '--eas', '--json'], {
+        env,
+      });
+      expect(JSON.parse(stop.stdout)).toMatchObject({
+        stopped: true,
+        session: { id: 'sess-e2e-started', stopped: true },
+      });
+    } finally {
+      await cleanUpAsync(projectRoot, ['--eas']);
+    }
+  });
+
   it('an EAS re-run on a running server waits for the app only with --wait-ready', async () => {
     const projectRoot = await setupAsync('go-app');
     await writeCloudSessionFileAsync(projectRoot, 'sess-e2e');

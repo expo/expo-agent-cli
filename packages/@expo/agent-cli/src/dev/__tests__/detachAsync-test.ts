@@ -809,6 +809,35 @@ describe('the EAS session under --wait-ready', () => {
     expect(Date.now()).toBeLessThan(210_000);
   });
 
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — an explicit wait budget.
+  it.each([
+    { tunnelUp: true, timeout: '70s', endsAt: 70_000 },
+    { tunnelUp: false, timeout: '10s', endsAt: 10_000 },
+  ])(
+    'ends each wait at one --timeout $timeout (tunnelUp=$tunnelUp)',
+    async ({ tunnelUp, timeout, endsAt }) => {
+      if (!tunnelUp) vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
+      // Metro spends a part of the budget, so a session wait with its own budget ends later.
+      vi.mocked(waitForBundlerReadyAsync).mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        return readiness();
+      });
+
+      const error = await start([...EAS_WAIT, '--timeout', timeout]);
+
+      expect(error).toMatchObject({ code: 'DEV_DETACH_SESSION_PENDING', exitCode: 22 });
+      expect(error.suggestedCommand).toContain(`--timeout ${timeout}`);
+      expect(Date.now()).toBeGreaterThanOrEqual(endsAt);
+      expect(Date.now()).toBeLessThan(endsAt + 1_000);
+      const beats = vi
+        .mocked(Log.progress)
+        .mock.calls.filter(([line]) => String(line).startsWith('Still waiting'));
+      expect(beats).toEqual(
+        endsAt > 60_000 ? [['Still waiting for the detached run (60 s of 70 s).']] : []
+      );
+    }
+  );
+
   it("reports the child's exit when it dies while the session starts", async () => {
     setTimeout(() => vi.mocked(isProcessAlive).mockReturnValue(false), 1_000);
 

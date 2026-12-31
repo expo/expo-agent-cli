@@ -8,7 +8,6 @@ import * as Log from '../log';
 import { rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
-import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { parseDetachedChildPid } from './childVerdict';
 import { readDetachedLogSync } from './logFile';
@@ -91,7 +90,7 @@ export async function waitForEasSessionAsync(
     knownId,
     hasExited,
     callerArgv,
-    timeoutMs = env.AGENT_CLI_EAS_SESSION_WAIT_MS,
+    timeoutMs,
   }: {
     platform: NativePlatform;
     lock: DevServerLockInfo;
@@ -100,7 +99,7 @@ export async function waitForEasSessionAsync(
     knownId: string | null;
     hasExited: () => boolean;
     callerArgv: readonly string[];
-    timeoutMs?: number;
+    timeoutMs: number;
   }
 ): Promise<string | null> {
   const check = async () => {

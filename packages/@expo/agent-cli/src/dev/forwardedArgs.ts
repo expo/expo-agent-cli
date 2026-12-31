@@ -81,22 +81,33 @@ export function buildsBeforeServing(command: string | undefined): boolean {
 }
 
 /**
+ * The last value of a flag, and the options without it. Reads only before `--`. The value is
+ * undefined for a flag that was not passed, and null for one that ends the options.
+ */
+export function takeValueFlag(
+  args: readonly string[],
+  names: readonly string[]
+): { value: string | null | undefined; rest: string[] } {
+  const separator = args.indexOf('--');
+  const own = separator >= 0 ? args.slice(0, separator) : args;
+  const rest: string[] = [];
+  let value: string | null | undefined;
+  for (let index = 0; index < own.length; index++) {
+    const arg = own[index]!;
+    const equals = arg.indexOf('=');
+    if (names.includes(arg)) value = own[++index] ?? null;
+    else if (equals >= 0 && names.includes(arg.slice(0, equals))) value = arg.slice(equals + 1);
+    else rest.push(arg);
+  }
+  return { value, rest: separator >= 0 ? [...rest, ...args.slice(separator)] : rest };
+}
+
+/**
  * The options without `--port`, which `dev` sets itself on every step that serves. Only before
  * `--`, as `resolvePort` reads it.
  */
 export function withoutPortArgs(args: readonly string[]): string[] {
-  const separator = args.indexOf('--');
-  const own = separator >= 0 ? args.slice(0, separator) : args;
-  const rest: string[] = [];
-  for (let index = 0; index < own.length; index++) {
-    const arg = own[index]!;
-    if (arg === '--port' || arg === '-p') {
-      index++;
-    } else if (!/^(--port|-p)=/.test(arg)) {
-      rest.push(arg);
-    }
-  }
-  return separator >= 0 ? [...rest, ...args.slice(separator)] : rest;
+  return takeValueFlag(args, ['--port', '-p']).rest;
 }
 
 /** Step arguments with `--port <port>` before any `--`, replacing any port they already name. */

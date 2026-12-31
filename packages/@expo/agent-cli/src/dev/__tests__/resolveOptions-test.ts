@@ -34,7 +34,38 @@ describe(resolveDevOptions, () => {
     callerArgv: expect.any(Array),
     detachedChild: false,
     port: null,
+    timeoutMs: null,
   };
+
+  it.each([
+    { flags: ['--timeout', '20m'], timeoutMs: 1_200_000 },
+    { flags: ['--timeout=20m'], timeoutMs: 1_200_000 },
+    // The child reads its budget as an integer, and 8.2 * 60_000 is 491999.99999999994.
+    { flags: ['--timeout', '8.2m'], timeoutMs: 492_000 },
+  ])('keeps $flags out of Expo and the detached child', ({ flags, timeoutMs }) => {
+    const argv = ['--ios', '--detach', '--wait-ready', '--clear'];
+    expect(resolveDevOptions([...argv, ...flags])).toMatchObject({
+      timeoutMs,
+      detachTimeoutMs: timeoutMs,
+      expoArgs: ['--clear'],
+      detachArgv: argv,
+      callerArgv: [...argv, ...flags],
+    });
+  });
+
+  it.each([
+    { argv: ['--ios', '--timeout', '20m'] },
+    { argv: ['--ios', '--detach', '--timeout=20m'] },
+    { argv: ['--ios', '--detach', '--wait-ready', '--timeout'] },
+    { argv: ['--ios', '--timeout', '--detach', '--wait-ready'] },
+    { argv: ['--ios', '--detach', '--wait-ready', '--timeout=0'] },
+    { argv: ['--ios', '--detach', '--wait-ready', '--timeout=20min'] },
+  ])('refuses an unusable timeout ($argv)', ({ argv }) => {
+    expect(errorOf(argv)).toMatchObject({
+      code: 'BAD_ARGS',
+      message: expect.stringContaining('--timeout'),
+    });
+  });
 
   it.each([
     [['--web', '--port', '8082'], { platform: 'web', expoArgs: ['--web'], port: 8082 }],
