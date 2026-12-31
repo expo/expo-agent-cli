@@ -36,6 +36,7 @@ import {
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { installStubXcrunAsync } from './installedAppStubs';
+import { installEnvFingerprintStubAsync } from './statusFixtures';
 
 /** The `--port` that `dev` puts on every step that serves. Its value is whatever this machine has free. */
 const PORT_ARGS = ['--port', expect.stringMatching(/^\d+$/)];
@@ -1127,6 +1128,8 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
       ...easRunEnv(projectRoot, await freePortAsync()),
       STUB_EXPO_TARGETS: '[]',
       STUB_SIM_START_DELAY_MS: '6000',
+      // A busy Metro answers late, and a spent budget must not call it dead.
+      STUB_EXPO_LIST_DELAY_MS: '500',
     };
     const args = ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--json'];
     try {
@@ -1153,6 +1156,34 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
         stopped: true,
         session: { id: 'sess-e2e-started', stopped: true },
       });
+    } finally {
+      await cleanUpAsync(projectRoot, ['--eas']);
+    }
+  });
+
+  // A run that plans holds no named lock, so a command that returns now leaves a run that dev:stop
+  // cannot find, and that starts a session later.
+  it('a timed EAS start waits until its run has a name, so dev:stop --eas finds the run', async () => {
+    const hash = '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567';
+    const projectRoot = await setupAsync('dev-client-fresh-app');
+    await installEnvFingerprintStubAsync(projectRoot);
+    const env = {
+      ...easRunEnv(projectRoot, await freePortAsync()),
+      STUB_FINGERPRINT_HASH: hash,
+      STUB_EAS_BUILDS: finishedEasBuild('matching-build', hash),
+      STUB_FP_DELAY_IF_EXISTS: projectRoot,
+      STUB_FP_DELAY_MS: '5000',
+    };
+    const args = ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--timeout', '2s', '--json'];
+    try {
+      const start = await executeAgentCliAsync(projectRoot, args, { env, reject: false });
+      expect(start.stderr).toContain('The --timeout budget ended');
+      expect(JSON.parse(start.stdout).error.code, start.all).toBe('DEV_DETACH_NOT_READY');
+
+      const stop = await executeAgentCliAsync(projectRoot, ['dev:stop', '--eas', '--json'], {
+        env,
+      });
+      expect(JSON.parse(stop.stdout).stopped).toBe(true);
     } finally {
       await cleanUpAsync(projectRoot, ['--eas']);
     }

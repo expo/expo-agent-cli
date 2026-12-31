@@ -82,6 +82,7 @@ export interface DevOptions {
   waitReady: boolean;
   /** `--timeout`: one budget for all the waits of `--wait-ready`. Null: each wait has its own. */
   timeoutMs: number | null;
+  /** The time that the detached child gets to name its run on the lock. A short `--timeout` keeps it. */
   detachTimeoutMs: number;
   /** The child's command line. The resolver stays the one place that reads argv. */
   detachArgv: string[];
@@ -209,7 +210,7 @@ export function resolveDevOptions(
     detach,
     waitReady,
     timeoutMs,
-    detachTimeoutMs: timeoutMs ?? env.AGENT_CLI_DETACH_TIMEOUT_MS,
+    detachTimeoutMs: Math.max(timeoutMs ?? 0, env.AGENT_CLI_DETACH_TIMEOUT_MS),
     detachArgv: untimedArgv,
     callerArgv: callerArgvOf(argv, detachedChild),
     detachedChild,

@@ -11,12 +11,15 @@ export function reportWaitEachMinute(startedAt: number, timeoutMs: number) {
   }, 60_000).unref();
 }
 
-/** Say at the deadline that an open on EAS outlasts it. The caller clears the timeout. */
-export function reportOpenPastDeadline(remainingMs: number) {
+/**
+ * Say at the deadline that the command continues: it started a run or an EAS session that has no
+ * lock or binding yet, so `dev:stop` cannot find it. The caller clears the timeout.
+ */
+export function reportPastDeadline(remainingMs: number) {
   return setTimeout(
     () =>
       Log.progress(
-        'The --timeout budget ended while this command opens the app on EAS. It finishes the open first, because a session start that is cut off can leave a session that bills and that "dev:stop --eas" does not find.'
+        'The --timeout budget ended. This command started a run or an EAS session that "dev:stop" cannot find yet, so it continues until "dev:stop" can.'
       ),
     remainingMs
   );

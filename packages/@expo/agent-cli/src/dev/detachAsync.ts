@@ -46,7 +46,7 @@ import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
-import { reportOpenPastDeadline, reportWaitEachMinute } from './detachTimeout';
+import { reportPastDeadline, reportWaitEachMinute } from './detachTimeout';
 import { currentTunnelUrlAsync, TUNNEL_URL_WAIT_MS, waitForTunnelUrlAsync } from './detachTunnel';
 import {
   childOpensPlatform,
@@ -197,7 +197,7 @@ export async function devDetachAsync(
     projectRoot,
     options,
     startedAt,
-    readyBy: startedAt + options.detachTimeoutMs,
+    readyBy: startedAt + (options.timeoutMs ?? options.detachTimeoutMs),
     smokePlatform,
     print,
     printLogPath,
@@ -450,7 +450,7 @@ async function reopenForRunningAsync(
   tunnelUrl: string | null
 ) {
   const { projectRoot, options } = context;
-  const late = options.timeoutMs == null ? undefined : reportOpenPastDeadline(remainingMs(context));
+  const late = reportLateReturn(context);
   try {
     return await reopenEasAsync(projectRoot, options, lock, tunnelUrl);
   } finally {
@@ -524,9 +524,15 @@ function remainingMs({ readyBy }: DetachContext): number {
   return Math.max(0, readyBy - Date.now());
 }
 
+function reportLateReturn(context: DetachContext) {
+  return context.options.timeoutMs == null ? undefined : reportPastDeadline(remainingMs(context));
+}
+
+const APP_READ_MIN_MS = 2000;
+
 /** The time that a wait after the dev-server wait gets: its own budget, or the rest of `--timeout`. */
-function waitBudgetMs(context: DetachContext, ownBudgetMs: number): number {
-  return context.options.timeoutMs == null ? ownBudgetMs : remainingMs(context);
+function waitBudgetMs(context: DetachContext, ownBudgetMs: number, minMs = 0): number {
+  return context.options.timeoutMs == null ? ownBudgetMs : Math.max(minMs, remainingMs(context));
 }
 
 async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRun> {
@@ -549,9 +555,11 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   const { hasExited } = child;
   if (printLogPath) printDetachedLogPath(projectRoot);
   const stopRelay = printLogPath ? relayChildWait(child.logFile) : () => {};
+  const late = reportLateReturn(beforeLock);
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {
     startedAt,
     readyBy,
+    nameBy: startedAt + options.detachTimeoutMs,
     hasExited,
     onSharedBuildWait: beforeLock.onSharedBuildWait,
     // Another run's lock ends the wait at once, before its build budget can run out here.
@@ -561,7 +569,10 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
       child.releaseLog();
       throw error;
     })
-    .finally(stopRelay);
+    .finally(() => {
+      clearTimeout(late);
+      stopRelay();
+    });
   // A build moved the deadline of the waits after it.
   const context = { ...beforeLock, readyBy: wait.readyBy };
   if ('lock' in wait && wait.lock.pid !== child.pid) {
@@ -760,7 +771,8 @@ async function appWaitAsync(
   const result = await waitForDevAppAsync(context.projectRoot, {
     lock,
     opened,
-    budgetMs: waitBudgetMs(context, env.AGENT_CLI_DEV_APP_WAIT_MS),
+    // A spent budget still gets one fair read, or a busy Metro looks dead.
+    budgetMs: waitBudgetMs(context, env.AGENT_CLI_DEV_APP_WAIT_MS, APP_READ_MIN_MS),
     stillWanted,
   });
   if ('gone' in result) throw await serverGoneAsync(result.gone);
