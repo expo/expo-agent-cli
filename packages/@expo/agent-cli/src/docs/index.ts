@@ -1,5 +1,4 @@
 // @ref llp/0030-local-docs.rfc.md §Commands
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -81,12 +80,10 @@ export const docsSearchHelp: CommandHelp = {
 export const agentCliDocsSync: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
-      '--help': Boolean,
       '--json': Boolean,
       '--sdk': String,
       '--force': Boolean,
       '--no-followups': Boolean,
-      '-h': '--help',
     },
     {
       argv,
@@ -95,10 +92,6 @@ export const agentCliDocsSync: Command = async (argv) => {
       strayHint: `to search the docs for it, run "${PROGRAM_PREFIX} docs:search <query>".`,
     }
   );
-  if (args['--help']) {
-    return printCommandHelp(docsSyncHelp);
-  }
-
   const { runDocsSyncAsync } = require('./docsAsync') as typeof import('./docsAsync');
   await runDocsSyncAsync({
     sdkFlag: args['--sdk'],
@@ -112,20 +105,14 @@ export const agentCliDocsSync: Command = async (argv) => {
 export const agentCliDocsSearch: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
-      '--help': Boolean,
       '--json': Boolean,
       '--sdk': String,
       '--regex': Boolean,
       '--limit': String,
       '--no-followups': Boolean,
-      '-h': '--help',
     },
     { argv, command: 'docs:search', positionalArgs: 'own' }
   );
-  if (args['--help']) {
-    return printCommandHelp(docsSearchHelp);
-  }
-
   const { runDocsSearchAsync } = require('./docsAsync') as typeof import('./docsAsync');
   await runDocsSearchAsync({
     query: args._.join(' '),

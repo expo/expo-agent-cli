@@ -9,11 +9,9 @@
 // fixtures name throughout, and moving it would rewrite a hundred references to say nothing new.
 // (`src/build/` was never available — the repository's `.gitignore` has `/packages/**/build/`.)
 
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 import { easCommandPrefix } from '../utils/easCli';
 import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 
@@ -72,28 +70,7 @@ export const inspectBuildLogHelp: CommandHelp = {
 };
 
 export const agentCliInspectBuildLog: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The rest is resolved by `resolveExplainOptions`, which reports a bad flag as a
-      // CommandError.
-      permissive: true,
-      command: 'inspect:build-log',
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(inspectBuildLogHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli inspect:build-log -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli inspect:build-log -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveExplainOptions } =

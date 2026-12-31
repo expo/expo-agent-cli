@@ -13,11 +13,10 @@ describe(assertKnownDevFlags, () => {
     ...['--plan', '--json', '--detach', '--wait-ready', '--no-agent-skills', '--no-followups'].map(
       (flag) => [[flag]]
     ),
-    [['--help']],
-    [['-h']],
     ...EXPO_START_FLAGS.map((flag) => [[flag]]),
     [['--port=8082']],
     [['--port', '8082']],
+    [['--port', '-1']],
     [['--tunnel']],
     [['--tunnel', '--go']],
     [['--host', 'tunnel']],
@@ -43,6 +42,7 @@ describe(assertKnownDevFlags, () => {
 
   it.each([
     [['--bogus=1'], /--bogus/],
+    [['--ios', '-1'], /-1/],
     [['--tail'], /dev:logs/],
   ])(`refuses %j and names %s`, (argv, message) => {
     expect(() => assertKnownDevFlags(argv)).toThrow(message);

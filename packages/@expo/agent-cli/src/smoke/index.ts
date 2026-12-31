@@ -1,8 +1,7 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs, DURATION_HELP_NOTE, DURATION_METAVAR } from '../utils/args';
+import { DURATION_HELP_NOTE, DURATION_METAVAR } from '../utils/args';
 import { SMOKE_ALWAYS_PHASE_IDS, SMOKE_CONDITIONAL_PHASE_IDS } from './types';
 
 export const smokeHelp: CommandHelp = {
@@ -90,25 +89,7 @@ export const smokeHelp: CommandHelp = {
 };
 
 export const agentCliSmoke: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      '--help': Boolean,
-      '-h': '--help',
-    },
-    {
-      argv,
-      // `resolveSmokeOptions` owns the other flags and the positional arguments, and their errors.
-      permissive: true,
-      command: 'smoke',
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(smokeHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli smoke -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli smoke -h` does not load them.
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =
     require('../project/expoApp') as typeof import('../project/expoApp');

@@ -169,8 +169,8 @@ carries it on `candidates[].handler`. With no candidate carrying the prop the an
 `no-handler`, naming both how many elements there are and that none of them takes the
 action. `ambiguous` is still the answer when some of them do.
 
-A pre-scan of the caller's argv catches `--index` and `--max-nodes` values matching
-`/^-\d/`. For every other flag a leading `-` really does start an option.
+A negative `--index` or `--max-nodes` is refused for its value
+([[0010-agent-conventions]] §The `--json` error envelope).
 
 ## What `--verify` claims
 

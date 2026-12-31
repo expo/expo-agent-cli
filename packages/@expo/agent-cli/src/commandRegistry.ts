@@ -28,8 +28,8 @@ export type CommandLoader = () => Promise<Command>;
  * Loads one command's help spec on demand.
  *
  * Separate from {@link CommandLoader} and pointing at the same module: the spec is data
- * (`src/help/types.ts`), so the template test can load every one of them and check the sections
- * without running a command or spawning a process. Required on every entry, so a new command
+ * (`src/help/types.ts`), so the launcher and `help` print it without running the command, and the
+ * template test can check the sections of every one of them. Required on every entry, so a new command
  * cannot ship with a `--help` that is whatever its author felt like writing.
  */
 export type HelpLoader = () => Promise<CommandHelp>;
@@ -404,7 +404,7 @@ export const forwardedCommands: string[] = [
 /** What one argv resolved to. Every case is something `cli.ts` can act on without deciding again. */
 export type CommandResolution =
   /** A command of this CLI, with the arguments it owns. */
-  | { kind: 'command'; name: string; argv: string[]; load: CommandLoader }
+  | { kind: 'command'; name: string; argv: string[]; load: CommandLoader; help: HelpLoader }
   /** A bare group, or a group asked for help: print its actions and exit 0. */
   | { kind: 'group-help'; group: string }
   /** A known group with an action it does not have: the listing, plus an error. */
@@ -462,6 +462,7 @@ export function resolveCommand(command: string, argv: string[]): CommandResoluti
             name: `${groupName}:${action}`,
             argv,
             load: target.load,
+            help: target.help,
           }
         : { kind: 'unknown-action', group: groupName, action };
     }
@@ -485,6 +486,7 @@ export function resolveCommand(command: string, argv: string[]): CommandResoluti
         name: `${command}:${next}`,
         argv: argv.slice(1),
         load: target.load,
+        help: target.help,
       };
     }
     // `@expo/agent-cli <group> --help` is about the group, so it lists the actions instead of running one.
@@ -498,17 +500,19 @@ export function resolveCommand(command: string, argv: string[]): CommandResoluti
         ? { kind: 'group-help', group: command }
         : { kind: 'flags-without-action', group: command, flags: argv };
     }
+    const target = group.actions[group.defaultAction]!;
     return {
       kind: 'command',
       name: `${command}:${group.defaultAction}`,
       argv,
-      load: group.actions[group.defaultAction]!.load,
+      load: target.load,
+      help: target.help,
     };
   }
 
   const entry = topLevelCommands[command];
   if (entry) {
-    return { kind: 'command', name: command, argv, load: entry.load };
+    return { kind: 'command', name: command, argv, load: entry.load, help: entry.help };
   }
 
   const aliased = commandAliases[command];

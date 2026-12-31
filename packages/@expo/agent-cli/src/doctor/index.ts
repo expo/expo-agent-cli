@@ -1,4 +1,3 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -40,20 +39,13 @@ export const agentCliDoctorCheck: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--json': Boolean,
       '--no-followups': Boolean,
-      // Aliases
-      '-h': '--help',
     },
     { argv, command: 'doctor:check', positionalArgs: 'none' }
   );
 
-  if (args['--help']) {
-    return printCommandHelp(doctorCheckHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli doctor:check -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli doctor:check -h` does not load them.
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — this command acts on the app, so it stops in a
   // directory that holds no app rather than planning work against whatever is there.
   const { assertDependenciesInstalledSync, findUpExpoAppRootOrAssert } =

@@ -1,12 +1,10 @@
 import packageJson from '../../../package.json';
-import { printCommandHelp } from '../../help/format';
 import { recordCommand } from '../../telemetry';
 import { isTelemetryDisabled } from '../../utils/env';
 import { agentCliFeedback } from '..';
 import { createFeedbackMetadataAsync, getSession, sendFeedbackAsync } from '../feedbackAsync';
 import type { CliFeedbackMetadata } from '../types';
 
-vi.mock('../../help/format', () => ({ printCommandHelp: vi.fn() }));
 vi.mock('../../telemetry', () => ({ recordCommand: vi.fn() }));
 vi.mock('../feedbackAsync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../feedbackAsync')>()),
@@ -142,20 +140,6 @@ it.each([
 ])('rejects invalid feedback before telemetry or submission: $argv', async ({ argv }) => {
   await expect(agentCliFeedback(argv)).rejects.toMatchObject({ code: 'FEEDBACK_ERROR' });
 
-  expect(createFeedbackMetadataAsync).not.toHaveBeenCalled();
-  expect(recordCommand).not.toHaveBeenCalled();
-  expect(sendFeedbackAsync).not.toHaveBeenCalled();
-});
-
-it('does not record or submit feedback when help exits', async () => {
-  const helpExit = new Error('help exited');
-  vi.mocked(printCommandHelp).mockImplementation(() => {
-    throw helpExit;
-  });
-
-  await expect(agentCliFeedback(['--help'])).rejects.toBe(helpExit);
-
-  expect(printCommandHelp).toHaveBeenCalledOnce();
   expect(createFeedbackMetadataAsync).not.toHaveBeenCalled();
   expect(recordCommand).not.toHaveBeenCalled();
   expect(sendFeedbackAsync).not.toHaveBeenCalled();

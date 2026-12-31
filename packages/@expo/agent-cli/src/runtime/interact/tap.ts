@@ -1,9 +1,7 @@
 // @ref llp/0018-interaction-commands.rfc.md
-import { printCommandHelp } from '../../help/format';
 import type { CommandHelp } from '../../help/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import type { Command } from '../../types';
-import { assertWithOptionsArgs } from '../../utils/args';
 
 export const runtimeTapHelp: CommandHelp = {
   command: 'runtime:tap',
@@ -91,27 +89,7 @@ export const runtimeTapHelp: CommandHelp = {
 };
 
 export const agentCliRuntimeTap: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options are resolved by `resolveTapOptions`, which also reads the testID.
-      permissive: true,
-      command: 'runtime:tap',
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(runtimeTapHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli runtime:tap -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli runtime:tap -h` does not load them.
   const { findUpProjectRootOrCwd } =
     require('../../utils/findUp') as typeof import('../../utils/findUp');
   const { resolveTapOptions } = require('./resolveOptions') as typeof import('./resolveOptions');

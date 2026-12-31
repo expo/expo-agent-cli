@@ -44,23 +44,9 @@ describe(resolveTreeOptions, () => {
   });
 
   it.each([['0'], ['-4'], ['many'], ['1.5']])(`refuses --max-nodes %p`, (value) => {
-    expect(() => resolveTreeOptions(['--max-nodes', value])).toThrow(/--max-nodes/);
-  });
-
-  // @ref llp/0018 §Eight shipped decisions — friction run 7, F73. A value starting with `-` is a value the
-  // argument parser reads as the next option, so the flag arrived with nothing after it and was
-  // reported that way: "there was no next argument" about an argument that was right there.
-  it.each([['-4'], ['-1']])(
-    `says what --max-nodes %p was, rather than that it was missing`,
-    (value) => {
-      expect(() => resolveTreeOptions(['--max-nodes', value])).toThrow(
-        new RegExp(`--max-nodes must be a whole number of 1 or more, but got ${value}`)
-      );
-    }
-  );
-
-  it(`still reports a --max-nodes with nothing after it as missing`, () => {
-    expect(() => resolveTreeOptions(['--max-nodes'])).toThrow(/with nothing after it/);
+    expect(() => resolveTreeOptions(['--max-nodes', value])).toThrow(
+      `--max-nodes must be a whole number of 1 or more, but got ${value}.`
+    );
   });
 
   // @ref llp/0018-interaction-commands.rfc.md §Must not lose — fiber depth on a real screen is 152, and every visible element
@@ -115,16 +101,8 @@ describe(resolveTapOptions, () => {
   });
 
   it.each([['-1'], ['two'], ['1.5']])(`refuses --index %p`, (value) => {
-    expect(() => resolveTapOptions(['row', '--index', value])).toThrow(/--index/);
-  });
-
-  // @ref llp/0018 §Eight shipped decisions — friction run 7, F73.
-  it(`says --index -1 is out of range, not that it was passed nothing`, () => {
-    expect(() => resolveTapOptions(['row', '--index', '-1'])).toThrow(
-      /--index must be a whole number of 0 or more, but got -1/
-    );
-    expect(() => resolveTypeOptions(['abc', '--testID', 'row', '--index', '-1'])).toThrow(
-      /but got -1/
+    expect(() => resolveTapOptions(['row', '--index', value])).toThrow(
+      `--index must be a whole number of 0 or more, but got ${value}.`
     );
   });
 

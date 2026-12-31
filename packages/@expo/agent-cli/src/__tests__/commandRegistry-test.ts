@@ -75,6 +75,7 @@ describe(resolveCommand, () => {
       name: 'status',
       argv: ['--json'],
       load: expect.any(Function),
+      help: expect.any(Function),
     });
   });
 
@@ -403,6 +404,7 @@ describe(resolveCommand, () => {
       name: 'install',
       argv: ['expo-camera'],
       load: topLevelCommands.install!.load,
+      help: topLevelCommands.install!.help,
     });
     expect(forwardedCommands).not.toContain('add');
   });

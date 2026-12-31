@@ -1,9 +1,7 @@
 // @ref llp/0018-interaction-commands.rfc.md
-import { printCommandHelp } from '../../help/format';
 import type { CommandHelp } from '../../help/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import type { Command } from '../../types';
-import { assertWithOptionsArgs } from '../../utils/args';
 
 export const runtimeTreeHelp: CommandHelp = {
   command: 'runtime:tree',
@@ -75,29 +73,7 @@ export const runtimeTreeHelp: CommandHelp = {
 };
 
 export const agentCliRuntimeTree: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options are resolved by `resolveTreeOptions`.
-      permissive: true,
-      command: 'runtime:tree',
-      // The permissive parse puts unrecognized options into `_`, so this command's own resolver is
-      // what rejects a stray argument (llp/0010 §Registry rules, rule d).
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(runtimeTreeHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli runtime:tree -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli runtime:tree -h` does not load them.
   const { findUpProjectRootOrCwd } =
     require('../../utils/findUp') as typeof import('../../utils/findUp');
   const { resolveTreeOptions } = require('./resolveOptions') as typeof import('./resolveOptions');

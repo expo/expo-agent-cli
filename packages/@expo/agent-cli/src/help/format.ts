@@ -11,11 +11,11 @@
 // can I pass, what does a real invocation look like, what do I run after it, and what comes back
 // under `--json`. `Notes` is last because it is the part that varies.
 
-import { commandSummary } from '../commandRegistry';
+import { commandGroups, commandSummary } from '../commandRegistry';
 import { EXIT_OK } from '../exitCodes';
-import { setFeedbackOfferSubject } from '../feedback/offer';
 import * as Log from '../log';
 import { color } from '../utils/color';
+import { formatGroupHelp } from './listing';
 import { ON_RAMP_FOOTER } from './onRamp';
 import type { CommandHelp } from './types';
 
@@ -113,9 +113,15 @@ function section(title: string, body: string[]): string[] {
   ];
 }
 
-/** Print the requested help and return success without offering feedback. */
+/** Print the requested help and return success. */
 export function printCommandHelp(help: CommandHelp): typeof EXIT_OK {
-  setFeedbackOfferSubject(null);
   Log.log(renderCommandHelp(help.command, help));
   return EXIT_OK;
+}
+
+/** Print the actions of a group, and the help of the action that its bare name runs, if it has one. */
+export async function printGroupHelp(group: string): Promise<typeof EXIT_OK> {
+  const { actions, defaultAction } = commandGroups[group]!;
+  Log.log(formatGroupHelp(group));
+  return defaultAction ? printCommandHelp(await actions[defaultAction]!.help()) : EXIT_OK;
 }

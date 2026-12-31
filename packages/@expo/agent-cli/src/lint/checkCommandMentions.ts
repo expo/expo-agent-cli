@@ -28,7 +28,7 @@ import {
 } from './commandMentions';
 
 /**
- * Options that belong to the launcher rather than to any command.
+ * Options that belong to the launcher rather than to any command, so each command takes them.
  *
  * `npx @expo/agent-cli --help` is a correct command line with no command in it, so the resolution rules
  * never see it.
@@ -186,7 +186,7 @@ export function checkCommandMentions(
     }
     if (resolution.kind === 'command') {
       const spec = flagSpecs.get(resolution.name);
-      if (spec && !spec.forwardsUnknownFlags) {
+      if (spec) {
         summary.optionsChecked++;
         problems.push(...checkOptions(subject, resolution.name, resolution.argv, spec));
       }
@@ -288,7 +288,7 @@ function checkOptions(
   spec: CommandFlagSpec
 ): MentionProblem[] {
   const problems: MentionProblem[] = [];
-  const accepted = new Set(spec.flags);
+  const accepted = new Set([...spec.flags, ...LAUNCHER_OPTIONS]);
   // Everything after a `--` belongs to another tool verbatim, exactly as the commands read it.
   const separator = argv.indexOf('--');
   const own = separator >= 0 ? argv.slice(0, separator) : argv;

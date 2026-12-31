@@ -14,9 +14,8 @@ const FLAGS = new Map<string, CommandFlagSpec>([
     'dev:stop',
     {
       command: 'dev:stop',
-      flags: ['--json', '--timeout', '--help'],
+      flags: ['--json', '--timeout'],
       valueFlags: ['--timeout'],
-      forwardsUnknownFlags: false,
       positionalArgs: 'own',
     },
   ],
@@ -24,20 +23,9 @@ const FLAGS = new Map<string, CommandFlagSpec>([
     'typecheck',
     {
       command: 'typecheck',
-      flags: ['--json', '--project', '--help'],
+      flags: ['--json', '--project'],
       valueFlags: ['--project'],
-      forwardsUnknownFlags: false,
       positionalArgs: 'none',
-    },
-  ],
-  [
-    'start',
-    {
-      command: 'start',
-      flags: ['--help'],
-      valueFlags: [],
-      forwardsUnknownFlags: true,
-      positionalArgs: 'own',
     },
   ],
 ]);
@@ -118,16 +106,12 @@ describe('rule 2 — the options exist on the command', () => {
     expect(check(`const x = 'npx @expo/agent-cli dev:stop --tail=40';`)).toHaveLength(1);
   });
 
-  it(`says nothing about a command that forwards what it does not own`, () => {
+  it(`says nothing about a command with no schema, because it forwards what it does not own`, () => {
     expect(check(`const x = 'npx @expo/agent-cli start --tunnel --web';`)).toEqual([]);
   });
 
   it(`says nothing about what follows a -- separator, which belongs to another tool`, () => {
     expect(check(`const x = 'npx @expo/agent-cli start -- --web --port 8082';`)).toEqual([]);
-  });
-
-  it(`says nothing about a command whose schema this scan could not read`, () => {
-    expect(check(`const x = 'npx @expo/agent-cli navigate /notes --scheme myapp';`)).toEqual([]);
   });
 });
 

@@ -1,4 +1,3 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
@@ -81,7 +80,6 @@ export const agentCliStatus: Command = async (argv) => {
   const args = assertWithOptionsArgs(
     {
       // Types
-      '--help': Boolean,
       '--json': Boolean,
       '--assert': String,
       '--build': String,
@@ -90,17 +88,11 @@ export const agentCliStatus: Command = async (argv) => {
       '--dev-server-url': String,
       '--no-followups': Boolean,
       '--no-fingerprint-cache': Boolean,
-      // Aliases
-      '-h': '--help',
     },
     { argv, command: 'status', positionalArgs: 'none' }
   );
 
-  if (args['--help']) {
-    return printCommandHelp(statusHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli status -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli status -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
   const { resolveDevServerUrlFlag } =

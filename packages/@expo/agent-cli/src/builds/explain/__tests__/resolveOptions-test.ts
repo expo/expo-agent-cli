@@ -181,14 +181,8 @@ describe('--context', () => {
     });
   });
 
-  it.each(['lots', '4:', '1:2:3', ''])('refuses %p', (value) => {
+  it.each(['lots', '4:', '1:2:3', '', '-3'])('refuses %p', (value) => {
     expect(() => resolveExplainOptions(['--context', value], PIPED)).toThrow(/is not a line count/);
-  });
-
-  it('refuses a negative, which the parser sees as another flag', () => {
-    // `arg` reads `-3` as an option, so this arrives as "--context had no value" rather than as a
-    // bad line count. Both are `BAD_ARGS` and both name `--context`, which is what a reader needs.
-    expect(() => resolveExplainOptions(['--context', '-3'], PIPED)).toThrow(/--context/);
   });
 });
 

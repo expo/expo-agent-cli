@@ -1,8 +1,6 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 
 export const navigateHelp: CommandHelp = {
   command: 'navigate',
@@ -82,30 +80,7 @@ export const navigateHelp: CommandHelp = {
 };
 
 export const agentCliNavigate: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options are resolved by `resolveNavigateOptions`.
-      permissive: true,
-      command: 'navigate',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(navigateHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli navigate -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli navigate -h` does not load them.
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — this command acts on the app, so it stops in a
   // directory that holds no app rather than planning work against whatever is there.
   const { findUpExpoAppRootOrAssert } =

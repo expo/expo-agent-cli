@@ -4,34 +4,26 @@ import arg from 'arg';
 
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { CommandError } from './errors';
-import { argParseError } from './unknownOption';
+import { argParseError, longNameOf } from './unknownOption';
 
 /**
  * What a command does with the arguments that are not options.
  *
  * Stated per command rather than inferred, and with no default, so the type checker asks the
- * question of every command that parses arguments — including the next one somebody writes.
+ * question of every caller of {@link assertWithOptionsArgs} — including the next one somebody writes.
  * A command that drops an argument it has no place for reports success for work the caller did
  * not ask for.
  *
  * @ref llp/0010-agent-conventions.rfc.md §Registry rules
  */
 export type PositionalArgPolicy =
-  /**
-   * This command reads no positional arguments, so one that arrives is a `BAD_ARGS` error.
-   *
-   * Only usable on a non-permissive parse: `arg` puts unrecognized *options* into `_` when
-   * `permissive` is set, and rejecting those as positionals would reject the flags the command's
-   * own resolver goes on to read.
-   */
+  /** This command reads no positional arguments, so one that arrives is a `BAD_ARGS` error. */
   | 'none'
-  /**
-   * This command reads `args._` itself and validates it there, e.g. `navigate <route>`, or hands
-   * the arguments to another CLI that reports its own (`start`).
-   */
+  /** This command reads `args._` itself and validates it there, e.g. `docs:search <query>`. */
   | 'own';
 
-export interface AssertArgsOptions extends arg.Options {
+export interface AssertArgsOptions {
+  argv: string[] | undefined;
   /** The command as a caller types it, e.g. `dev:stop`. Printed by the errors below. */
   command: string;
   /** What this command does with the arguments that are not options. */
@@ -43,60 +35,96 @@ export interface AssertArgsOptions extends arg.Options {
   strayHint?: string;
 }
 
+/** Whether an argument is a negative number, with or without a unit. No option has a digit for a name. */
+export function isNegativeNumber(argument: string | undefined): boolean {
+  return argument != null && /^-\d/.test(argument);
+}
+
+/** Stands before a value while `arg` runs. An argument cannot hold a NUL, so no typed value has one. */
+const VALUE_MARK = '\0';
+
+/**
+ * Mark the values that `arg` reads wrong, so that it takes each one as it is.
+ *
+ * - `--tail -1`: `arg` reads `-1` as an option, unless the option is a `Number`. The options here are
+ *   strings, so that an error can quote the value as typed.
+ * - `--message=<text>`: `arg` drops the text after the first line.
+ */
+function markValues(schema: arg.Spec, argv: string[]): string[] {
+  const marked: string[] = [];
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index]!;
+    if (argument === '--') {
+      return [...marked, ...argv.slice(index)];
+    }
+    const equals = argument.startsWith('--') ? argument.indexOf('=') : -1;
+    const option = equals < 0 ? argument : argument.slice(0, equals);
+    const type = option.startsWith('-') ? schema[longNameOf(schema, option)] : undefined;
+    const takesValue = type != null && type !== Boolean;
+    if (takesValue && equals >= 0) {
+      marked.push(option, VALUE_MARK + argument.slice(equals + 1));
+    } else if (takesValue && isNegativeNumber(argv[index + 1])) {
+      marked.push(option, VALUE_MARK + argv[++index]);
+    } else {
+      marked.push(argument);
+    }
+  }
+  return marked;
+}
+
+function withoutMark(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withoutMark);
+  }
+  return typeof value === 'string' ? value.replace(VALUE_MARK, '') : value;
+}
+
+/**
+ * Parse args, and throw a user's mistake as a `CommandError`.
+ *
+ * Thrown, not printed: `reportCmdError` attaches the `cli:error` event, the `Try:` line, the exit
+ * code and the `--json` envelope to what a command throws (llp/0010 §The `--json` error envelope).
+ */
+function parse(schema: arg.Spec, argv: string[], command: string): arg.Result<arg.Spec> {
+  try {
+    const result = arg(schema, { argv: markValues(schema, argv) });
+    return Object.fromEntries(
+      Object.entries(result).map(([name, value]) => [name, withoutMark(value)])
+    ) as arg.Result<arg.Spec>;
+  } catch (error: any) {
+    // Only errors from `arg` that do not start with `ARG_CONFIG_` are user input errors. The rest
+    // are mistakes in this CLI's own schema.
+    // See: https://github.com/vercel/arg/releases/tag/5.0.0
+    if ('code' in error && error.code.startsWith('ARG_') && !error.code.startsWith('ARG_CONFIG_')) {
+      throw argParseError(command, schema, error.message, error.code);
+    }
+    throw error;
+  }
+}
+
 /**
  * Parse args, assert unknown options, and reject the positional arguments the command has no
  * place for.
  *
  * @param schema the `args` schema for parsing the command line arguments.
- * @param options the `arg` options, plus the command's name and its positional-argument policy.
  * @returns processed args object.
  */
 export function assertWithOptionsArgs(
   schema: arg.Spec,
-  options: AssertArgsOptions
+  { argv, command, positionalArgs, strayHint }: AssertArgsOptions
 ): arg.Result<arg.Spec> {
-  const { command, positionalArgs, strayHint, ...argOptions } = options;
-
-  let result: arg.Result<arg.Spec>;
-  try {
-    result = arg(schema, argOptions);
-  } catch (error: any) {
-    // Handle errors caused by user input.
-    // Only errors from `arg`, which does not start with `ARG_CONFIG_` are user input errors.
-    // See: https://github.com/vercel/arg/releases/tag/5.0.0
-    if (
-      !('code' in error) ||
-      !error.code.startsWith('ARG_') ||
-      error.code.startsWith('ARG_CONFIG_')
-    ) {
-      // Not the user's mistake: this CLI's own schema is wrong, and that is a crash.
-      throw error;
-    }
-    // Thrown, not printed and exited: `cli.ts` catches what a command rejects with and runs it
-    // through `reportCmdError`, which is what attaches the `cli:error` event, the `Try:` line, the
-    // exit code and the `--json` envelope. This used to call `Log.exit` with the parser's own
-    // sentence, so a `--json` run printed nothing at all on stdout (llp/0010 §The `--json` error
-    // envelope) [observed — friction run 4, 2026-08-23: `typecheck --json --bogus`].
-    throw argParseError(command, error.message, error.code);
-  }
-
-  // The check runs after the parse and before the command's `--help` branch, so a run with both a
-  // stray argument and `--help` still prints the help — a caller reading the usage is not the one
-  // this protects.
-  if (positionalArgs === 'none' && !result['--help'] && result._.length > 0) {
-    // Thrown, like the parse failure above: a throw ends the command body here, so it never runs
-    // with the argument dropped.
+  const result = parse(schema, argv ?? [], command);
+  if (positionalArgs === 'none' && result._.length > 0) {
     throw strayArgumentError(command, result._, { hint: strayHint });
   }
-
   return result;
 }
 
 /**
  * The error for an argument a command has no place for.
  *
- * Shared by {@link assertWithOptionsArgs} and by the `resolve*Options` functions of the commands
- * that parse permissively, so the one mistake reads the same wherever it is caught.
+ * Shared by {@link assertWithOptionsArgs} and by the `resolve*Options` functions, so the one mistake
+ * reads the same wherever it is caught.
  *
  * @param command the command as a caller types it, e.g. `dev:stop`.
  * @param positional the arguments that were not options, as `arg` collected them.
@@ -137,16 +165,7 @@ export function parseArgsOrThrow(
   argv: string[],
   command: string
 ): arg.Result<arg.Spec> {
-  try {
-    return arg(schema, { argv, permissive: false });
-  } catch (error: any) {
-    // Only errors from `arg` that do not start with `ARG_CONFIG_` are user input errors.
-    // See: https://github.com/vercel/arg/releases/tag/5.0.0
-    if ('code' in error && error.code.startsWith('ARG_') && !error.code.startsWith('ARG_CONFIG_')) {
-      throw argParseError(command, error.message, error.code);
-    }
-    throw error;
-  }
+  return parse(schema, argv, command);
 }
 
 /**

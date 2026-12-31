@@ -1,10 +1,9 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Reloading the app
 // @ref llp/0010-agent-conventions.rfc.md §Other gates, in brief
-import { printCommandHelp } from '../../help/format';
 import type { CommandHelp } from '../../help/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import type { Command } from '../../types';
-import { assertWithOptionsArgs, DURATION_HELP_NOTE, DURATION_METAVAR } from '../../utils/args';
+import { DURATION_HELP_NOTE, DURATION_METAVAR } from '../../utils/args';
 
 export const runtimeReloadHelp: CommandHelp = {
   command: 'runtime:reload',
@@ -90,29 +89,7 @@ export const runtimeReloadHelp: CommandHelp = {
 };
 
 export const agentCliReload: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // The remaining options are resolved by `resolveReloadOptions`.
-      permissive: true,
-      command: 'runtime:reload',
-      // The permissive parse puts unrecognized options into `_`, so this command's own resolver is
-      // what rejects a stray argument (llp/0010 §Registry rules, rule d).
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(runtimeReloadHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli runtime:reload -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli runtime:reload -h` does not load them.
   const { findUpProjectRootOrAssert } =
     require('../../utils/findUp') as typeof import('../../utils/findUp');
   const { resolveReloadOptions } = require('./resolveOptions') as typeof import('./resolveOptions');

@@ -11,24 +11,14 @@ const AGENT_CLI_ONLY_FLAGS = [
 ];
 
 /**
- * The flags `expo install` accepts, in its own order.
+ * The flags `expo install` accepts, in its own order, without `--help`/`-h`.
  *
  * Source of truth: `packages/@expo/cli/src/install/resolveOptions.ts` [observed — 2026-08-23]. A
  * hand-kept list, like `forwardedCommands` in `src/commandRegistry.ts`, and for the same reason:
  * the alternative is finding out that an argument was wrong *after* this command has started
  * rewriting the manifest.
  */
-const EXPO_INSTALL_FLAGS = [
-  '--check',
-  '--dev',
-  '--fix',
-  '--npm',
-  '--pnpm',
-  '--yarn',
-  '--bun',
-  '-h',
-  '--help',
-];
+const EXPO_INSTALL_FLAGS = ['--check', '--dev', '--fix', '--npm', '--pnpm', '--yarn', '--bun'];
 
 /** Which skills to link after the install finishes. */
 export type SyncScope =
@@ -135,11 +125,10 @@ function assertKnownFlags(own: string[]): void {
   if (!unknown) {
     return;
   }
-  const forwarded = EXPO_INSTALL_FLAGS.filter((flag) => flag.startsWith('--') && flag !== '--help');
   throw badArgs(
     [
       `"${unknown}" is not an option of "${PROGRAM_NAME} install", so nothing ran.`,
-      `Why: this command forwards to "expo install", which takes ${forwarded.join(', ')}; the wrapper adds ${AGENT_CLI_ONLY_FLAGS.join(', ')}. "${unknown}" is in neither set.`,
+      `Why: this command forwards to "expo install", which takes ${EXPO_INSTALL_FLAGS.join(', ')}; the wrapper adds ${AGENT_CLI_ONLY_FLAGS.join(', ')}. "${unknown}" is in neither set.`,
       `How: drop it, or hand it to the package manager instead — everything after a "--" separator is forwarded untouched, as in "${PROGRAM_PREFIX} install react -- ${unknown}".`,
     ].join('\n'),
     `${PROGRAM_PREFIX} install --help`

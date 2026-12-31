@@ -229,13 +229,12 @@ describe(resolveDevLogsOptions, () => {
     expect(resolveDevLogsOptions(['--tail', '30']).tail).toBe(30);
   });
 
-  // `-5` reads as a flag, so `--tail` gets no value at all.
   it.each([
     [['--tail', '0'], /--tail must be a whole number/],
     [['--tail', 'lots'], /--tail must be a whole number/],
     [['--tail', '1.5'], /--tail must be a whole number/],
     [['--tail', '999999999'], /--tail must be a whole number/],
-    [['--tail', '-5'], /with nothing after it/],
+    [['--tail', '-5'], /--tail must be a whole number of lines .* but got -5/],
     [['30'], /--tail 30/],
   ])(`rejects %j`, (argv, message) => {
     expect(() => resolveDevLogsOptions(argv)).toThrow(message);

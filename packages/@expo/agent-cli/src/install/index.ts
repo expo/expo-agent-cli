@@ -1,8 +1,6 @@
-import { printCommandHelp } from '../help/format';
 import type { CommandHelp } from '../help/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { Command } from '../types';
-import { assertWithOptionsArgs } from '../utils/args';
 
 export const installHelp: CommandHelp = {
   command: 'install',
@@ -59,30 +57,7 @@ export const installHelp: CommandHelp = {
 };
 
 export const agentCliInstall: Command = async (argv) => {
-  const args = assertWithOptionsArgs(
-    {
-      // Types
-      '--help': Boolean,
-      // Aliases
-      '-h': '--help',
-    },
-    {
-      argv,
-      // Every other option belongs to `expo install` and is forwarded untouched.
-      permissive: true,
-      command: 'install',
-      // The options and the positional arguments are resolved together, per action,
-      // by this command's own `resolve*Options`; a permissive parse cannot tell an
-      // unrecognized flag from a positional argument, so it must not judge either.
-      positionalArgs: 'own',
-    }
-  );
-
-  if (args['--help']) {
-    return printCommandHelp(installHelp);
-  }
-
-  // Load modules after the help prompt so `npx @expo/agent-cli install -h` shows as fast as possible.
+  // Loaded here, so that `npx @expo/agent-cli install -h` does not load them.
   const { forwardedExit } = require('../exitCodes') as typeof import('../exitCodes');
   const { findUpProjectRootOrAssert } =
     require('../utils/findUp') as typeof import('../utils/findUp');
