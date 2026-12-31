@@ -27,6 +27,8 @@ export const VERSION_RETENTION_MS = 60 * 24 * 60 * 60_000;
 const USED_AT_REFRESH_MS = 24 * 60 * 60_000;
 /** Far below the 256 open files a macOS shell allows by default. */
 const READ_CONCURRENCY = 32;
+/** How long Windows can refuse to create `.lock` before the directory counts as not writable. */
+const WINDOWS_LOCK_RETRY_MS = 1000;
 
 export interface ManifestBundle {
   sha256: string;
@@ -133,7 +135,7 @@ export async function acquireDocsLockAsync(
   let waited = false;
 
   for (;;) {
-    if (await createLockFileAsync(dir, file, token)) {
+    if (await createLockFileAsync(dir, file, token, Date.now() + WINDOWS_LOCK_RETRY_MS)) {
       return heldLock(file, token, waited);
     }
     const stat = await fs.promises.stat(file).catch(() => null);
@@ -162,7 +164,12 @@ function lockToken(): string {
 }
 
 /** Whether the exclusive create took the lock. Another holder returns false. */
-async function createLockFileAsync(dir: string, file: string, token: string): Promise<boolean> {
+async function createLockFileAsync(
+  dir: string,
+  file: string,
+  token: string,
+  retryUntil = 0
+): Promise<boolean> {
   try {
     const handle = await fs.promises.open(file, 'wx');
     try {
@@ -174,6 +181,16 @@ async function createLockFileAsync(dir: string, file: string, token: string): Pr
   } catch (error: any) {
     if (error.code === 'EEXIST') {
       return false;
+    }
+    // Windows also answers EPERM while another run deletes the file.
+    if (
+      process.platform === 'win32' &&
+      error.code === 'EPERM' &&
+      error.syscall === 'open' &&
+      Date.now() < retryUntil
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return createLockFileAsync(dir, file, token, retryUntil);
     }
     throw new CommandError(
       'DOCS_CACHE_UNWRITABLE',

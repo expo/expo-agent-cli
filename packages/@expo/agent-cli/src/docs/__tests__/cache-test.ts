@@ -329,6 +329,51 @@ describe(acquireDocsLockAsync, () => {
     expect(lock.waited).toBe(false);
     await lock.release();
   });
+
+  describe('when the create fails with EPERM', () => {
+    const eperm = () =>
+      Object.assign(new Error('EPERM: operation not permitted'), {
+        code: 'EPERM',
+        syscall: 'open',
+      });
+    const realPlatform = process.platform;
+    const setPlatform = (value: NodeJS.Platform) =>
+      Object.defineProperty(process, 'platform', { value, configurable: true });
+
+    afterEach(() => {
+      setPlatform(realPlatform);
+      vi.restoreAllMocks();
+    });
+
+    it('tries again on Windows, where another run can be deleting the lock', async () => {
+      setPlatform('win32');
+      vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(eperm());
+
+      const lock = await acquireDocsLockAsync(makeTempDir());
+
+      expect(lock.waited).toBe(false);
+      await lock.release();
+    });
+
+    it('stops on Windows when the directory stays unwritable', async () => {
+      setPlatform('win32');
+      vi.spyOn(fs.promises, 'open').mockRejectedValue(eperm());
+
+      await expect(acquireDocsLockAsync(makeTempDir())).rejects.toMatchObject({
+        code: 'DOCS_CACHE_UNWRITABLE',
+      });
+    });
+
+    it('does not try again on other platforms', async () => {
+      setPlatform('linux');
+      const open = vi.spyOn(fs.promises, 'open').mockRejectedValue(eperm());
+
+      await expect(acquireDocsLockAsync(makeTempDir())).rejects.toMatchObject({
+        code: 'DOCS_CACHE_UNWRITABLE',
+      });
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 describe(isLockAbandoned, () => {
