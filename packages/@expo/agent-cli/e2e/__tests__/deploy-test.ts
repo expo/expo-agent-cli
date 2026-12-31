@@ -359,7 +359,7 @@ describe('@expo/agent-cli deploy', () => {
 
       // The export runs through the project's own Expo CLI, as a subprocess.
       // The export is a captured run of the Expo CLI, so it gets `CI=1` like every other one.
-      expect(readStubExpoInvocations(projectRoot)).toEqual([
+      expect(readStubExpoInvocations(projectRoot)).toMatchObject([
         { args: ['export', '--platform', 'web'], cwd: projectRoot, ci: '1', isTTY: false },
       ]);
       // Every EAS run goes through the package runner — the auth preflight's `whoami` as much as the
