@@ -289,13 +289,14 @@ describe(formatTap, () => {
           added: [node({ component: 'RCTText', testID: null, text: 'a new note' })],
           removed: [],
           changedText: [{ key: 'note-input', before: 'a new note', after: '' }],
-          changedValue: [],
+          changedValue: [{ key: '@Switch', within: 'wifi', before: false, after: true }],
         },
       })
     );
 
     expect(output).toMatch(/verif/i);
     expect(output).toContain('a new note');
+    expect(output).toContain('~ @Switch  in=wifi: value false -> true');
     expect(output).toContain('3 more change(s) omitted');
   });
 
@@ -685,6 +686,18 @@ describe(diffSnapshots, () => {
     expect(diff.added).toHaveLength(5);
     expect(diff.removed).toHaveLength(5);
     expect(diff.omittedChanges).toBe(50);
+  });
+
+  it.each([1, 10])(`shows the value of a toggled switch within a limit of %i`, (limit) => {
+    const rows = (prefix: string, value: boolean) => [
+      ...Array.from({ length: 30 }, (_, i) => node({ testID: `${prefix}-${i}` })),
+      node({ testID: 'status', text: String(value) }),
+      node({ testID: 'reminders', component: 'Switch', value }),
+    ];
+    const diff = diffSnapshots(rows('old', false), rows('new', true), 1000, limit);
+
+    expect(diff.changedValue).toEqual([{ key: 'reminders', before: false, after: true }]);
+    expect(diff.omittedChanges).toBe(62 - limit);
   });
 
   it(`counts a change that is too large to show even with a raised row limit`, () => {

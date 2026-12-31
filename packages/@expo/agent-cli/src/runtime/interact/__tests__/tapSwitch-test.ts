@@ -1,4 +1,5 @@
 import { buildSnapshotExpression, buildTapExpression, buildTreeExpression } from '../expression';
+import { diffSnapshots } from '../format';
 import type { RuntimeTapJson, RuntimeTreeJson } from '../types';
 import { against, type FiberSpec } from './fiberTree';
 
@@ -253,5 +254,60 @@ describe('a tap on a switch', () => {
     );
 
     expect(answer.nodes.find((node) => node.testID === 'reminders')).toMatchObject({ value });
+  });
+
+  describe('--verify over switches that have no testID', () => {
+    const control = (value: boolean): FiberSpec => ({
+      name: 'Switch',
+      props: { value, onValueChange: () => {} },
+    });
+    const row = (testID: string, value: boolean): FiberSpec => ({
+      name: 'View',
+      props: { testID },
+      children: [control(value)],
+    });
+    const diffOf = (before: FiberSpec[], after: FiberSpec[]) => {
+      const [first, second] = [before, after].map(
+        (children) =>
+          against<RuntimeTreeJson>(
+            { name: 'Root', props: {}, children },
+            buildSnapshotExpression({ allScreens: true })
+          ).nodes
+      );
+      return diffSnapshots(first!, second!, 1000);
+    };
+
+    it(`names the row of each switch that changed`, () => {
+      const diff = diffOf(
+        [row('wifi', false), row('bluetooth', true), row('nfc', false)],
+        [row('wifi', true), row('bluetooth', true), row('nfc', true)]
+      );
+
+      expect(diff).toMatchObject({ added: [], removed: [], omittedChanges: 0 });
+      expect(diff.changedValue).toEqual([
+        { key: '@Switch', within: 'wifi', before: false, after: true },
+        { key: '@Switch', within: 'nfc', before: false, after: true },
+      ]);
+    });
+
+    it(`reports two switches that trade values as values, not as a reorder`, () => {
+      const diff = diffOf([control(true), control(false)], [control(false), control(true)]);
+
+      expect(diff).not.toHaveProperty('reordered');
+      expect(diff.changedValue).toEqual([
+        { key: '@Switch', before: true, after: false },
+        { key: '@Switch#1', before: false, after: true },
+      ]);
+    });
+
+    it(`does not pair a switch with the switch of a removed row`, () => {
+      const diff = diffOf(
+        [control(true), control(false), control(false)],
+        [control(false), control(false)]
+      );
+
+      expect(diff.changedValue).toEqual([]);
+      expect(diff.removed).toMatchObject([{ component: 'Switch', value: true }]);
+    });
   });
 });

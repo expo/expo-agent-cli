@@ -180,7 +180,12 @@ testIDs. An untagged text belongs to the nearest tagged element that contains it
 compared by content, component, screen and that element, with one entry per occurrence.
 Changed untagged text appears as an addition and a removal, and each entry names the
 element as `within`. Thus a check mark that moves to another option names both options.
-A change of the boolean `value` of a switch is in `changedValue`.
+
+A change of the boolean `value` of a switch is in `changedValue`. The entry of a switch with
+no testID also has `within`. Such switches are paired by occurrence only when their number is
+the same in both walks. Otherwise the value is a part of the comparison, so a removed row does
+not look like a toggle of the row below it (test: "does not pair a switch with the switch of a
+removed row").
 
 `reordered: true` means that nodes in both walks changed their relative order, for example
 after a sort. Text output says "Row order changed." The field does not say which node

@@ -185,7 +185,13 @@ export interface TapVerifyJson {
   /** Nodes both walks had, whose text differs. */
   changedText: { key: string; before: string | null; after: string | null }[];
   /** Nodes both walks had, whose boolean `value` differs: a switch that was toggled. */
-  changedValue: { key: string; before: boolean | null; after: boolean | null }[];
+  changedValue: {
+    key: string;
+    /** The testID of the element that contains a switch with no testID, if any. */
+    within?: string;
+    before: boolean | null;
+    after: boolean | null;
+  }[];
 }
 
 /** What a tap and a type report in common. */

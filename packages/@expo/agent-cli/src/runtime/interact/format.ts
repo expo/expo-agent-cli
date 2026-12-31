@@ -307,7 +307,8 @@ function verifyLines(verify: TapVerifyJson): string[] {
     );
   }
   for (const change of verify.changedValue) {
-    lines.push(`  ~ ${change.key}: value ${change.before} -> ${change.after}`);
+    const where = change.within == null ? '' : `  in=${change.within}`;
+    lines.push(`  ~ ${change.key}${where}: value ${change.before} -> ${change.after}`);
   }
   if (verify.reordered) {
     lines.push(`  Row order changed.`);
@@ -601,6 +602,17 @@ function identityOf(node: TreeNodeJson): string {
     : JSON.stringify(['testID', node.testID]);
 }
 
+/** Whether an identity has the same number of nodes in both walks. */
+function sameCountIn(first: string[], second: string[]): (id: string) => boolean {
+  const count = (ids: string[]) => {
+    const counts = new Map<string, number>();
+    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return counts;
+  };
+  const [firstCounts, secondCounts] = [count(first), count(second)];
+  return (id) => firstCounts.get(id) === secondCounts.get(id);
+}
+
 /**
  * Whether the nodes that both walks have are in a different order.
  *
@@ -611,14 +623,8 @@ function identityOf(node: TreeNodeJson): string {
 function isReordered(before: TreeNodeJson[], after: TreeNodeJson[]): boolean {
   const identities = (nodes: TreeNodeJson[]) =>
     nodes.map((node) => JSON.stringify([node.screen, identityOf(node)]));
-  const count = (ids: string[]) => {
-    const counts = new Map<string, number>();
-    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
-    return counts;
-  };
   const [first, second] = [identities(before), identities(after)];
-  const [firstCounts, secondCounts] = [count(first), count(second)];
-  const isComparable = (id: string) => firstCounts.get(id) === secondCounts.get(id);
+  const isComparable = sameCountIn(first, second);
   const secondOrder = second.filter(isComparable);
   return first.filter(isComparable).some((id, i) => id !== secondOrder[i]);
 }
@@ -630,11 +636,17 @@ export function diffSnapshots(
   waitedMs: number,
   maxChanges = DEFAULT_MAX_VERIFY_CHANGES
 ): TapVerifyJson {
+  const hasSameCount = sameCountIn(before.map(identityOf), after.map(identityOf));
   const keyed = (nodes: TreeNodeJson[]) => {
     const seen = new Map<string, number>();
     const out = new Map<string, { node: TreeNodeJson; label: string }>();
     for (const node of nodes) {
-      const base = identityOf(node);
+      const identity = identityOf(node);
+      // An unequal count hides which untagged switch left, so its value tells the switches apart.
+      const base =
+        node.testID != null || hasSameCount(identity)
+          ? identity
+          : JSON.stringify([identity, node.value]);
       const ordinal = seen.get(base) ?? 0;
       seen.set(base, ordinal + 1);
       const label = node.testID ?? `@${node.component}`;
@@ -662,7 +674,12 @@ export function diffSnapshots(
         changedText.push({ key: label, before: was.text, after: node.text });
       }
       if (was.value !== node.value) {
-        changedValue.push({ key: label, before: was.value, after: node.value });
+        changedValue.push({
+          key: label,
+          ...(node.within != null ? { within: node.within } : {}),
+          before: was.value,
+          after: node.value,
+        });
       }
     }
   }
