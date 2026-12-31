@@ -25,6 +25,7 @@ import {
   executeAgentCliAsync,
   expoHomeOf,
   holdDevLockAsync,
+  holdLockForAsync,
   setupFixtureAsync,
   type ExecuteResult,
 } from '../utils';
@@ -56,8 +57,11 @@ async function setupAsync(fixtureName: string): Promise<string> {
  * A worktree with a live local simulator binding and a live session binding that expires in five
  * minutes, whose last `dev` opened its app on the session.
  */
-async function setupLastDevSessionAsync(platform: 'ios' | 'android' = 'ios'): Promise<string> {
-  const projectRoot = await setupAsync('go-app');
+async function setupLastDevSessionAsync(
+  platform: 'ios' | 'android' = 'ios',
+  { fixtureName = 'go-app', app }: { fixtureName?: string; app?: 'expo-go' } = {}
+): Promise<string> {
+  const projectRoot = await setupAsync(fixtureName);
   await writeSessionFileAsync(projectRoot, 'sess-e2e');
   await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
   await bindingFixture(projectRoot, BOOTED_SIMULATOR.udid);
@@ -65,6 +69,7 @@ async function setupLastDevSessionAsync(platform: 'ios' | 'android' = 'ios'): Pr
     platform,
     id: 'sess-e2e',
     expiresAt: new Date(Date.now() + 5 * 60000).toISOString(),
+    app,
   });
   await fs.promises.mkdir(path.join(projectRoot, '.expo'), { recursive: true });
   await fs.promises.writeFile(
@@ -1430,6 +1435,55 @@ describe.concurrent('@expo/agent-cli smoke --eas brings its own session', () => 
       expect(invocations.some((argv) => argv[0] === 'simulator')).toBe(false);
     } finally {
       await releaseLock();
+      await stub.close();
+    }
+  });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Two mismatches, two next actions
+  // Without --eas, the run reads the session that the last `dev` opened.
+  it.skipIf(process.platform !== 'darwin').each([
+    { name: 'without --eas', flags: [] },
+    { name: 'with --eas', flags: ['--eas'] },
+  ])(`leaves Expo Go on the session, $name`, async ({ flags }) => {
+    const projectRoot = await setupLastDevSessionAsync('ios', {
+      fixtureName: 'dev-client-fresh-app',
+      app: 'expo-go',
+    });
+    const stub = await startStubDevServerAsync({
+      targets: [runtimeTarget('1', { ...EXPO_GO_TARGET, deviceName: 'EAS iPhone' })],
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+      projectRoot,
+      manifestOrigin: 'https://stub-tunnel.example',
+    });
+    const release = await holdLockForAsync(projectRoot, stub);
+    const runAsync = (args: string[]) =>
+      executeAgentCliAsync(projectRoot, [...args, '--json'], {
+        reject: false,
+        env: { AGENT_CLI_NO_DEVICE: '0' },
+      });
+    try {
+      const smoke = await runAsync([
+        'smoke',
+        '--ios',
+        ...flags,
+        '--no-screenshot',
+        '--timeout',
+        '4s',
+        '--window',
+        '100ms',
+      ]);
+      const report = JSON.parse(smoke.stdout);
+      expect(report.appMismatchKind, smoke.all).toBe('expo-go-incompatible');
+      const leave: string = report.followups[0].command;
+      expect(leave).toMatch(/^npx @expo\/agent-cli dev --ios --eas /);
+
+      const dev = await runAsync(leave.replace('npx @expo/agent-cli ', '').split(' '));
+      expect(dev.exitCode, dev.all).toBe(20);
+      expect(JSON.parse(dev.stdout).error.suggestedCommand).toMatch(
+        /^npx @expo\/agent-cli dev:stop --eas && npx @expo\/agent-cli dev --ios --eas /
+      );
+    } finally {
+      release();
       await stub.close();
     }
   });

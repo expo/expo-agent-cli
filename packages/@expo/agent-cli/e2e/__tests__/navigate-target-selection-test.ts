@@ -451,7 +451,7 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
     if (scenario.neverAttaches && scenario.platform === 'android') {
       const named = scenario.flags?.includes('--app-id') === true;
       expect(result.stderr).toContain(`no ${named ? APP_ID : 'android'} app connected`);
-      expect(result.stderr.includes(`--app-id names ${APP_ID}`)).toBe(named);
+      expect(result.stderr.includes(`Only ${APP_ID} counts as connected`)).toBe(named);
       expect(result.stderr).toContain('accepted the intent and nothing more');
       expect(result.stderr).toContain(
         scenario.reopenFails

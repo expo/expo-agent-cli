@@ -582,7 +582,7 @@ function attachNotConfirmed(opened: OpenRouteResult): string {
   const appIdHow =
     opened.appId == null
       ? ''
-      : ` --app-id names ${opened.appId}, so another app that is attached does not count: check the id first.`;
+      : ` Only ${opened.appId} counts as connected, because --app-id names it. If another app opened, check the id.`;
   const look = cloud
     ? `${PROGRAM_PREFIX} smoke --platform ${opened.platform} --eas --no-route-check`
     : `${PROGRAM_PREFIX} smoke --platform ${opened.platform} --no-route-check`;
@@ -592,6 +592,6 @@ function attachNotConfirmed(opened: OpenRouteResult): string {
       `The link was opened on the device, and no ${opened.appId ?? opened.platform} app connected to ${opened.devServerUrl} within ${opened.attach.waitedMs}ms.`
     ),
     `Why: "${opened.command}" exited 0, which says the device accepted the intent and nothing more — an app that fails to load its bundle sits on an error screen having accepted one.${reverseClause}${attachRecoveryText(opened.attach.recovery).why}${alertClause}`,
-    `How:${appIdHow} Look at what the dev server was asked for with "${PROGRAM_PREFIX} dev:logs", and at the screen with "${look}". A first bundle on a cold device can take longer than this wait — raise it with --attach-timeout 90s. Pass --no-wait-attach to report only what the device tool said, which is what this command used to do.${alertHow}`,
+    `How: look at what the dev server was asked for with "${PROGRAM_PREFIX} dev:logs", and at the screen with "${look}". A first bundle on a cold device can take longer than this wait — raise it with --attach-timeout 90s. Pass --no-wait-attach to report only what the device tool said, which is what this command used to do.${appIdHow}${alertHow}`,
   ].join('\n');
 }

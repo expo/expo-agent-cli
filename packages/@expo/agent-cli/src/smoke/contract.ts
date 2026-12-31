@@ -99,6 +99,11 @@ export interface SmokeAppFit {
   mismatch: string | null;
   /** Null exactly when {@link mismatch} is. */
   kind: SmokeAppMismatchKind | null;
+  /**
+   * Set with `expo-go-incompatible`: that Expo Go runs on an EAS session. A run without `--eas` can
+   * read the session of the last `dev`, so `cloudRoute` does not answer this.
+   */
+  expoGoOnEas?: boolean;
   /** A finding worth printing that decides nothing. */
   note: string | null;
 }
@@ -238,6 +243,8 @@ export interface SmokeRun {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
+  /** @see SmokeAppFit.expoGoOnEas. Not in the output. */
+  expoGoOnEas?: boolean;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildAttempted: boolean;
   nativeCrashCheck?: NativeCrashCheck;

@@ -22,7 +22,6 @@ import { runSmokePhasesAsync, smokeExitCode } from './phases';
 import { buildSmokeProgress } from './progress';
 import type { SmokeOptions } from './resolveOptions';
 import { isFailingRecord } from './results';
-import { stopExpoGoAndBuildCommand } from './suggest';
 import type { SmokeEnvironmentJson } from './types';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -111,6 +110,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
+    expoGoOnEas: run.expoGoOnEas,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
@@ -164,8 +164,9 @@ function explainNextStep(
     // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
     return `${notAFailure} The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.`;
   }
-  if (run.appMismatchKind === 'expo-go-incompatible' && run.cloudRoute !== 'required') {
-    return `${notAFailure} Looking again reads the same Expo Go. Run "${stopExpoGoAndBuildCommand(options.platform)}", then run this gate again: it opens the development build, and without --no-start it builds one when the device has none.`;
+  if (run.appMismatchKind === 'expo-go-incompatible') {
+    // @ref llp/0005 §Two mismatches, two next actions
+    return `${notAFailure} This project needs a development build, and looking again reads the same Expo Go. Run the first "Suggested next:" command, which leaves Expo Go.`;
   }
   if (run.appMismatch != null) {
     // @ref llp/0009 §the no-useless-re-run rule.

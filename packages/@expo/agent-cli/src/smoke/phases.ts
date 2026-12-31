@@ -220,7 +220,7 @@ async function runPhasesAsync(
   if ('stop' in device) return device.stop;
   const attached = await appStep(walk, device.next);
   if ('stop' in attached) return attached.stop;
-  const { appMismatch, appMismatchKind } = await appFitStep(walk, attached.next);
+  const appFit = await appFitStep(walk, attached.next);
   await reloadStep(walk);
   const routed = await routeStep(walk);
   if ('stop' in routed) return routed.stop;
@@ -231,7 +231,7 @@ async function runPhasesAsync(
   const threw = collected.records.some(isFailingRecord);
   const sessionKnown = walk.report.reload.disposition !== 'unproved';
   // @ref llp/0005 §Expo Go is only a target for a project that fits in it
-  const appFitsProject = appMismatch == null;
+  const appFitsProject = appFit.appMismatch == null;
   const outcome = threw
     ? 'failed'
     : runtime.ok && collected.ok && sessionKnown && appFitsProject
@@ -252,8 +252,7 @@ async function runPhasesAsync(
   return stopWithPicture(walk, outcome, 'project', {
     observation,
     runtimeSupported: runtime.unsupported ? false : runtime.ok ? true : null,
-    appMismatch,
-    appMismatchKind,
+    ...appFit,
     windowMs: options.windowMs,
     errors: collected.records,
   });

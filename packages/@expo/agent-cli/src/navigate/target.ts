@@ -12,7 +12,7 @@ export function isExpoGoAppId(appId: string | null | undefined): appId is string
   return appId != null && EXPO_GO_APP_IDS.includes(appId);
 }
 
-/** Expo Go is one app under two ids, and `--app-id` takes either id on both platforms. */
+/** Expo Go is one app under two ids: a caller can name it on iOS with the Android id. */
 export function isSameApp(a: string, b: string): boolean {
   return a === b || (isExpoGoAppId(a) && isExpoGoAppId(b));
 }

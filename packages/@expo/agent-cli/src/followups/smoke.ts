@@ -1,7 +1,7 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — the smoke gate.
 // Never suggest re-running `smoke` for a state a re-run cannot change.
 
-import { quoteArgument } from '../utils/shellLine';
+import { shellWord } from '../utils/shellLine';
 import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { SmokeAppMismatchKind } from '../smoke/contract';
@@ -36,6 +36,8 @@ export interface SmokeFollowUpInput {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
+  /** @see SmokeAppFit.expoGoOnEas */
+  expoGoOnEas?: boolean;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */
@@ -55,7 +57,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   const onPort = input.port == null ? '' : ` --port ${input.port}`;
   const same = ` --${input.platform}${sameRoute}${onCloud}${onPort}`;
   const otherPlatform = input.platform === 'android' ? 'ios' : 'android';
-  const retry = [PROGRAM_PREFIX, 'smoke', ...input.argv.map(quoteArgument)].join(' ');
+  const retry = [PROGRAM_PREFIX, 'smoke', ...input.argv.map(shellWord)].join(' ');
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
   // Above the dev-server rows: the same Expo Go will answer the same way for ever.

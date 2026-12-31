@@ -217,17 +217,21 @@ describe(buildSmokeFollowUps, () => {
     // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
     [
       'a project Expo Go cannot run',
-      { ...mismatch('expo-go-incompatible'), argv: ['--ios', '--route', '/a b', '--no-start'] },
+      {
+        ...mismatch('expo-go-incompatible'),
+        argv: ['--ios', '--route', '/a b', '--port', '8092'],
+        port: '8092',
+      },
       [
-        "runtime:stop --ios --app-id host.exp.Exponent && runtime:stop --ios && smoke --ios --route '/a b' --no-start",
+        "runtime:stop --ios --port 8092 --app-id host.exp.Exponent && runtime:stop --ios --port 8092 && smoke --ios --route '/a b' --port 8092",
         'status',
         shot,
       ],
     ],
     [
       'a project Expo Go cannot run, on Android on EAS',
-      { ...mismatch('expo-go-incompatible'), platform: 'android', cloud: true },
-      ['dev --android --eas', 'status', shot],
+      { ...mismatch('expo-go-incompatible'), platform: 'android', expoGoOnEas: true },
+      ['dev --android --eas --detach --wait-ready', 'status', shot],
     ],
     // @ref llp/0005-runtime-loop-tools.rfc.md §The Expo Go on the device is not the Expo Go the SDK wants
     // The re-run is the install, so it drops --no-start, the flag that forbids it.

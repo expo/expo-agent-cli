@@ -138,7 +138,15 @@ export async function writeCloudBindingAsync(
     platform = 'ios',
     origin = 'started',
     expiresAt = new Date(Date.now() + 3600000).toISOString(),
-  }: { id: string; platform?: 'ios' | 'android'; origin?: 'started' | 'dotenv'; expiresAt?: string }
+    app,
+  }: {
+    id: string;
+    platform?: 'ios' | 'android';
+    origin?: 'started' | 'dotenv';
+    expiresAt?: string;
+    /** The app that the session was started with. */
+    app?: 'expo-go';
+  }
 ): Promise<void> {
   const file = cloudBindingFile(expoHome, projectRoot, platform);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
@@ -147,7 +155,7 @@ export async function writeCloudBindingAsync(
     JSON.stringify({
       version: 1,
       projectRoot,
-      device: { backend: 'cloud', platform, id, origin },
+      device: { backend: 'cloud', platform, id, origin, app },
       boundAt: new Date().toISOString(),
       expiresAt,
     })
