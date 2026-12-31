@@ -31,7 +31,7 @@ export const runtimeTapHelp: CommandHelp = {
     },
     {
       run: `${PROGRAM_PREFIX} runtime:tap add-note --verify --json`,
-      gets: 'the same, plus the nodes that appeared, vanished or changed text',
+      gets: 'the same, plus the nodes that appeared, vanished, or changed text or switch value',
     },
     {
       run: `${PROGRAM_PREFIX} runtime:tap row --index 2`,

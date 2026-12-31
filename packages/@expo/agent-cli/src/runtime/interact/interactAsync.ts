@@ -619,6 +619,7 @@ export async function runtimeTapAsync(
       ok && followUpsEnabled(options.followups)
         ? buildTapFollowUps({
             testID: fields.testID,
+            toggled: answer.toggledTo != null,
             verified: verify != null,
             changed: verify == null ? null : verify.changed,
             platform: followUpPlatform(options.platform),

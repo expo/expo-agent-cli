@@ -253,26 +253,39 @@ const PRELUDE = `
   }
 
   /**
-   * The element's switch: its state, and the fiber whose \`onValueChange\` sets that state.
+   * The element's switch: its state, and the fiber whose \`onValueChange\` a touch calls.
    *
-   * The state is a boolean \`value\` (\`on\` in Android's host view) of the handler's fiber or of one
-   * below it. Only the host view has it when a \`Switch\` has no \`value\`, which shows as off. A
-   * boolean above the handler is a different fact of an app component. \`f\` is null for a switch
-   * that only shows a state.
+   * That is the deepest one with a boolean \`value\` on it or below it: a component around a switch
+   * can take the same props and call its own callback with other arguments. A function that a host
+   * view has too takes an event, not a boolean (@expo/ui of SDK 54), so it is only the last choice.
+   *
+   * A \`Switch\` with no \`value\` shows as off, and only its host view says so: in \`value\` on iOS,
+   * in \`on\` on Android. \`f\` is null for a switch that only shows a state, which its host view has.
    */
   function findSwitch(group) {
-    var f = null;
+    var found = null;
+    var state = null;
     var shown = null;
-    for (var i = 0; i < group.length; i++) {
+    var takesValue = false;
+    var hostHandler = null;
+    for (var i = group.length - 1; i >= 0; i--) {
       var p = propsOf(group[i].f);
       if (!p) continue;
-      if (typeof p.onValueChange === 'function') f = group[i].f;
-      var state = typeof p.value === 'boolean' ? p.value : p.on;
-      if (typeof state !== 'boolean') continue;
-      if (f) return { f: f, state: state };
-      if (shown == null) shown = state;
+      var host = isHost(group[i].f);
+      var own = typeof p.value === 'boolean' ? p.value : p.on;
+      if (typeof own === 'boolean') {
+        state = own;
+        if (host) shown = own;
+      }
+      if (typeof p.onValueChange !== 'function') continue;
+      takesValue = true;
+      if (host) hostHandler = p.onValueChange;
+      if (state == null) continue;
+      found = { f: group[i].f, state: state };
+      if (p.onValueChange !== hostHandler) return found;
     }
-    return f || shown == null ? null : { f: null, state: shown };
+    if (takesValue || shown == null) return found;
+    return { f: null, state: shown };
   }
 
   /**
@@ -565,11 +578,13 @@ export function buildTreeExpression({
         disabled: disabled != null,
         disabledOn: disabled ? disabled.on : null
       });
-      // The element's own subtree, so "what is inside this button" is answerable in one call. The
-      // match itself is always reported, whatever the projection says about it.
+      // The element's row, then its own subtree, so "what is inside this button" is answerable in
+      // one call.
+      nodes.push(projectElement(element));
       walkSubtree(element.f, function (f, d) {
+        if (d === 0) return;
         var subNode = project(f, element.d + d, element.s, elementOf(f));
-        if (d === 0 || keep(subNode, FULL)) nodes.push(subNode);
+        if (keep(subNode, FULL)) nodes.push(subNode);
       });
     }
   }

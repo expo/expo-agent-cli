@@ -126,6 +126,8 @@ export function buildTreeFollowUps({ nodes, testID, platform }: TreeFollowUpInpu
 
 export interface TapFollowUpInput {
   testID: string;
+  /** Whether the tap toggled a switch, so that a second tap would toggle it back. */
+  toggled: boolean;
   /** Whether `--verify` walked the tree afterwards. */
   verified: boolean;
   /** Whether the diff saw anything, or null when there was no diff. */
@@ -143,6 +145,7 @@ export interface TapFollowUpInput {
  */
 export function buildTapFollowUps({
   testID,
+  toggled,
   verified,
   changed,
   platform,
@@ -153,6 +156,17 @@ export function buildTapFollowUps({
     command: `${PROGRAM_PREFIX} runtime:errors${flag} --fail-on-error`,
     why: 'Reads what the app reported after the call, which is where a handler that threw or a failed request shows up.',
   };
+
+  if (!verified && toggled) {
+    return capFollowUps([
+      {
+        id: 'read-element',
+        command: `${PROGRAM_PREFIX} runtime:tree --testID ${quoted(testID)}${flag}`,
+        why: 'This run reports that the handler was called, never that anything happened; this shows the value that the switch has now. A second tap would toggle it back.',
+      },
+      errors,
+    ]);
+  }
 
   if (!verified) {
     return capFollowUps([

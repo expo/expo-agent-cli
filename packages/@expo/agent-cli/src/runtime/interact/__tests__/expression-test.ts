@@ -861,6 +861,26 @@ describe('the projections', () => {
     });
   });
 
+  it(`starts a --testID match with the element's row, which has the facts of all its fibers`, () => {
+    const answer = against<TreeAnswer>(
+      {
+        name: 'LockedRow',
+        props: { testID: 'save' },
+        children: [
+          { name: 'Pressable', props: { testID: 'save', disabled: true, onPress: () => {} } },
+        ],
+      },
+      buildTreeExpression({ full: false, allScreens: true, testID: 'save', maxNodes: 200 })
+    );
+
+    expect(answer.nodes[0]).toMatchObject({
+      component: 'LockedRow',
+      handlers: ['onPress'],
+      disabled: true,
+      groupSize: 2,
+    });
+  });
+
   it(`names the handler of an element that a tap cannot drive, such as an input`, () => {
     const answer = against<TreeAnswer>(
       { name: 'TextInput', props: { testID: 'title', onChangeText: () => {} } },

@@ -96,6 +96,40 @@ describe('a tap on a switch', () => {
       toggledTo: true,
     },
     {
+      shape: 'in a field that gives its callback the field name first',
+      props: { value: false },
+      around: ({ props, ...control }) => ({
+        name: 'SwitchField',
+        props: { testID: 'reminders', value: false, onValueChange: () => calls.push('field') },
+        children: [{ ...control, props }],
+      }),
+      call: 'onValueChange(true)',
+      toggledTo: true,
+    },
+    {
+      shape: 'whose native view takes onValueChange with an event (@expo/ui, SDK 54)',
+      around: ({ props }) => {
+        const native = {
+          testID: 'reminders',
+          value: false,
+          onValueChange: () => calls.push('native event'),
+        };
+        return {
+          name: 'Switch',
+          props: { value: false, ...(props as object) },
+          children: [
+            {
+              name: 'ExpoUI',
+              props: native,
+              children: [{ name: 'SwitchView', host: true, props: native }],
+            },
+          ],
+        };
+      },
+      call: 'onValueChange(true)',
+      toggledTo: true,
+    },
+    {
       shape: 'that names its state `checked`, over a toggle with `value`',
       props: { checked: true },
       around: ({ props }) => ({
@@ -169,7 +203,23 @@ describe('a tap on a switch', () => {
       tree: inHideRow(switchSpec({ value: false, onValueChange })),
       value: false,
     },
+    {
+      shape: 'a checkbox that gives its handler to its native view, in such a component',
+      tree: inHideRow({
+        name: 'CheckBox',
+        props: { testID: 'reminders', value: false, onValueChange },
+        children: [
+          { name: 'RCTCheckBox', props: { testID: 'reminders', value: false, onValueChange } },
+        ],
+      }),
+      value: false,
+    },
     { shape: 'a switch that only shows a state', tree: switchSpec({ value: true }), value: true },
+    {
+      shape: 'a radio option whose own value is true',
+      tree: { name: 'RadioOption', props: { testID: 'reminders', value: true, onPress: () => {} } },
+      value: null,
+    },
     { shape: 'a slider in a component with a boolean value', tree: inHideRow(slider), value: null },
   ])(`the row of $shape has the value $value, which --verify compares`, ({ tree, value }) => {
     const answer = against<RuntimeTreeJson>(

@@ -193,7 +193,7 @@ const CALL_CAVEAT =
   'This called the prop, not the screen: there was no touch, no press timing and no gesture recognition, and the handler was given a synthetic event whose coordinates are zero.';
 
 const TOGGLE_CAVEAT =
-  'This called the prop, not the screen: the switch was not touched, and it shows the new state only if the app passes it back as value. --verify reads it back.';
+  'This called the prop, not the screen: the switch was not touched, and it shows the new state only if the app passes it back as value.';
 
 /** The human report of `@expo/agent-cli runtime:tap`. */
 export function formatTap(report: RuntimeTapJson): string {

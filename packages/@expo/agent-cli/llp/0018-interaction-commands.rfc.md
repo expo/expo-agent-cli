@@ -134,7 +134,8 @@ this section.
    three take `--no-followups`. Never suggest an act this run has shown would be
    refused. Tree offers a tap on the element it found, a type into the input it found,
    and a read of the errors. Tap offers the `--verify` it did not ask for, or the errors
-   when the diff saw nothing. Type offers the `--submit` it did not make, then the tree
+   when the diff saw nothing. After a toggle it offers the tree in place of `--verify`,
+   because a second tap toggles the switch back. Type offers the `--submit` it did not make, then the tree
    that names the button which consumes the text. A run that failed still prints no
    follow-ups. Its refusal already names what to do.
 
@@ -196,8 +197,10 @@ and a real touch calls `onValueChange(!value)`. `runtime:tap` makes the same cal
 looks for its handler in this order:
 
 1. `onPress` on a fiber of the group.
-2. A fiber of the group with an `onValueChange` function and a boolean `value`. A `Switch`
-   with no `value` prop is one too: React Native shows it as off, and a touch calls
+2. The switch: the deepest fiber of the group with an `onValueChange` function and a boolean
+   `value`. A component around a `Switch` can take the same props and give its own callback
+   other arguments, and a touch calls the function of the `Switch`. A `Switch` with no
+   `value` prop is one too: React Native shows it as off, and a touch calls
    `onValueChange(true)`.
 3. `onPress` on an ancestor.
 
