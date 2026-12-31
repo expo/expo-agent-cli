@@ -2,7 +2,6 @@ import { deviceIdOf } from '../../deviceBinding';
 import { isExpoGoAppId } from '../../navigate/target';
 import { openRouteAsync } from '../../navigate/openRoute';
 import { readRebuildNeedAsync } from '../../plan/rebuildNeed';
-import { PROGRAM_PREFIX } from '../../programName';
 import { checkExpoGoCompatibilityAsync, decidesAgainstExpoGo } from '../../project/expoGo';
 import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoaded';
 import { NO_BUNDLE_STATES } from '../../runtime/appLoadedText';
@@ -14,10 +13,11 @@ import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
 import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
+import type { TargetSelection } from '../../runtime/targetSelection';
 import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
-import type { SmokeAppFit, SmokeDeps } from '../contract';
+import type { ExpoGoPlace, SmokeAppFit, SmokeDeps } from '../contract';
 import { FOCUSED_SCREEN_TIMEOUT_MS } from '../timeouts';
 import { expoGoVersionMismatch } from './device';
 import type { SmokeDepsContext } from './shared';
@@ -41,7 +41,8 @@ async function openRoute(
     platform: options.platform,
     devServerUrl,
     devServerUrlSource: options.devServerUrl == null ? 'discovered' : 'flag',
-    routeCheck: options.routeCheck,
+    // With no `--route`, the caller named no route to check, and a project can have no `/`.
+    routeCheck: options.routeCheck && options.route != null,
     command: 'smoke',
     cloud: ctx.cloudRoute.current,
     // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it.
@@ -57,10 +58,10 @@ async function checkAppFitsProject(
   ctx: SmokeDepsContext,
   devServerUrl: string
 ): ReturnType<SmokeDeps['checkAppFitsProject']> {
-  const { projectRoot, options } = ctx;
+  const { projectRoot } = ctx;
   const nothing = { mismatch: null, kind: null, note: null };
   // `read` only (@ref src/runtime/targetSelection §classifyTargets).
-  const { classifiedTargets } = await ctx.targetSelectionAsync(devServerUrl);
+  const { classifiedTargets, targetSelection } = await ctx.targetSelectionAsync(devServerUrl);
   const expoGo = classifiedTargets.read.map((target) => target.appId).find(isExpoGoAppId);
   if (expoGo == null) {
     return (await staleBuildMismatch(ctx)) ?? nothing;
@@ -70,8 +71,9 @@ async function checkAppFitsProject(
   // Only a ruled-out project is a mismatch, not an unknown one (@ref src/project/expoGo §RULES_OUT_EXPO_GO).
   if (decidesAgainstExpoGo(await checkExpoGoCompatibilityAsync(projectRoot)) === false) {
     return {
-      mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project. "${PROGRAM_PREFIX} dev --${options.platform}${ctx.cloudRoute.current === 'required' ? ' --eas' : ''}" makes the development build that can run it`,
+      mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project`,
       kind: 'expo-go-incompatible' as const,
+      expoGoPlace: expoGoPlace(targetSelection.device),
       note: null,
     };
   }
@@ -94,6 +96,11 @@ async function checkAppFitsProject(
       `— so this window is about an Expo Go this SDK does not ship.`
     )) ?? nothing
   );
+}
+
+function expoGoPlace(device: TargetSelection['device']): ExpoGoPlace {
+  if (device == null) return 'unbound-device';
+  return device.backend === 'cloud' ? 'eas-session' : 'bound-device';
 }
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk

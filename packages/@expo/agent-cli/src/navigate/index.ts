@@ -12,7 +12,7 @@ export const navigateHelp: CommandHelp = {
     `--ios                   Open the link on the iOS simulator bound to this worktree`,
     `--android               Open the link on the Android emulator bound to this worktree`,
     `--eas                   Open the link on this project's EAS Simulator session`,
-    `--app-id <id>           Application id of the target app`,
+    `--app-id <id>           Application id of the target app; only this app counts as attached`,
     `--dev-server-url <url>  Dev server to read (default: the project's own, then 8081)`,
     `--print-url             Print the URL and open nothing; needs no device`,
     `--attach-timeout <dur>  Wait for the app to connect; each recovery waits again (default: 45s)`,

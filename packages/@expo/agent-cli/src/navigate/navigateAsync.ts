@@ -137,7 +137,8 @@ export interface NavigateResultJson {
    */
   reversedPort: number | null;
   /**
-   * Whether an app on this platform was seen to connect to the dev server afterwards.
+   * Whether the app was seen to connect to the dev server afterwards: the app that `--app-id`
+   * names, or any app on this device without the flag.
    *
    * `null` when this run did not wait (`--no-wait-attach`). **This, not {@link exitCode}, is what
    * says the app is connected to the dev server**: `am start` exits 0 for an intent that lands on
@@ -578,15 +579,19 @@ function attachNotConfirmed(opened: OpenRouteResult): string {
       : cloud
         ? ` On a cloud session the usual cause is a system dialog nothing answered — read it with "${cloudExecCommand(['alert', 'get'])}" and answer it with "${cloudExecCommand(['alert', 'accept'])}".`
         : '';
+  const appIdHow =
+    opened.appId == null
+      ? ''
+      : ` Only ${opened.appId} counts as connected, because --app-id names it. If another app opened, check the id.`;
   const look = cloud
     ? `${PROGRAM_PREFIX} smoke --platform ${opened.platform} --eas --no-route-check`
     : `${PROGRAM_PREFIX} smoke --platform ${opened.platform} --no-route-check`;
 
   return [
     chalk.red(
-      `The link was opened on the device, and no ${opened.platform} app connected to ${opened.devServerUrl} within ${opened.attach.waitedMs}ms.`
+      `The link was opened on the device, and no ${opened.appId ?? opened.platform} app connected to ${opened.devServerUrl} within ${opened.attach.waitedMs}ms.`
     ),
     `Why: "${opened.command}" exited 0, which says the device accepted the intent and nothing more — an app that fails to load its bundle sits on an error screen having accepted one.${reverseClause}${attachRecoveryText(opened.attach.recovery).why}${alertClause}`,
-    `How: look at what the dev server was asked for with "${PROGRAM_PREFIX} dev:logs", and at the screen with "${look}". A first bundle on a cold device can take longer than this wait — raise it with --attach-timeout 90s. Pass --no-wait-attach to report only what the device tool said, which is what this command used to do.${alertHow}`,
+    `How: look at what the dev server was asked for with "${PROGRAM_PREFIX} dev:logs", and at the screen with "${look}". A first bundle on a cold device can take longer than this wait — raise it with --attach-timeout 90s. Pass --no-wait-attach to report only what the device tool said, which is what this command used to do.${appIdHow}${alertHow}`,
   ].join('\n');
 }

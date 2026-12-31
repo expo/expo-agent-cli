@@ -1,4 +1,4 @@
-import { EXPO_GO_APP_IDS, decideExpoGoTarget } from '../target';
+import { EXPO_GO_APP_IDS, decideExpoGoTarget, isSameApp } from '../target';
 
 function input(overrides: Partial<Parameters<typeof decideExpoGoTarget>[0]> = {}) {
   return {
@@ -11,6 +11,16 @@ function input(overrides: Partial<Parameters<typeof decideExpoGoTarget>[0]> = {}
     ...overrides,
   };
 }
+
+describe(isSameApp, () => {
+  it.each([
+    ['the two Expo Go ids', 'host.exp.Exponent', 'host.exp.exponent', true],
+    ['Expo Go and a build', 'host.exp.Exponent', 'com.example.app', false],
+    ['two builds', 'com.example.app', 'com.example.App', false],
+  ])('compares %s', (_name, a, b, same) => {
+    expect(isSameApp(a, b)).toBe(same);
+  });
+});
 
 describe(decideExpoGoTarget, () => {
   it(`should know both Expo Go application ids`, () => {

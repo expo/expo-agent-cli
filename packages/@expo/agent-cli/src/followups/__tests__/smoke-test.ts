@@ -23,6 +23,7 @@ function input(overrides: Partial<SmokeFollowUpInput> = {}): SmokeFollowUpInput 
     reloadDisposition: 'reloaded',
     appMismatch: null,
     appMismatchKind: null,
+    expoGoPlace: undefined,
     buildAttempted: false,
     serverStopped: false,
     deviceReleased: false,
@@ -217,13 +218,41 @@ describe(buildSmokeFollowUps, () => {
     // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
     [
       'a project Expo Go cannot run',
-      mismatch('expo-go-incompatible'),
-      ['dev --ios', 'status', shot],
+      {
+        ...mismatch('expo-go-incompatible'),
+        expoGoPlace: 'bound-device',
+        argv: ['--ios', '--route', '/a b', '--port', '8092'],
+        port: '8092',
+      },
+      [
+        "runtime:stop --ios --port 8092 --app-id host.exp.Exponent && runtime:stop --ios --port 8092 && smoke --ios --route '/a b' --port 8092",
+        'status',
+        shot,
+      ],
     ],
     [
       'a project Expo Go cannot run, on Android on EAS',
-      { ...mismatch('expo-go-incompatible'), platform: 'android', cloud: true },
-      ['dev --android --eas', 'status', shot],
+      { ...mismatch('expo-go-incompatible'), platform: 'android', expoGoPlace: 'eas-session' },
+      ['dev --android --eas --detach --wait-ready', 'status', shot],
+    ],
+    [
+      'a project Expo Go cannot run, after this run released its device and stopped its server',
+      {
+        ...mismatch('expo-go-incompatible'),
+        expoGoPlace: 'bound-device',
+        deviceReleased: true,
+        serverStopped: true,
+      },
+      ['dev --ios --local --detach --wait-ready', 'status', shot],
+    ],
+    [
+      'a project Expo Go cannot run, on an unbound device after a local dev',
+      {
+        ...mismatch('expo-go-incompatible'),
+        expoGoPlace: 'unbound-device',
+        savedDevArgs: ['--local', '--go'],
+      },
+      ['dev:stop && dev --ios --local --detach --wait-ready', 'status', shot],
     ],
     // @ref llp/0005-runtime-loop-tools.rfc.md §The Expo Go on the device is not the Expo Go the SDK wants
     // The re-run is the install, so it drops --no-start, the flag that forbids it.

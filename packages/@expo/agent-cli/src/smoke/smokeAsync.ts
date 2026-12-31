@@ -110,6 +110,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
+    expoGoPlace: run.expoGoPlace,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),
@@ -162,6 +163,10 @@ function explainNextStep(
   if (run.appMismatchKind === 'expo-go-version') {
     // @ref llp/0005 §The Expo Go on the device is not the Expo Go the SDK wants.
     return `${notAFailure} The Expo Go on the device is built from another SDK, so looking again reads the same wrong runtime — a run without --no-start installs the release this SDK ships and reads that.`;
+  }
+  if (run.appMismatchKind === 'expo-go-incompatible') {
+    // @ref llp/0005 §Two mismatches, two next actions
+    return `${notAFailure} This project needs a development build, and looking again reads the same Expo Go. Run the first "Suggested next:" command, which leaves Expo Go.`;
   }
   if (run.appMismatch != null) {
     // @ref llp/0009 §the no-useless-re-run rule.

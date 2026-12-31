@@ -111,6 +111,8 @@ Rejected: asking the dev server. No endpoint serves native routes, and the route
 
 A route that the project has not got is `ROUTE_NOT_FOUND`, exit 1, and nothing opens; the router would show its unmatched screen, which no runtime check catches. The message lists up to 24 routes and counts the rest. `Try:` is the caller's command with the nearest route, else `/`: `navigate`, `runtime:reload --route`, or `smoke --<platform> --route`.
 
+`smoke` without `--route` checks no route, because the caller named none, and a project can have no `/` (`e2e/__tests__/smoke-expo-go-recovery-test.ts`). Such a project starts on the unmatched screen of the router, also after `dev`, and `focusedScreen` is then `null`.
+
 ### Pointing an app at this dev server
 
 `exp://<host>` is the Expo Go form only. A development build takes:
@@ -463,7 +465,7 @@ Rows 6 and 7 end when `--timeout` ends, or at once when nothing can be watched. 
 So `navigate` opens the launcher URL first when all four hold:
 
 1. The link targets a development build. Expo Go never fires the ladder: `exp://<host>/--/<route>` already carries the dev server.
-2. No app is attached on the device the run opens (§Which app a run reads).
+2. No app is attached on the device the run opens (§Which app a run reads). With `--app-id`, only that app counts, here and in each wait below: an Expo Go on the same device is not the build that the caller named (`e2e/__tests__/navigate-target-selection-test.ts`, the `--app-id names the build` rows). The two Expo Go ids are one app (`src/navigate/__tests__/target-test.ts`).
 3. A launcher URL exists, which needs a dev server and a scheme.
 4. The run has an attach budget (`--attach-timeout`, default 45 s). `--no-wait-attach` gives none.
 
@@ -690,13 +692,29 @@ On rows 5 and 6 the run asks a local device, first match:
 2. The target is Expo Go, and the Expo Go on the device is `mismatch`: `expo-go-version`.
 3. Any other answer, an EAS session's device, or a device that could not be asked: none.
 
-| `appMismatchKind`      | what it means                                                          | first follow-up                                       |
-| ---------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------- |
-| `expo-go-incompatible` | this project's native code is not in Expo Go's runtime, in any version | `dev --<platform>`: a development build, `--eas` kept |
-| `expo-go-version`      | the project fits in Expo Go; the copy on the device is another SDK's   | `smoke --<platform>`, without `--no-start`            |
-| `app-not-installed`    | the device has not got the app this project runs, of either kind       | `smoke --<platform>`, without `--no-start`            |
+| `appMismatchKind`      | what it means                                                          | first follow-up                            |
+| ---------------------- | ---------------------------------------------------------------------- | ------------------------------------------ |
+| `expo-go-incompatible` | this project's native code is not in Expo Go's runtime, in any version | by the device that holds Expo Go, below    |
+| `expo-go-version`      | the project fits in Expo Go; the copy on the device is another SDK's   | `smoke --<platform>`, without `--no-start` |
+| `app-not-installed`    | the device has not got the app this project runs, of either kind       | `smoke --<platform>`, without `--no-start` |
 
-The second follow-up of each is `status`. The `smoke` follow-ups drop `--no-start` whether or not the caller passed it, because `--no-start` is the flag that forbids the install. The `expo-go-version` row also changes the inconclusive How line: looking again reads the same wrong runtime, and a run without `--no-start` installs the right one. On `smoke --eas`, the `expo-go-incompatible` Why line names the same `dev --<platform> --eas` as its follow-up (`src/smoke/__tests__/appFitsProject-test.ts`).
+The second follow-up of each is `status`.
+
+The device that was read decides the `expo-go-incompatible` follow-up, not the `--eas` flag: a run without `--eas` can read the session of the last `dev`.
+
+| device that holds Expo Go                | first follow-up                                                                                                             |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| a bound local device                     | `runtime:stop --<platform> --app-id <Expo Go id> && runtime:stop --<platform> && smoke <the same arguments>`, with `--port` |
+| no bound device, or one the run released | `dev:stop && dev --<platform> --detach --wait-ready`; no `dev:stop &&` after the run stopped its own server                 |
+| an EAS session                           | `dev --<platform> --eas --detach --wait-ready`, with `--port`                                                               |
+
+**Bound device.** While Expo Go is attached, each `smoke` reads it. The second stop ends a build that runs behind Expo Go: iOS suspends it, it stays attached, and `smoke` cannot read it there. It exits 0 when no build runs. With nothing attached, `smoke` opens the development build, and installs it unless the caller passed `--no-start`. Rejected: `dev --<platform>`. Beside the dev server that Expo Go is attached to, `dev` starts nothing and sends the caller back to `smoke` (`e2e/__tests__/smoke-expo-go-recovery-test.ts`).
+
+**No bound device.** `smoke` reads each attached app of the platform, for example an Expo Go that `npx expo start --ios` opened, or one on a device whose lease ended. `runtime:stop` drives only a bound device, so it exits 20 there. `dev` binds a device and opens the build, but not beside a running dev server ([[0035-one-device-per-worktree]] §Lifecycle output). It has `--local` when the run released its device or the last `dev` used `--local`, so a config that names EAS does not start a billed build. It has no `--port`: `dev:stop` leaves a server of `expo start` running, and that server keeps its port (`smoke-expo-go-recovery-test.ts` "binds a device first").
+
+**EAS session.** On a session `smoke` installs nothing, so the stops cannot help. The detached `dev --eas` opens the build, or its refusal names `dev:stop --eas` when the session was started with Expo Go ([[0035-one-device-per-worktree]] §Preserved sessions). The follow-up does not name `dev:stop --eas` itself, because it did not prove what the session holds. Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
+
+The other two `smoke` follow-ups drop `--no-start` whether or not the caller passed it, because `--no-start` is the flag that forbids the install. The `expo-go-version` row also changes the inconclusive How line: looking again reads the same wrong runtime, and a run without `--no-start` installs the right one.
 
 ### The gate installs the app, whichever app it is
 
