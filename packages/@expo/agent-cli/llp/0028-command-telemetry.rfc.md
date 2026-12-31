@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Draft
-**Systems:** `src/telemetry/`; `src/cli.ts`; package build scripts
+**Systems:** `src/telemetry/`; `src/versionNotice.ts`; `src/cli.ts`; package build scripts
 **Date:** 2026-09-29
 **Related:** [[0001-agentic-cli-on-expo-cli]], [[0006-agent-native-cli-surface]], [[0010-agent-conventions]]
 
@@ -65,6 +65,46 @@ Expo CLI emits its worker through its TypeScript build. This package bundles the
 second ncc invocation. ncc's automatic asset builds use a transpilation mode that removes
 `rootDir`, which fails with TypeScript 6 error TS5011. Keep the explicit worker build until that
 compatibility issue is resolved. [observed, 2026-09-30]
+
+## Version notice
+
+A package manager can run an old release and say nothing. npm resolves `@latest` to an older release
+under `min-release-age`, and a project or global install stays at its version. So the CLI compares
+its own version with the npm dist-tag `latest`, and one stderr line gives both versions.
+
+| Step                   | Where                                 | When                                                      |
+| ---------------------- | ------------------------------------- | --------------------------------------------------------- |
+| Read `latest` from npm | The detached worker, beside the event | Each recorded command                                     |
+| Save it                | One file in the agent CLI home        | Each valid answer. A failure keeps the last saved version |
+| Compare and print      | The command process, from the file    | At the end of a command, and for `--version`              |
+
+- The command process makes no request for the notice, and never waits for one.
+- The worker sends one GET to `registry.npmjs.org`, and not to a registry that the user configured.
+  The request has no identifier and no data about the command or the project. It has no retry, and
+  the deadline of the worker ends it.
+- A session gets the line once for each pair of versions. The scope is the one of
+  [[0029-feedback]] §Feedback offers, and it applies without a detected agent too. When the home
+  is not writable, the line repeats. Commands that end at the same time can repeat it too.
+- `--version` always prints the line, on stderr. It starts no worker, so it knows only what an
+  earlier command saved.
+- The line never hides a recovery. It comes before an error report. A command that returns a failed
+  outcome, or forwards a failure, has printed its own last line, and a crash can end the process
+  before the notice. Then the next command gives it.
+- stderr is not part of a `--json` result. A caller that merges the streams can lose the line in a
+  pipe, or read it as a part of the JSON. `--version` is the command that answers each time.
+- Internal relaunches print nothing.
+- An opt-out of telemetry, or `EXPO_OFFLINE`, also stops the npm request, because it stops the
+  worker. Such a machine gets no notice, unless a version was saved before the opt-out.
+- The line does not name the cause. npm does not export `min-release-age` to the programs that it
+  runs, so the CLI cannot know it. The line gives `@latest` and not an exact version, because an
+  exact version fails with `ETARGET` under that setting.
+
+`e2e/__tests__/version-notice-test.ts` covers when and where the line shows. `telemetry-test.ts`
+covers the opt-outs.
+
+Rejected: a request in the command, which makes it slower and fails offline. One line a day for
+each machine: the second agent session of the day does not know. A line on every command: agents
+learn to skip it. Advice to change `min-release-age`: it is a security setting of the user.
 
 ## Identity and opt-out
 

@@ -1,4 +1,5 @@
 // @ref llp/0028-command-telemetry.rfc.md
+import { saveLatestVersionAsync } from '../versionNotice';
 import { sendCommandTelemetryAsync, TELEMETRY_TIMEOUT_MS } from './send';
 import type { CommandTelemetry } from './types';
 
@@ -9,7 +10,9 @@ const deadline = setTimeout(() => process.exit(0), TELEMETRY_TIMEOUT_MS);
 void (async () => {
   try {
     const data: unknown = JSON.parse(process.argv[2] ?? '');
-    if (isCommandTelemetry(data)) await sendCommandTelemetryAsync(data);
+    if (isCommandTelemetry(data)) {
+      await Promise.all([sendCommandTelemetryAsync(data), saveLatestVersionAsync()]);
+    }
   } catch {
     // Invalid input and unavailable telemetry are silent, successful worker exits.
   } finally {

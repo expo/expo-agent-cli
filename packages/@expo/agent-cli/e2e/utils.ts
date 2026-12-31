@@ -1,3 +1,4 @@
+import { defaultAgents } from 'agent-cli-detector';
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
@@ -489,6 +490,11 @@ export function spawnAgentCli(
   capture?.attach(child);
   return child;
 }
+
+/** Environment overrides that hide the agent which runs the tests. */
+export const NO_AGENT = Object.fromEntries(
+  defaultAgents.flatMap((agent) => (agent.env ?? []).map(({ name }) => [name, undefined]))
+);
 
 /** Collect the output of a child process, with ANSI escape codes removed. */
 export function collectOutput(
