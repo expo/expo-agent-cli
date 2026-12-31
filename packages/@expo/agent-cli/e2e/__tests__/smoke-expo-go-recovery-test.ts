@@ -10,23 +10,27 @@ import { devClientFixtureAsync, phaseOf, writeRoutesAsync } from './smokeFixture
 const APP_ID = 'com.example.recovery';
 
 const ON_DEVICE = {
-  android: { stopVerb: 'force-stop', install: (root: string) => installStubAdbAsync(root, APP_ID) },
+  android: {
+    stopVerb: 'force-stop',
+    install: (root: string, bound = true) => installStubAdbAsync(root, APP_ID, { bound }),
+  },
   ios: {
     stopVerb: 'terminate',
-    install: async (root: string) => ({
-      ...(await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR] })),
+    install: async (root: string, bind = true) => ({
+      ...(await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR], bind })),
       env: {},
     }),
   },
 };
 
 // iOS suspends an app that is not in front, so the gate cannot read a build behind Expo Go.
-const scenarios = (['android', 'ios'] as const)
-  .filter((platform) => platform === 'android' || process.platform === 'darwin')
-  .flatMap((platform) => [
-    { platform, state: 'does not run', behind: false },
-    { platform, state: 'runs behind Expo Go', behind: true },
-  ]);
+const platforms = (['android', 'ios'] as const).filter(
+  (platform) => platform === 'android' || process.platform === 'darwin'
+);
+const scenarios = platforms.flatMap((platform) => [
+  { platform, state: 'does not run', behind: false },
+  { platform, state: 'runs behind Expo Go', behind: true },
+]);
 
 it.each(scenarios)(
   'leaves Expo Go on $platform for a build that $state',
@@ -97,3 +101,34 @@ it.each(scenarios)(
     }
   }
 );
+
+// For example after `npx expo start --ios`, or when the lease ended.
+it.each(platforms)('binds a device first when Expo Go on %s has none', async (platform) => {
+  const projectRoot = await devClientFixtureAsync({ [platform]: APP_ID });
+  const device = await ON_DEVICE[platform].install(projectRoot, false);
+  const server = await startStubDevServerAsync({
+    projectRoot,
+    targets: [expoGoRuntimeTarget(platform)],
+    inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+  });
+  const release = await holdLockForAsync(projectRoot, server);
+  const runAsync = (args: string[]) =>
+    executeAgentCliAsync(projectRoot, [...args, '--json'], {
+      reject: false,
+      env: { ...device.env, AGENT_CLI_NO_DEVICE: '0', STUB_ADB_PIDOF: '4242' },
+    });
+  try {
+    const smoke = await runAsync(['smoke', `--${platform}`, '--no-start', '--no-screenshot']);
+    const report = JSON.parse(smoke.stdout);
+    expect(report.appMismatchKind, smoke.all).toBe('expo-go-incompatible');
+    expect(report.followups[0].command).toBe(
+      `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --detach --wait-ready`
+    );
+    // The reason for that command: no stop can reach this Expo Go.
+    const stop = await runAsync(['runtime:stop', `--${platform}`]);
+    expect(stop.exitCode, stop.all).toBe(20);
+  } finally {
+    release();
+    await server.close();
+  }
+});

@@ -94,16 +94,19 @@ export type SmokeAppMismatchKind =
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk */
   | 'stale-build';
 
+/**
+ * What holds the Expo Go that `smoke` read. Not `cloudRoute`: a run without `--eas` can read the
+ * session of the last `dev`. `unbound-device`: no `runtime:*` command can reach that device.
+ */
+export type ExpoGoPlace = 'bound-device' | 'unbound-device' | 'eas-session';
+
 /** @see SmokeDeps.checkAppFitsProject */
 export interface SmokeAppFit {
   mismatch: string | null;
   /** Null exactly when {@link mismatch} is. */
   kind: SmokeAppMismatchKind | null;
-  /**
-   * Set with `expo-go-incompatible`: that Expo Go runs on an EAS session. A run without `--eas` can
-   * read the session of the last `dev`, so `cloudRoute` does not answer this.
-   */
-  expoGoOnEas?: boolean;
+  /** Set exactly when {@link kind} is `expo-go-incompatible`. */
+  expoGoPlace?: ExpoGoPlace;
   /** A finding worth printing that decides nothing. */
   note: string | null;
 }
@@ -243,8 +246,8 @@ export interface SmokeRun {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
-  /** @see SmokeAppFit.expoGoOnEas. Not in the output. */
-  expoGoOnEas?: boolean;
+  /** @see SmokeAppFit.expoGoPlace. Not in the output. */
+  expoGoPlace?: ExpoGoPlace;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first */
   buildAttempted: boolean;
   nativeCrashCheck?: NativeCrashCheck;

@@ -13,10 +13,11 @@ import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
 import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
+import type { TargetSelection } from '../../runtime/targetSelection';
 import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
-import type { SmokeAppFit, SmokeDeps } from '../contract';
+import type { ExpoGoPlace, SmokeAppFit, SmokeDeps } from '../contract';
 import { FOCUSED_SCREEN_TIMEOUT_MS } from '../timeouts';
 import { expoGoVersionMismatch } from './device';
 import type { SmokeDepsContext } from './shared';
@@ -72,7 +73,7 @@ async function checkAppFitsProject(
     return {
       mismatch: `the app that answered is Expo Go (${expoGo}), and this project cannot run in Expo Go — its native code is not in that runtime, so this window is about Expo Go rather than about this project`,
       kind: 'expo-go-incompatible' as const,
-      expoGoOnEas: targetSelection.device?.backend === 'cloud',
+      expoGoPlace: expoGoPlace(targetSelection.device),
       note: null,
     };
   }
@@ -95,6 +96,11 @@ async function checkAppFitsProject(
       `— so this window is about an Expo Go this SDK does not ship.`
     )) ?? nothing
   );
+}
+
+function expoGoPlace(device: TargetSelection['device']): ExpoGoPlace {
+  if (device == null) return 'unbound-device';
+  return device.backend === 'cloud' ? 'eas-session' : 'bound-device';
 }
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the build of the project on disk

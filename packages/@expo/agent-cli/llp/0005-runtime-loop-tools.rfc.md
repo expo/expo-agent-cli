@@ -692,19 +692,27 @@ On rows 5 and 6 the run asks a local device, first match:
 2. The target is Expo Go, and the Expo Go on the device is `mismatch`: `expo-go-version`.
 3. Any other answer, an EAS session's device, or a device that could not be asked: none.
 
-| `appMismatchKind`      | what it means                                                          | first follow-up                                                                                                  |
-| ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `expo-go-incompatible` | this project's native code is not in Expo Go's runtime, in any version | local device: stop both apps, then the same `smoke`. EAS session: `dev --<platform> --eas --detach --wait-ready` |
-| `expo-go-version`      | the project fits in Expo Go; the copy on the device is another SDK's   | `smoke --<platform>`, without `--no-start`                                                                       |
-| `app-not-installed`    | the device has not got the app this project runs, of either kind       | `smoke --<platform>`, without `--no-start`                                                                       |
+| `appMismatchKind`      | what it means                                                          | first follow-up                            |
+| ---------------------- | ---------------------------------------------------------------------- | ------------------------------------------ |
+| `expo-go-incompatible` | this project's native code is not in Expo Go's runtime, in any version | by the device that holds Expo Go, below    |
+| `expo-go-version`      | the project fits in Expo Go; the copy on the device is another SDK's   | `smoke --<platform>`, without `--no-start` |
+| `app-not-installed`    | the device has not got the app this project runs, of either kind       | `smoke --<platform>`, without `--no-start` |
 
 The second follow-up of each is `status`.
 
-The device that was read decides the `expo-go-incompatible` follow-up, not the `--eas` flag: a run without `--eas` can read the session of the last `dev`. `--port` is kept in each command.
+The device that was read decides the `expo-go-incompatible` follow-up, not the `--eas` flag: a run without `--eas` can read the session of the last `dev`.
 
-On a local device it is `runtime:stop --<platform> --app-id <Expo Go id> && runtime:stop --<platform> && smoke <the same arguments>`. While Expo Go is attached, each `smoke` reads it. The second stop ends a build that runs behind Expo Go: iOS suspends it, it stays attached, and `smoke` cannot read it there. It exits 0 when no build runs. With nothing attached, `smoke` opens the development build, and installs it unless the caller passed `--no-start`. Rejected: `dev --<platform>`. Beside the dev server that Expo Go is attached to, `dev` starts nothing and sends the caller back to `smoke` (`e2e/__tests__/smoke-expo-go-recovery-test.ts`).
+| device that holds Expo Go                | first follow-up                                                                                                             |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| a bound local device                     | `runtime:stop --<platform> --app-id <Expo Go id> && runtime:stop --<platform> && smoke <the same arguments>`, with `--port` |
+| no bound device, or one the run released | `dev:stop && dev --<platform> --detach --wait-ready`; no `dev:stop &&` after the run stopped its own server                 |
+| an EAS session                           | `dev --<platform> --eas --detach --wait-ready`, with `--port`                                                               |
 
-On an EAS session `smoke` installs nothing, so the stops cannot help. The follow-up is the detached `dev --eas`: it opens the build, or its refusal names `dev:stop --eas` when the session was started with Expo Go ([[0035-one-device-per-worktree]] §Preserved sessions). The follow-up does not name `dev:stop --eas` itself, because it did not prove what the session holds. Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
+**Bound device.** While Expo Go is attached, each `smoke` reads it. The second stop ends a build that runs behind Expo Go: iOS suspends it, it stays attached, and `smoke` cannot read it there. It exits 0 when no build runs. With nothing attached, `smoke` opens the development build, and installs it unless the caller passed `--no-start`. Rejected: `dev --<platform>`. Beside the dev server that Expo Go is attached to, `dev` starts nothing and sends the caller back to `smoke` (`e2e/__tests__/smoke-expo-go-recovery-test.ts`).
+
+**No bound device.** `smoke` reads each attached app of the platform, for example an Expo Go that `npx expo start --ios` opened, or one on a device whose lease ended. `runtime:stop` drives only a bound device, so it exits 20 there. `dev` binds a device and opens the build, but not beside a running dev server ([[0035-one-device-per-worktree]] §Lifecycle output). The command has no `--port`: `dev:stop` leaves a server of `expo start` running, and that server keeps its port (`smoke-expo-go-recovery-test.ts` "binds a device first").
+
+**EAS session.** On a session `smoke` installs nothing, so the stops cannot help. The detached `dev --eas` opens the build, or its refusal names `dev:stop --eas` when the session was started with Expo Go ([[0035-one-device-per-worktree]] §Preserved sessions). The follow-up does not name `dev:stop --eas` itself, because it did not prove what the session holds. Rejected: `dev --<platform> --eas` with no `--detach`, which names `smoke` again (`e2e/__tests__/cloud-simulator-test.ts`, the `leaves Expo Go on the session` rows).
 
 The other two `smoke` follow-ups drop `--no-start` whether or not the caller passed it, because `--no-start` is the flag that forbids the install. The `expo-go-version` row also changes the inconclusive How line: looking again reads the same wrong runtime, and a run without `--no-start` installs the right one.
 

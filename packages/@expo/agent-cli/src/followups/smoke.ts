@@ -4,7 +4,7 @@
 import { shellWord } from '../utils/shellLine';
 import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
-import type { SmokeAppMismatchKind } from '../smoke/contract';
+import type { ExpoGoPlace, SmokeAppMismatchKind } from '../smoke/contract';
 import { reconnectEasDevCommand } from '../smoke/suggest';
 import { nativeCrashFollowUps } from './runtime';
 import { brokenBundleFollowUps } from './smokeBundle';
@@ -36,8 +36,8 @@ export interface SmokeFollowUpInput {
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;
   appMismatchKind: SmokeAppMismatchKind | null;
-  /** @see SmokeAppFit.expoGoOnEas */
-  expoGoOnEas?: boolean;
+  /** @see SmokeAppFit.expoGoPlace */
+  expoGoPlace?: ExpoGoPlace;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reloadDisposition: 'not-needed' | 'reloaded' | 'unproved' | 'declined';
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator */

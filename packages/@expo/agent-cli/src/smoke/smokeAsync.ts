@@ -110,7 +110,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     reloadDisposition: run.reload.disposition,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
-    expoGoOnEas: run.expoGoOnEas,
+    expoGoPlace: run.expoGoPlace,
     // @ref llp/0005-runtime-loop-tools.rfc.md §It builds what the app needs, and says so first
     buildAttempted: run.buildAttempted,
     ...cleanupLeft(run.environment),

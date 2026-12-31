@@ -230,8 +230,13 @@ describe(buildSmokeFollowUps, () => {
     ],
     [
       'a project Expo Go cannot run, on Android on EAS',
-      { ...mismatch('expo-go-incompatible'), platform: 'android', expoGoOnEas: true },
+      { ...mismatch('expo-go-incompatible'), platform: 'android', expoGoPlace: 'eas-session' },
       ['dev --android --eas --detach --wait-ready', 'status', shot],
+    ],
+    [
+      'a project Expo Go cannot run, after this run released its device and stopped its server',
+      { ...mismatch('expo-go-incompatible'), deviceReleased: true, serverStopped: true },
+      ['dev --ios --detach --wait-ready', 'status', shot],
     ],
     // @ref llp/0005-runtime-loop-tools.rfc.md §The Expo Go on the device is not the Expo Go the SDK wants
     // The re-run is the install, so it drops --no-start, the flag that forbids it.

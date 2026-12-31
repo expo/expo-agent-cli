@@ -157,7 +157,7 @@ async function noAppExit(
 export async function appFitStep(
   walk: PhaseWalk,
   appPhase: SmokePhase
-): Promise<Pick<SmokeRun, 'appMismatch' | 'appMismatchKind' | 'expoGoOnEas'>> {
+): Promise<Pick<SmokeRun, 'appMismatch' | 'appMismatchKind' | 'expoGoPlace'>> {
   const appFit = await walk.deps.checkAppFitsProject(walk.report.devServerUrl);
   const appMismatch = appFit.mismatch;
   if (appMismatch != null) {
@@ -166,5 +166,5 @@ export async function appFitStep(
   } else if (appFit.note != null) {
     appendReason(appPhase, appFit.note);
   }
-  return { appMismatch, appMismatchKind: appFit.kind, expoGoOnEas: appFit.expoGoOnEas };
+  return { appMismatch, appMismatchKind: appFit.kind, expoGoPlace: appFit.expoGoPlace };
 }
