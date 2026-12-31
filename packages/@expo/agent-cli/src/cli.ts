@@ -10,7 +10,7 @@ import {
   unknownCommandMessage,
   unknownCommandSuggestion,
 } from './commandErrors';
-import { commandGroups, resolveCommand } from './commandRegistry';
+import { commandGroups, commandWord, resolveCommand } from './commandRegistry';
 import { EXIT_OK, exitAsync, type CommandExit } from './exitCodes';
 import { formatGroupHelp, formatTopLevelHelp } from './help/listing';
 import * as Log from './log';
@@ -57,10 +57,8 @@ const args = arg(
   }
 );
 
-// Check if we are running `npx @expo/agent-cli <command>` or `npx @expo/agent-cli`. A caller that
-// puts this CLI in front of an `expo` command line gets that command (llp/0006 §Naming rule).
-const words = args._[0] === 'expo' ? args._.slice(1) : args._;
-const subcommand = words[0] ?? null;
+// Check if we are running `npx @expo/agent-cli <command>` or `npx @expo/agent-cli`.
+const subcommand = commandWord(args._);
 
 // Command arguments come from the raw argv, not from `args._`: `arg` drops the `--` separator,
 // and `install`/`start` forward everything after it to the package manager.

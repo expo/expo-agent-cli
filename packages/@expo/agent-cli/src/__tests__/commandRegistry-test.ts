@@ -236,7 +236,7 @@ describe(resolveCommand, () => {
     });
   });
 
-  // `cli.ts` drops a leading `expo`, so a command with that name could not run (llp/0006).
+  // `commandWord` drops a leading `expo`, so a command with that name could not run (llp/0006).
   it('gives the name `expo` to no command', () => {
     expect(allCommandNames()).not.toContain('expo');
   });

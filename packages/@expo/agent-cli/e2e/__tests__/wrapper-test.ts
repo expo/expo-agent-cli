@@ -417,6 +417,7 @@ describe('expo passthrough', () => {
   it.each([
     { typed: ['expo', 'prebuild', '--clean'], ran: ['prebuild', '--clean'] },
     { typed: ['expo', 'add', 'expo-camera', '--no-agent-skills'], ran: ['install', 'expo-camera'] },
+    { typed: ['help', 'expo', 'prebuild'], ran: ['prebuild', '--help'] },
   ])('runs $typed as the command after `expo`', async ({ typed, ran }) => {
     const result = await executeAgentCliAsync(projectRoot, typed);
 
