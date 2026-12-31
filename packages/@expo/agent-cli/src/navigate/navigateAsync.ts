@@ -7,7 +7,7 @@
 // it raises for a device that refused the link.
 import chalk from 'chalk';
 
-import { AGENT_DEVICE_SPEC } from '../device/cloudSimulator';
+import { cloudExecCommand } from '../device/cloudSimulator';
 import { event as cliEvent } from '../events';
 import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import {
@@ -31,7 +31,6 @@ import {
 import type { NavigateOptions } from './resolveOptions';
 import type { RouteCheckJson } from './routeCheck';
 import { resolveRouteUrlAsync } from './routeResolution';
-import { easCommandPrefix } from '../utils/easCli';
 import { CommandError } from '../utils/errors';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -577,7 +576,7 @@ function attachNotConfirmed(opened: OpenRouteResult): string {
     alert?.accepted === true
       ? ` The dialog this link raised was accepted and the app still did not connect, so the next thing to look at is the screen rather than the modal.`
       : cloud
-        ? ` On a cloud session the usual cause is a system dialog nothing answered — read it with "${easCommandPrefix()} simulator:exec npx ${AGENT_DEVICE_SPEC} alert get" and answer it with "${easCommandPrefix()} simulator:exec npx ${AGENT_DEVICE_SPEC} alert accept".`
+        ? ` On a cloud session the usual cause is a system dialog nothing answered — read it with "${cloudExecCommand(['alert', 'get'])}" and answer it with "${cloudExecCommand(['alert', 'accept'])}".`
         : '';
   const look = cloud
     ? `${PROGRAM_PREFIX} smoke --platform ${opened.platform} --eas --no-route-check`

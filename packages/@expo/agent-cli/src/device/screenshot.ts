@@ -20,12 +20,14 @@ import fs from 'fs';
 import path from 'path';
 
 import type { DeviceBackend } from '../navigate/device';
+import { shellLine, shellWord } from '../utils/shellLine';
 import { resolveSpawnTarget } from '../utils/windowsShim';
 import { resolveAdb, type AdbResolution } from './adb';
 import {
   buildCloudScreenshotArgs,
   CloudSessionMismatchError,
   cloudExecArgs,
+  cloudExecCommand,
   captureCloudScreenshotAsync,
   openAppOnCloudSimulatorAsync,
   readControllerError,
@@ -61,7 +63,7 @@ export interface BuildScreenshotCommandParams {
    * A screenshot on a machine with the SDK installed and nothing on `PATH` used to report
    * `"adb" could not be run` and hand back no picture (F49); this is what stops that.
    */
-  adb?: AdbResolution;
+  adb?: Pick<AdbResolution, 'bin'>;
 }
 
 /**
@@ -79,13 +81,36 @@ export function buildScreenshotCommand({
 }: BuildScreenshotCommandParams): ScreenshotCommand {
   if (platform === 'ios') {
     const args = ['simctl', 'io', deviceId, 'screenshot', filePath];
-    return { bin: 'xcrun', args, output: 'file', display: `xcrun ${args.join(' ')}` };
+    return { bin: 'xcrun', args, output: 'file', display: shellLine(['xcrun', ...args]) };
   }
   // `exec-out` rather than `shell`: `adb shell` runs the command through a pty, which rewrites
   // `\n` as `\r\n` and corrupts every PNG it carries. `exec-out` is the raw stream.
   const bin = adb?.bin ?? 'adb';
   const args = ['-s', deviceId, 'exec-out', 'screencap', '-p'];
-  return { bin, args, output: 'stdout', display: `${bin} ${args.join(' ')} > ${filePath}` };
+  return {
+    bin,
+    args,
+    output: 'stdout',
+    display: `${shellLine([bin, ...args])} > ${shellWord(filePath)}`,
+  };
+}
+
+/** The line that takes `screen.png` by hand, on the device that a command used. */
+export function screenshotLine({
+  backend,
+  platform,
+  deviceId,
+  adbPath,
+}: {
+  backend: DeviceBackend;
+  platform: ScreenshotPlatform;
+  deviceId: string;
+  adbPath: string;
+}): string {
+  const filePath = 'screen.png';
+  return backend === 'cloud'
+    ? cloudExecCommand(buildCloudScreenshotArgs({ filePath }))
+    : buildScreenshotCommand({ platform, deviceId, filePath, adb: { bin: adbPath } }).display;
 }
 
 export interface ScreenshotResult {
@@ -166,7 +191,7 @@ export async function captureScreenshotAsync({
 }: CaptureScreenshotParams): Promise<ScreenshotResult> {
   const cloud = backend === 'cloud';
   const command = cloud
-    ? cloudScreenshotCommand(filePath)
+    ? cloudScreenshotCommand(filePath, projectRoot)
     : buildScreenshotCommand({ platform, deviceId, filePath, adb });
   const base: ScreenshotResult = {
     path: filePath,
@@ -249,9 +274,14 @@ export async function captureScreenshotAsync({
  * puts the image there itself. Nothing about it is redirected, so the descriptor plumbing below is
  * never reached for it.
  */
-function cloudScreenshotCommand(filePath: string): ScreenshotCommand {
-  const args = cloudExecArgs(buildCloudScreenshotArgs({ filePath }));
-  return { bin: 'eas', args, output: 'file', display: `eas ${args.join(' ')}` };
+function cloudScreenshotCommand(filePath: string, projectRoot?: string): ScreenshotCommand {
+  const verb = buildCloudScreenshotArgs({ filePath });
+  return {
+    bin: 'eas',
+    args: cloudExecArgs(verb),
+    output: 'file',
+    display: cloudExecCommand(verb, projectRoot),
+  };
 }
 
 /**

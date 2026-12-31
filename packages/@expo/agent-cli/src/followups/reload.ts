@@ -2,11 +2,10 @@
 // What to do with an app that has just been put back on the current code: read what the *new*
 // run reports, and look at the screen it is on.
 
-import { AGENT_DEVICE_SPEC } from '../device/cloudSimulator';
+import { screenshotLine } from '../device/screenshot';
 import type { DeviceBackend } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
 import { capFollowUps, type FollowUp } from './types';
-import { easCommandPrefix } from '../utils/easCli';
 
 export interface ReloadFollowUpInput {
   /**
@@ -62,14 +61,7 @@ export function buildReloadFollowUps({
   if (platform != null && deviceId != null) {
     followups.push({
       id: 'screenshot',
-      command:
-        on === 'cloud'
-          ? // The controller's own verb, run through the session bridge. Never `xcrun`: there is no
-            // simulator on this machine to point it at.
-            `${easCommandPrefix()} simulator:exec npx ${AGENT_DEVICE_SPEC} screenshot screen.png`
-          : platform === 'ios'
-            ? `xcrun simctl io ${deviceId} screenshot screen.png`
-            : `${adbPath} -s ${deviceId} exec-out screencap -p > screen.png`,
+      command: screenshotLine({ backend: on, platform, deviceId, adbPath }),
       why: `Captures what the reloaded app is showing${route ? ` on ${route}` : ''}${
         on === 'cloud' ? ' on the cloud simulator, downloaded here' : ''
       }, which is the one thing no gate in this CLI can read.`,

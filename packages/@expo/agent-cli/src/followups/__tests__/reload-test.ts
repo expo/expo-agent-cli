@@ -1,5 +1,6 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — `reload`.
 
+import { shellLine } from '../../utils/shellLine';
 import { buildReloadFollowUps } from '../reload';
 
 // @ref ../reload — friction run 6, F54. The device is only resolved by the *device* method, so a
@@ -20,11 +21,11 @@ describe(`${buildReloadFollowUps.name} and the session's platform`, () => {
       platform: 'android',
       deviceId: 'emulator-5554',
       route: '/notes',
-      adbPath: '/sdk/platform-tools/adb',
+      adbPath: '/my sdk/platform-tools/adb',
     });
 
     expect(followups.map((followup) => followup.command)).toContain(
-      '/sdk/platform-tools/adb -s emulator-5554 exec-out screencap -p > screen.png'
+      `${shellLine(['/my sdk/platform-tools/adb'])} -s emulator-5554 exec-out screencap -p > screen.png`
     );
   });
 

@@ -1,7 +1,7 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — the smoke gate.
 // Never suggest re-running `smoke` for a state a re-run cannot change.
 
-import { quoteArgument } from '../utils/consent';
+import { quoteArgument } from '../utils/shellLine';
 import { PROGRAM_PREFIX } from '../programName';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { SmokeAppMismatchKind } from '../smoke/contract';

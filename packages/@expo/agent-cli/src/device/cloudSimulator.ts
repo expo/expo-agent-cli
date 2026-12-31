@@ -44,6 +44,7 @@ import path from 'path';
 
 import { classifySubprocessFailure } from '../needsHuman/detect';
 import { PROGRAM_PREFIX } from '../programName';
+import { shellLine } from '../utils/shellLine';
 import {
   easCliArgs,
   easCliLabel,
@@ -97,6 +98,11 @@ export const AGENT_DEVICE_SPEC = 'agent-device@latest';
 /** The `eas` argv that runs one controller verb (`['open', url]`) on the session's device. */
 export function cloudExecArgs(controllerArgv: string[]): string[] {
   return ['simulator:exec', 'npx', AGENT_DEVICE_SPEC, ...controllerArgv];
+}
+
+/** The same command as one line for the shell of the reader. */
+export function cloudExecCommand(controllerArgv: string[], projectRoot?: string): string {
+  return `${easCommandPrefix(projectRoot)} ${shellLine(cloudExecArgs(controllerArgv))}`;
 }
 
 /**
@@ -785,7 +791,7 @@ async function runEasAsync(
     // How a person would reproduce the step. The runner and the package spec, not a bare `eas`:
     // that used to be the honest short form of a resolved binary, and is now the name of a command
     // the machine may not have (`src/utils/easCli.ts`).
-    command: [easCliLabel(cli), ...display].join(' '),
+    command: `${easCliLabel(cli)} ${shellLine(display)}`,
     stdout,
     stderr,
     exitCode,

@@ -68,6 +68,17 @@ describe(buildScreenshotCommand, () => {
     expect(command.display).toBe('adb -s emulator-5554 exec-out screencap -p > /tmp/shot.png');
   });
 
+  it(`quotes a redirect target for PowerShell as a file, not as a program`, () => {
+    mockPlatform('win32');
+    const { display } = buildScreenshotCommand({
+      platform: 'android',
+      deviceId: 'emulator-5554',
+      filePath: String.raw`C:\my app\shot.png`,
+    });
+
+    expect(display.split(' > ')[1]).toBe(String.raw`'C:\my app\shot.png'`);
+  });
+
   it(`names the device it was given, on both platforms`, () => {
     for (const platform of ['ios', 'android'] as const) {
       const command = buildScreenshotCommand({
@@ -295,7 +306,12 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
     vol.reset();
   });
 
-  it(`takes the picture through the session, and never through xcrun`, async () => {
+  it(`takes the picture through the session, and names the runner of the project`, async () => {
+    vol.fromJSON({
+      '/project/bun.lock': '{}',
+      [path.join(RUNNER_DIR, 'bunx')]: '#!/bin/sh\n',
+      [path.join(RUNNER_DIR, 'bunx.exe')]: '',
+    });
     mockTool({ toFile: Buffer.concat([PNG_HEADER, Buffer.from('bytes')]) });
 
     const result = await captureScreenshotAsync({
@@ -303,12 +319,13 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
       projectRoot: '/project',
       platform: 'ios',
       deviceId: 'sess-1',
-      filePath: '/project/.expo/agent-cli/cloud.png',
+      filePath: '/project/my app/cloud.png',
     });
 
     expect(result).toMatchObject({ ok: true, reason: null });
-    expect(result.command).toContain('simulator:exec');
-    expect(result.command).not.toContain('xcrun');
+    expect(result.command).toBe(
+      "bunx eas-cli simulator:exec npx agent-device@latest screenshot '/project/my app/cloud.png'"
+    );
     // The controller is given the path and downloads to it, so no descriptor is handed over: a
     // number here would be the Android redirect aimed at a tool that never writes to stdout.
     expect(typeof recordedStdio[1]).not.toBe('number');

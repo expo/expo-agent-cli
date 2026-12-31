@@ -2,13 +2,12 @@
 // A deep link that opened is only half an answer: the other half is what the screen now shows and
 // what it threw getting there. Both commands are named for the device that was actually used.
 
-import { AGENT_DEVICE_SPEC } from '../device/cloudSimulator';
+import { screenshotLine } from '../device/screenshot';
 import { openInPhrase } from '../navigate/connectUrl';
 import type { DeviceBackend, NavigatePlatform } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
 import { hostPlatform } from '../smoke/suggest';
 import { capFollowUps, type FollowUp } from './types';
-import { easCommandPrefix } from '../utils/easCli';
 
 export interface NavigateFollowUpInput {
   /**
@@ -127,14 +126,7 @@ export function buildNavigateFollowUps({
   return capFollowUps([
     {
       id: 'screenshot',
-      command:
-        on === 'cloud'
-          ? // [inferred] — the controller's own verb, run through the session bridge. Never
-            // `xcrun`: there is no simulator on this machine to point it at.
-            `${easCommandPrefix()} simulator:exec npx ${AGENT_DEVICE_SPEC} screenshot screen.png`
-          : on === 'local-ios'
-            ? `xcrun simctl io ${deviceId} screenshot screen.png`
-            : `${adbPath} -s ${deviceId} exec-out screencap -p > screen.png`,
+      command: screenshotLine({ backend: on, platform, deviceId, adbPath }),
       why:
         // @ref llp/0009 §Examples per command — friction run 7, F79. `navigate` returns when the app has
         // *attached*, and attaching is not rendering: the app then fetches and evaluates the

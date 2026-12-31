@@ -4,7 +4,7 @@ import path from 'path';
 
 import { agentCliPassthrough } from '..';
 import * as Log from '../../log';
-import { quoteArgument } from '../../utils/consent';
+import { quoteArgument } from '../../utils/shellLine';
 import { runExpoAsync } from '../../utils/expoCli';
 import { runInheritedAsync } from '../../utils/inheritedRun';
 import { resetPackageRunnerCache } from '../../utils/packageRunner';

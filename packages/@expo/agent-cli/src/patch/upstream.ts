@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 
 import * as Log from '../log';
-import { quoteArgument } from '../utils/consent';
+import { quoteArgument } from '../utils/shellLine';
 import { CommandError } from '../utils/errors';
 import { detectPackageManager } from './packageManager';
 import { nativePlatformsOfFiles } from './buildFromSource';

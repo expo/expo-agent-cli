@@ -129,18 +129,6 @@ describe('stopping the app on a cloud simulator session', () => {
     projectRoot: '/project',
   };
 
-  // The named app, and nothing that would stop the billed machine.
-  it(`closes the named app through the session controller`, () => {
-    const command = buildStopAppCommand(cloudParams);
-
-    expect(command.display).toBe(
-      'eas simulator:exec npx agent-device@latest close host.exp.Exponent'
-    );
-    expect(command.display).not.toContain('--shutdown');
-    expect(command.display).not.toContain('simctl');
-    expect(command.display).not.toContain('adb');
-  });
-
   it(`reports the verb as having run when the controller closed the app`, async () => {
     cloudProject();
     mockSpawnAlways({

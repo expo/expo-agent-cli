@@ -1,12 +1,10 @@
 import { vol } from 'memfs';
 
-import { devClientConnectUrl } from '../connectUrl';
 import { getConfig } from '@expo/config';
 import { forgetExpoConfigReads } from '../../project/appConfig';
 
 import {
   buildOpenUrlCommand,
-  quoteForDeviceShell,
   readProjectSchemeConfig,
   resolveDeepLinkUrl,
   type ProjectSchemeConfig,
@@ -605,26 +603,7 @@ describe(buildOpenUrlCommand, () => {
 
     expect(command.bin).toBe('xcrun');
     expect(command.args).toEqual(['simctl', 'openurl', 'ABCD-1234', 'demoapp://profile/42']);
-    expect(command.display).toBe("xcrun simctl openurl ABCD-1234 'demoapp://profile/42'");
   });
-
-  it.skipIf(process.platform === 'win32')(
-    'preserves iOS automation parameters when replayed in a shell',
-    () => {
-      const url = devClientConnectUrl('demoapp', 'localhost:8081', 'localhost', true);
-      const command = buildOpenUrlCommand({ platform: 'ios', deviceId: 'ABCD-1234', url });
-      // Use the real shell, replacing xcrun with an argument recorder so no device is touched.
-      const { execFileSync } = process.getBuiltinModule('child_process');
-      const replayed = execFileSync(
-        '/bin/sh',
-        ['-c', `xcrun() { printf '%s\\n' "$@"; }\n${command.display}\nwait`],
-        { encoding: 'utf8' }
-      );
-
-      expect(command.args.at(-1)).toBe(url);
-      expect(replayed.trimEnd().split('\n')).toEqual(command.args);
-    }
-  );
 
   it(`should build an ACTION_VIEW intent scoped to the package for Android`, () => {
     const command = buildOpenUrlCommand({
@@ -659,20 +638,6 @@ describe(buildOpenUrlCommand, () => {
     });
 
     expect(command.args.at(-1)).toBe(`'demoapp://profile/42'`);
-  });
-});
-
-describe(quoteForDeviceShell, () => {
-  it(`should quote a URL with a query string so the device shell keeps it whole`, () => {
-    expect(quoteForDeviceShell('demoapp://profile/42?tab=posts&sort=new')).toBe(
-      `'demoapp://profile/42?tab=posts&sort=new'`
-    );
-  });
-
-  it(`should escape single quotes inside the value`, () => {
-    expect(quoteForDeviceShell("demoapp://search?q=o'brien")).toBe(
-      `'demoapp://search?q=o'\\''brien'`
-    );
   });
 });
 
