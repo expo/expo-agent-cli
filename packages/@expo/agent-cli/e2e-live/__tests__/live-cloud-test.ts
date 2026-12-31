@@ -66,6 +66,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   connectMessageSocketAsync,
@@ -254,6 +255,17 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
       settled,
       `Cloud command-socket peers did not settle within ${APP_SETTLE_TIMEOUT_MS}ms. Poll history: ${artifact}\n${JSON.stringify(observations, null, 2)}`
     ).toBe(true);
+  }
+
+  /**
+   * Whether the dev server lists a debugger target, asked without the CLI. Expo Go on an iOS session
+   * can fetch the bundle and stay off that list (ENG-30086).
+   */
+  function appIsListedAsync(): Promise<boolean> {
+    return waitForAsync(async () => {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => null);
+      return response?.ok === true && ((await response.json()) as unknown[]).length > 0;
+    }, 10_000);
   }
 
   /**
@@ -854,7 +866,26 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     }
   });
 
-  it('runtime:stop --eas ends the app without ending the session', async () => {
+  // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early. A stub closes the socket at a
+  // chosen time; only a real app shows what its dev server and its runtime do when the app goes.
+  it('runtime:stop --eas ends the app, not the session, and an open error window says so', async () => {
+    const requestedMs = 120_000;
+    const appListed = await appIsListedAsync();
+    const watching = runLiveEasAsync(
+      run,
+      projectRoot,
+      [
+        'runtime:errors',
+        `--${CLOUD_PLATFORM}`,
+        '--duration',
+        String(requestedMs),
+        '--fail-on-error',
+        '--json',
+      ],
+      { label: 'errors-cloud-app-stopped', env: suiteEnv() }
+    );
+    await delay(20_000);
+
     const result = await runLiveEasAsync(run, projectRoot, ['runtime:stop', '--eas', '--json'], {
       label: 'stop-cloud',
       env: suiteEnv(),
@@ -866,6 +897,18 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     // one thing the cloud backend cannot know, because its verb succeeds for any app id. Null is the
     // honest value here; a `false` would be a claim.
     expect([true, null]).toContain(report.wasRunning);
+
+    const watched = await watching;
+    expectExit(watched, 22);
+    const window = parseJson(watched);
+    // Printed, because EAS keeps no artifact and this is the only record of what a real app does.
+    console.log(`error window of a stopped app: ${JSON.stringify(window)}`);
+    if (appListed) {
+      expect(['disconnect', 'no-answer']).toContain(window.endedBy);
+      expect(window.durationMs).toBeLessThan(requestedMs);
+    } else {
+      expect(window.error.code).toBe('NO_APP_CONNECTED');
+    }
 
     // S12: a failed cloud verb used to close the controller session and leave the device unusable
     // without saying so. Stopping the app is not stopping the session, and the service is the witness.

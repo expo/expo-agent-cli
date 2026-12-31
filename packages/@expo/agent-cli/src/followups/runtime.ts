@@ -9,8 +9,10 @@ export interface RuntimeErrorsFollowUpInput {
   /** How many errors the window collected. */
   count: number;
   nativeCrash?: boolean;
-  /** The window that was listened on, in milliseconds. */
+  /** The window that the caller asked for, in milliseconds. */
   durationMs: number;
+  /** The app was not observed to the end of that window. */
+  endedEarly?: boolean;
   /**
    * The platform this window read, when the caller named one.
    *
@@ -26,6 +28,7 @@ export function buildRuntimeErrorsFollowUps({
   count,
   nativeCrash,
   durationMs,
+  endedEarly,
   platform,
 }: RuntimeErrorsFollowUpInput): FollowUp[] {
   const flag = platform == null ? '' : ` --${platform}`;
@@ -57,11 +60,17 @@ export function buildRuntimeErrorsFollowUps({
   // the bug this command cannot see does not throw at all (llp/0009 §Where the typecheck rung
   // goes).
   return capFollowUps([
-    {
-      id: 'runtime-errors-reproduce',
-      command: `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${durationMs * 2}`,
-      why: 'Errors thrown before this window are not captured, so reproduce the problem while a longer window listens.',
-    },
+    endedEarly
+      ? {
+          id: 'runtime-errors-again',
+          command: `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${durationMs}`,
+          why: 'This window ended before its time, so watch the app again and reproduce the problem in the new window.',
+        }
+      : {
+          id: 'runtime-errors-reproduce',
+          command: `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${durationMs * 2}`,
+          why: 'Errors thrown before this window are not captured, so reproduce the problem while a longer window listens.',
+        },
     {
       id: 'runtime-errors-typecheck',
       command: `${PROGRAM_PREFIX} typecheck`,

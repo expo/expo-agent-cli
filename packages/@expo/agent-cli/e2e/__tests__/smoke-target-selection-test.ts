@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { bindOtherWorktreeAsync, runtimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, bindOtherWorktreeAsync, runtimeTarget } from '../runtimeTargetFixtures';
 import { writeCloudBindingAsync } from '../stubEas';
 import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
@@ -38,7 +38,7 @@ it.skipIf(process.platform !== 'darwin').each([
   const server = await startStubDevServerAsync({
     projectRoot: root,
     targets,
-    inspectorEvaluate: () => 1,
+    inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
   });
   try {
     const result = await executeAgentCliAsync(
@@ -87,7 +87,7 @@ it('smoke takes an Android bundle as proof when Page.reload kept the context bes
       return targets;
     },
     pageReload: 'keeps-context',
-    inspectorEvaluate: () => 1,
+    inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
   });
   try {
     const result = await executeAgentCliAsync(
@@ -150,7 +150,7 @@ describe.concurrent("smoke beside the other platform's app", () => {
 
   it.each(['ios', 'android'] as const)('reloads only its own app (--%s)', async (platform) => {
     const { result, reload, pageReloads, broadcasts } = await smokeAsync(platform, {
-      inspectorEvaluate: () => 1,
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
     });
     expect(pageReloads, result.all).toEqual([platform]);
     expect(broadcasts).toBe(0);
@@ -165,7 +165,7 @@ describe.concurrent("smoke beside the other platform's app", () => {
   it('names no runtime:stop when its own app answered Page.reload and kept its context', async () => {
     const { result, reload, pageReloads } = await smokeAsync('android', {
       pageReload: 'keeps-context',
-      inspectorEvaluate: () => 1,
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
     });
     expect(result.exitCode, result.all).toBe(22);
     expect(pageReloads).toEqual(['android']);
@@ -182,7 +182,7 @@ describe.concurrent("smoke beside the other platform's app", () => {
           ios,
           { ...android, reactNative: { capabilities: {}, logicalDeviceId: android.id } },
         ],
-        inspectorEvaluate: () => 1,
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
       });
       expect(result.exitCode, result.all).toBe(22);
       expect(broadcasts).toBe(1);

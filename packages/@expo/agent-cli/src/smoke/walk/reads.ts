@@ -178,13 +178,6 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
     'errors',
     async () => {
       const result = await deps.collectErrors(devServerUrl, options.windowMs);
-      if (!result.ok) {
-        return {
-          status: 'inconclusive' as const,
-          reason: result.reason ?? 'the error window could not be opened',
-          value: result,
-        };
-      }
       const failing = result.records.filter(isFailingRecord);
       if (failing.length > 0) {
         return {
@@ -193,10 +186,12 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
           value: result,
         };
       }
-      if (!runtime.ok) {
+      if (!runtime.ok || !result.ok) {
         return {
           status: 'inconclusive' as const,
-          reason: 'the window was empty, and this runtime reports nothing whatever the app does',
+          reason:
+            result.reason ??
+            'the window was empty, and this runtime reports nothing whatever the app does',
           value: result,
         };
       }

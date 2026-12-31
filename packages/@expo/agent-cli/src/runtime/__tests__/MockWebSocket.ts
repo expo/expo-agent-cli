@@ -6,6 +6,7 @@ import { EventEmitter } from 'events';
  */
 export class MockWebSocket extends EventEmitter {
   public readonly url: string;
+  private closed = false;
   constructor(
     url: string,
     private readonly responder: (request: any, socket: MockWebSocket) => void
@@ -21,6 +22,9 @@ export class MockWebSocket extends EventEmitter {
   }
 
   close() {
-    this.emit('close');
+    if (!this.closed) {
+      this.closed = true;
+      this.emit('close', 1000, Buffer.from(''));
+    }
   }
 }

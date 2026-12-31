@@ -1,9 +1,4 @@
-import {
-  evaluateResultToJson,
-  formatEvaluateResult,
-  formatRuntimeErrors,
-  runtimeErrorsToJson,
-} from '../format';
+import { evaluateResultToJson, formatEvaluateResult, formatRuntimeErrors } from '../format';
 import type { RuntimeErrorRecord } from '../runtimeErrorCollector';
 import { UNTRUSTED_OUTPUT_BEGIN, UNTRUSTED_OUTPUT_END } from '../untrusted';
 
@@ -177,33 +172,5 @@ describe(evaluateResultToJson, () => {
     expect(json.value).toBeNull();
     expect(json.type).toBeNull();
     expect(json.description).toBeNull();
-  });
-});
-
-describe(runtimeErrorsToJson, () => {
-  it(`should report the collected errors with the untrusted fields named`, () => {
-    const errors: RuntimeErrorRecord[] = [
-      { source: 'console', timestamp: 1700000000001, message: 'Request failed' },
-    ];
-
-    expect(runtimeErrorsToJson(DEV_SERVER_URL, 2000, errors)).toEqual({
-      devServerUrl: DEV_SERVER_URL,
-      durationMs: 2000,
-      count: 1,
-      errors,
-      runtimeReadable: null,
-      runtimeEvidence: null,
-      appLoaded: null,
-      devServerLog: {
-        read: false,
-        logFile: null,
-        count: 0,
-        older: 0,
-        reason: 'the runtime answered the debugger, so the dev server log was not needed',
-        otherPlatformsConnected: [],
-      },
-      nativeCrashCheck: null,
-      untrusted: ['errors'],
-    });
   });
 });

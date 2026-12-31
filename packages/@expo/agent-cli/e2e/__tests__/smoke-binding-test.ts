@@ -8,7 +8,7 @@ import {
   writeCloudBindingAsync,
   writeCloudSessionFileAsync,
 } from '../stubEas';
-import { runtimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import {
   executeAgentCliAsync,
@@ -125,7 +125,7 @@ if (process.argv[2] === 'start') require('fs').writeFileSync(${JSON.stringify(re
         reactNative: { capabilities: { nativePageReloads: true }, logicalDeviceId: 'cloud' },
       }),
     ],
-    inspectorEvaluate: () => 1,
+    inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
   });
   try {
     const result = await executeAgentCliAsync(
@@ -206,13 +206,14 @@ it.skipIf(process.platform !== 'darwin').each([
       targets.push(runtimeTarget('own', { deviceName: own.name, appId: 'dev.example.app' }));
     }
     const evaluated = new Set<string>();
+    const loaded = appRuntime({ __r() {} });
     let reads = 0;
     const server = await startStubDevServerAsync({
       projectRoot: root,
       targets: emptyFirstList ? () => (reads++ ? targets : []) : targets,
-      inspectorEvaluate: (_expression, device) => {
+      inspectorEvaluate: (expression, device) => {
         evaluated.add(device);
-        return 1;
+        return loaded.evaluate(expression);
       },
     });
     try {
@@ -267,7 +268,7 @@ it.each([
     const server = await startStubDevServerAsync({
       projectRoot: root,
       targets: [runtimeTarget('own', { deviceName: 'sdk_gphone64_arm64', appId })],
-      inspectorEvaluate: () => 1,
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
     });
     try {
       const result = await executeAgentCliAsync(
@@ -333,7 +334,7 @@ it.each([
       targets: name.includes('does not attach')
         ? []
         : [runtimeTarget('session', { deviceName: SESSION_DEVICE[platform], appId })],
-      inspectorEvaluate: () => 1,
+      inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
       manifestOrigin: 'https://stub-tunnel.example',
     });
     const releaseLock = await holdLockForAsync(root, server);

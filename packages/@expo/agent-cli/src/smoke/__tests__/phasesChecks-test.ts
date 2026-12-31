@@ -194,6 +194,19 @@ describe(runSmokePhasesAsync, () => {
       {},
     ],
     [
+      'fails on a throw in a window that ended early',
+      {
+        collectErrors: async () => ({
+          ok: false,
+          records: [record()],
+          reason: 'the debugger disconnected',
+        }),
+      },
+      {},
+      'failed',
+      { errors: 'failed' },
+    ],
+    [
       'is inconclusive when the window could not be opened at all',
       { collectErrors: async () => ({ ok: false, records: [], reason: 'no target found' }) },
       {},

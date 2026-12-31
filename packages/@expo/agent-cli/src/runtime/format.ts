@@ -5,7 +5,7 @@
 import type { NativeCrashCheck } from './nativeCrashes';
 import type { CdpEvaluatedPromise, CdpEvaluateResult } from './cdpClient';
 import { stringifyCdpValue } from './cdpFormat';
-import type { RuntimeErrorRecord } from './runtimeErrorCollector';
+import type { RuntimeErrorRecord, RuntimeErrorWindow } from './runtimeErrorCollector';
 import { wrapUntrustedAppOutput } from './untrusted';
 
 /** Machine shape of `@expo/agent-cli runtime:eval --json`. */
@@ -38,13 +38,21 @@ export interface EvaluateResultJson {
 /** Machine shape of `@expo/agent-cli runtime:errors --json`. */
 export interface RuntimeErrorsJson {
   devServerUrl: string;
+  /** How long the app was observed, which is less than `--duration` when the window ended early. */
   durationMs: number;
+  /**
+   * @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early
+   * `duration`, `no-answer` or `disconnect`. Null when no window opened.
+   */
+  endedBy: RuntimeErrorWindow['endedBy'] | null;
+  /** Why the window ended early, in one clause. Null when it did not. */
+  endEvidence: string | null;
   count: number;
   errors: RuntimeErrorRecord[];
   /**
    * Whether the connected runtime can report anything over the debugger protocol.
    *
-   * `false` is the Expo Go Android case, and the reason this field exists: there, an empty window
+   * `false` is a runtime with no debugger, and the reason this field exists: there, an empty window
    * is silence rather than health, and a caller that read `count: 0` as "the app is fine" was
    * reading a runtime that cannot speak [friction run 6, F52]. Null when nothing established it.
    */
@@ -238,22 +246,21 @@ export function runtimeErrorsToJson(
   devServerUrl: string,
   durationMs: number,
   errors: RuntimeErrorRecord[],
-  observability: {
-    runtimeReadable: boolean | null;
-    runtimeEvidence: string | null;
-    appLoaded?: boolean | null;
-    devServerLog: RuntimeErrorsLogJson;
-    nativeCrashCheck?: NativeCrashCheck | null;
-  } = { runtimeReadable: null, runtimeEvidence: null, devServerLog: NO_DEV_SERVER_LOG }
+  observability: Pick<
+    RuntimeErrorsJson,
+    'endedBy' | 'endEvidence' | 'runtimeReadable' | 'runtimeEvidence' | 'appLoaded' | 'devServerLog'
+  > & { nativeCrashCheck?: NativeCrashCheck | null }
 ): RuntimeErrorsJson {
   return {
     devServerUrl,
     durationMs,
+    endedBy: observability.endedBy,
+    endEvidence: observability.endEvidence,
     count: errors.length,
     errors,
     runtimeReadable: observability.runtimeReadable,
     runtimeEvidence: observability.runtimeEvidence,
-    appLoaded: observability.appLoaded ?? null,
+    appLoaded: observability.appLoaded,
     devServerLog: observability.devServerLog,
     nativeCrashCheck: observability.nativeCrashCheck ?? null,
     untrusted: ['errors'],

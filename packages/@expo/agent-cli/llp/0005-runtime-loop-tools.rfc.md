@@ -63,6 +63,7 @@ Expo Go for Android has no CDP debugger: `RUNTIME_EVALUATE_UNSUPPORTED` (§Andro
 | ------------------------------------------------------------------------------ | ---- |
 | No `--fail-on-error`                                                           | 0    |
 | `--fail-on-error`, one error or more                                           | 20   |
+| `--fail-on-error`, an empty window that ended early                            | 22   |
 | `--fail-on-error`, a runtime that cannot answer, no dev-server log read        | 22   |
 | `--fail-on-error`, an app that did not say that its bundle ran (§A loaded app) | 22   |
 
@@ -73,6 +74,34 @@ When the runtime cannot answer, `runtime:errors` reads the detached dev server's
 Native crashes from the bound local device appear as `source: 'native-crash'`. See [[0038-native-crash-evidence]] for the scan scope and report contract.
 
 Beside the preflight's wait, the command waits up to 3 s more when target selection meets a dying target.
+
+### A window that ends early
+
+An empty window proves something only when the app was there until its end. An open debugger socket does not prove that: before `@react-native/dev-middleware` 0.89, the dev server keeps the socket when the app registers a new page, and sends nothing on it. So the window asks the runtime whether a bundle ran (§A loaded app) when it opens and again when its time is over. `endedBy` holds the result, and `durationMs` holds the time that the app was observed.
+
+| `endedBy`    | What happened                                                   | `durationMs`                  |
+| ------------ | --------------------------------------------------------------- | ----------------------------- |
+| `duration`   | the runtime replied at the end of the window                    | the requested time            |
+| `no-answer`  | the runtime did not reply at the end: it went, hangs or reloads | until the runtime's last sign |
+| `disconnect` | the debugger connection closed                                  | until the connection closed   |
+| `null`       | no window opened; the report holds a native crash               | 0                             |
+
+`endEvidence` says why the window ended early, with the close code and reason that the dev server sent. The caller decides to watch again, so the first follow-up repeats the requested window.
+
+| Rule                                                                                                            | Test                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| An error in a window that ended early is still an error: `20`.                                                  | `e2e/__tests__/runtime-test.ts` "reports the observed time when the debugger disconnects after …"         |
+| An empty window that ended early is `22` with `--fail-on-error`, and the follow-up command watches again.       | same test                                                                                                 |
+| `smoke` does not pass on a window that ended early.                                                             | `e2e/__tests__/smoke-test.ts` "does not pass when the … app disconnects during the error window"          |
+| `dev --wait-ready` says that it could not read the errors.                                                      | `e2e/__tests__/dev-device-test.ts` "--wait-ready on iOS exits 0 with a warning for an app that then goes" |
+| The replies at the open and at the end decide between "ended early", "no debugger", "no bundle" and "observed". | `src/runtime/__tests__/runtimeErrorCollector-test.ts` "reads a runtime that …"                            |
+
+Rejected:
+
+- Connect again and continue. Errors between the two connections are lost, and the app can be another process.
+- Only the closed socket as the signal. It passes an app with a new page id on a dev server before 0.89.
+
+Limit: when an app connects again before the dev server closes its old connection, the dev server keeps the debugger socket, and the new session does not report errors. Such a window is empty and ends with `duration`.
 
 ## navigate
 
@@ -913,7 +942,7 @@ A development-build open that still shows the launcher lists no debugger target 
 
 The rules below are about a runtime with no CDP debugger: Expo Go for Android. A development build on Android answers the debugger, and the runtime commands and `smoke --android` read it as on iOS ([[0022-live-tier]] §live-devclient).
 
-Expo Go for Android acknowledges `Runtime.enable`, `Log.enable`, `Network.enable` and `Debugger.enable`, then sends nothing; `Runtime.evaluate` answers `-32601`. An empty window there is silence, not health. Each collector probes the runtime as it opens its window: `Log.enable` for the engine's announcement that it "does not support debugging", and one `Runtime.evaluate` of `1` for the code. The verdict comes from asking, never from the platform.
+Expo Go for Android acknowledges `Runtime.enable`, `Log.enable`, `Network.enable` and `Debugger.enable`, then sends nothing; `Runtime.evaluate` answers `-32601`. An empty window there is silence, not health. The error window asks the runtime when it opens and when it ends, and a runtime that answers only `-32601` has no debugger. The verdict comes from asking, never from the platform. The engine also announces on `Log.entryAdded` that it "does not support debugging", but only as text, and only for a runtime that answers `-32601` too, so the CLI does not read it.
 
 On such a runtime:
 
@@ -936,7 +965,7 @@ Whether a device has an app has three answers: installed, not installed, and cou
 
 A development build on Android also answers `Runtime.evaluate` with `-32601` for a short time after a reload, on the same target id, until its new runtime exists. The target list does not change, so the settle wait does not cover the gap. So for an app this run opened or reloaded, each command asks again for 5 s after the first `-32601`, and only then takes it as a runtime with no debugger. A route link that comes in the gap is lost, so `smoke` asks before the route too. An app that nothing moved is asked once.
 
-Rejected: ending the wait on the `Log.entryAdded` announcement that the engine "does not support debugging". The `runtime` phase does not read the log window, and a second source for one verdict costs more than 5 s per run.
+Rejected: ending the wait on the `Log.entryAdded` announcement that the engine "does not support debugging". No command reads that text (§Android).
 
 ## Cloud simulator
 
