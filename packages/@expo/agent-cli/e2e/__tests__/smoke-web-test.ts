@@ -413,14 +413,20 @@ it.concurrent('fails on a named port that serves another project', async () => {
 
 it.concurrent('fails when the dev server does not start, and names the next step', async () => {
   const projectRoot = await setupFixtureAsync('go-app');
-  const result = await executeAgentCliAsync(projectRoot, ['smoke', '--web', '--json'], {
-    env: {
-      ...stubExpoEnv(projectRoot),
-      STUB_EXPO_EXIT_CODE: '1',
-      EXPO_AGENT_CLI_CHROME: process.execPath,
-    },
-    reject: false,
-  });
+  // Its own port: on the default one, the server of another test can answer for this one.
+  const port = await freePortAsync();
+  const result = await executeAgentCliAsync(
+    projectRoot,
+    ['smoke', '--web', '--port', `${port}`, '--json'],
+    {
+      env: {
+        ...stubExpoEnv(projectRoot),
+        STUB_EXPO_EXIT_CODE: '1',
+        EXPO_AGENT_CLI_CHROME: process.execPath,
+      },
+      reject: false,
+    }
+  );
   expect(result.exitCode, result.all).toBe(20);
   expect(JSON.parse(result.stdout)).toMatchObject({
     outcome: 'failed',
