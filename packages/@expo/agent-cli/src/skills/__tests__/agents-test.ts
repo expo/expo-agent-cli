@@ -149,6 +149,11 @@ describe('Resolving agents', () => {
     });
   });
 
+  it('should name an --agent short name by the id of the agent', async () => {
+    const { agents } = await resolveAgentsAsync(projectRoot, { agents: ['claude', 'claude-code'] });
+    expect(agents.map((agent) => agent.id)).toEqual(['claude-code']);
+  });
+
   it('should use the persisted config over detection', async () => {
     createDirectories(`${projectRoot}/.claude`);
     writeSkillsCache({ agents: ['cursor'] });
@@ -181,14 +186,14 @@ describe('Resolving agents', () => {
     });
   });
 
-  it('should throw when an --agent id is unknown', async () => {
-    const error = await resolveAgentsAsync(projectRoot, { agents: ['claude-code', 'nope'] }).catch(
+  it.each(['nope', 'clau', ''])('should throw for the unknown --agent "%s"', async (name) => {
+    const error = await resolveAgentsAsync(projectRoot, { agents: ['claude-code', name] }).catch(
       (error) => error
     );
 
     expect(error).toBeInstanceOf(CommandError);
     expect(error.code).toBe('BAD_ARGS');
-    expect(error.message).toMatch(/nope/);
+    expect(error.message).toContain(`Unknown agent: ${name}.`);
     expect(error.message).toMatch(/claude-code, cursor, codex, opencode, windsurf, gemini-cli/);
   });
 
