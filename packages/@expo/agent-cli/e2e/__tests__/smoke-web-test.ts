@@ -98,6 +98,14 @@ browserIt.each<{ name: string; routes: Record<string, Answer>; page: object; err
     page: { status: 200 },
   },
   {
+    name: 'the page goes forward and back',
+    routes: {
+      '/': '<!doctype html><script>onpageshow = (it) => it.persisted || setTimeout(() => (location.href = "/next"), 100)</script>',
+      '/next': '<!doctype html><script>setTimeout(() => history.back(), 300)</script>',
+    },
+    page: { status: 200, url: expect.stringMatching(/:\d+\/$/) },
+  },
+  {
     name: 'the page handles a rejection after some time',
     routes: {
       '/': SCRIPT_PAGE,
@@ -185,6 +193,20 @@ browserIt.each<{ name: string; routes: Record<string, Answer>; page: object; err
     error: 'net::ERR_CONTENT_LENGTH_MISMATCH',
   },
   {
+    name: 'the content security policy of the page blocks a script',
+    routes: {
+      '/': (response) =>
+        response
+          .writeHead(200, {
+            'Content-Type': 'text/html',
+            'Content-Security-Policy': "script-src 'none'",
+          })
+          .end(SCRIPT_PAGE),
+    },
+    page: { status: 200, scripts: 0 },
+    error: 'csp http',
+  },
+  {
     name: 'the bundle throws',
     routes: { '/': SCRIPT_PAGE, '/entry.js': 'throw new Error("no storage")' },
     page: { status: 200 },
@@ -253,19 +275,26 @@ browserIt.each<{ name: string; routes: Record<string, Answer>; page: object; err
   }
 });
 
-browserIt('is inconclusive when the page never finishes loading', async () => {
+browserIt.each<[string, Record<string, Answer>]>([
+  ['never finishes loading', { '/': () => {} }],
+  [
+    'stops in an endless loop after it loads',
+    { '/': '<!doctype html><script>setTimeout(() => { for (;;); }, 300)</script>' },
+  ],
+])('is inconclusive when the page %s', async (_, routes) => {
   const projectRoot = await setupFixtureAsync('go-app');
-  const server = await serveAsync({ '/': () => {} });
+  const server = await serveAsync(routes);
   try {
+    const args = ['--port', `${server.port}`, '--window', '1s', '--timeout', '5s', '--json'];
     const result = await executeAgentCliAsync(
       projectRoot,
-      ['smoke', '--web', '--no-start', '--port', `${server.port}`, '--timeout', '5s', '--json'],
+      ['smoke', '--web', '--no-start', ...args],
       { reject: false }
     );
     expect(result.exitCode, result.all).toBe(22);
     expect(JSON.parse(result.stdout)).toMatchObject({
       outcome: 'inconclusive',
-      errors: [expect.stringContaining('did not finish loading')],
+      errors: [expect.stringContaining('did not load and answer')],
     });
   } finally {
     server.close();

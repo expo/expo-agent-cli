@@ -145,19 +145,20 @@ function observePage(origin: string, mainFrameId: string) {
       request.open = false;
       if (request.kind === 'script' && !hasFailed(request)) scripts++;
     },
-    'Network.loadingFailed'({ requestId, errorText, canceled }) {
+    'Network.loadingFailed'({ requestId, errorText, blockedReason, canceled }) {
       const request = requests.get(requestId);
       if (!request) return;
       request.open = false;
       // A page that navigates away cancels what it still loads. A download or a link of another
       // app cancels the navigation, and the page stays.
-      if (!canceled && !hasFailed(request)) add(`${errorText} ${request.url}`);
+      if (!canceled && !hasFailed(request)) add(`${errorText || blockedReason} ${request.url}`);
     },
-    'Page.frameNavigated'({ frame: { id, loaderId, url } }) {
+    'Page.frameNavigated'({ frame: { id, loaderId, url }, type }) {
       const request = requests.get(loaderId);
       if (id !== mainFrameId || !request?.response) return;
       const { status, mimeType } = request.response;
-      document = { url: request.url, status, loaded: false };
+      // A restored document does not load again.
+      document = { url: request.url, status, loaded: type === 'BackForwardCacheRestore' };
       closeRequests((_, requestId) => requestId !== loaderId);
       if (status >= 400) return;
       if (new URL(url).origin !== origin) {
@@ -289,6 +290,8 @@ async function inspectPageAsync(
       while (!page.errors.length && !page.settled) await delay(POLL_MS, null, { signal });
       activity = page.activity;
       await delay(windowMs, null, { signal });
+      // A page in an endless loop sends no events, so no error is not enough.
+      if (!page.errors.length) await send('Runtime.evaluate', { expression: '1' });
     } while (!page.errors.length && !(page.settled && page.activity === activity));
     if (session.closed) throw new Error('The browser disconnected before the check completed.');
     return {

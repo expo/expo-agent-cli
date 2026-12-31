@@ -150,7 +150,7 @@ async function checkPageAsync(
   } catch (error) {
     const reason =
       error === timeout.reason
-        ? `The page did not finish loading within ${budgetMs}ms (--timeout and --window).`
+        ? `The page did not load and answer within ${budgetMs}ms (--timeout and --window).`
         : error instanceof Error
           ? error.message
           : String(error);
