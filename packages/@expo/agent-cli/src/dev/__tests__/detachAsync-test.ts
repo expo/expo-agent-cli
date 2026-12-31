@@ -14,8 +14,7 @@ import { event as cliEvent } from '../../events';
 import { sharedBuildTimeoutError, SHARED_BUILD_WAIT_LINE } from '../../localBuilds/lock';
 import * as Log from '../../log';
 import { waitForBundlerReadyAsync, type BundlerReadyResult } from '../../runtime/waitReady';
-import { fetchAdvertisedUrlAsync } from '../advertisedUrl';
-import { otherPlatformSessionAsync } from '../openAppEas';
+import { currentTunnelUrlAsync } from '../advertisedUrl';
 import { reopenEasAsync } from '../reopenEas';
 import { devDetachAsync, type DevDetachOptions } from '../detachAsync';
 import { OPEN_PLATFORM_GRACE_MS } from '../detachHealth';
@@ -35,21 +34,17 @@ vi.mock('../../deviceBinding', async (importOriginal) => ({
   hostBindsPlatform: vi.fn(() => false),
 }));
 vi.mock('../../runtime/waitReady', () => ({ waitForBundlerReadyAsync: vi.fn() }));
-vi.mock('../reopenEas', () => ({ reopenEasAsync: vi.fn() }));
+vi.mock('../reopenEas', () => ({ easOpenRefusalAsync: vi.fn(), reopenEasAsync: vi.fn() }));
 vi.mock('../waitForDevApp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../waitForDevApp')>()),
   waitForDevAppAsync: vi.fn(async () => ({ attached: true, loaded: true, waitedMs: 0 })),
-}));
-vi.mock('../openAppEas', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../openAppEas')>()),
-  otherPlatformSessionAsync: vi.fn(),
 }));
 vi.mock('../processLiveness', () => ({ isProcessAlive: vi.fn() }));
 vi.mock('../events', () => ({ event: vi.fn() }));
 vi.mock('../../events', () => ({ event: vi.fn() }));
 vi.mock('../advertisedUrl', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../advertisedUrl')>()),
-  fetchAdvertisedUrlAsync: vi.fn(),
+  currentTunnelUrlAsync: vi.fn(),
 }));
 
 const projectRoot = '/project';
@@ -195,7 +190,7 @@ it.each([false, true])('detects death during the device probe (reusing=%s)', asy
   vi.mocked(hostBindsPlatform).mockReturnValue(true);
   if (reusing) {
     besideRunning();
-    vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
+    vi.mocked(currentTunnelUrlAsync).mockResolvedValue(null);
   }
   vi.spyOn(bindingSummary, 'readBindingSummaryAsync').mockImplementationOnce(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -258,7 +253,7 @@ describe.each(['final check', 'grace'] as const)(
 describe('reusing a running server', () => {
   beforeEach(() => {
     besideRunning();
-    vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
+    vi.mocked(currentTunnelUrlAsync).mockResolvedValue(null);
   });
 
   afterEach(() => expect(spawn).not.toHaveBeenCalled());
@@ -277,7 +272,7 @@ describe('reusing a running server', () => {
   }
 
   it.each([true, false])('detects death during tunnel lookup (waitReady=%s)', async (waitReady) => {
-    vi.mocked(fetchAdvertisedUrlAsync).mockImplementation(async () => {
+    vi.mocked(currentTunnelUrlAsync).mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       vi.mocked(isProcessAlive).mockReturnValue(false);
       return null;
@@ -706,12 +701,11 @@ describe('the EAS session under --wait-ready', () => {
   const EAS_WAIT = ['--ios', '--eas', '--detach', '--wait-ready', '--json'];
 
   beforeEach(() => {
-    vi.mocked(otherPlatformSessionAsync).mockResolvedValue(null);
     vi.mocked(readDevServerLockAsync)
       .mockReset()
       .mockResolvedValueOnce(null)
       .mockResolvedValue(lock);
-    vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(tunnel as any);
+    vi.mocked(currentTunnelUrlAsync).mockResolvedValue(tunnel.url);
     spawnChild(easChildLog(4242, '✔ Build finished'));
   });
 
@@ -823,7 +817,7 @@ describe('the EAS session under --wait-ready', () => {
   ])(
     'ends each wait at one --timeout $timeout (tunnelUp=$tunnelUp)',
     async ({ tunnelUp, timeout, endsAt }) => {
-      if (!tunnelUp) vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(null);
+      if (!tunnelUp) vi.mocked(currentTunnelUrlAsync).mockResolvedValue(null);
       // Metro spends a part of the budget, so a session wait with its own budget ends later.
       vi.mocked(waitForBundlerReadyAsync).mockImplementationOnce(async () => {
         await new Promise((resolve) => setTimeout(resolve, 5_000));

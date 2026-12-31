@@ -2,12 +2,32 @@
 import type { DevServerLockInfo } from '../devLock';
 import { readLastBuildRecord } from '../plan/lastBuild';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
+import type { NativePlatform } from '../plan/types';
 import { probeProjectStateAsync } from '../project/probe';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
-import { openAppOnEasAsync } from './openAppEas';
+import { openAppOnEasAsync, otherPlatformRefusalAsync } from './openAppEas';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { assertSessionAppAsync } from './sessionApp';
+
+/**
+ * Why a detached run would open nothing on EAS, or null. `--plan` and the run both ask this, so
+ * they give the same answer. `devServer` is null when none serves.
+ */
+export async function easOpenRefusalAsync(
+  projectRoot: string,
+  platform: NativePlatform,
+  devServer: { lock: DevServerLockInfo; tunnelUrl: string | null } | null
+): Promise<CommandError | null> {
+  const noTunnel = devServer && !devServer.tunnelUrl ? noTunnelError(platform) : null;
+  // The tunnel of a run that still opens its own session can be on its way.
+  const opening = devServer?.lock.easPlatform != null && !devServer.lock.easOpenFinished;
+  if (noTunnel && !opening) return noTunnel;
+  const other = await otherPlatformRefusalAsync(projectRoot, platform, {
+    devServerRunning: devServer != null,
+  });
+  return other ?? noTunnel;
+}
 
 /** Null when the run opens nothing. Throws the refusal of the open. */
 export async function reopenEasAsync(
@@ -18,7 +38,8 @@ export async function reopenEasAsync(
 ): Promise<{ sessionId: string | null; staleTargetIds: string[] } | null> {
   const platform = easOpenPlatform(options);
   if (!platform) return null;
-  if (!tunnelUrl) throw noTunnelError(platform);
+  const refusal = await easOpenRefusalAsync(projectRoot, platform, { lock, tunnelUrl });
+  if (refusal) throw refusal;
   const state = await probeProjectStateAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });

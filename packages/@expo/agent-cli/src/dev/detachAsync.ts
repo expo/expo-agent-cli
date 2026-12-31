@@ -2,7 +2,6 @@
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 import { spawn } from 'child_process';
 import fs from 'fs';
-import { otherPlatformSessionError } from '../device/cloudErrors';
 import {
   buildEndedError,
   detachFailureError,
@@ -28,8 +27,7 @@ import {
   type DetachedRun,
   type DetachEas,
 } from './detachReport';
-import { otherPlatformSessionAsync } from './openAppEas';
-import { reopenEasAsync } from './reopenEas';
+import { easOpenRefusalAsync, reopenEasAsync } from './reopenEas';
 import { devServerRunningStopAsync } from './runningDevServer';
 import { assertSessionAppAsync } from './sessionApp';
 
@@ -44,8 +42,9 @@ import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
+import { currentTunnelUrlAsync } from './advertisedUrl';
 import { notReadyInTimeError, reportPastDeadline, reportWaitEachMinute } from './detachTimeout';
-import { currentTunnelUrlAsync, TUNNEL_URL_WAIT_MS, waitForTunnelUrlAsync } from './detachTunnel';
+import { TUNNEL_URL_WAIT_MS, waitForTunnelUrlAsync } from './detachTunnel';
 import {
   childOpensPlatform,
   parseDetachedChildPid,
@@ -320,7 +319,7 @@ async function reuseRunningAsync(
   }
   const lock = checked?.lock ?? running;
   // Reuse only reads the current tunnel; it does not wait for a new one to appear.
-  const tunnelUrl = await currentTunnelUrlAsync(projectRoot, lock.url);
+  const tunnelUrl = await currentTunnelUrlAsync(projectRoot);
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   // A reopen beside a child still starting its session would start a second one, or exit 1 on a
   // queued one.
@@ -528,13 +527,8 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   // @ref llp/0035-one-device-per-worktree.rfc.md §One session per worktree
   // Reusing a running server gets the same refusal from reopenEasAsync.
   const easPlatform = easOpenPlatform(options);
-  const other = easPlatform ? await otherPlatformSessionAsync(projectRoot, easPlatform) : null;
-  if (easPlatform && other)
-    throw otherPlatformSessionError(other.platform, {
-      wanted: easPlatform,
-      sessionId: other.sessionId,
-      devServerRunning: false,
-    });
+  const refusal = easPlatform ? await easOpenRefusalAsync(projectRoot, easPlatform, null) : null;
+  if (refusal) throw refusal;
   // The session bound before the spawn, expired or not, is the one the child reuses and renews.
   const keptSessionId = easPlatform ? knownSessionIdSync(projectRoot, easPlatform) : null;
 

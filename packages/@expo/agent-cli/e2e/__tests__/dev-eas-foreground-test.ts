@@ -70,20 +70,6 @@ describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends',
     bound?: boolean;
   }>([
     {
-      port: 8540,
-      name: 'a session of the other platform, which a second one would be refused beside',
-      args: ['--android'],
-      env: { STUB_SIM_SESSIONS: '1' },
-      dotenv: 'sess-e2e',
-      said: [
-        'session sess-e2e is an iOS session',
-        'navigate / --eas --ios',
-        'dev --android --eas --detach',
-        'dev:stop --eas',
-      ],
-      started: false,
-    },
-    {
       port: 8541,
       name: 'a session of the other platform that is still queued',
       args: ['--android'],

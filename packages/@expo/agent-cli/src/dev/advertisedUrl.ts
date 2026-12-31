@@ -183,6 +183,12 @@ export async function resolveDevServerReachAsync(
     : fromLog;
 }
 
+/** The tunnel of the dev server that holds this project's lock, or null. */
+export async function currentTunnelUrlAsync(projectRoot: string): Promise<string | null> {
+  const reach = await resolveDevServerReachAsync(projectRoot);
+  return isTunnelCurrent(reach) ? (reach.advertised?.url ?? null) : null;
+}
+
 const MANIFEST_TIMEOUT_MS = 2500;
 
 /**

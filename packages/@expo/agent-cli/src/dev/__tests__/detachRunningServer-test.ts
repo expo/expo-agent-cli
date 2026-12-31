@@ -33,17 +33,13 @@ vi.mock('../../runtime/bundlerStatus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../runtime/bundlerStatus')>()),
   probeBundlerAsync: vi.fn(),
 }));
-vi.mock('../reopenEas', () => ({ reopenEasAsync: vi.fn() }));
-vi.mock('../openAppEas', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../openAppEas')>()),
-  otherPlatformSessionAsync: vi.fn(),
-}));
+vi.mock('../reopenEas', () => ({ easOpenRefusalAsync: vi.fn(), reopenEasAsync: vi.fn() }));
 vi.mock('../processLiveness', () => ({ isProcessAlive: vi.fn() }));
 vi.mock('../events', () => ({ event: vi.fn() }));
 vi.mock('../../events', () => ({ event: vi.fn() }));
 vi.mock('../advertisedUrl', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../advertisedUrl')>()),
-  fetchAdvertisedUrlAsync: vi.fn(),
+  currentTunnelUrlAsync: vi.fn(),
 }));
 
 const projectRoot = '/project';

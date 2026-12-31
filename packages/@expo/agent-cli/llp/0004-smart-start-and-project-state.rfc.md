@@ -383,21 +383,22 @@ Only the plan reads this rule for EAS. The refusal of a foreground `dev --eas` n
 
 **An EAS session answers before the build list.** "Would `dev` build?" and "is the app of the session old?" are different questions. EAS hashes the project with the environment of the build profile, and this CLI does not. So a current app can have no match in the build list, and that list would then end a good session and pay for a build. `dev --plan --eas` therefore makes the session checks that `dev --eas --detach` makes:
 
-| State of the session                                    | `rebuild` in the plan              | `dev --eas --detach`           |
-| ------------------------------------------------------- | ---------------------------------- | ------------------------------ |
-| Any, and the run has `--no-open`                        | `none`, and no session is read     | reuses the server only         |
-| The binding file or the list of sessions cannot be read | `none`, and a reason says why      | refuses, and names the cause   |
-| Not up yet, or on the other platform                    | `none`                             | refuses, and names the cause   |
-| Up, with a recorded app that does not match the project | `proven`                           | refuses, exit 20               |
-| Up, with a current app or no recorded app               | `none`, also when no build matches | reuses the session             |
-| None is up, and the server's own run still starts one   | `none`                             | follows a detached run's start |
-| None is up                                              | from the plan (below)              | starts one, if a build matches |
+| State of the session                                    | `rebuild` in the plan              | `dev --eas --detach`                |
+| ------------------------------------------------------- | ---------------------------------- | ----------------------------------- |
+| Any, and the run has `--no-open`                        | `none`, and no session is read     | reuses the server only              |
+| The binding file or the list of sessions cannot be read | `none`, and a reason says why      | refuses, and names the cause        |
+| Not up yet                                              | `none`                             | refuses, and names the cause        |
+| On the other platform                                   | no steps, and the run's refusal    | refuses, and names `dev:stop --eas` |
+| Up, with a recorded app that does not match the project | `proven`                           | refuses, exit 20                    |
+| Up, with a current app or no recorded app               | `none`, also when no build matches | reuses the session                  |
+| None is up, and the server's own run still starts one   | `none`                             | follows a detached run's start      |
+| None is up                                              | from the plan (below)              | starts one, if a build matches      |
 
-`e2e/__tests__/cloud-binding-test.ts` ("whose app is older than the project", "session start in progress") holds each row but "not up yet, or on the other platform" and "no recorded app".
+`e2e/__tests__/cloud-binding-test.ts` ("whose app is older than the project", "session start in progress") holds each row but "not up yet" and "no recorded app". The row for the other platform is in [[0035-one-device-per-worktree]] §One session per worktree at the open.
 
 When it opens the session itself, the detached run judges the recorded app first. So with an old app it names the restart, also when the session is not up yet or the list cannot be read. When it follows the start of another run, it can judge the app only after `--wait-ready` saw the session, and then it names the restart too. A plan with no dev server does not read the session, but the run does, and it refuses an old app before it builds.
 
-With no session up, the plan decides as for a local device: a current local build record says `none`, and else the EAS build list decides. The table is for a server with a tunnel. The detached run refuses a server with no tunnel before it reads the session, and names `dev:stop`. The plan does not read the tunnel.
+With no session up, the plan decides as for a local device: a current local build record says `none`, and else the EAS build list decides. The table is for a server with a tunnel. The detached run refuses a server with no tunnel before it reads the session, and names `dev:stop`. The plan reads the tunnel only when this worktree records a session on another platform.
 
 The device is asked only when the plan builds, so a current project pays nothing. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read has one deadline of 20 s; past it the refusal names `smoke`, and the plan also says that the check did not finish.
 

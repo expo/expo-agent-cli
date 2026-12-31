@@ -51,7 +51,10 @@ vi.mock('../portCollision', async (importOriginal) => {
   };
 });
 vi.mock('../../needsHuman/easProject', () => ({ assertEasProjectConfiguredAsync: vi.fn() }));
-vi.mock('../openAppEas', () => ({ easRunLifecycle: vi.fn() }));
+vi.mock('../openAppEas', () => ({
+  easRunLifecycle: vi.fn(),
+  mayHaveOtherPlatformSession: vi.fn(() => false),
+}));
 vi.mock('../../plan/emit', () => ({ emitStartPlan: vi.fn() }));
 vi.mock('../../plan/events', () => ({ event: vi.fn(), debugEvent: vi.fn() }));
 vi.mock('../../plan/lastBuild', () => ({

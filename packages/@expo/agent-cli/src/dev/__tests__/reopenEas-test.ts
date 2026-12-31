@@ -9,7 +9,10 @@ import { resolveDevOptions } from '../resolveOptions';
 vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn(async () => ({})) }));
 vi.mock('../../plan/lastBuild', () => ({ readLastBuildRecord: vi.fn(() => ({})) }));
 vi.mock('../../plan/resolveAsync', () => ({ resolveStartPlanAsync: vi.fn() }));
-vi.mock('../openAppEas', () => ({ openAppOnEasAsync: vi.fn() }));
+vi.mock('../openAppEas', () => ({
+  openAppOnEasAsync: vi.fn(),
+  otherPlatformRefusalAsync: vi.fn(),
+}));
 
 const projectRoot = '/project';
 const DEV_SERVER = 'http://127.0.0.1:8081';
@@ -89,6 +92,7 @@ it(`throws the one-session refusal unchanged`, async () => {
     wanted: 'ios',
     sessionId: 'sess-a',
     devServerRunning: true,
+    drivable: true,
   });
   vi.mocked(openAppOnEasAsync).mockResolvedValue({
     ...opened,
