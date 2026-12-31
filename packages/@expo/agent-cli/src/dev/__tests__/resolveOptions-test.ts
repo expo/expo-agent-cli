@@ -60,11 +60,18 @@ describe(resolveDevOptions, () => {
     { argv: ['--ios', '--timeout', '--detach', '--wait-ready'] },
     { argv: ['--ios', '--detach', '--wait-ready', '--timeout=0'] },
     { argv: ['--ios', '--detach', '--wait-ready', '--timeout=20min'] },
+    { argv: ['--ios', '--timeout'] },
+    { argv: ['--ios', '--timeout=20min'] },
   ])('refuses an unusable timeout ($argv)', ({ argv }) => {
     expect(errorOf(argv)).toMatchObject({
       code: 'BAD_ARGS',
       message: expect.stringContaining('--timeout'),
     });
+    // A suggestion that keeps a bad duration is refused again.
+    const suggested = errorOf(argv).suggestedCommand;
+    if (suggested) {
+      expect(() => resolveDevOptions(suggested.split(' ').slice(3))).not.toThrow();
+    }
   });
 
   // A plan runs nothing, so its correction must not start a run.

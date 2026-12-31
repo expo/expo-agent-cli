@@ -383,6 +383,7 @@ function resolveTimeout(
   argv: string[]
 ): number | null {
   if (value === undefined) return null;
+  const timeoutMs = resolveDuration(value ?? '', '--timeout', 0, { allowZero: false });
   if (!waitReady) {
     const error = new CommandError(
       'BAD_ARGS',
@@ -401,7 +402,7 @@ function resolveTimeout(
         );
     throw error;
   }
-  return Math.ceil(resolveDuration(value ?? '', '--timeout', 0, { allowZero: false }));
+  return Math.ceil(timeoutMs);
 }
 
 /** `--plan` runs nothing, so there is nothing to detach. */

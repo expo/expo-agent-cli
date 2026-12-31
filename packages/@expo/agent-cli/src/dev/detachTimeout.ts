@@ -1,5 +1,13 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — an explicit wait budget.
+import type { DevServerLockInfo } from '../devLock';
+import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import * as Log from '../log';
+import type { BundlerReadyResult } from '../runtime/waitReady';
+import type { CommandError } from '../utils/errors';
+import { notReadyError } from './detachHealth';
+import { detachEas } from './detachReport';
+import { detachedLogPath } from './logFile';
+import type { DevOptions } from './resolveOptions';
 
 /** Say on stderr each minute that a `--timeout` run still waits. The caller clears the interval. */
 export function reportWaitEachMinute(startedAt: number, timeoutMs: number) {
@@ -23,4 +31,18 @@ export function reportPastDeadline(remainingMs: number) {
       ),
     remainingMs
   );
+}
+
+/** The error of a dev server that is not ready. A spent `--timeout` exits as a timeout. */
+export function notReadyInTimeError(
+  projectRoot: string,
+  options: DevOptions,
+  lock: DevServerLockInfo,
+  result: BundlerReadyResult
+): CommandError {
+  const eas = detachEas(projectRoot, options);
+  const logFile = detachedLogPath(projectRoot);
+  const error = notReadyError(lock, logFile, result, options.platform, eas);
+  if (options.timeoutMs != null && result.timedOut) error.exitCode = EXIT_OUTCOME_TIMEOUT;
+  return error;
 }

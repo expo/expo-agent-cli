@@ -1179,6 +1179,7 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
       const start = await executeAgentCliAsync(projectRoot, args, { env, reject: false });
       expect(start.stderr).toContain('The --timeout budget ended');
       expect(JSON.parse(start.stdout).error.code, start.all).toBe('DEV_DETACH_NOT_READY');
+      expect(start.exitCode).toBe(22);
 
       const stop = await executeAgentCliAsync(projectRoot, ['dev:stop', '--eas', '--json'], {
         env,

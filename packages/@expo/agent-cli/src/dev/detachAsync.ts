@@ -9,7 +9,6 @@ import {
   isOwnBundlerAnsweringAsync,
   lostDevServerError,
   needsOpenPlatformGrace,
-  notReadyError,
   notStartedError,
   OPEN_PLATFORM_GRACE_MS,
   readChildVerdictSync,
@@ -46,7 +45,7 @@ import * as Log from '../log';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
-import { reportPastDeadline, reportWaitEachMinute } from './detachTimeout';
+import { notReadyInTimeError, reportPastDeadline, reportWaitEachMinute } from './detachTimeout';
 import { currentTunnelUrlAsync, TUNNEL_URL_WAIT_MS, waitForTunnelUrlAsync } from './detachTunnel';
 import {
   childOpensPlatform,
@@ -322,13 +321,7 @@ async function reuseRunningAsync(
   }
   if (checked && (!checked.result.ready || checked.result.projectRootMatched === false)) {
     await checkReuseFailureAsync(context, hasExited, checked.lock);
-    throw notReadyError(
-      checked.lock,
-      detachedLogPath(projectRoot),
-      checked.result,
-      options.platform,
-      detachEas(projectRoot, options)
-    );
+    throw notReadyInTimeError(projectRoot, options, checked.lock, checked.result);
   }
   const lock = checked?.lock ?? running;
   // Reuse only reads the current tunnel; it does not wait for a new one to appear.
@@ -851,7 +844,7 @@ async function checkSpawnedReadinessAsync(
         eas: detachEas(projectRoot, options),
       });
     }
-    throw notReadyError(lock, logFile, result, options.platform, detachEas(projectRoot, options));
+    throw notReadyInTimeError(projectRoot, options, lock, result);
   }
   return { status: 'ready', lock, projectRootMatched: result.projectRootMatched };
 }
