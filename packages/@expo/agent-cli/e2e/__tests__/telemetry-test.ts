@@ -80,6 +80,9 @@ if (isWorker(process.argv[1])) {
   process.on('exit', () => record('exit'));
   let attempts = 0;
   globalThis.fetch = (url, options = {}) => {
+    if (new URL(String(url)).host === 'registry.npmjs.org') {
+      return Promise.reject(new TypeError('fetch failed'));
+    }
     fs.appendFileSync(requestsFile, JSON.stringify({
       url: String(url),
       method: options.method,

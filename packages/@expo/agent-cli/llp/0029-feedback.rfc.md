@@ -97,6 +97,7 @@ model is Claude Code's session survey: sampled, capped, and with its own opt-out
 - `DO_NOT_TRACK`, `EXPO_NO_TELEMETRY`, and `EXPO_NO_FEEDBACK_PROMPT` turn the line off. The last
   one keeps telemetry and the `feedback` command on.
 - The line is never on stdout, so `--json` output stays one object.
+- A run that sends stderr to `/dev/null` does not use up the line.
 - Missing or unreadable offer history can cause an extra offer.
 
 `e2e/__tests__/feedback-offer-test.ts` covers agent detection, caps, placement, and opt-outs.

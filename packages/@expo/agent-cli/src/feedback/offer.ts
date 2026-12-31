@@ -1,22 +1,14 @@
 // @ref llp/0029-feedback.rfc.md §Feedback offers
 // One stderr line that offers the `feedback` command. Synchronous, so the crash handler can print it.
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-
-import { writeFileAtomicSync } from '../utils/atomicWrite';
-import { readJsonFileSync } from '../project/nodeModules';
 import { PROGRAM_PREFIX } from '../programName';
 import { getAgentTelemetryContext } from '../utils/agent';
 import { env, isTelemetryDisabled } from '../utils/env';
-import { getAgentCliHomeDirectory } from '../utils/expoHome';
 import { renderForInvoker } from '../utils/invoker';
+import { claimOncePerSession } from '../utils/oncePerSession';
 
 const LABEL_WIDTH = 16;
-const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 type Outcome = { kind: 'success' } | { kind: 'failure'; code: string };
-type OfferEntry = { at: number; marks: string[] };
 
 let offerSubject: string | null = null;
 
@@ -31,81 +23,20 @@ export function feedbackOfferLine(outcome: Outcome): string | null {
     if (offerSubject == null || isTelemetryDisabled() || env.EXPO_NO_FEEDBACK_PROMPT) {
       return null;
     }
-    const scope = offerScope();
-    if (scope == null) {
+    if (getAgentTelemetryContext() == null) {
       return null;
     }
     if (outcome.kind === 'success' && Math.random() >= env.AGENT_CLI_FEEDBACK_OFFER_RATE) {
       return null;
     }
     const mark = outcome.kind === 'success' ? 'success' : `error:${outcome.code}`;
-    if (!claimOffer(scope, mark)) {
+    if (!claimOncePerSession('feedback-offers.json', mark)) {
       return null;
     }
     return formatOffer(offerSubject, outcome);
   } catch {
     return null;
   }
-}
-
-/**
- * The cap applies to a detected agent's session, or to its directory for one day if it has no ID.
- */
-function offerScope(): string | null {
-  const agent = getAgentTelemetryContext();
-  if (agent == null) {
-    return null;
-  }
-  if (agent.sessionId) {
-    return `agent:${agent.id}:${agent.sessionId}`;
-  }
-  return `dir:${process.cwd()}:${new Date().toISOString().slice(0, 10)}`;
-}
-
-/** Record `mark` for `scope`. Returns false when it was already recorded. */
-function claimOffer(scope: string, mark: string): boolean {
-  const file = path.join(getAgentCliHomeDirectory(), 'feedback-offers.json');
-  const key = createHash('sha256').update(scope).digest('hex').slice(0, 32);
-  const now = Date.now();
-
-  // The cache keeps hashed scope keys and prunes entries older than seven days.
-  const state = readOfferState(file, now);
-  const entry = state[key];
-  if (entry?.marks.includes(mark)) {
-    return false;
-  }
-
-  state[key] = { at: now, marks: [...(entry?.marks ?? []), mark] };
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeFileAtomicSync(file, JSON.stringify(state));
-  return true;
-}
-
-function readOfferState(file: string, now: number): Record<string, OfferEntry> {
-  const raw = readJsonFileSync<unknown>(file);
-  const state: Record<string, OfferEntry> = {};
-  if (raw != null && typeof raw === 'object') {
-    const entries: [string, unknown][] = Object.entries(raw);
-    for (const [key, value] of entries) {
-      if (/^[0-9a-f]{32}$/.test(key) && isOfferEntry(value) && now - value.at < KEEP_MS) {
-        state[key] = value;
-      }
-    }
-  }
-  return state;
-}
-
-function isOfferEntry(value: unknown): value is OfferEntry {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    'at' in value &&
-    typeof value.at === 'number' &&
-    Number.isFinite(value.at) &&
-    'marks' in value &&
-    Array.isArray(value.marks) &&
-    value.marks.every((mark) => typeof mark === 'string')
-  );
 }
 
 /**

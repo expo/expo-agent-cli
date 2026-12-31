@@ -21,6 +21,7 @@ import { configureColor } from './utils/color';
 import { CommandError, handleUncaughtException, reportCmdError } from './utils/errors';
 import { DETACHED_EVENT_DEBUG_ENV } from './utils/eventLogEnv';
 import { argvRequestsJson, setJsonRequested } from './utils/jsonMode';
+import { versionNotice } from './versionNotice';
 
 process.on('uncaughtException', handleUncaughtException);
 
@@ -142,6 +143,7 @@ if (!isInternalInvocation && !args['--version'] && !args['--help'] && resolution
 }
 
 if (args['--version']) {
+  printVersionNotice({ always: true });
   Log.log(version);
   void exitAsync(EXIT_OK);
 } else if (resolution == null) {
@@ -249,13 +251,28 @@ function runCommand(run: Promise<CommandExit>): void {
   run
     .then(
       (code) => {
-        const offer = code === EXIT_OK ? feedbackOfferLine({ kind: 'success' }) : null;
-        if (offer) {
-          Log.warn(offer);
+        // On any other code, the command already printed the line that its caller must read last.
+        if (code === EXIT_OK) {
+          printVersionNotice({ always: false });
+          const offer = feedbackOfferLine({ kind: 'success' });
+          if (offer) {
+            Log.warn(offer);
+          }
         }
         return exitAsync(code);
       },
-      (error: unknown) => exitAsync(reportCmdError(error))
+      (error: unknown) => {
+        printVersionNotice({ always: false });
+        return exitAsync(reportCmdError(error));
+      }
     )
     .catch(handleUncaughtException);
+}
+
+// @ref llp/0028-command-telemetry.rfc.md §Version notice
+function printVersionNotice(options: { always: boolean }): void {
+  const notice = isInternalInvocation ? null : versionNotice(version, options);
+  if (notice) {
+    Log.warn(notice);
+  }
 }
