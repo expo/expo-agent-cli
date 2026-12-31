@@ -151,19 +151,18 @@ A usable dev server is one that runs and does not answer for another project. A 
 
 Every command that needs the dev server finds it by one ladder. Every step probes; none trusts. The result names its step as `source`.
 
-| #   | Step                                           | `source`  | Proves                                                       |
-| --- | ---------------------------------------------- | --------- | ------------------------------------------------------------ |
-| 0   | An explicit `--dev-server-url` or `--port`     | `flag`    | the caller named it; nothing else is tried                   |
-| 1   | The project's dev-server lock                  | `lock`    | an `@expo/agent-cli` wrapper is alive, and its URL answered  |
-| 2   | The port `.expo/dev/logs/start.log` last named | `log`     | this project started a server there once, and it answers now |
-| 3   | 8081                                           | `default` | Metro's default answered                                     |
-| 4   | 8082-8085, in parallel                         | `scan`    | a Metro answered; not that it is this project's              |
+| #   | Step                                       | `source`  | Proves                                                      |
+| --- | ------------------------------------------ | --------- | ----------------------------------------------------------- |
+| 0   | An explicit `--dev-server-url` or `--port` | `flag`    | the caller named it; nothing else is tried                  |
+| 1   | The project's dev-server lock              | `lock`    | an `@expo/agent-cli` wrapper is alive, and its URL answered |
+| 2   | 8081                                       | `default` | Metro's default answered                                    |
+| 3   | 8082-8085, in parallel                     | `scan`    | a Metro answered; not that it is this project's             |
 
-- Steps 1 to 4 read the project root that `/status` names, by the rule in §A busy port. A server of another project is skipped; a lock whose port another project answers is a miss, and the ladder goes on.
+- Steps 1 to 3 read the project root that `/status` names, by the rule in §A busy port. A server of another project is skipped; a lock whose port another project answers is a miss, and the ladder goes on.
 - A `/status` that does not answer within 3 s proves nothing and is not accepted; a socket error gets one retry.
 - The lock proves a live server of this project, so the probe of its URL gets the same 3 s. The port steps probe with 800 ms by default.
 - The scan prefers a server with listed debugger targets, then port order. A server with no targets is still a running server.
-- No step is skipped for speed: an `expo start` run by hand holds no lock, and a cleaned `.expo` names no port. `default` is also the source when nothing answered, because the error still needs a URL.
+- No step is skipped for speed: an `expo start` run by hand holds no lock. On a port outside 8081-8085, only an explicit URL or `--port` finds it. `default` is also the source when nothing answered, because the error still needs a URL.
 - An explicit URL gets no timeout of its own, because a tunnel may be slow; the caller's signal stops it.
 - Every probe timer is cleared, so a finished command exits at once.
 
@@ -248,7 +247,7 @@ Rejected: a take at the start that answers `building` with a guessed port. A `--
 
 **Which port the lock names.** With `--port` in the arguments, the lock names that port at the spawn: `dev` passes `--port` on every serving step, and the Expo CLI binds it or exits. With none, it names the port the dev server reports, else 8081. The report is Metro's `metro:instantiate` event in this process's `2g` event log (its session, or its `LOG_EVENTS` file); a later report updates the lock and sets `portReported`. A log this process cannot read back (a file descriptor, or a `2g` parent over IPC) gives no report, and the lock keeps its port after the watch's 20 s. A port whose `/status` names another project root is never published (`cli:dev_lock_skipped`, reason `foreign-port`), and a `dev` run releases a `building` lock in that case.
 
-The lock proves the wrapper is alive; only an HTTP probe of its URL proves the dev server is. A dev server started with `expo start` directly holds no lock, so discovery still needs the log and the scan (§Discovery ladder).
+The lock proves the wrapper is alive; only an HTTP probe of its URL proves the dev server is. A dev server started with `expo start` directly holds no lock, so discovery still needs the port steps (§Discovery ladder).
 
 ## Daemonization
 
@@ -327,7 +326,7 @@ Under `--plan` the probe and the resolver still run, but the plan lists no steps
 
 **A named `--port` is a requirement.** A busy named port is `PORT_IN_USE`, exit 20; moving would break every URL the caller already wrote. The message names the pid on the port and recovers into `dev:stop --port <n> --force`, or a free port. A busy port with no live lock of this project behind it is busy whoever holds it, an `npx expo start` of this project included: an unnamed port moves to the next free one. This is not a needs-human: no account, permission or click is involved. A run binds the lock's address once, at its start, and plans in silence (§Dev-server lock, a run that plans). A run that starts meanwhile waits there for the holder: it records no last request and binds no device, and it stops with `DEV_SERVER_RUNNING` once the holder names its run.
 
-**One retry.** The pre-resolved port is a hint, and the retry is the guarantee: two worktrees can pick the same free port at once. When the serving step's output shows a collision on the step's own port (the Expo CLI's `Use port … instead?` and `Port <n> is …` lines, Metro's `listen EADDRINUSE`, or the `became busy … while the app was compiling` stop), `dev` picks a free port and runs the step once more. The check runs whatever the exit code, because `expo run:*` exits 0 after it skipped its dev server. A bare `Skipping dev server` is the Expo CLI reusing this project's own server, and the step succeeded. A dev server that reported or logged its port bound it, so its output is not scanned. No plan has two dev-server steps, so this is one retry per plan. A collision still present after the retry, or a collision with no free port left to retry on, stops the run with `PORT_TAKEN_AFTER_RETRY`, exit 20. The message names the port the step asked for, the port the retry lost, the pid on it, and the Expo CLI's exit code. Its How is the caller's own command with a free `--port`; with no free port it is `dev:stop --port <n> --force` when the holder answers as an Expo dev server, else the holder to stop.
+**One retry.** The pre-resolved port is a hint, and the retry is the guarantee: two worktrees can pick the same free port at once. When the serving step's output shows a collision on the step's own port (the Expo CLI's `Use port … instead?` and `Port <n> is …` lines, Metro's `listen EADDRINUSE`, or the `became busy … while the app was compiling` stop), `dev` picks a free port and runs the step once more. The check runs whatever the exit code, because `expo run:*` exits 0 after it skipped its dev server. A bare `Skipping dev server` is the Expo CLI reusing this project's own server, and the step succeeded. A dev server that reported its port bound it, so its output is not scanned. No plan has two dev-server steps, so this is one retry per plan. A collision still present after the retry, or a collision with no free port left to retry on, stops the run with `PORT_TAKEN_AFTER_RETRY`, exit 20. The message names the port the step asked for, the port the retry lost, the pid on it, and the Expo CLI's exit code. Its How is the caller's own command with a free `--port`; with no free port it is `dev:stop --port <n> --force` when the holder answers as an Expo dev server, else the holder to stop.
 
 **The untracked dev server is the one exception** (§Daemonization). A `dev` run whose plan serves stops it by its pid and takes its port, with a warning that names the port and the pid. When its port still answers after the stop, the run does not take that port: it picks again, and a named `--port` on it is `PORT_IN_USE`. Reusing it was rejected: no lock names its pid, so nothing can follow or stop it, and its tunnel is not known. Leaving it was rejected: that is two servers for one project. A run that refuses or serves nothing leaves it serving, and `--plan` stops nothing; a reason names the server. When the stop fails and the run would take that port, the run stops with `UNTRACKED_DEV_SERVER`, exit 20, and recovers into `dev:stop --port <n> --signal SIGKILL`; a run on another `--port` warns and goes on.
 

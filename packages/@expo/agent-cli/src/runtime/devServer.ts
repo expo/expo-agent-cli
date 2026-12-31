@@ -6,12 +6,9 @@
 // either of them and owns the family's one refusal, so a failure names the missing piece instead of
 // the socket error it caused, in the same words whichever command asked.
 
-import { readLastLoggedDevServerPort } from '../devLock';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import type { CdpTarget } from './cdpClient';
-
-export { readLastLoggedDevServerPort };
 
 /** Where `npx expo start` listens by default. */
 export const DEFAULT_DEV_SERVER_URL = 'http://127.0.0.1:8081';
@@ -132,7 +129,7 @@ export const DEV_SERVER_SCAN_PORTS = [8081, 8082, 8083, 8084, 8085];
  * Which step of {@link discoverDevServerAsync} produced the URL.
  *
  * Reported rather than kept private because the steps differ in how much they prove: `flag` and
- * `lock` name a dev server on purpose, `log` and `scan` are guesses that happened to answer. A
+ * `lock` name a dev server on purpose; `scan`, and a `default` that answered, only found one. A
  * caller reading `scan` knows the caveat below applies to its result, and can pass
  * `--dev-server-url` to remove it.
  */
@@ -143,8 +140,6 @@ export type DevServerSource =
   | 'flag'
   /** The project's dev-server lock, held by an `@expo/agent-cli`-started dev server. */
   | 'lock'
-  /** The port the project's own `start.log` last recorded. */
-  | 'log'
   /** Metro's default port, 8081. Also the reported source when nothing answered anywhere. */
   | 'default'
   /** One of the fallback ports `expo start` walks to, found by scanning. */
@@ -156,7 +151,7 @@ export interface DevServerDiscovery extends DevServerProbe {
   /** The step that produced {@link devServerUrl}. */
   source: DevServerSource;
   /**
-   * True when the URL was found rather than named: the lock, the log, or the port scan.
+   * True when the URL was found rather than named: the lock or the port scan.
    *
    * Kept as the coarse form of {@link source}, for callers that only ask whether the URL was
    * guessed at.

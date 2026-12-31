@@ -2,6 +2,7 @@ import { events } from '2g';
 import type { SerializedError } from '2g';
 
 import type { FollowUp } from './followups/types';
+import type { DevServerSource } from './runtime/devServer';
 
 declare module '2g' {
   interface EventRegistry {
@@ -526,8 +527,8 @@ declare module '2g' {
       url: string;
       /** Dev server the URL was built from. */
       devServerUrl: string;
-      /** Which discovery step produced it: `flag`, `lock`, `log`, `default` or `scan`. */
-      devServerSource: string;
+      /** Which discovery step produced it. */
+      devServerSource: DevServerSource;
       /**
        * Which device layer acted: `local-ios`, `local-android`, or `cloud`.
        *
@@ -569,7 +570,7 @@ declare module '2g' {
       route: string;
       url: string;
       devServerUrl: string;
-      devServerSource: string;
+      devServerSource: DevServerSource;
       /** `tunnel`, `lan`, `localhost`, or null when nothing captured what was advertised. */
       hostType: string | null;
     };

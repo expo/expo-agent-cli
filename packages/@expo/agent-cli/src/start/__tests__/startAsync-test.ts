@@ -446,8 +446,9 @@ describe(runDevServerAsync, () => {
       expect(onDevServer).toHaveBeenCalledTimes(1);
     });
 
-    // The lock tells `arg` at the spawn and `log` when Metro reports: one open, not two.
-    it(`should open once when the port arrives from the arguments and then from the log`, async () => {
+    // The lock tells `arg` at the spawn and `reported` when Metro reports: one open, not two. The run
+    // ends with the report, which is what tells `dev` that the port was bound.
+    it(`should open once, and end with Metro's report, when the port arrives from the arguments first`, async () => {
       const onDevServer = vi.fn();
       const end = mockLongRunningStart();
       vi.mocked(probeBundlerAsync).mockResolvedValue(ours);
@@ -464,7 +465,7 @@ describe(runDevServerAsync, () => {
 
       expect(onDevServer).toHaveBeenCalledTimes(1);
       end(0);
-      await promise;
+      expect((await promise).port).toEqual({ port: 8082, source: 'reported' });
     });
 
     // The `/status` poll is still pending when Metro logs its port: the log opens, and the poll

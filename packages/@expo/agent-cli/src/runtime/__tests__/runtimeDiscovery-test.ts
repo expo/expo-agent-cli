@@ -108,7 +108,7 @@ describe('the dev server a runtime command talks to', () => {
 
     await run();
 
-    // The caller was specific, so the named URL is the only one tried — no lock, no log, no scan.
+    // The caller was specific, so the named URL is the only one tried — no lock, no scan.
     // `source: flag` is what keeps the failure from suggesting the flag this caller just passed.
     expect(discoverDevServerAsync).toHaveBeenCalledWith('http://host:9000', { projectRoot });
     expect(printed(Log.log)).toContain('http://host:9000');

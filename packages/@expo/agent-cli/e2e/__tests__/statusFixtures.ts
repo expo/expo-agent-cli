@@ -84,7 +84,7 @@ export type StatusReport = {
     url: string;
     running: boolean;
     appsConnected: number;
-    source: 'flag' | 'lock' | 'log' | 'default' | 'scan';
+    source: 'flag' | 'lock' | 'default' | 'scan';
     ready: boolean | null;
     projectRootMatched: boolean | null;
     /** The URLs that open the app on a device, encoded the way the launcher parses them (K7c). */

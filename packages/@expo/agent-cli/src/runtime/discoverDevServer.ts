@@ -1,7 +1,6 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md
 // Find the dev server a runtime command talks to: the discovery ladder over `./devServer.ts`'s probe.
 
-import { readLastLoggedDevServerPort } from '../devLock';
 import { discoverByLockAsync } from './discoverByLock';
 import { matchProjectRoot, readReportedProjectRootAsync } from './projectRootHeader';
 import {
@@ -17,7 +16,7 @@ import {
 
 /** The two ways of describing one discovery step, so the sources and the flag stay in step. */
 function foundBy(source: DevServerSource): { source: DevServerSource; discovered: boolean } {
-  return { source, discovered: source === 'lock' || source === 'log' || source === 'scan' };
+  return { source, discovered: source === 'lock' || source === 'scan' };
 }
 
 /**
@@ -28,14 +27,14 @@ function foundBy(source: DevServerSource): { source: DevServerSource; discovered
  */
 const STATUS_READ_TIMEOUT_MS = 3000;
 
-// @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder — the five steps, what
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder — the steps, what
 // each one proves, and why none may be skipped on the strength of a faster one.
 /**
  * Probe for a dev server. An explicit URL is probed alone (the user named it, so no guessing);
  * without one, 8081 is tried first and, only when it does not answer, the next few ports
  * `expo start` falls back to are scanned in parallel with a short timeout each.
  *
- * A server found by the log or the port scan must prove it is this project's: when `projectRoot`
+ * A server found on 8081 or by the port scan must prove it is this project's: when `projectRoot`
  * is given, the `X-React-Native-Project-Root` header of its `GET /status` is compared with it. A
  * mismatch is a foreign server and the scan goes on; when nothing else matches, the result is
  * unreachable and names the foreign servers in {@link DevServerProbe.foreignServers}. A server that
@@ -160,31 +159,6 @@ export async function discoverDevServerAsync(
     }
   };
 
-  // Step 1 — the project's own log: `expo start` logs a `metro:instantiate` event with the port
-  // into `.expo/dev/logs/start.log`. Project-scoped, but the log outlives the server that wrote
-  // it and names no PID, so the port is only a candidate until it answers a probe *and* its
-  // `/status` names this project: another worktree's Metro can bind the port after the logged
-  // server is gone. This is what finds a dev server started by `expo start` directly, with no
-  // `@expo/agent-cli` wrapper to hold a lock.
-  const loggedPort = projectRoot != null ? readLastLoggedDevServerPort(projectRoot) : null;
-  let judgedLoggedUrl: string | null = null;
-  if (loggedPort != null && loggedPort !== 8081) {
-    const loggedUrl = `http://127.0.0.1:${loggedPort}`;
-    const loggedProbe = await withTimeout(loggedUrl);
-    if (loggedProbe.reachable) {
-      const judged = await judgeAsync(loggedUrl);
-      if (judged.kind === 'accepted') {
-        return {
-          ...loggedProbe,
-          devServerUrl: loggedUrl,
-          ...foundBy('log'),
-        };
-      }
-      judgedLoggedUrl = loggedUrl;
-      recordRejected(judged);
-    }
-  }
-
   const defaultProbe = await withTimeout(DEFAULT_DEV_SERVER_URL);
   if (defaultProbe.reachable) {
     const judged = await judgeAsync(DEFAULT_DEV_SERVER_URL);
@@ -198,9 +172,7 @@ export async function discoverDevServerAsync(
     recordRejected(judged);
   }
 
-  const candidates = DEV_SERVER_SCAN_PORTS.slice(1)
-    .map((port) => `http://127.0.0.1:${port}`)
-    .filter((url) => url !== judgedLoggedUrl);
+  const candidates = DEV_SERVER_SCAN_PORTS.slice(1).map((port) => `http://127.0.0.1:${port}`);
   const accepted: (DevServerDiscovery | undefined)[] = [];
   let published: DevServerDiscovery | undefined;
   const probes = await Promise.all(
