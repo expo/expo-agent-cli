@@ -49,7 +49,7 @@ export interface NavigateResultJson {
   /** Dev server the URL was built from, whether named with `--dev-server-url` or discovered. */
   devServerUrl: string;
   /**
-   * Which step produced {@link devServerUrl}: `flag`, `lock`, `log`, `default` or `scan`.
+   * Which discovery step produced {@link devServerUrl}.
    *
    * Reported for the same reason `status` reports it: `flag` and `lock` name a dev
    * server on purpose, and `default` or `scan` only found one that answered — which on a machine
@@ -180,10 +180,9 @@ export interface NavigateResultJson {
  * shape the app understands. It is not required: a development build with a known scheme is
  * reachable without one.
  *
- * The dev server is *found* the same way every other runtime-facing command finds it — the
- * project's lock, then 8081, then a port scan — and not assumed to be on 8081. This
- * command drives a device, so a wrong dev server does not produce a wrong reading: it loads
- * another project's app onto the user's simulator and reports success.
+ * The dev server is *found* the same way every other runtime-facing command finds it, and not
+ * assumed to be on 8081. This command drives a device, so a wrong dev server does not produce a
+ * wrong reading: it loads another project's app onto the user's simulator and reports success.
  *
  * @returns the exit code: `22` when no app attached, `0` otherwise.
  * @throws {CommandError} `DEEP_LINK_REFUSED` when the device refused the deep link.

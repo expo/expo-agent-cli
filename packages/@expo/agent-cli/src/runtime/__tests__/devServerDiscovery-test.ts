@@ -13,9 +13,6 @@ function mockFetchByPort(answers: { [port: string]: any[] | 'refuse' }) {
     if (answer === 'refuse' || answer === undefined) {
       throw new Error('ECONNREFUSED');
     }
-    if (url.pathname === '/status') {
-      return new Response('packager-status:running');
-    }
     return { ok: true, json: async () => answer } as Response;
   });
 }

@@ -129,7 +129,7 @@ export const DEV_SERVER_SCAN_PORTS = [8081, 8082, 8083, 8084, 8085];
  * Which step of {@link discoverDevServerAsync} produced the URL.
  *
  * Reported rather than kept private because the steps differ in how much they prove: `flag` and
- * `lock` name a dev server on purpose, `default` and `scan` are guesses that happened to answer. A
+ * `lock` name a dev server on purpose; `scan`, and a `default` that answered, only found one. A
  * caller reading `scan` knows the caveat below applies to its result, and can pass
  * `--dev-server-url` to remove it.
  */

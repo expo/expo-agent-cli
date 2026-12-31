@@ -481,26 +481,29 @@ describe(devAsync, () => {
     it.each([
       [
         'a step whose output names a collision on another port',
-        mockProjectState,
         async () =>
           devServerRun({ stdout: 'Error: listen EADDRINUSE: address already in use :::3000' }),
       ],
       [
         'a dev server that reported its port',
-        mockProjectState,
         async () =>
           devServerRun({
             stdout: 'Error: listen EADDRINUSE: address already in use :::8081',
             port: { port: 8081, source: 'reported' },
           }),
       ],
-    ])(`should not retry %s`, async (_case, arrange, run) => {
-      arrange();
+    ])(`should not retry %s`, async (_case, run) => {
+      // This state plans `run:ios`, which builds and serves in one step.
+      mockProjectState({
+        nativeDirs: { ios: true, android: true },
+        expoGo: { compatible: false, reasons: [] },
+      });
       vi.mocked(runDevServerAsync).mockImplementation(run);
 
       await expect(devAsync(projectRoot, resolveDevOptions(['--ios']))).resolves.toBe(0);
 
       expect(runDevServerAsync).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(runDevServerAsync).mock.calls[0]![1]).toEqual(['run:ios', '--port', '8081']);
     });
 
     it(`should fail the plan when the retry skipped its dev server too`, async () => {

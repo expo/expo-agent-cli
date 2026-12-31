@@ -99,7 +99,7 @@ export type RuntimeNeed = 'debugger-target' | 'dev-server' | 'optional';
 export interface RuntimeConnection {
   /** The dev server origin that answered, or the one that was tried and did not. */
   devServerUrl: string;
-  /** Which discovery step produced it: `flag`, `lock`, `log`, `default` or `scan`. */
+  /** Which discovery step produced it. */
   devServerSource: DevServerSource;
   /** Whether the caller named the dev server, with `--dev-server-url` or `--port`. */
   named: boolean;

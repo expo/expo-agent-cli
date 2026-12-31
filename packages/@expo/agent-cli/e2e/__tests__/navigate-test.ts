@@ -484,7 +484,7 @@ describe('@expo/agent-cli navigate', () => {
 
     const result = await executeAgentCliAsync(
       projectRoot,
-      // No dev server anywhere: no lock, no log, and a named URL nothing answers on.
+      // No dev server anywhere: no lock, and a named URL nothing answers on.
       ['navigate', '/', '--ios', '--dev-server-url', 'http://127.0.0.1:1', '--json'],
       { env: stubExpoEnv(projectRoot), reject: false }
     );
