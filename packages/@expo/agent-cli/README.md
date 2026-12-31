@@ -43,7 +43,7 @@ After the one-time setup, use this loop:
 | -------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `new`                                                          | Create a project without prompts                                            |
 | `install` / `add`                                              | Run `expo install`, then sync that package's skills                         |
-| `status`                                                       | What this project is, whether a rebuild is needed, what to run next         |
+| `status`                                                       | The project, rebuild need, dev server, EAS sessions, what to run next       |
 | `dev`                                                          | Plan how to get the app on a device, then do it. `--eas` does it all on EAS |
 | `start`                                                        | `expo start` and nothing else, then sync skills                             |
 | `dev:logs` / `dev:stop`                                        | Read or stop a detached dev server                                          |
