@@ -20,7 +20,7 @@ import { spawnSubprocessAsync, type SubprocessOptions } from '../utils/subproces
 import { applyAppNameAsync } from './appName';
 import { buildCreateExpoArgs, resolveCreateExpoCli } from './createExpo';
 import { debugEvent, event } from './events';
-import { resolveGitStateAsync } from './git';
+import { resolveGitStateAsync, withoutGitMaintenance } from './git';
 import type { InstallState } from './install';
 import { describeMissingInstall, resolveInstallState, tailLines } from './install';
 import { createExpoOutputFilter } from './output';
@@ -60,11 +60,8 @@ export interface NewProjectReport {
  */
 export async function createNewProjectAsync(cwd: string, options: NewOptions): Promise<number> {
   const projectRoot = path.resolve(cwd, options.directory);
-  // Read before anything is spawned, because afterwards it cannot be told: this is what makes
-  // `--no-git` safe to act on (`./git.ts` §removeCreateExpoRepositoryAsync). A `.git` inside a
-  // directory this command created is create-expo's own; one inside a directory that was already
-  // here may be somebody's history.
-  const createdProjectDirectory = !directoryExistsSync(projectRoot);
+  // Read before create-expo runs, because create-expo makes a repository of its own.
+  const hadRepository = directoryExistsSync(path.join(projectRoot, '.git'));
   const cli = resolveCreateExpoCli();
   const args = [...cli.args, ...buildCreateExpoArgs(options.directory, options)];
   debugEvent('create_expo', { command: cli.command, args });
@@ -77,6 +74,7 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
     // because a spinner with no cursor to move lands as one line of frames and the tool's closing
     // next-steps block arrives directly above this command's own (`./output.ts`).
     ...spawnOutputFor(options),
+    ...(!options.git && { env: withoutGitMaintenance() }),
   });
 
   if (result.spawnError) {
@@ -108,7 +106,7 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
   const installed = installState === 'installed';
   const createExpoOutput = `${result.stdout}${result.stderr}`;
   const installCommand = detectInvoker() === 'bunx' ? 'bun install' : 'npm install';
-  const git = await resolveGitStateAsync(projectRoot, { ...options, createdProjectDirectory });
+  const git = await resolveGitStateAsync(projectRoot, { git: options.git, hadRepository });
   let agentsMd: AgentsMdResult | null = null;
   const errors: string[] = [];
   if (installState === 'missing') {
