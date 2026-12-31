@@ -26,13 +26,24 @@ export const doctorCheckHelp: CommandHelp = {
   json: {
     stdout: 'one object, and nothing else',
     stderr: 'progress and errors',
-    keys: ['passed', 'failed', 'checks', 'parse', 'projectRoot', 'exitCode', 'raw', 'followups'],
+    keys: [
+      'passed',
+      'failed',
+      'checks',
+      'parse',
+      'projectRoot',
+      'exitCode',
+      'raw',
+      'notes',
+      'followups',
+    ],
   },
   notes: [
     `Read-only: it runs expo-doctor --verbose as a subprocess and normalizes what it printed.`,
     `Exit codes: 0 every check passed · 20 a check failed · 1 expo-doctor could not be run.`,
     `expo-doctor has no --json, so the report is read back out of its prose. The parse field`,
     `says how well that went (full, best-effort, failed) and raw holds the original text.`,
+    `notes names the packages that npm's min-release-age setting holds back.`,
   ],
 };
 

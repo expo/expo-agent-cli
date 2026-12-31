@@ -92,6 +92,18 @@ npm selects the folder of these files: the project, or a workspace above it. So 
 
 The right place for the fix is `@expo/package-manager`, which can give the versions to npm in place of the edit. A project runs the version of its own SDK, so this rule stays until the oldest supported SDK has that change.
 
+### A version that npm does not install yet
+
+npm has a setting, `min-release-age`, that refuses versions that are younger than a number of days. The Expo CLI selects versions without it. So a project that is correct can fail `install`, `install --check` and `doctor` for some days, and no command says why.
+
+When npm refuses a version that these commands select, because of this setting, they add one note. They say nothing when npm gives no answer, and when the range was in `package.json` before a named install. They also say nothing with npm 11.10 to 11.14, which report this setting as a fixed date. The note names the setting and the version. It also names the newest version that npm accepts in the same major version, or the same minor version for `0.x`, when that version is newer than the one in the lockfile. A version in the lockfile is not refused, because npm installs it and does not look at its age.
+
+The note has only facts from npm, and no command to run. A correct command must also know the other packages, their peer versions and the versions that npm refuses for them, which is the version selection of npm. npm can accept a version and refuse one of its dependencies.
+
+The exit code stays, because the project is behind its SDK until npm accepts the version.
+
+Only npm knows what its settings accept, because it also has exceptions and other sources of configuration. So each answer comes from npm. A calculation of the date here, or a search in npm's error text, would be a second copy of npm's rule. The better place for this rule is `expo install`, which selects the version.
+
 ### The fourth: `typecheck`
 
 `typecheck` runs the project's own compiler and uses the outcome band.
@@ -311,6 +323,7 @@ Gaps found while building the tool layer, recorded and not yet filed ([[0001-age
 | `@expo/fingerprint` | `fingerprint:diff` from stdin or two revisions                                                                               | temporary files                                                            |
 | `create-expo`       | `--no-git`                                                                                                                   | remove only the repository it made                                         |
 | `expo-doctor`       | `--json`                                                                                                                     | parse the prose report                                                     |
+| `@expo/cli`         | `expo install` selects a version that npm's `min-release-age` accepts                                                        | ask npm after the failure                                                  |
 | Expo Go (iOS)       | Cold launch with a URL crashes on `UNIQUE constraint failed: updates.scope_key, updates.commit_time`                         | launch with no URL, then send the link ([[0005-runtime-loop-tools]])       |
 | `agent-device`      | `close` reports the app it acted on; `open <app> <url>` is not the shape for an Expo Go URL while the launch above is broken | [[0005-runtime-loop-tools]]                                                |
 
@@ -324,6 +337,7 @@ Unit tests cover the constants and resolution rules; the built bin against stub 
 | §An empty target list is inconclusive                | `runtime/__tests__/preflight-test.ts`; e2e `runtime-preflight-test.ts`                                                                                                                                                                                                                                                            |
 | §Forwarded codes, and the exception                  | e2e `wrapper-test.ts`, `install-bootstrap-test.ts`, `doctor-test.ts`                                                                                                                                                                                                                                                              |
 | §A failed install leaves package.json as it was      | `install/__tests__/npmManifest-test.ts`; e2e `install-npm-test.ts`                                                                                                                                                                                                                                                                |
+| §A version that npm does not install yet             | `install/__tests__/releaseAge-test.ts`; e2e `install-npm-test.ts`                                                                                                                                                                                                                                                                 |
 | §The fourth: `typecheck`                             | `typecheck/__tests__/checkAsync-test.ts`, `parseTscOutput-test.ts`, `typecheckAsync-test.ts`; e2e `typecheck-test.ts`                                                                                                                                                                                                             |
 | §Other gates, in brief                               | `status/__tests__/assert-test.ts`; `runtime/__tests__/bundleCheck-test.ts`, `stopAsync-test.ts`; `dev/__tests__/stopAsync-test.ts`; e2e `runtime-test.ts`, `status-test.ts`, `stop-test.ts`, `runtime-reload-test.ts`, `smoke-test.ts`                                                                                            |
 | §Needs-human protocol                                | `needsHuman/__tests__/registry-test.ts`, `detect-test.ts`, `preflight-test.ts`, `promptShape-test.ts`; `utils/__tests__/subprocess-test.ts`, `expoCli-test.ts`, `wrapperCrash-test.ts`, `errors-test.ts`; `dev/__tests__/portCollision-test.ts`, `detachAsync-test.ts`; e2e `dev-test.ts`, `dev-detach-test.ts`, `deploy-test.ts` |

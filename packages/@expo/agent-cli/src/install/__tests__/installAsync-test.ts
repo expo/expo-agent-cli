@@ -16,6 +16,9 @@ import { printed } from '../../utils/__tests__/printed';
 
 vi.mock('../../log');
 vi.mock('../../utils/expoCli', () => ({ runExpoAsync: vi.fn(), spawnExpoAsync: vi.fn() }));
+vi.mock('../../utils/spawnCapture', () => ({
+  spawnCaptureAsync: vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 })),
+}));
 vi.mock('../impactReport', () => ({ reportInstallImpactAsync: vi.fn() }));
 vi.mock('../../skills/skillsAsync', () => ({
   autoSyncSkillsAsync: vi.fn(),

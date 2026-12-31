@@ -46,7 +46,7 @@ export function readNpmStateSync(projectRoot: string, expoArgs: string[]): NpmSt
 }
 
 /** @param expoArgs the arguments of `expo install`, where a flag can select another manager. */
-function usesNpm(projectRoot: string, expoArgs: string[]): boolean {
+export function usesNpm(projectRoot: string, expoArgs: string[]): boolean {
   const manager = createForProject(projectRoot, {
     npm: expoArgs.includes('--npm'),
     yarn: expoArgs.includes('--yarn'),

@@ -12,10 +12,15 @@ import {
 } from '../skills/skillsAsync';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
-import { diagnoseCheckedPackagesAsync, type InstallCheckReport } from './checkReport';
+import {
+  diagnoseCheckedPackagesAsync,
+  parseCheckPayload,
+  type InstallCheckReport,
+} from './checkReport';
 import { runBareInstallAsync } from './bareInstall';
 import { reportInstallImpactAsync } from './impactReport';
 import { readNpmStateSync, undoUninstalledEntriesSync } from './npmManifest';
+import { explainReleaseAgeAsync } from './releaseAge';
 import type { InstallPlan } from './resolveOptions';
 import type { InstallReport } from './types';
 
@@ -69,6 +74,17 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     );
   }
   if (exitCode !== 0 || undone.length) {
+    // An interrupted run exits 0. The bare install names no package that npm refused.
+    const releaseAge =
+      exitCode === 0 || missing.length
+        ? null
+        : await explainReleaseAgeAsync(projectRoot, {
+            ...plan,
+            failed: plan.check || !plan.packages.length ? undefined : undone,
+          });
+    if (releaseAge && !plan.check) {
+      Log.error(releaseAge);
+    }
     // The install did not finish, so there is nothing to classify and nothing to link — but a caller
     // that asked for JSON still gets one object, the way a successful run does.
     await reportAsync(projectRoot, plan, {
@@ -78,6 +94,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
       impact: [],
       checkPayload,
       checkOutput,
+      releaseAge,
     });
     return exitCode;
   }
@@ -111,6 +128,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     impact,
     checkPayload,
     checkOutput,
+    releaseAge: null,
   });
   return exitCode;
 }
@@ -137,7 +155,7 @@ async function runInstallAsync(projectRoot: string, plan: InstallPlan): Promise<
 
   const { result } = await spawnExpoAsync(projectRoot, args, { output: 'capture' });
   const exitCode = result.exitCode ?? 1;
-  const checkPayload = plan.check ? parseJsonOrNull(result.stdout) : null;
+  const checkPayload = plan.check ? parseCheckPayload(result.stdout) : null;
   // What the tool printed is for a person, not for the caller's parser, so it goes to stderr. A
   // `--check` run that produced its report is the exception: there stdout *is* the answer, and it
   // travels in `check.report`. A `--check` run that produced no report is **not** an exception —
@@ -157,42 +175,6 @@ async function runInstallAsync(projectRoot: string, plan: InstallPlan): Promise<
 }
 
 /**
- * The last JSON value on a stream, or null when it holds none.
- *
- * A value may span several lines, and for this caller that is the case that matters: the Expo CLI
- * prints the *passing* `--check` report on one line and the *failing* one pretty-printed
- * [observed — `@expo/cli` `src/install/checkPackages.ts`, SDK 57]. A one-line parse therefore
- * carried the report that says nothing and dropped the only one with content in it (F130). So a
- * candidate is a line beginning at **column zero** — an indented `{` is inside a value, never the
- * start of one — and the parse runs from there to the end of the stream, falling back to the line
- * alone for a stream that has something after its payload.
- */
-function parseJsonOrNull(stdout: string): unknown {
-  const lines = stdout.split('\n');
-  for (let index = lines.length - 1; index >= 0; index--) {
-    const line = lines[index]!;
-    if (!line.startsWith('{') && !line.startsWith('[')) {
-      continue;
-    }
-    const rest = lines.slice(index).join('\n').trim();
-    const value = tryParse(rest) ?? tryParse(line.trim());
-    if (value !== undefined) {
-      return value;
-    }
-  }
-  return null;
-}
-
-/** `JSON.parse`, with `undefined` for input that is not JSON — so a parsed `null` stays a value. */
-function tryParse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * Print what the run amounts to: the JSON report for a caller, and the next actions either way.
  *
  * @ref llp/0009-smart-followups.rfc.md §Examples per command — `install`. The classification the
@@ -208,6 +190,7 @@ async function reportAsync(
     impact,
     checkPayload,
     checkOutput,
+    releaseAge,
   }: {
     /** The run finished, and did what the plan says. */
     ok: boolean;
@@ -216,6 +199,8 @@ async function reportAsync(
     impact: InstallImpactReport[];
     checkPayload: unknown;
     checkOutput: string | null;
+    /** The versions that npm refuses because of their age, as a note of the check. */
+    releaseAge: string | null;
   }
 ): Promise<void> {
   // Only when something reads it: the follow-up wording, or the JSON report. Walking the
@@ -242,7 +227,10 @@ async function reportAsync(
         ok,
         report: checkPayload,
         output: checkOutput,
-        notes: ok ? [] : await diagnoseCheckedPackagesAsync(projectRoot, plan.packages),
+        notes: [
+          ...(ok ? [] : await diagnoseCheckedPackagesAsync(projectRoot, plan.packages)),
+          ...(releaseAge ? [releaseAge] : []),
+        ],
       }
     : null;
 
