@@ -8,6 +8,7 @@ import * as Log from '../log';
 import { PROGRAM_PREFIX } from '../programName';
 import { declaresExpoSync } from '../project/expoApp';
 import {
+  agentsFromNames,
   detectInstalledAgentsAsync,
   getAllAgents,
   getPersistedAgentIdsAsync,
@@ -42,14 +43,7 @@ export async function prepareSetupAsync(
   prompt?: SetupPrompt | null
 ): Promise<SetupPlan> {
   const all = getAllAgents();
-  for (const id of options.agents) {
-    if (!all.some((agent) => agent.id === id)) {
-      throw new CommandError(
-        'BAD_ARGS',
-        `Unknown agent: ${id}. Valid agents: ${all.map((agent) => agent.id).join(', ')}.`
-      );
-    }
-  }
+  const named = agentsFromNames(options.agents).map((agent) => agent.id);
   if (options.project && !projectRoot) {
     throw new CommandError(
       'BAD_ARGS',
@@ -86,8 +80,8 @@ export async function prepareSetupAsync(
     if (findExecutableOnPath('codex')) defaults.add('codex');
     if (findExecutableOnPath('grok')) defaults.add('grok');
   }
-  let ids = options.agents.length ? options.agents : [...defaults];
-  if (!options.yes && !options.agents.length) {
+  let ids = named.length ? named : [...defaults];
+  if (!options.yes && !named.length) {
     const selected = await questions!.selectAgents(all, ids);
     if (selected == null) return makePlan(false);
     ids = selected;

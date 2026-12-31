@@ -111,6 +111,13 @@ describe('Preparing agent setup', () => {
     expect(questions.confirm).not.toHaveBeenCalled();
   });
 
+  it('should install once for an agent named by its short name and by its id', async () => {
+    const agents = ['claude', 'claude-code', 'gemini'];
+    const plan = await prepareSetupAsync(null, options({ yes: true, agents }));
+    expect(plan.agents.map((agent) => agent.id)).toEqual(['claude-code', 'gemini-cli']);
+    expect(plan.installers).toHaveLength(2);
+  });
+
   it('should install Codex skills in the project only when explicitly requested', async () => {
     const questions = prompt();
     const plan = await prepareSetupAsync(

@@ -44,6 +44,8 @@ The CLI leaves changing project facts such as the SDK version, native directorie
 
 Project detection checks for a declared Expo dependency, so a fresh clone without installed dependencies still offers project scope. A missing project skips package skill synchronization and instruction-file generation; it does not create home-level `AGENTS.md`, `CLAUDE.md`, or a project selection cache. Other commands retain their Expo-app guards. [observed]
 
+`--agent` takes the id of an agent, or the part of the id before the hyphen: `claude` is `claude-code`. The report and the selection cache hold the id (`agents-test.ts`).
+
 ### Installation and scope
 
 The official knowledge source is `expo/skills`, installed through each agent's supported installer. No local documentation mirror is included. [confirmed, Kudo, 2026-09-08]

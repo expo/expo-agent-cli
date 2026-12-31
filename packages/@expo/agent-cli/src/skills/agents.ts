@@ -141,12 +141,12 @@ export async function resolveAgentsAsync(
   options: { agents?: string[] }
 ): Promise<{ agents: SkillsAgent[]; source: AgentSelectionSource }> {
   if (options.agents?.length) {
-    return { agents: options.agents.map(assertAgent), source: 'flags' };
+    return { agents: agentsFromNames(options.agents), source: 'flags' };
   }
 
   const persistedIds = await getPersistedAgentIdsAsync(projectRoot);
   if (persistedIds?.length) {
-    return { agents: persistedIds.map(assertAgent), source: 'cache' };
+    return { agents: agentsFromNames(persistedIds), source: 'cache' };
   }
 
   const detected = await detectInstalledAgentsAsync(projectRoot);
@@ -176,15 +176,23 @@ export async function persistAgentSelectionAsync(
   await fs.promises.writeFile(cachePath, JSON.stringify({ ...existing, agents: ids }, null, 2));
 }
 
-function assertAgent(id: string): SkillsAgent {
-  const agent = findAgent(id);
-  if (!agent) {
-    throw new CommandError(
-      'BAD_ARGS',
-      `Unknown agent: ${id}. Valid agents: ${getAgentIds().join(', ')}.`
-    );
-  }
-  return toPublicAgent(agent);
+/**
+ * The agents that `--agent` values name, each one time. A name is an id, or the start of only one id
+ * up to a hyphen: `claude` is `claude-code`.
+ */
+export function agentsFromNames(names: string[]): SkillsAgent[] {
+  const agents = names.map((name) => {
+    const byShortName = AGENTS.filter((agent) => agent.id.startsWith(`${name}-`));
+    const agent = findAgent(name) ?? (byShortName.length === 1 ? byShortName[0] : undefined);
+    if (!agent) {
+      throw new CommandError(
+        'BAD_ARGS',
+        `Unknown agent: ${name}. Valid agents: ${getAgentIds().join(', ')}.`
+      );
+    }
+    return agent;
+  });
+  return [...new Set(agents)].map(toPublicAgent);
 }
 
 function findAgent(id: string): AgentDefinition | undefined {

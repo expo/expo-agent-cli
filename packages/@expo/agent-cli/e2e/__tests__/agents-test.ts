@@ -81,13 +81,13 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(readProjectFile(projectRoot, 'CLAUDE.md')).toContain('@AGENTS.md');
   });
 
-  it('should link the skills and creates AGENTS.md with the managed block', async () => {
+  it('should link the skills and create AGENTS.md for an agent given by its short name', async () => {
     const result = await executeAgentCliAsync(projectRoot, [
       'agents:setup',
       '--yes',
       '--no-plugins',
       '--agent',
-      'claude-code',
+      'claude',
     ]);
 
     expect(result.exitCode).toBe(0);
