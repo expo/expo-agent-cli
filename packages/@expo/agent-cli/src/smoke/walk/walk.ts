@@ -1,4 +1,5 @@
 import type { SmokeDeps, SmokeRun, SmokeRunContext } from '../contract';
+import { UNREAD_COVER } from '../../runtime/interact/screenCover';
 import { coldWaitMs, type SmokeOptions } from '../resolveOptions';
 import { noReload, noScreenshot } from '../results';
 import { APP_ATTACH_TIMEOUT_MS } from '../timeouts';
@@ -90,6 +91,7 @@ export function createPhaseWalk(
     runtimeSupported: null,
     focusedScreen: null,
     shown: null,
+    coveredBy: UNREAD_COVER,
     reload: noReload(),
     appMismatch: null,
     appMismatchKind: null,

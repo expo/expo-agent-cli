@@ -17,6 +17,7 @@ function at(href: string, overrides: Partial<ShownRoute> = {}): ShownRoute {
     pathname: href.split('?')[0]!,
     href,
     focused: null,
+    errorOverlay: null,
     unmatched: false,
     ready: true,
     rendered: 'screen',
@@ -27,8 +28,12 @@ function at(href: string, overrides: Partial<ShownRoute> = {}): ShownRoute {
 const only = (shows: 'nothing' | 'other' | 'unreadable'): ShownScreen => ({
   shows,
   focused: null,
+  errorOverlay: null,
   bundleStart: 1,
 });
+
+/** React removed the tree of the app, and LogBox shows why. */
+const FAILED: ShownScreen = { ...only('nothing'), errorOverlay: 'x is null' };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -194,6 +199,28 @@ it.each<[string, string, App, object]>([
     { shown: false, screen: null, linksAt: [20_000], missing: true },
   ],
   [
+    'throws when it renders the route',
+    '/explore',
+    (_ms, sinceLink) => (sinceLink == null ? at('/') : FAILED),
+    { shown: false, screen: null, error: 'x is null', linksAt: [0], ms: 5500, missing: true },
+  ],
+  [
+    'shows an error until it starts again',
+    '/explore',
+    (ms, sinceLink) =>
+      ms < 4000 ? FAILED : at(sinceLink == null ? '/' : '/explore', { bundleStart: 2 }),
+    { shown: true, linksAt: [4000], error: null },
+  ],
+  [
+    'has a log in front of a layout that has no view yet',
+    '/explore',
+    (ms) => ({
+      ...at('/explore', { rendered: ms < 8000 ? 'nothing' : 'screen' }),
+      errorOverlay: 'x is null',
+    }),
+    { shown: true, linksAt: [0], error: null },
+  ],
+  [
     'mounts no view for its first screen',
     '/',
     () => at('/', { rendered: 'nothing' }),
@@ -242,10 +269,20 @@ it('stops when the device refuses the link', async () => {
   expect(opened).toMatchObject({ shown: null, linksAt: [0], ms: 0 });
 });
 
-it('waits for a first view as long as for a route', async () => {
+it.each<[string, ShownScreen, Partial<ShownScreen>, number]>([
+  ['as long as for a route', only('nothing'), { shows: 'route' }, 19_000],
+  [
+    'also behind LogBox',
+    at('/', { rendered: 'nothing', errorOverlay: 'x is null' }),
+    { shows: 'route' },
+    19_000,
+  ],
+  ['for 5 s when an error removed the tree', FAILED, { shows: 'nothing' }, 5000],
+])('waits for a first view %s', async (_name, first, expected, ms) => {
   const start = Date.now();
-  const readAsync = async () => (Date.now() - start < 19_000 ? only('nothing') : at('/'));
+  const readAsync = async () => (Date.now() - start < 19_000 ? first : at('/'));
   const screen = readFirstViewAsync(readAsync, 0);
   await vi.runAllTimersAsync();
-  expect(await screen).toMatchObject({ shows: 'route' });
+  expect(await screen).toMatchObject(expected);
+  expect(Date.now() - start).toBe(ms);
 });

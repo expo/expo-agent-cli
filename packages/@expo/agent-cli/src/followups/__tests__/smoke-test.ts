@@ -3,6 +3,7 @@
 
 import { shellWord } from '../../utils/shellLine';
 import { buildSmokeFollowUps, type SmokeFollowUpInput } from '../smoke';
+import { unknownCover, type ScreenCover } from '../../runtime/interact/screenCover';
 import { MAX_FOLLOWUPS } from '../types';
 
 function input(overrides: Partial<SmokeFollowUpInput> = {}): SmokeFollowUpInput {
@@ -15,6 +16,7 @@ function input(overrides: Partial<SmokeFollowUpInput> = {}): SmokeFollowUpInput 
     bundle: { outcome: 'ok', error: null },
     appsConnected: 1,
     runtimeSupported: true,
+    coveredBy: unknownCover('this run did not look'),
     failing: 0,
     screenshotTaken: true,
     screenshotPath: '/project/.expo/agent-cli/smoke.png',
@@ -28,6 +30,7 @@ function input(overrides: Partial<SmokeFollowUpInput> = {}): SmokeFollowUpInput 
     buildAttempted: false,
     serverStopped: false,
     deviceReleased: false,
+    sessionEnded: false,
     port: null,
     savedDevArgs: [],
     ...overrides,
@@ -48,6 +51,15 @@ function whys(overrides: Partial<SmokeFollowUpInput>): string {
 
 const shot = 'open /project/.expo/agent-cli/smoke.png';
 const failed = { failing: 1, outcome: 'failed' as const };
+const behind = (kind: ScreenCover['kind'], command: string | null) => ({
+  outcome: 'inconclusive' as const,
+  coveredBy: { ...unknownCover('something is in front', command), kind },
+});
+const notShown = {
+  outcome: 'inconclusive' as const,
+  notShown: { shown: false, screen: '/', reason: 'x', error: null },
+};
+const easEnded = { cloud: true, sessionEnded: true };
 const noApp = { appsConnected: 0, outcome: 'inconclusive' as const };
 const mismatch = (appMismatchKind: SmokeFollowUpInput['appMismatchKind']) => ({
   outcome: 'inconclusive' as const,
@@ -78,7 +90,7 @@ describe(buildSmokeFollowUps, () => {
   it.each<[string, Partial<SmokeFollowUpInput>]>([
     ['a pass', {}],
     ['a failure', failed],
-    ['another screen', { notShown: { shown: false, screen: '/', reason: 'x' } }],
+    ['another screen', notShown],
   ])('opens a picture with a space in its path after %s', (_name, overrides) => {
     const screenshotPath = '/my project/smoke.png';
     expect(commands({ ...overrides, screenshotPath })).toContain(
@@ -182,6 +194,45 @@ describe(buildSmokeFollowUps, () => {
       'a pass that stopped its own dev server',
       { serverStopped: true, deviceReleased: true },
       ['typecheck', shot],
+    ],
+    [
+      'an app that is not in front',
+      { ...behind('app-not-active', 'read'), route: '/notes?tab=a' },
+      [
+        'read',
+        `navigate ${shellWord('/notes?tab=a')} --ios`,
+        `smoke --ios --route ${shellWord('/notes?tab=a')}`,
+      ],
+    ],
+    [
+      'LogBox in front of an app on a port that the caller named',
+      { ...behind('error-overlay', null), port: '8091' },
+      ['runtime:errors --ios --port 8091 --fail-on-error', 'smoke --ios --port 8091'],
+    ],
+    // The commands that read the app need a session, so the command that starts one is first.
+    [
+      'a dialog after the run ended its EAS session',
+      { ...behind('native-dialog', 'read'), ...easEnded },
+      ['dev --ios --eas --detach --wait-ready', 'navigate / --ios --eas', 'read'],
+    ],
+    [
+      'another screen after the run ended its EAS session',
+      { ...notShown, ...easEnded, route: '/notes' },
+      [
+        'dev --ios --eas --detach --wait-ready',
+        'navigate /notes --ios --eas',
+        'smoke --ios --route /notes --eas',
+      ],
+    ],
+    [
+      'errors after the run ended its EAS session',
+      { ...failed, ...easEnded },
+      ['dev --ios --eas --detach --wait-ready', 'runtime:errors --ios --duration 5s --json', shot],
+    ],
+    [
+      'a pass with no picture that ended its EAS session',
+      { ...easEnded, screenshotTaken: false, screenshotPath: null },
+      ['typecheck'],
     ],
     // @ref llp/0005-runtime-loop-tools.rfc.md §Android. A runtime with no debugger never changes, so no re-run.
     [

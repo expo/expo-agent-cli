@@ -29,6 +29,8 @@
 // The only caller input that ever enters an expression is a `testID` and the text to type, and both
 // go in as `JSON.stringify`, which is what keeps this from being string-built code with a hole in it.
 
+import { LOG_BOX_PRELUDE } from './logBox';
+
 /** Props that make a node interactive, in the order the report lists them. */
 export const HANDLER_PROPS = [
   'onPress',
@@ -133,11 +135,7 @@ const PRELUDE = `
     return null;
   }
 
-  var roots = [];
-  // SDK 54 with react-native-gesture-handler also has the legacy renderer, which can be the first.
-  hook.renderers.forEach(function (renderer, id) {
-    hook.getFiberRoots(id).forEach(function (r) { roots.push(r); });
-  });
+  ${LOG_BOX_PRELUDE}
 
   /** Pre-order walk of the subtree under one fiber. Siblings of that fiber are not visited. */
   function walkSubtree(fiber, visit) {
@@ -156,7 +154,7 @@ const PRELUDE = `
   var focusedScreenDepth = -1;
 
   /**
-   * Every fiber of every root, in document order, with the focus context of each.
+   * Every fiber of the app, in document order, with the focus context of each.
    *
    * A fiber is off the focused screen when **any** \`Screen\` ancestor of it is unfocused, which is
    * the rule that also holds for a stack inside a focused tab: there the inner screen and the outer
@@ -167,6 +165,12 @@ const PRELUDE = `
       var stack = [{ f: roots[ri].current, d: 0, unfocused: false, screen: null, owner: null }];
       while (stack.length) {
         var e = stack.pop();
+        var logBox = logBoxPropsOf(e.f);
+        if (logBox) {
+          var toast = errorToastOf(logBox);
+          if (toast) visit(toast, e.d, e.unfocused, e.screen, e.owner);
+          continue;
+        }
         var unfocused = e.unfocused;
         var screen = e.screen;
         var s = screenOf(e.f);
@@ -527,10 +531,6 @@ export const SHOWN_SCREEN_EXPRESSION = `(function () {
   function isScreenNode(name, props) {
     return isNode(name, props) && props.value.children.length === 0;
   }
-  /** React Native draws its error screen in a root of its own, and Android keeps that root. */
-  function isLogBox(name, props) {
-    return props.internal_excludeLogBox === true;
-  }
   function isInside(f, test) {
     for (var p = f['return']; p; p = p['return']) {
       if (test(nameOf(p), propsOf(p) || {})) return true;
@@ -545,7 +545,7 @@ export const SHOWN_SCREEN_EXPRESSION = `(function () {
   walkAll(function (f, d, unfocused) {
     if (isHost(f)) {
       if (unfocused || rendered === 'screen') return;
-      hasView = hasView || !isInside(f, isLogBox);
+      hasView = true;
       if (isInside(f, isNode)) rendered = isInside(f, isScreenNode) ? 'screen' : 'layout';
       return;
     }
@@ -571,6 +571,7 @@ export const SHOWN_SCREEN_EXPRESSION = `(function () {
   var answer = {
     shows: isKnown ? 'route' : hasView ? 'other' : 'nothing',
     focused: focusedScreen,
+    errorOverlay: errorOverlay,
     bundleStart: g.__BUNDLE_START_TIME__
   };
   if (isKnown) {
@@ -697,6 +698,8 @@ export function buildTreeExpression({
     supported: true,
     reason: null,
     testID: TARGET,
+    appMounted: appMounted,
+    errorOverlay: errorOverlay,
     focusedScreen: focusUsable ? focusedScreen : null,
     screensSeen: screensSeen,
     allScreens: ALL_SCREENS,
@@ -758,6 +761,8 @@ function callPrologue(finder: string, extraFields: string = ''): string {
   var report = {
     supported: true,
     testID: TARGET,
+    appMounted: appMounted,
+    errorOverlay: errorOverlay,
     matched: 0,
     index: null,
     component: null,

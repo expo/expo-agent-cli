@@ -13,6 +13,7 @@ export {
   buildTapFollowUps,
   buildTreeFollowUps,
   buildTypeFollowUps,
+  coverFollowUps,
   type TapFollowUpInput,
   type TreeFollowUpInput,
   type TreeFollowUpNode,

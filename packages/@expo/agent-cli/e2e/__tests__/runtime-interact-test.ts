@@ -33,6 +33,8 @@ function treeAnswer(overrides: Record<string, unknown> = {}) {
     supported: true,
     reason: null,
     testID: null,
+    appMounted: true,
+    errorOverlay: null,
     focusedScreen: 'notes',
     screensSeen: ['index', 'explore', 'notes'],
     allScreens: false,
@@ -71,6 +73,8 @@ function callAnswer(overrides: Record<string, unknown> = {}) {
   return {
     supported: true,
     testID: 'add-note',
+    appMounted: true,
+    errorOverlay: null,
     matched: 1,
     index: 0,
     component: 'Pressable',

@@ -1,12 +1,5 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The iOS open dialog
-import {
-  AGENT_DEVICE_SPEC,
-  acceptCloudAlertAsync,
-  isOpenInAppAlert,
-  readCloudAlertAsync,
-  readControllerError,
-} from '../device/cloudSimulator';
-import { firstLine } from '../utils/text';
+import { acceptCloudAlertAsync, isOpenInAppAlert, readCloudAlertAsync } from '../device/cloudAlert';
 import type { NavigatePlatform } from './device';
 
 /**
@@ -64,36 +57,21 @@ export async function resolveOpenDialogAsync({
   /** The names that the dialog can give the app: its display name, or its id. */
   appLabels: string[];
 }): Promise<AlertCheck> {
-  const read = await readCloudAlertAsync({ projectRoot, sessionId }).catch((error: unknown) => ({
-    command: `${AGENT_DEVICE_SPEC} alert get`,
-    stdout: '',
-    stderr: error instanceof Error ? error.message : String(error),
-    exitCode: null,
-    spawnError: null,
-    binPath: null,
-  }));
-  const output = `${read.stdout}\n${read.stderr}`;
-  const base = { checked: true, command: read.command };
+  const { alert, command } = await readCloudAlertAsync({ projectRoot, sessionId });
+  const base = { checked: true, command };
 
-  // The two empty answers of the controller: exit 1 with `Error (COMMAND_FAILED): alert not found`
-  // [observed — 2026-08-27], and exit 0 with `No alert visible` [observed — agent-device 0.22.21 on
-  // an EAS iOS session, 2027-01-01].
-  const controller = read.exitCode === 0 ? null : readControllerError(output);
-  const isEmpty =
-    read.exitCode === 0
-      ? read.stdout.trim() === 'No alert visible'
-      : controller?.message.toLowerCase().includes('not found') === true;
-  if (read.exitCode !== 0 || isEmpty) {
+  if (alert.status !== 'visible') {
     return {
       ...base,
       found: false,
       accepted: false,
-      reason: isEmpty
-        ? 'the device had no alert on it, so nothing was blocking the link'
-        : `the alert on the device could not be read (${controller?.message ?? (firstLine(read.stderr) || `exit ${read.exitCode ?? 'on a signal'}`)})`,
+      reason:
+        alert.status === 'none'
+          ? 'the device had no alert on it, so nothing was blocking the link'
+          : `the alert on the device could not be read (${alert.reason})`,
     };
   }
-  const appLabel = appLabels.find((label) => isOpenInAppAlert(output, label));
+  const appLabel = appLabels.find((label) => isOpenInAppAlert(alert, label));
   if (appLabel == null) {
     return {
       ...base,
@@ -101,17 +79,17 @@ export async function resolveOpenDialogAsync({
       accepted: false,
       // Named rather than answered, and named with what it said: an alert this run did not cause is
       // not this run's to dismiss, and a reader who can see its text can decide.
-      reason: `an alert was on the device and it does not name ${appLabels.join(' or ')}, so it is not the dialog this link raised and it was left alone: ${firstLine(read.stdout) || firstLine(read.stderr)}`,
+      reason: `an alert was on the device and it does not name ${appLabels.join(' or ')}, so it is not the dialog this link raised and it was left alone: ${alert.title ?? alert.message ?? 'it has no title'}`,
     };
   }
 
-  const accepted = await acceptCloudAlertAsync({ projectRoot, sessionId }).catch(() => null);
-  if (accepted == null || accepted.exitCode !== 0) {
+  const refusal = await acceptCloudAlertAsync({ projectRoot, sessionId });
+  if (refusal != null) {
     return {
       ...base,
       found: true,
       accepted: false,
-      reason: `the "open in ${appLabel}" dialog was on the device and the controller refused to accept it (${accepted == null ? 'the verb could not be run' : (readControllerError(`${accepted.stderr}\n${accepted.stdout}`)?.message ?? `exit ${accepted.exitCode ?? 'on a signal'}`)})`,
+      reason: `the "open in ${appLabel}" dialog was on the device and the controller refused to accept it (${refusal})`,
     };
   }
   return {

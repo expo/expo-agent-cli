@@ -5,7 +5,7 @@ description: Drive the built @expo/agent-cli command-line tool (`expo-agent-cli`
 
 # Verify @expo/agent-cli
 
-The product is a CLI. A user runs it in an Expo project and reads the exit code, stdout and stderr. This skill runs the built bin of `packages/@expo/agent-cli` (`bin/cli.js`, which loads `build/cli/`) in the committed app `apps/eas-example`: Expo Router, `expo-dev-client`, routes `/` and `/explore`. Nothing is stubbed. The app runs as a development build, not in Expo Go.
+The product is a CLI. A user runs it in an Expo project and reads the exit code, stdout and stderr. This skill runs the built bin of `packages/@expo/agent-cli` (`bin/cli.js`, which loads `build/cli/`) in the committed app `apps/eas-example`: Expo Router, `expo-dev-client`, routes `/`, `/explore`, `/covers` and `/sheet`. Nothing is stubbed. The app runs as a development build, not in Expo Go.
 
 Run every command from the repo root. The helper is `.claude/skills/verify/verify.mjs`:
 

@@ -168,6 +168,10 @@ describe('the flags this CLI writes onto a command line', () => {
     // `--showConfig` and `--listFiles` are `tsc`'s [observed - TypeScript 5.8.3, 6.0.3 and 7.1.2,
     // 2027-01-01: one JSON object, or a diagnostic and exit 1; and one path in each line, after the
     // diagnostics].
+    // `alert get --json`, `alert get --udid|--serial` and `snapshot -i` are `agent-device`'s too: 0.22.21
+    // accepted each one on a machine with no device, and answered `DEVICE_NOT_FOUND`
+    // [observed — 2026-12-31]. So is `snapshot --raw --json`: 0.22.22 answered `DEVICE_NOT_FOUND`,
+    // and `Unknown flag` for `--rawx` [observed — 2027-01-01].
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
@@ -185,6 +189,8 @@ describe('the flags this CLI writes onto a command line', () => {
           "--is-inside-work-tree  src/new/git.ts",
           "--json  src/config/introspectAsync.ts",
           "--json  src/deploy/launchCli.ts",
+          "--json  src/device/cloudAlert.ts",
+          "--json  src/device/cloudAlert.ts",
           "--json  src/device/expoGoVersion.ts",
           "--json  src/device/installExpoGo.ts",
           "--json  src/docs/autoSync.ts",
@@ -215,6 +221,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--preset  src/project/fingerprint.ts",
           "--pretty  src/typecheck/checkAsync.ts",
           "--project  src/deploy/launchCli.ts",
+          "--raw  src/device/cloudAlert.ts",
           "--remote-debugging-port=0  src/smoke/webBrowser.ts",
           "--sdk  src/docs/autoSync.ts",
           "--serial  src/runtime/interact/touchRoute.ts",
@@ -244,6 +251,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "-e  src/install/cloneWorktreeDependencies.ts",
           "-extract  src/device/expoGoVersion.ts",
           "-extract  src/device/installedApps.ts",
+          "-i  src/runtime/interact/touchRoute.ts",
           "-j  src/deviceBinding/ios.ts",
           "-j  src/deviceBinding/ios.ts",
           "-j  src/deviceBinding/ios.ts",

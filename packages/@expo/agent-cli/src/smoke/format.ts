@@ -5,6 +5,7 @@ import chalk from 'chalk';
 import type { FollowUp } from '../followups';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import { bundleToJson } from '../runtime/bundleCheck';
+import { coverWords, UNTRUSTED_COVER_FIELDS } from '../runtime/interact/screenCover';
 import { formatNativeCrashCheck } from '../runtime/nativeCrashes';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import type { SmokeRun } from './contract';
@@ -28,7 +29,7 @@ export function smokeResultToJson(
 ): SmokeResultJson {
   const failing = run.errors.filter(isFailingRecord).length;
   const readErrors = run.windowMs != null || run.errors.length > 0;
-  const untrusted = ['errors.records', 'focusedScreen', 'screen'];
+  const untrusted = ['errors.records', 'focusedScreen', 'screen', ...UNTRUSTED_COVER_FIELDS];
   const routeRow = run.phases.findIndex((phase) => phase.id === 'route');
   if (run.shown?.screen != null && routeRow !== -1) untrusted.push(`phases[${routeRow}].reason`);
   const failedBundlePhase = run.phases.findIndex(isFailedBundlePhase);
@@ -63,6 +64,7 @@ export function smokeResultToJson(
     focusedScreen: run.focusedScreen,
     routeShown: run.shown?.shown ?? null,
     screen: run.shown?.screen ?? null,
+    coveredBy: run.coveredBy,
     reload: run.reload,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
@@ -100,6 +102,13 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
   if (screen != null) {
     // The app chose this name. The quotes keep it on one line.
     lines.push(row('screen', JSON.stringify(screen)));
+  }
+  if (run.runtimeSupported) {
+    lines.push(row('covered by', `${run.coveredBy.kind}${SEPARATOR}${run.coveredBy.reason}`));
+  }
+  const words = coverWords(run.coveredBy);
+  if (words != null) {
+    lines.push(wrapUntrustedAppOutput(words));
   }
   if (run.screenshot.ok) {
     lines.push(row('screenshot', run.screenshot.path));

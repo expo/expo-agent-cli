@@ -25,6 +25,7 @@ import {
   buildTapFollowUps,
   buildTreeFollowUps,
   buildTypeFollowUps,
+  coverFollowUps,
   followUpsEnabled,
   reportFollowUps,
   type FollowUp,
@@ -49,6 +50,7 @@ import {
   buildTypeExpression,
 } from './expression';
 import {
+  explainAppError,
   explainBundleRefusal,
   explainTapFailure,
   explainTypeFailure,
@@ -58,6 +60,13 @@ import {
   UNTRUSTED_CALL_FIELDS,
   UNTRUSTED_TREE_FIELDS,
 } from './format';
+import {
+  errorOverlayCover,
+  readScreenCoverAsync,
+  unknownCover,
+  UNREAD_COVER,
+  type ScreenCover,
+} from './screenCover';
 import type { RuntimeTapOptions, RuntimeTreeOptions, RuntimeTypeOptions } from './resolveOptions';
 import type { TouchTarget } from './touchRoute';
 import type {
@@ -219,6 +228,21 @@ function followUpPlatform(platform: RuntimeTreeOptions['platform']): 'ios' | 'an
   return platform === 'ios' || platform === 'android' ? platform : null;
 }
 
+/** What is in front of the app replaces the steps that the app itself suggests. */
+function nextSteps(
+  app: Pick<RuntimeTreeJson, 'appMounted' | 'coveredBy'>,
+  options: { platform?: RuntimeTreeOptions['platform'] },
+  build: (platform: 'ios' | 'android' | null) => FollowUp[]
+): FollowUp[] {
+  const platform = followUpPlatform(options.platform);
+  const cover = coverFollowUps({
+    appMounted: app.appMounted,
+    coveredBy: app.coveredBy,
+    platform,
+  });
+  return cover.length === 0 ? build(platform) : cover;
+}
+
 /** Send one expression and read the object it answered with, or refuse. */
 async function askAppAsync(
   client: CdpClient,
@@ -351,6 +375,8 @@ function unreadTreeReport(
     devServerUrl,
     testID: options.testID,
     focusedScreen: null,
+    coveredBy: UNREAD_COVER,
+    appMounted: null,
     screensSeen: [],
     allScreens: options.allScreens,
     projection: options.full ? 'full' : 'interactive',
@@ -378,7 +404,7 @@ export async function runtimeTreeAsync(
   options: RuntimeTreeOptions,
   context: RuntimeContext = {}
 ): Promise<OutcomeExitCode> {
-  const { devServerUrl, client, bundle, refusal } = await openAppAsync(options, context);
+  const { devServerUrl, client, bundle, refusal, touch } = await openAppAsync(options, context);
   if (refusal != null) {
     return refuseForBundle(unreadTreeReport(options, devServerUrl, bundle, refusal), {
       json: options.json,
@@ -397,6 +423,13 @@ export async function runtimeTreeAsync(
     devServerUrl
   );
 
+  const coveredBy = await readScreenCoverAsync({
+    client,
+    device: touch.device,
+    projectRoot: context.projectRoot,
+    errorOverlay: errorOverlayOf(answer),
+    lookForDialog: false,
+  });
   const matched = Number(answer.matched ?? 0);
   // A screen with nothing interactive on it is a report; a testID that matched nothing is a
   // question about the app that was answered "no".
@@ -405,6 +438,8 @@ export async function runtimeTreeAsync(
     devServerUrl,
     testID: options.testID,
     focusedScreen: (answer.focusedScreen as string | null) ?? null,
+    coveredBy,
+    appMounted: answer.appMounted === true,
     screensSeen: Array.isArray(answer.screensSeen) ? (answer.screensSeen as string[]) : [],
     allScreens: options.allScreens,
     projection: options.full ? 'full' : 'interactive',
@@ -423,11 +458,13 @@ export async function runtimeTreeAsync(
     // would be a second answer to the same question (llp/0009 §Examples per command).
     followups:
       ok && followUpsEnabled(options.followups)
-        ? buildTreeFollowUps({
-            nodes: nodesOf(answer, 'nodes'),
-            testID: options.testID,
-            platform: followUpPlatform(options.platform),
-          })
+        ? nextSteps({ appMounted: answer.appMounted === true, coveredBy }, options, (platform) =>
+            buildTreeFollowUps({
+              nodes: nodesOf(answer, 'nodes'),
+              testID: options.testID,
+              platform,
+            })
+          )
         : [],
     untrusted: UNTRUSTED_TREE_FIELDS,
   };
@@ -436,6 +473,8 @@ export async function runtimeTreeAsync(
     devServerUrl,
     testID: report.testID,
     focusedScreen: report.focusedScreen,
+    coveredBy: report.coveredBy.kind,
+    appMounted: report.appMounted,
     screensSeen: report.screensSeen.length,
     projection: report.projection,
     allScreens: report.allScreens,
@@ -451,39 +490,88 @@ export async function runtimeTreeAsync(
   }
 
   if (!ok) {
-    Log.error(
-      [
-        `No element carrying the testID ${options.testID} is on ${
-          report.allScreens || report.focusedScreen == null
-            ? 'any mounted screen'
-            : `the focused screen (${report.focusedScreen})`
-        } (dev server ${devServerUrl}).`,
-        `Why: this matches the testID prop as written in the app's JSX, so an element that carries no testID cannot be found by one.${
-          report.allScreens || report.focusedScreen == null
-            ? ''
-            : ' An app keeps its other screens mounted, and --all-screens looks at those too.'
-        }`,
-        `How: run "${PROGRAM_PREFIX} runtime:tree" for the testIDs this screen is carrying.`,
-      ].join('\n')
-    );
+    printTreeMiss(report);
     return EXIT_OUTCOME_FAILED;
   }
   reportFollowUps('runtime:tree', report.followups, { json: options.json });
   return EXIT_OK;
 }
 
+/** Say why `--testID` matched nothing. */
+function printTreeMiss(report: RuntimeTreeJson): void {
+  const appError = explainAppError(report, 'nothing was listed');
+  if (appError) {
+    Log.error(appError.message);
+    Log.warn(`Try: ${appError.suggestedCommand}`);
+    return;
+  }
+  const searchedAll = report.allScreens || report.focusedScreen == null;
+  Log.error(
+    [
+      `No element carrying the testID ${report.testID} is on ${
+        searchedAll ? 'any mounted screen' : `the focused screen (${report.focusedScreen})`
+      } (dev server ${report.devServerUrl}).`,
+      `Why: this matches the testID prop as written in the app's JSX, so an element that carries no testID cannot be found by one.${
+        searchedAll
+          ? ''
+          : ' An app keeps its other screens mounted, and --all-screens looks at those too.'
+      }`,
+      `How: run "${PROGRAM_PREFIX} runtime:tree" for the testIDs this screen is carrying.`,
+    ].join('\n')
+  );
+}
+
 /** Read the full projection for the two walks `--verify` compares. */
-async function snapshotAsync(
+function snapshotAsync(
   client: CdpClient,
   devServerUrl: string,
   options: { allScreens: boolean }
-): Promise<TreeNodeJson[]> {
-  const answer = await askAppAsync(
+): Promise<RawAnswer> {
+  return askAppAsync(
     client,
     buildSnapshotExpression({ allScreens: options.allScreens }),
     devServerUrl
   );
-  return nodesOf(answer, 'nodes');
+}
+
+/** What the tap changed on the screen, and what is in front of the app after it. */
+async function lookAfterTapAsync(
+  { devServerUrl, client, touch }: Pick<OpenApp, 'devServerUrl' | 'client' | 'touch'>,
+  before: RawAnswer,
+  options: Pick<RuntimeTapOptions, 'allScreens' | 'maxNodes'>,
+  context: RuntimeContext
+): Promise<Pick<RuntimeTapJson, 'verify' | 'appMounted' | 'coveredBy'>> {
+  await delayAsync(VERIFY_SETTLE_MS);
+  const after = await snapshotAsync(client, devServerUrl, options);
+  return {
+    verify: diffSnapshots(
+      nodesOf(before, 'nodes'),
+      nodesOf(after, 'nodes'),
+      VERIFY_SETTLE_MS,
+      options.maxNodes
+    ),
+    appMounted: after.appMounted === true,
+    coveredBy: await readScreenCoverAsync({
+      client,
+      device: touch.device,
+      projectRoot: context.projectRoot,
+      errorOverlay: errorOverlayOf(after),
+      lookForDialog: true,
+    }),
+  };
+}
+
+/** The first line of the log that LogBox shows, or null when LogBox is not open. */
+function errorOverlayOf(answer: RawAnswer): string | null {
+  return typeof answer.errorOverlay === 'string' ? answer.errorOverlay : null;
+}
+
+/** What the walk of a call says about the cover. Only `--verify` looks for more. */
+function coverOfCall(answer: RawAnswer): ScreenCover {
+  const errorOverlay = errorOverlayOf(answer);
+  return errorOverlay == null
+    ? unknownCover('this run did not look at what is in front of the app')
+    : errorOverlayCover(errorOverlay);
 }
 
 function delayAsync(ms: number): Promise<void> {
@@ -509,6 +597,8 @@ function callFieldsOf(
     component: (answer.component as string | null) ?? null,
     screen: (answer.screen as string | null) ?? null,
     focusedScreen: (answer.focusedScreen as string | null) ?? null,
+    coveredBy: coverOfCall(answer),
+    appMounted: answer.appMounted === true,
     screensSeen: Array.isArray(answer.screensSeen) ? (answer.screensSeen as string[]) : [],
     allScreens: options.allScreens,
     groupSize: (answer.groupSize as number | null) ?? null,
@@ -548,6 +638,8 @@ function unreadCallFields(
     component: null,
     screen: null,
     focusedScreen: null,
+    coveredBy: UNREAD_COVER,
+    appMounted: null,
     screensSeen: [],
     allScreens: options.allScreens,
     groupSize: null,
@@ -603,17 +695,17 @@ export async function runtimeTapAsync(
     devServerUrl
   );
 
-  const fields = callFieldsOf(answer, devServerUrl, options, bundle);
-  const ok = fields.called && fields.threw == null && fields.reason == null;
+  const call = callFieldsOf(answer, devServerUrl, options, bundle);
+  const ok = call.called && call.threw == null && call.reason == null;
 
   // Only a call that was made has an effect to look for. A refusal walked nothing, so a second
   // snapshot would report the app's own churn as though this command had caused it.
-  let verify: RuntimeTapJson['verify'] = null;
-  if (before != null && fields.called) {
-    await delayAsync(VERIFY_SETTLE_MS);
-    const after = await snapshotAsync(client, devServerUrl, options);
-    verify = diffSnapshots(before, after, VERIFY_SETTLE_MS, options.maxNodes);
-  }
+  const seen =
+    before != null && call.called
+      ? await lookAfterTapAsync({ devServerUrl, client, touch }, before, options, context)
+      : null;
+  const fields = { ...call, ...seen };
+  const verify = seen?.verify ?? null;
 
   const report: RuntimeTapJson = {
     ...fields,
@@ -622,13 +714,16 @@ export async function runtimeTapAsync(
     verify,
     followups:
       ok && followUpsEnabled(options.followups)
-        ? buildTapFollowUps({
-            testID: fields.testID,
-            toggled: answer.toggledTo != null,
-            verified: verify != null,
-            changed: verify == null ? null : verify.changed,
-            platform: followUpPlatform(options.platform),
-          })
+        ? nextSteps(fields, options, (platform) =>
+            buildTapFollowUps({
+              testID: fields.testID,
+              toggled: answer.toggledTo != null,
+              verified: verify != null,
+              changed: verify == null ? null : verify.changed,
+              dialogCommand: fields.coveredBy.command,
+              platform,
+            })
+          )
         : [],
   };
 
@@ -645,6 +740,8 @@ export async function runtimeTapAsync(
     called: report.called,
     threw: report.threw != null,
     reason: report.reason,
+    coveredBy: report.coveredBy.kind,
+    appMounted: report.appMounted,
     verified: verify != null,
     changed: verify == null ? null : verify.changed,
   });
@@ -710,13 +807,15 @@ export async function runtimeTypeAsync(
     ok,
     followups:
       ok && followUpsEnabled(options.followups)
-        ? buildTypeFollowUps({
-            testID: fields.testID,
-            text: options.text,
-            submitted,
-            submitRequested: options.submit,
-            platform: followUpPlatform(options.platform),
-          })
+        ? nextSteps(fields, options, (platform) =>
+            buildTypeFollowUps({
+              testID: fields.testID,
+              text: options.text,
+              submitted,
+              submitRequested: options.submit,
+              platform,
+            })
+          )
         : [],
   };
 
@@ -730,6 +829,8 @@ export async function runtimeTypeAsync(
     submitted: report.submitted,
     threw: report.threw != null,
     reason: report.reason,
+    coveredBy: report.coveredBy.kind,
+    appMounted: report.appMounted,
   });
 
   if (options.json) {

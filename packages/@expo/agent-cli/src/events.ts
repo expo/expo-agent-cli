@@ -91,6 +91,10 @@ declare module '2g' {
       /** The `--testID` the caller named, or null for the whole screen. */
       testID: string | null;
       focusedScreen: string | null;
+      /** What is in front of the app: `error-overlay`, `native-dialog`, `app-not-active` or `unknown`. */
+      coveredBy: string;
+      /** Whether React has a tree of the app. */
+      appMounted: boolean | null;
       /** How many React Navigation screens the walk met, focused or not. */
       screensSeen: number;
       /** `interactive` (the default) or `full`. */
@@ -128,6 +132,9 @@ declare module '2g' {
       threw: boolean;
       /** Why nothing was called, or null when something was. */
       reason: string | null;
+      /** What is in front of the app: `error-overlay`, `native-dialog`, `app-not-active` or `unknown`. */
+      coveredBy: string;
+      appMounted: boolean | null;
       /** Whether `--verify` walked the tree again afterwards. */
       verified: boolean;
       /** What that second walk saw, or null when there was none. */
@@ -151,6 +158,9 @@ declare module '2g' {
       submitted: boolean;
       threw: boolean;
       reason: string | null;
+      /** What is in front of the app: `error-overlay`, `native-dialog`, `app-not-active` or `unknown`. */
+      coveredBy: string;
+      appMounted: boolean | null;
     };
     /**
      * The whole `@expo/agent-cli status` report, as the summary an agent can branch on. The command
@@ -517,6 +527,8 @@ declare module '2g' {
       bundle: string | null;
       /** Whether the runtime answered an evaluation; null when it was never asked. */
       runtimeSupported: boolean | null;
+      /** What is in front of the app: `error-overlay`, `native-dialog`, `app-not-active` or `unknown`. */
+      coveredBy: string;
       /** How many records the window caught, or null when it never opened. */
       errorCount: number | null;
       /** Whether a picture of the screen was taken. */

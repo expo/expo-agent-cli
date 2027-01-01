@@ -156,12 +156,62 @@ export function routerRoot({
   return { name: 'ExpoRoot', children: inner };
 }
 
-/** The root that React Native draws its error screen in. Android keeps it after an error. */
-export const logBoxRoot: FiberSpec = {
-  name: 'AppContainer',
-  props: { internal_excludeLogBox: true },
-  children: [{ name: 'RCTView', children: [{ name: 'RCTText' }] }],
-};
+type LogLevel = 'warn' | 'error' | 'fatal';
+
+/** The fields of a log of LogBox that the expressions read. */
+export function errorLog(content: string, level: LogLevel = 'error') {
+  return { level, message: { content } };
+}
+
+export const RENDER_ERROR_LOG = errorLog(
+  "Cannot read property 'map' of undefined\n\nThis error is located at:",
+  'fatal'
+);
+
+/** What `LogBoxData.withSubscription` renders. The inspector shows the selected log, a toast none. */
+function logBoxContainer(
+  name: string,
+  logs: object[],
+  selectedLogIndex: number,
+  testID: string
+): FiberSpec {
+  return {
+    name,
+    props: { logs, isDisabled: false, selectedLogIndex },
+    children: [
+      { name: 'LogBoxButton', props: { onPress() {}, testID }, children: [{ name: 'RCTView' }] },
+    ],
+  };
+}
+
+/** The app's root, as `renderApplication` of React Native makes it: LogBox puts its toasts here. */
+export function appRoot(children: FiberSpec[], logs: object[] = [RENDER_ERROR_LOG]): FiberSpec {
+  return {
+    name: 'AppContainer',
+    props: { internal_excludeLogBox: false },
+    children: [
+      ...children,
+      logBoxContainer('LogBoxNotificationContainer', logs, -1, 'logbox-toast'),
+    ],
+  };
+}
+
+/**
+ * The second root, which React Native makes for LogBox. Android keeps it after an error. An index of
+ * -1 is a closed LogBox.
+ */
+export function logBoxRoot(
+  selectedLogIndex: number,
+  logs: object[] = [RENDER_ERROR_LOG]
+): FiberSpec {
+  return {
+    name: 'AppContainer',
+    props: { internal_excludeLogBox: true },
+    children: [
+      logBoxContainer('LogBoxInspectorContainer', logs, selectedLogIndex, 'logbox-dismiss'),
+    ],
+  };
+}
 
 /** A DevTools hook over the root trees of each renderer. React numbers the renderers from 1. */
 export function devToolsHook(...renderers: FiberSpec[][]) {

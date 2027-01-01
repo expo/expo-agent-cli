@@ -66,7 +66,7 @@ describe.each([53, 58] as const)('Expo Router of SDK %s', (sdk) => {
       { focused: 'explore', rendered: 'screen' },
     ],
   ])('reads %s', async (_name, options, expected) => {
-    restore = installHook(routerRoot({ sdk, ...options }), logBoxRoot);
+    restore = installHook(routerRoot({ sdk, ...options }), logBoxRoot(-1));
     expect(await readAsync()).toMatchObject({ shows: 'route', ...expected });
   });
 });
@@ -75,7 +75,7 @@ it.each<[string, FiberSpec[], string]>([
   ['an app without Expo Router', [{ name: 'App', children: [view] }], 'other'],
   ['Expo Router of SDK 52', [routerRoot({ sdk: 52 })], 'other'],
   ['an app that mounted no root', [], 'nothing'],
-  ['an app with only the error screen of React Native', [logBoxRoot], 'nothing'],
+  ['an app with only the error screen of React Native', [logBoxRoot(0)], 'nothing'],
 ])('reads %s', async (_name, trees, shows) => {
   restore = installHook(...trees);
   const screen = await readAsync();

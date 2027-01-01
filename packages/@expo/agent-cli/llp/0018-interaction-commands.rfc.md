@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Active
-**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `verifyDiff.ts`, `types.ts`, `touchRoute.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
+**Systems:** `src/runtime/interact/` (`expression.ts`, `resolveOptions.ts`, `interactAsync.ts`, `format.ts`, `verifyDiff.ts`, `types.ts`, `touchRoute.ts`, `screenCover.ts`, `logBox.ts`, `tree.ts`, `tap.ts`, `type.ts`); follow-up ladders (`src/followups/interact.ts`); the entry-bundle gate (`src/runtime/bundleCheck.ts`); `cli:runtime_tree` / `cli:runtime_tap` / `cli:runtime_type`
 **Author:** Tuft agent (implementation of the [[0014-interaction-spike]] spike, for Kudo)
 **Date:** 2026-08-26 · finalized 2026-08-28
 **Revised:** 2026-08-30
@@ -225,6 +225,66 @@ report how many entries were omitted, and `changed` includes those entries.
 Without `--verify`, the only claim is that the handler was called. Nothing reports an
 effect it did not observe.
 
+## What covers the app
+
+The component tree is the same with a dialog in front of it. A report of the tree alone reads as the
+screen that the user sees, and a tap that opened a dialog reads as a tap that did nothing.
+
+Decision: `runtime:tree`, `runtime:tap`, `runtime:type` and `smoke` report what is in front of the
+app as `coveredBy: { kind, title, message, buttons, reason, command }`. All keys are always present.
+
+| `kind`           | What was read                                                                  | Who reads it                                         |
+| ---------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| `error-overlay`  | LogBox shows an error. `message` is its first line.                            | All four commands, in the walk that they already do. |
+| `native-dialog`  | The controller of the EAS session read a dialog. `title`, `message`, `buttons` | `runtime:tap --verify` and `smoke`, on `--eas`       |
+| `app-not-active` | The app says that its state is not `active`. `reason` has the state.           | `runtime:tree`, `runtime:tap --verify`, `smoke`      |
+| `unknown`        | None of these. `reason` says what this run asked, `command` says how to look.  |                                                      |
+
+The rules, with the test that enforces each one:
+
+- `unknown` never means "nothing". A sheet, a picker and the developer menu are in none of the reads
+  (`screen-cover-test.ts`, "never says that nothing is in front of the app").
+- An open sheet or popover of the app is not a dialog. On iOS, `agent-device alert get` also answers
+  with one, and its JSON does not say what it saw. So `agent-device snapshot --raw --json` must also
+  have the element of an alert: the type `Alert`, or a UIKit class that starts with
+  `_UIAlertController`. The selector `role=alert` is not enough, because one of the two readers of
+  the controller gives an alert the type `Group`. Without that element the cover is `unknown`, because
+  a wrong `native-dialog` fails `smoke` for an app that works (`screen-cover-test.ts`, "a sheet of the
+  app"). An app that is not active needs no such element: a sheet leaves the app active, and a dialog
+  of the system is not in the elements of the app ("a permission dialog"). The snapshot gives new refs
+  to the elements, so a ref from an earlier `snapshot` is not valid after it.
+- LogBox is not the app. Its elements are never listed, matched or tapped. A toast of an error does
+  not cover the app, so it is one row with its words in `--all` and in the diff of `--verify`
+  (`logBox-test.ts`). A toast of a warning is no row, so a tap that only calls `console.warn` reports
+  no change: the screen of the app is the same.
+- `appMounted: false` says that React has no tree of the app: an uncaught render error removed it, or
+  the app has not rendered yet. No report then blames React Navigation (`screen-cover-test.ts`).
+- The exit code of the three `runtime:` commands does not change, because the handler was called or
+  the tree was read. A cover stops a pass of `smoke`: the result is `inconclusive` (`22`), or `failed`
+  when an error is in the window (`screen-cover-test.ts`, "stops a pass of smoke"). A run that ended
+  its dev server, its device or its EAS session suggests the commands that start them again first.
+- The next step of the report is the command that shows the dialog, with the command that presses a
+  button (`screen-cover-test.ts`, "is named by a verified tap"). Exit 0 of `press` says only that the
+  touch was sent, and the report says so. No command of this CLI presses one: the answer to a
+  permission dialog is the user's ([[0008-guardrails]]).
+- `title`, `message` and `buttons` come from the app or from the system, so they are fenced as
+  untrusted (same test).
+- The controller decides which words are the title and which are a button, and this CLI does not
+  correct it. `agent-device` 0.22.21 gives no message on iOS. On Android it lists the title of
+  `Alert.alert` as a button, because React Native makes that title focusable (`live-cloud-test.ts`).
+
+A local simulator or emulator has no reader of a native dialog in this CLI, so a dialog there is
+`unknown`, with the exact `agent-device alert get` command for that device.
+
+Rejected:
+
+- To run `agent-device` on a local device. It starts a daemon and installs a runner that the user did
+  not ask for.
+- To wrap the native alert module in the running app. It changes the app, and it misses each dialog
+  that opened before this CLI connected.
+- `passed` with a warning. A caller that reads the exit code would accept a screen that no user can
+  use.
+
 ## A tap on a switch toggles it
 
 A React Native `Switch` has no `onPress`. It has `onValueChange` and a boolean `value`,
@@ -270,6 +330,7 @@ the `--verify` diff and the refusal through the published bin).
   component that only works because of the responder system will not be exercised by it.
 - An invisible button is still tapped. A button hidden behind a modal, scrolled off
   screen, or at zero opacity is indistinguishable from a visible one to this walk.
+  §What covers the app names the covers that the report can name.
 - The event is synthetic. A handler that reads a real touch's `pageX` gets zero.
 - Nothing works on an app whose runtime has no CDP debugger ([[0005-runtime-loop-tools]]
   §Android). Same refusal as `runtime:eval`. A development build has a debugger.
@@ -291,6 +352,9 @@ A tap whose handler is on an ancestor has been read live (`handlerOn: "Text"` ov
   The per-reason explanations. The `--verify` diff.
 - `interactAsync-test.ts`. The exit code for each outcome, the stable key set, and the
   two refusals told apart.
+- `logBox-test.ts`. The LogBox root and the LogBox toasts, against the real expressions.
+- `e2e/__tests__/screen-cover-test.ts`. Each `coveredBy` kind through the published bin, with the
+  stub dev server and the stub `eas`.
 - `e2e/__tests__/runtime-interact-test.ts`. The published bin against a stub dev server
   whose inspector socket answers `Runtime.evaluate`.
 - Live coverage is the `runtime:tree` / `runtime:tap` / `runtime:type` rows of

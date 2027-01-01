@@ -35,10 +35,12 @@ import { shellLine } from '../utils/shellLine';
 export function cleanupLeft(environment: SmokeEnvironmentJson): {
   serverStopped: boolean;
   deviceReleased: boolean;
+  sessionEnded: boolean;
 } {
   return {
     serverStopped: environment.cleanup.some(({ resource, ok }) => resource === 'dev-server' && ok),
     deviceReleased: environment.boundDevice?.released === true,
+    sessionEnded: environment.cleanup.some(({ resource, ok }) => resource === 'session' && ok),
   };
 }
 
@@ -68,6 +70,7 @@ export async function smokeAsync(
     appsConnected: run.appsConnected,
     bundle: run.bundle?.outcome ?? null,
     runtimeSupported: run.runtimeSupported,
+    coveredBy: run.coveredBy.kind,
     errorCount: run.windowMs == null && run.errors.length === 0 ? null : run.errors.length,
     screenshot: run.screenshot.ok,
     durationMs: run.durationMs,
@@ -108,6 +111,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     appsConnected: run.appsConnected,
     runtimeSupported: run.runtimeSupported,
     notShown: screenNotUnderTest(run),
+    coveredBy: run.coveredBy,
     failing: run.errors.filter(isFailingRecord).length,
     nativeCrash: run.errors.some((record) => record.source === 'native-crash'),
     screenshotTaken: run.screenshot.ok,
@@ -190,9 +194,13 @@ function explainNextStep(
     // @ref llp/0009 §the no-useless-re-run rule.
     return `${notAFailure} The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.`;
   }
-  const { serverStopped, deviceReleased } = cleanupLeft(run.environment);
   const notShown = screenNotUnderTest(run);
-  if (notShown != null && !serverStopped && !deviceReleased) {
+  const { serverStopped, deviceReleased, sessionEnded } = cleanupLeft(run.environment);
+  const isEnded = serverStopped || deviceReleased || sessionEnded;
+  if (run.coveredBy.kind !== 'unknown' || (notShown != null && isEnded)) {
+    return 'Run the "Suggested next:" commands in order, then run this gate again.';
+  }
+  if (notShown != null) {
     return explainRouteMissing(notShown, {
       platform: options.platform,
       cloud: run.deviceBackend === 'cloud',

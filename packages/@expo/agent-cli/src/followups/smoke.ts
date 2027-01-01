@@ -5,8 +5,10 @@ import { shellWord } from '../utils/shellLine';
 import { PROGRAM_PREFIX } from '../programName';
 import type { RouteShown } from '../navigate/showRoute';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
+import type { ScreenCover } from '../runtime/interact/screenCover';
 import type { ExpoGoPlace, SmokeAppMismatchKind } from '../smoke/contract';
 import { reconnectEasDevCommand } from '../smoke/suggest';
+import { coverFollowUps } from './interact';
 import { nativeCrashFollowUps } from './runtime';
 import { brokenBundleFollowUps } from './smokeBundle';
 import { expoGoIncompatibleFollowUps } from './smokeExpoGo';
@@ -27,6 +29,7 @@ export interface SmokeFollowUpInput {
   runtimeSupported: boolean | null;
   /** What the app shows, when that is not the screen under test. */
   notShown?: RouteShown | null;
+  coveredBy: ScreenCover;
   /** Records with their own stack (llp/0005 §The smoke gate). */
   failing: number;
   nativeCrash?: boolean;
@@ -51,6 +54,8 @@ export interface SmokeFollowUpInput {
   /** @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke */
   serverStopped: boolean;
   deviceReleased: boolean;
+  /** The run started the EAS session and ended it. */
+  sessionEnded: boolean;
   port: string | null;
   /** The backend and target flags of the last `dev` request for this platform. */
   savedDevArgs: readonly string[];
@@ -58,7 +63,7 @@ export interface SmokeFollowUpInput {
 
 // oxlint-disable-next-line max-lines-per-function -- known debt: split this before it grows
 export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
-  const sameRoute = input.route == null ? '' : ` --route ${input.route}`;
+  const sameRoute = input.route == null ? '' : ` --route ${shellWord(input.route)}`;
   const onCloud = input.cloud ? ' --eas' : '';
   const onPort = input.port == null ? '' : ` --port ${input.port}`;
   const same = ` --${input.platform}${sameRoute}${onCloud}${onPort}`;
@@ -163,40 +168,52 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   }
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke
-  const start = `${PROGRAM_PREFIX} dev --${input.platform} --detach --wait-ready${onPort}`;
-  const deviceBack: FollowUp[] =
-    !input.deviceReleased || input.serverStopped || input.cloud
-      ? []
-      : [localDeviceRestartFollowUp(start)];
+  const start = input.cloud
+    ? reconnectEasDevCommand(input.platform, input.port)
+    : `${PROGRAM_PREFIX} dev --${input.platform} --detach --wait-ready${onPort}`;
+  const isEnded = input.serverStopped || input.deviceReleased || input.sessionEnded;
+  const isServerLeft = !input.serverStopped && !input.cloud;
+  /** The step before each command that needs what this run ended. Empty when it ended nothing. */
+  const startAgain: FollowUp[] = !isEnded
+    ? []
+    : isServerLeft
+      ? [localDeviceRestartFollowUp(start)]
+      : [
+          {
+            id: 'dev-detach',
+            command: start,
+            why: input.cloud
+              ? 'This run ended the EAS session or the dev server that it started. This starts what is missing and keeps it running. A new session bills credits.'
+              : input.deviceReleased
+                ? 'This run stopped the dev server it started and released its device, so nothing is left to open the app on. This starts both again and keeps them running.'
+                : 'This run stopped the dev server it started, so no dev server is left to open the app on. This starts it again and keeps it running.',
+          },
+        ];
+  const open = `${PROGRAM_PREFIX} navigate ${shellWord(input.route ?? '/')} --${input.platform}${onCloud}`;
 
   if (input.nativeCrash) return nativeCrashFollowUps(`${PROGRAM_PREFIX} smoke${same}`);
 
+  const again = (why: string): FollowUp => ({
+    id: 'smoke-again',
+    command: `${PROGRAM_PREFIX} smoke${same}`,
+    why,
+  });
+  const cover =
+    input.outcome === 'inconclusive' ? coverFollowUps({ ...input, appMounted: true, open }) : [];
   const lookAgain =
     input.appsConnected === 0 ||
     (input.outcome === 'inconclusive' && input.runtimeSupported !== false);
-  if (lookAgain && (input.serverStopped || input.deviceReleased) && !input.cloud) {
+  if (lookAgain && isEnded) {
     return capFollowUps([
-      ...(input.serverStopped
-        ? [
-            {
-              id: 'dev-detach',
-              command: start,
-              why: input.deviceReleased
-                ? 'This run stopped the dev server it started and released its device, so nothing is left to open the app on. This starts both again and keeps them running.'
-                : 'This run stopped the dev server it started, so no dev server is left to open the app on. This starts it again and keeps it running.',
-            },
-          ]
-        : deviceBack),
-      {
-        id: 'navigate',
-        command: `${PROGRAM_PREFIX} navigate ${input.route ?? '/'} --${input.platform}`,
-        why: 'Opens the app on the device the command above bound, once its dev server is ready.',
-      },
-      {
-        id: 'smoke-again',
-        command: `${PROGRAM_PREFIX} smoke${same}`,
-        why: 'Runs the same gate again, which brings its own dev server and device.',
-      },
+      ...startAgain,
+      { id: 'navigate', command: open, why: 'Opens the app on the device of the command above.' },
+      cover[0] ?? again('Runs the same gate again, which brings its own dev server and device.'),
+    ]);
+  }
+  if (cover.length > 0) {
+    return capFollowUps([
+      ...cover,
+      again('Runs the same gate when nothing is in front of the app.'),
     ]);
   }
 
@@ -204,23 +221,19 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     return capFollowUps([
       {
         id: 'navigate',
-        command: `${PROGRAM_PREFIX} navigate ${input.route ?? '/'} --${input.platform}${onCloud}`,
+        command: open,
         why: input.cloud
           ? "No app is connected to the dev server, and this is what opens one on the project's EAS Simulator session."
           : 'No app is connected to the dev server, and this is what opens one on a booted device.',
       },
-      {
-        id: 'smoke-again',
-        command: `${PROGRAM_PREFIX} smoke${same}`,
-        why: 'Runs the same gate once the app is on screen.',
-      },
+      again('Runs the same gate once the app is on screen.'),
     ]);
   }
 
   // Never a re-run: this never changes for this app on this platform (llp/0005-runtime-loop-tools.rfc.md §Android).
   if (input.runtimeSupported === false) {
     return capFollowUps([
-      ...deviceBack,
+      ...startAgain,
       {
         id: 'runtime-errors',
         // @ref ../runtime/runtimeAsync — falls back to the dev server's own log.
@@ -245,7 +258,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     const windowMightPredateTheFix =
       input.reloadDisposition === 'declined' || input.reloadDisposition === 'unproved';
     return capFollowUps([
-      ...deviceBack,
+      ...startAgain,
       ...(windowMightPredateTheFix
         ? [
             {
@@ -273,12 +286,12 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   }
 
   if (input.notShown) {
-    return capFollowUps([...deviceBack, ...notShownFollowUps(input.notShown, input)]);
+    return capFollowUps(notShownFollowUps(input.notShown, input));
   }
 
   // A pass: what this gate cannot see (llp/0010 §The fourth).
   const passed: FollowUp[] = [
-    ...deviceBack,
+    ...(isServerLeft ? startAgain : []),
     {
       id: 'typecheck',
       command: `${PROGRAM_PREFIX} typecheck`,
@@ -292,13 +305,13 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
       why: 'The picture of the screen this run took, which is the half of "does it work" that no exit code answers.',
     });
   } else if (input.outcome !== 'passed') {
-    passed.push({
-      id: 'smoke-again',
-      command: `${PROGRAM_PREFIX} smoke${same}`,
-      why: 'Nothing was shown to be wrong and nothing was proved right; this runs the same gate again.',
-    });
+    passed.push(
+      again(
+        'Nothing was shown to be wrong and nothing was proved right; this runs the same gate again.'
+      )
+    );
   }
-  if (!input.screenshotTaken && input.outcome === 'passed') {
+  if (!input.screenshotTaken && input.outcome === 'passed' && !input.sessionEnded) {
     passed.push({
       id: 'runtime-errors',
       command: `${PROGRAM_PREFIX} runtime:errors --${input.platform} --duration 10s --fail-on-error`,

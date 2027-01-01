@@ -2,7 +2,7 @@
 // A link that a device took is not a route that the app shows: the app can drop the link, reload, or
 // redirect. So the open asks the app.
 import { normalizeRequestedRoute } from '../project/routes';
-import { isBlank, type ShownRoute, type ShownScreen } from '../runtime/shownScreen';
+import { hasLostTree, isBlank, type ShownRoute, type ShownScreen } from '../runtime/shownScreen';
 import { isFullUrlRoute } from './deepLink';
 import type { SentLink } from './openRoute';
 
@@ -14,6 +14,8 @@ export interface RouteShown {
   screen: string | null;
   /** Why the route is not shown or not confirmed, or null. Has no app text. */
   reason: string | null;
+  /** The error that LogBox shows in place of the app, or null. App text. */
+  error: string | null;
 }
 
 /** How long an app that ran its bundle has to take a link, and then to show the route. */
@@ -51,11 +53,15 @@ export async function showRouteAsync({
   /** Whether the app is at the route, and since when. Null while no screen has a view. */
   let isAt: boolean | null = null;
   let since = 0;
+  /** Since when the app has lost its tree. */
+  let failedAt: number | null = null;
   let last: ShownScreen | null = null;
 
   while (Date.now() < deadline) {
     const screen = await readAsync();
     last = screen;
+    failedAt = screen != null && hasLostTree(screen) ? (failedAt ?? Date.now()) : null;
+    if (failedAt != null && Date.now() - failedAt >= OTHER_SCREEN_MS) break;
     if (screen?.shows === 'other' || screen?.shows === 'unreadable') {
       return { link: link ?? (await sendAsync()), shown: notAsked(NO_ROUTE[screen.shows]) };
     }
@@ -91,7 +97,8 @@ export async function showRouteAsync({
 
 /**
  * Read the screen of an app that gets no link now. An app renders some time after its bundle ran, so
- * an app with no view gets more time. An app that gives no answer, or that starts, gets `answerMs`.
+ * an app with no view gets more time, and less when it lost its tree. An app that gives no answer, or
+ * that starts, gets `answerMs`.
  */
 export async function readFirstViewAsync(
   readAsync: () => Promise<ShownScreen | null>,
@@ -101,7 +108,8 @@ export async function readFirstViewAsync(
   for (;;) {
     const screen = await readAsync();
     const isUnknown = screen == null || screen.shows === 'starting';
-    const limitMs = isUnknown ? answerMs : isBlank(screen) ? SHOW_SCREEN_MS : 0;
+    if (!isUnknown && !isBlank(screen)) return screen;
+    const limitMs = isUnknown ? answerMs : hasLostTree(screen) ? OTHER_SCREEN_MS : SHOW_SCREEN_MS;
     if (Date.now() - startedAt >= limitMs) return screen;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
@@ -110,7 +118,12 @@ export async function readFirstViewAsync(
 /** What `screen` says about `route`. Without a route, only an app with no view is a finding. */
 export function shownOn(screen: ShownScreen | null, route: string | null): RouteShown {
   if (screen == null) return notAsked('the app gave no answer about its screen');
-  if (isBlank(screen)) return { shown: false, screen: null, reason: NO_ROUTE.nothing };
+  if (isBlank(screen)) {
+    const { errorOverlay: error } = screen;
+    const reason =
+      error == null ? NO_ROUTE.nothing : 'the app shows an error in place of its screen';
+    return { shown: false, screen: null, reason, error };
+  }
   if (screen.shows !== 'route') return notAsked(NO_ROUTE[screen.shows]);
   const unasked =
     route == null
@@ -121,7 +134,7 @@ export function shownOn(screen: ShownScreen | null, route: string | null): Route
           ? 'a layout shows its own view in place of the screen'
           : null;
   return route == null || unasked != null
-    ? { shown: null, screen: screen.href, reason: unasked }
+    ? { shown: null, screen: screen.href, reason: unasked, error: null }
     : routeShownOn(screen, route);
 }
 
@@ -134,7 +147,7 @@ const NO_ROUTE = {
 
 /** A route that this run sent and did not confirm. */
 export function notAsked(reason: string): RouteShown {
-  return { shown: null, screen: null, reason };
+  return { shown: null, screen: null, reason, error: null };
 }
 
 /**
@@ -156,6 +169,7 @@ function routeShownOn(screen: ShownRoute, route: string): RouteShown {
       : screen.unmatched
         ? 'the app shows its "Unmatched Route" screen'
         : 'the app shows another screen',
+    error: null,
   };
 }
 

@@ -13,6 +13,7 @@
 
 import type { FollowUp } from '../../followups/types';
 import type { BundleCheckJson } from '../bundleCheck';
+import type { ScreenCover } from './screenCover';
 
 /**
  * One row of the walk, as both `runtime:tree` and a `--verify` snapshot project it.
@@ -116,6 +117,10 @@ export interface RuntimeTreeJson {
    * is focused, here is everything" is the honest answer (llp/0018-interaction-commands.rfc.md §Must not lose).
    */
   focusedScreen: string | null;
+  /** What is in front of the app. The component tree is the same with a dialog in front of it. */
+  coveredBy: ScreenCover;
+  /** Whether React has a tree of the app. An uncaught error removes it. Null when nothing was read. */
+  appMounted: boolean | null;
   /** Every screen the walk met, focused or not. */
   screensSeen: string[];
   /** Whether the report covers the whole tree rather than the focused screen. */
@@ -214,6 +219,10 @@ interface InteractCallJson {
   component: string | null;
   screen: string | null;
   focusedScreen: string | null;
+  /** What is in front of the app. The component tree is the same with a dialog in front of it. */
+  coveredBy: ScreenCover;
+  /** Whether React has a tree of the app. An uncaught error removes it. Null when nothing was read. */
+  appMounted: boolean | null;
   screensSeen: string[];
   allScreens: boolean;
   groupSize: number | null;

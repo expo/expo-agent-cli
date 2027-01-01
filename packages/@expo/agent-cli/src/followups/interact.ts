@@ -12,6 +12,8 @@
 // A disabled element is the case that matters, because tapping it is exit 20 by design.
 
 import { PROGRAM_PREFIX } from '../programName';
+import type { ScreenCover } from '../runtime/interact/screenCover';
+import { easTouchRoute } from '../runtime/interact/touchRoute';
 import { capFollowUps, type FollowUp } from './types';
 
 /** A testID that a shell passes through as one word, so it needs no quoting on a command line. */
@@ -31,6 +33,61 @@ function quoted(testID: string): string {
  */
 function platformFlag(platform: 'ios' | 'android' | null): string {
   return platform == null ? '' : ` --${platform}`;
+}
+
+interface CoverFollowUpInput {
+  coveredBy: ScreenCover;
+  appMounted: boolean | null;
+  platform: 'ios' | 'android' | null;
+  /** The port of the dev server, when the caller named one. */
+  port?: string | null;
+  /** The command that opens the app. */
+  open?: string;
+}
+
+/** What to do when the user does not see the app. Empty when nothing says so. */
+export function coverFollowUps({
+  coveredBy: { kind, command },
+  appMounted,
+  platform,
+  port,
+  open = `${PROGRAM_PREFIX} navigate /${platformFlag(platform)}`,
+}: CoverFollowUpInput): FollowUp[] {
+  if (kind === 'error-overlay' || appMounted === false) {
+    return [
+      {
+        id: 'runtime-errors',
+        command: `${PROGRAM_PREFIX} runtime:errors${platformFlag(platform)}${port == null ? '' : ` --port ${port}`} --fail-on-error`,
+        why: 'Reads the errors that the app reported, with their stacks.',
+      },
+    ];
+  }
+  if (kind === 'native-dialog' && command != null) {
+    return [
+      {
+        id: 'answer-dialog',
+        command,
+        why: `Prints the dialog with its refs. To press a button, run "${easTouchRoute(null).press}" with the ref of its [button] line. Exit 0 says only that the touch was sent, so look at the screen again.`,
+      },
+    ];
+  }
+  if (kind !== 'app-not-active') return [];
+  return [
+    ...(command == null ? [] : [readDialog(command)]),
+    {
+      id: 'navigate',
+      command: open,
+      why: 'Opens the app again when no dialog is on the device, for example after another app came to the front.',
+    },
+  ];
+}
+
+function readDialog(command: string): FollowUp {
+  return {
+    id: 'read-dialog',
+    command,
+    why: 'Reads what the device shows in front of the app, which the component tree does not have.',
+  };
 }
 
 /** The text `runtime:type` suggestions type when the caller has typed nothing yet. */
@@ -132,6 +189,8 @@ export interface TapFollowUpInput {
   verified: boolean;
   /** Whether the diff saw anything, or null when there was no diff. */
   changed: boolean | null;
+  /** The command that looks for a native dialog, or null when the controller found none. */
+  dialogCommand: string | null;
   platform: 'ios' | 'android' | null;
 }
 
@@ -148,6 +207,7 @@ export function buildTapFollowUps({
   toggled,
   verified,
   changed,
+  dialogCommand,
   platform,
 }: TapFollowUpInput): FollowUp[] {
   const flag = platformFlag(platform);
@@ -181,6 +241,7 @@ export function buildTapFollowUps({
 
   if (changed === false) {
     return capFollowUps([
+      ...(dialogCommand == null ? [] : [readDialog(dialogCommand)]),
       errors,
       {
         id: 'read-screen',
