@@ -1,4 +1,5 @@
 import { vol } from 'memfs';
+import semver from 'semver';
 
 import { forwardedCommands } from '../../commandRegistry';
 import {
@@ -7,9 +8,13 @@ import {
   ensureClaudeMdReferenceAsync,
   writeManagedBlockAsync,
 } from '../agentsMd';
-import { BLOCK_END, BLOCK_START } from '../templateFormat';
+import { BLOCK_END, BLOCK_START, SKILLS_END, SKILLS_START } from '../templateFormat';
+
+const { version } = require('../../../package.json') as { version: string };
 
 const projectRoot = '/project';
+const stamped = (body: string, by = version) =>
+  `<!-- Written by @expo/agent-cli ${by} -->\n${body}`;
 
 beforeEach(() => {
   vol.reset();
@@ -92,6 +97,58 @@ describe(applyManagedBlock, () => {
     expect(twice).toBe(once);
   });
 
+  // Git for Windows checks files out with CRLF line endings by default (core.autocrlf).
+  describe('in a file with CRLF line endings', () => {
+    const crlf = (contents: string) => contents.replace(/\n/g, '\r\n');
+    const file = applyManagedBlock('# My rules\n', 'Old body.') + '\n## After\n';
+
+    it('should append and replace the block with the line ending of the file', () => {
+      expect(applyManagedBlock('# My rules\r\nNo final newline', 'Body line.')).toBe(
+        crlf(applyManagedBlock('# My rules\nNo final newline', 'Body line.'))
+      );
+      expect(applyManagedBlock(crlf(file), 'New body.')).toBe(
+        crlf(applyManagedBlock(file, 'New body.'))
+      );
+    });
+
+    it('should not change a file that ends on the end marker and holds this block', () => {
+      const contents = crlf(applyManagedBlock('# My rules\n', 'Body line.')).trimEnd();
+
+      expect(applyManagedBlock(contents, 'Body line.')).toBe(contents);
+    });
+
+    it('should find the block behind a byte order mark', () => {
+      const bom = (body: string) => `\uFEFF${crlf(applyManagedBlock(null, body))}`;
+
+      expect(applyManagedBlock(bom('Old body.'), 'New body.')).toBe(bom('New body.'));
+    });
+
+    it('should keep the line ending of an LF block', () => {
+      const before = '# My rules\r\n\r\n';
+
+      expect(applyManagedBlock(before + applyManagedBlock(null, 'Old body.'), 'New body.')).toBe(
+        before + applyManagedBlock(null, 'New body.')
+      );
+    });
+
+    // Older versions did not find the CRLF block, and appended an LF block after an empty line.
+    it('should remove the further blocks that an older version appended', () => {
+      const appended = '\n' + applyManagedBlock(null, 'Second body.');
+
+      expect(applyManagedBlock(crlf(file) + appended + appended, 'New body.')).toBe(
+        crlf(applyManagedBlock(file, 'New body.'))
+      );
+    });
+  });
+
+  it('should keep the text after a second start marker that has no end', () => {
+    const rest = `${BLOCK_START}\nUser content.\n`;
+
+    expect(applyManagedBlock(applyManagedBlock(null, 'Old body.') + rest, 'New body.')).toBe(
+      applyManagedBlock(null, 'New body.') + rest
+    );
+  });
+
   it('should ignore trailing newlines of the generated body', () => {
     expect(applyManagedBlock(null, 'Body line.\n\n')).toBe(applyManagedBlock(null, 'Body line.'));
   });
@@ -132,7 +189,10 @@ describe(writeManagedBlockAsync, () => {
     await writeManagedBlockAsync(projectRoot, 'Body line.');
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(
-      applyManagedBlock(`Use \`${expected}\`.\n\n\`\`\`sh\n${expected}\n\`\`\`\n`, 'Body line.')
+      applyManagedBlock(
+        `Use \`${expected}\`.\n\n\`\`\`sh\n${expected}\n\`\`\`\n`,
+        stamped('Body line.')
+      )
     );
     expect((await writeManagedBlockAsync(projectRoot, 'Body line.')).action).toBe('skipped');
   });
@@ -176,7 +236,7 @@ describe(writeManagedBlockAsync, () => {
           .replace('npx --yes expo install', 'npx --yes @expo/agent-cli install')
           .replace('bunx --bun expo install', 'bunx --bun @expo/agent-cli install')
           .replace('\nexpo install', '\nnpx @expo/agent-cli install'),
-        'Body line.'
+        stamped('Body line.')
       )
     );
     expect((await writeManagedBlockAsync(projectRoot, 'Body line.')).action).toBe('skipped');
@@ -189,7 +249,7 @@ describe(writeManagedBlockAsync, () => {
     });
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(
-      [BLOCK_START, 'Body line.', '', BLOCK_END, ''].join('\n')
+      applyManagedBlock(null, stamped('Body line.'))
     );
   });
 
@@ -218,6 +278,34 @@ describe(writeManagedBlockAsync, () => {
 
     expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(before);
   });
+
+  // Agents with two CLI versions sync one project, and each version has its own text.
+  describe('with a block of another version', () => {
+    const body = (text: string, skill: string) =>
+      `${text}\n\n${SKILLS_START}\n- ${skill}\n${SKILLS_END}`;
+    const newer = semver.inc(version, 'minor')!;
+
+    it.each([
+      [
+        'keep a newer text',
+        stamped(body('Newer.', 'a'), newer),
+        stamped(body('Newer.', 'b'), newer),
+      ],
+      ['replace an older text', stamped(body('Older.', 'a'), '0.0.1'), stamped(body('Own.', 'b'))],
+      ['replace a text with no version', body('Older.', 'a'), stamped(body('Own.', 'b'))],
+      ['add no version to its own text', body('Own.', 'a'), body('Own.', 'b')],
+    ])('should %s and update the skills index', async (_rule, before, after) => {
+      for (const eol of ['\n', '\r\n']) {
+        const file = (block: string) =>
+          applyManagedBlock('# My rules\n', block).replace(/\n/g, eol);
+        vol.writeFileSync(`${projectRoot}/AGENTS.md`, file(before));
+
+        await writeManagedBlockAsync(projectRoot, body('Own.', 'b'));
+
+        expect(vol.readFileSync(`${projectRoot}/AGENTS.md`, 'utf8')).toBe(file(after));
+      }
+    });
+  });
 });
 
 describe(ensureClaudeMdReferenceAsync, () => {
@@ -241,6 +329,18 @@ describe(ensureClaudeMdReferenceAsync, () => {
     expect(vol.readFileSync(`${projectRoot}/CLAUDE.md`, 'utf8')).toBe(before + '\n@AGENTS.md\n');
     expect((await ensureClaudeMdReferenceAsync(projectRoot)).action).toBe('skipped');
   });
+
+  it.each(['# Rules', '# Rules\r\nMine.', '# Rules\r\n', '# Rules\r\n\r\n'])(
+    'should append the import with the line ending of the file (%j)',
+    async (contents) => {
+      vol.writeFileSync(`${projectRoot}/CLAUDE.md`, contents);
+      await ensureClaudeMdReferenceAsync(projectRoot);
+      const eol = contents.includes('\r\n') ? '\r\n' : '\n';
+      expect(vol.readFileSync(`${projectRoot}/CLAUDE.md`, 'utf8')).toBe(
+        [contents.trimEnd(), '', '@AGENTS.md', ''].join(eol)
+      );
+    }
+  );
 
   it.each([
     '@AGENTS.md\n',

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { BLOCK_END, BLOCK_START } from '../../src/agents/templateFormat';
 import { executeAgentCliAsync, isSkillLinked, readProjectFile, setupFixtureAsync } from '../utils';
 
 const CLAUDE_SKILLS_DIR = path.join('.claude', 'skills');
@@ -156,14 +157,16 @@ describe('@expo/agent-cli skills', () => {
       expect(isSkillLinked(link, shipped)).toBe(true);
     });
 
-    it('makes the same links when three syncs run at the same time', async () => {
+    it('makes the same links and AGENTS.md when three syncs run at the same time', async () => {
       const args = ['skills:sync', '--agent', 'claude-code', '--agent', 'grok', '--json'];
       const skillsDirs = [CLAUDE_SKILLS_DIR, '.grok/skills'].map((dir) =>
         path.join(projectRoot, dir)
       );
+      const agentsMd = path.join(projectRoot, 'AGENTS.md');
 
       // A conflict of two syncs shows only in some rounds.
       for (let round = 0; round < 5; round++) {
+        fs.writeFileSync(agentsMd, `# Mine\n\n${BLOCK_START}\nold\n${BLOCK_END}\n\nMy end\n`);
         for (const dir of skillsDirs) fs.rmSync(dir, { recursive: true, force: true });
         const results = await Promise.all(
           [1, 2, 3].map(() => executeAgentCliAsync(projectRoot, args, { reject: false }))
@@ -177,6 +180,10 @@ describe('@expo/agent-cli skills', () => {
           const link = path.join(dir, 'usage');
           expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
         }
+        const [before, block, ...rest] = fs.readFileSync(agentsMd, 'utf8').split(BLOCK_START);
+        expect([before, ...rest]).toEqual(['# Mine\n\n']);
+        expect(block).toContain(`/skills/usage/SKILL.md`);
+        expect(block!.split(BLOCK_END)[1]).toBe('\n\nMy end\n');
       }
     });
 
