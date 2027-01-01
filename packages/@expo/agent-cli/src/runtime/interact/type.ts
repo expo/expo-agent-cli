@@ -82,7 +82,7 @@ export const runtimeTypeHelp: CommandHelp = {
     `--submit on an element with no onSubmitEditing exits 20 and still reports the text went in,`,
     `so "nothing happened" and "half of it happened" are told apart.`,
     `Exit codes: 0 the text went in · 20 nothing was typed, the handler threw, or the entry`,
-    `bundle does not compile · 1 the app could not be read at all.`,
+    `bundle does not compile · 22 no app, no bundle or no answer · 1 the app could not be read.`,
   ],
 };
 

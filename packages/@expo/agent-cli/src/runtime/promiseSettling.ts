@@ -185,8 +185,10 @@ export function wrapExpressionForPromises(
   }`
     : '';
 
-  const wrapped = `(function () {
-  var __agentCliValue = (${expression});
+  // The expression has its own lines: a parse error names its column, and a `//` comment can end it.
+  const wrapped = `(function () { var __agentCliValue = (
+${expression}
+);
   if (
     __agentCliValue == null ||
     (typeof __agentCliValue !== 'object' && typeof __agentCliValue !== 'function') ||

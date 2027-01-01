@@ -73,6 +73,7 @@ export async function runtimeEvalAsync(
   context: RuntimeContext = {}
 ): Promise<OutcomeExitCode> {
   const { expression, timeoutMs, awaitPromise, json } = options;
+  const startedAt = Date.now();
   // One preflight, one read of the target list (`./preflight`): the dev server, the app and the
   // device facts come back together, so the platform this command was told about is the platform
   // of the app it reads and the two steps cannot disagree about which app that is (F51).
@@ -91,7 +92,7 @@ export async function runtimeEvalAsync(
     metroUrl: devServerUrl,
     targetSelection,
     deviceInventory,
-    targetRetryMs: timeoutMs,
+    silentRetryMs: timeoutMs - (Date.now() - startedAt),
   });
   let result: CdpEvaluateResult;
   try {

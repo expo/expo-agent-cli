@@ -59,14 +59,15 @@ describe(wrapExpressionForPromises, () => {
   });
 
   // The one shape that used to be reported as `{_A,_x,_y,_z}`.
-  it(`should report a thenable as this run's marker`, () => {
-    const marked = runInFakeApp(wrapExpressionForPromises('Promise.resolve(42)', NONCE), {
-      Promise,
-    });
+  it.each(['Promise.resolve(42)', 'Promise.resolve(42) // a comment'])(
+    `should report a thenable as this run's marker: %s`,
+    (expression) => {
+      const marked = runInFakeApp(wrapExpressionForPromises(expression, NONCE), { Promise });
 
-    expect(isPendingPromiseMarker(marked, NONCE)).toBe(true);
-    expect(marked).toEqual({ [pendingMarkerKey(NONCE)]: NONCE });
-  });
+      expect(isPendingPromiseMarker(marked, NONCE)).toBe(true);
+      expect(marked).toEqual({ [pendingMarkerKey(NONCE)]: NONCE });
+    }
+  );
 
   it(`should not treat an object that only looks like a promise as one`, () => {
     // oxlint-disable-next-line unicorn/no-thenable -- the test needs a promise look-alike

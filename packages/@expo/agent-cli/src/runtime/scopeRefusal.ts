@@ -102,9 +102,9 @@ export function noAppConnectedError({
   const error = new CommandError(
     'NO_APP_CONNECTED',
     [
-      `The Expo dev server at ${devServerUrl} is running, but no app is connected to it.`,
+      `The Expo dev server at ${devServerUrl} is running, but ${debuggerTargets > 0 ? 'this command reached no app on it' : 'no app is connected to it'}.`,
       debuggerTargets > 0
-        ? `Why: its debugger target list (${devServerUrl}/json/list) names ${debuggerTargets} target${debuggerTargets === 1 ? '' : 's'}, and no app took a debugger connection. An app that was closed can stay on that list, and the launcher of a development build is not the app.`
+        ? `Why: its debugger target list (${devServerUrl}/json/list) names ${debuggerTargets} target${debuggerTargets === 1 ? '' : 's'}, and none of them gave a debugger connection to an app. An app that was closed can stay on that list, the launcher of a development build is not the app, and a slow dev server can open the connection too late.`
         : `Why: its debugger target list (${devServerUrl}/json/list) is empty${retryMs > 0 ? `, and it was still empty ${retryMs}ms later` : ''}, so there is no JavaScript runtime to talk to. Either no app has been opened on it, or one is re-registering — a reloading app is absent from that list for about half a second, which is the window this wait was for.`,
       // Not "press i in the dev server's terminal": a dev server this CLI started with --detach has
       // no terminal to press a key in, and a driving agent has no keyboard for one that has
@@ -130,6 +130,7 @@ export function appNotAnsweringError({
   sent,
   cloud,
   platform,
+  debuggerTargets,
 }: {
   devServerUrl: string;
   waitedMs: number;
@@ -137,6 +138,7 @@ export function appNotAnsweringError({
   sent: boolean;
   cloud: boolean;
   platform?: NavigatePlatform;
+  debuggerTargets: number;
 }): CommandError {
   const reload = `${PROGRAM_PREFIX} runtime:reload${deviceFlags({ platform, cloud })}`;
   const error = new CommandError(
@@ -149,7 +151,7 @@ export function appNotAnsweringError({
   );
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
   error.suggestedCommand = reload;
-  return withData(error, { devServerUrl, devServerReachable: true, debuggerTargets: 1, platform });
+  return withData(error, { devServerUrl, devServerReachable: true, debuggerTargets, platform });
 }
 
 /**

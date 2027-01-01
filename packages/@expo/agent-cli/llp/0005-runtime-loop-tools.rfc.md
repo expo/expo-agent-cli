@@ -49,7 +49,7 @@ The app settles promises. The CLI wraps the expression, the app parks a thenable
 - A promise pending at the deadline, or lost to a reload, is `RUNTIME_PROMISE_PENDING` (exit 1).
 - `--no-await-promise` parks nothing and reports the pending promise at exit 0.
 
-An expression runs one time at most (`e2e/__tests__/runtime-test.ts` "runs … one time"). An expression that does not parse inside the wrapper (a statement such as `var x = 1`, a trailing `;`, a trailing `//` comment) is sent as written, and its promise is not settled. The CLI parses the wrapper itself before it sends anything. What the app cannot parse is an exception in the report.
+An expression runs one time at most (`e2e/__tests__/runtime-test.ts` "runs … one time"). An expression that does not parse inside the wrapper (a statement such as `var x = 1`, a trailing `;`) is sent as written, and its promise is not settled. The CLI parses the wrapper itself before it sends anything. What the app cannot parse is an exception in the report.
 
 Rejected: send the wrapper, and send the expression again when the app reports a syntax error. An expression can throw a `SyntaxError` itself (`JSON.parse`), and it then runs two times. Rejected: `Runtime.compileScript`, which needs `Runtime.enable` and one more request for each expression.
 

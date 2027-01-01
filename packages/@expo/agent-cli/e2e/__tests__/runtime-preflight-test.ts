@@ -834,7 +834,7 @@ describe('a dev server whose app does not answer', () => {
 
     expect(result.exitCode, result.all).toBe(22);
     const { phases } = JSON.parse(result.stdout);
-    expect(phases.find(({ name }: { name: string }) => name === 'runtime')).toMatchObject({
+    expect(phases.find(({ id }: { id: string }) => id === 'runtime')).toMatchObject({
       reason: expect.stringContaining('its JavaScript did not answer'),
     });
   });
@@ -855,6 +855,16 @@ describe('a dev server whose app does not answer', () => {
       });
     }
   );
+
+  it.concurrent('runtime:eval does not wait --timeout for a closed app', async () => {
+    const startedAt = Date.now();
+    await runOnAsync(['runtime:eval', '1 + 1', '--timeout', '90s', '--ios'], {
+      targets: [expoGoRuntimeTarget('ios')],
+      inspectorSocket: 'none',
+    });
+
+    expect(Date.now() - startedAt).toBeLessThan(60_000);
+  });
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger

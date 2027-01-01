@@ -86,7 +86,7 @@ describe(runtimeEvalAsync, () => {
     expect(CdpClient).toHaveBeenCalledWith({
       ...EVERY_TARGET_CLIENT,
       metroUrl: devServerUrl,
-      targetRetryMs: 5000,
+      silentRetryMs: expect.closeTo(5000, -3),
     });
     expect(evaluateAsync).toHaveBeenCalledWith('globalThis.count', {
       awaitPromise: true,

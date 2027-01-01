@@ -73,7 +73,7 @@ export const runtimeTreeHelp: CommandHelp = {
     `fixed size as the app grows. --all-screens and --all ask for the rest.`,
     `One row is one element, not one fiber, which is the unit runtime:tap --index counts.`,
     `Exit codes: 0 the screen was read · 20 a --testID matched nothing, or the entry bundle does`,
-    `not compile · 1 the app could not be read — no dev server, or no app connected.`,
+    `not compile · 22 no app, no bundle or no answer · 1 the app could not be read.`,
     `An app with no debugger cannot be read: use a development build.`,
   ],
 };

@@ -59,6 +59,13 @@ export class CdpRequestError extends Error {
 /** The app did not answer a request in time: it may still have acted on it. */
 export class CdpTimeoutError extends Error {
   override name = 'CdpTimeoutError';
+
+  constructor(
+    message: string,
+    readonly waitedMs: number
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -219,6 +226,8 @@ interface CdpDiscoveryOptions {
    * as F39, and re-reading the list is what resolves it.
    */
   targetRetryMs?: number;
+  /** The same for an app that is connected and silent (default: {@link targetRetryMs}). */
+  silentRetryMs?: number;
   /** What this machine's device tools reported, for placing targets in {@link targetSelection}. */
   deviceInventory: DeviceInventory;
 }
@@ -229,6 +238,7 @@ interface CdpPinnedOptions {
   metroUrl?: never;
   targetSelector?: never;
   targetRetryMs?: never;
+  silentRetryMs?: never;
   deviceInventory?: never;
 }
 
@@ -249,6 +259,7 @@ interface CdpMessage {
 
 export class CdpClient {
   private discoveredTarget?: CdpTarget;
+  private listedTargets = 1;
 
   constructor(private readonly options: CdpClientOptions) {}
 
@@ -292,20 +303,22 @@ export class CdpClient {
     // Re-read the list rather than re-run the selector over the same array: what changes during a
     // reconnect is which targets the dev server lists, not what this can make of a given one.
     const startedAt = Date.now();
-    const deadline = startedAt + (options.targetRetryMs ?? 0);
     for (;;) {
       const classified = classifyTargets(
         await this.listTargetsAsync(options.metroUrl),
         options.targetSelection,
         options.deviceInventory
       );
+      this.listedTargets = classified.read.length;
       const target = await selector(classified.read);
       options.signal?.throwIfAborted();
       if (target != null && target !== 'silent') {
         this.discoveredTarget = target;
         return target.webSocketDebuggerUrl;
       }
-      if (Date.now() < deadline) {
+      const retryMs =
+        (target === 'silent' ? options.silentRetryMs : undefined) ?? options.targetRetryMs ?? 0;
+      if (Date.now() - startedAt < retryMs) {
         await new Promise((resolve) => setTimeout(resolve, TARGET_RETRY_POLL_MS));
         continue;
       }
@@ -340,6 +353,7 @@ export class CdpClient {
       devServerUrl: metroUrl ?? deriveInspectorOrigin(this.getWebSocketDebuggerUrl()),
       cloud: targetSelection.device?.backend === 'cloud',
       platform: targetSelection.platform?.value,
+      debuggerTargets: this.listedTargets,
     });
   }
 
@@ -486,7 +500,6 @@ export class CdpClient {
   ): Promise<CdpEvaluateResult> {
     const { awaitPromise = true, returnByValue = true, timeoutMs = 5000 } = options;
     const session = await this.openSessionAsync();
-    const startedAt = Date.now();
     try {
       return await evaluateOverSessionAsync(session, expression, {
         awaitPromise,
@@ -495,7 +508,7 @@ export class CdpClient {
       });
     } catch (error: unknown) {
       if (!(error instanceof CdpTimeoutError)) throw error;
-      throw this.notAnsweringError({ waitedMs: Date.now() - startedAt, sent: true });
+      throw this.notAnsweringError({ waitedMs: error.waitedMs, sent: true });
     } finally {
       session.close();
     }
@@ -531,7 +544,8 @@ function withDeadline<T>(
         () =>
           reject(
             new CdpTimeoutError(
-              `The app did not answer the ${method} request within ${budgetMs}ms. The JavaScript thread may be blocked, or the expression may still be pending. Try a smaller expression or a longer timeout.`
+              `The app did not answer the ${method} request within ${budgetMs}ms. The JavaScript thread may be blocked, or the expression may still be pending. Try a smaller expression or a longer timeout.`,
+              timeoutMs
             )
           ),
         timeoutMs
@@ -776,7 +790,9 @@ export function evaluateJsFromCdpAsync(
 
     timeoutHandle = setTimeout(() => {
       // The dev server opens the socket, so only an open one says that the app is silent.
-      reject(opened ? new CdpTimeoutError('Request timeout') : new Error('Request timeout'));
+      reject(
+        opened ? new CdpTimeoutError('Request timeout', timeoutMs) : new Error('Request timeout')
+      );
       settled = true;
       ws.close();
     }, timeoutMs);
