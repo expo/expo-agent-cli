@@ -121,12 +121,18 @@ const defaults: Facts = {
   installed: null,
 };
 
+const FAULT = {
+  file: '/bindings/local-ios.json',
+  why: 'The binding file /bindings/local-ios.json does not parse; a newer CLI may have written it.',
+  remove: `rm -f '/bindings/local-ios.json'`,
+};
+
 const host: NextActionHost = {
   now: Date.parse('2026-10-30T00:00:00.000Z'),
   devicesDisabled: false,
   bindsPlatform: () => true,
   childStartsSession: () => false,
-  unreadableBindingFile: () => null,
+  bindingFault: () => null,
   runHasLog: () => true,
 };
 
@@ -637,13 +643,13 @@ describe(chooseNextAction, () => {
         bindings: [],
         installed: 'rebuild-required',
       },
-      host: { unreadableBindingFile: () => '/bindings/local-ios.json' },
+      host: { bindingFault: () => FAULT },
       command: `rm -f '/bindings/local-ios.json' && ${dev}:stop && ${dev} --ios --port 8081 --detach --wait-ready`,
       why: expect.stringContaining('does not parse'),
     },
     {
       name: 'removes an unreadable binding file before the dev command that would refuse on it',
-      host: { unreadableBindingFile: () => '/bindings/local-ios.json' },
+      host: { bindingFault: () => FAULT },
       command: `rm -f '/bindings/local-ios.json' && ${dev} --ios --port 8081 --detach --wait-ready`,
       why: 'The binding file /bindings/local-ios.json does not parse; a newer CLI may have written it.',
     },

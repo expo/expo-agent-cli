@@ -10,7 +10,7 @@ import {
   type DevStopResultJson,
 } from '../stopAsync';
 import type { MockInstance } from 'vitest';
-import { vol } from 'memfs';
+import { fs, vol } from 'memfs';
 import path from 'path';
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { readCloudBindings } from '../../deviceBinding/cloud';
@@ -801,26 +801,43 @@ describe('dev:stop --eas', () => {
     expect(report.session.reason).toBe('listing failed');
   });
 
-  it(`reports a stopped session whose binding stayed as kept, with the lock error`, async () => {
+  it.each([
+    ['lists', cloudProbe.active({ id: 'sess-2', platform: 'android' })],
+    ['does not list', cloudProbe.none({ reason: 'x' })],
+  ])(
+    `reports a stopped session that EAS %s as kept when the lock is busy`,
+    async (_name, probe) => {
+      writeCloudBinding(projectRoot, 'android', 'sess-2');
+      vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(probe);
+      vi.mocked(eas().stopEasSessionAsync).mockResolvedValue({ ok: true, reason: null });
+      const registry =
+        require('../../deviceBinding/registry') as typeof import('../../deviceBinding/registry');
+      const locked = vi
+        .spyOn(registry, 'withRegistryLockAsync')
+        .mockRejectedValue(new Error('lock wait timed out'));
+      const code = await devStopAsync(projectRoot, options({ eas: true, followups: true })).finally(
+        () => locked.mockRestore()
+      );
+
+      expect(code).toBe(EXIT_OUTCOME_FAILED);
+      const report = JSON.parse(printed());
+      expect(report.devices).toMatchObject([
+        { id: 'sess-2', released: null, shutDown: true, reason: 'lock wait timed out' },
+      ]);
+      expect(report.followups.map((f: { why: string }) => f.why).join('\n')).toContain('sess-2');
+      expect(readCloudBindings(projectRoot).bindings).toMatchObject([{ device: { id: 'sess-2' } }]);
+    }
+  );
+
+  it(`names a session that did not stop before a record that cannot be read`, async () => {
+    fs.mkdirSync(bindingPathFor(projectRoot, 'ios', 'cloud'), { recursive: true });
     writeCloudBinding(projectRoot, 'android', 'sess-2');
     vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(cloudProbe.none({ reason: 'x' }));
-    vi.mocked(eas().stopEasSessionAsync).mockResolvedValue({ ok: true, reason: null });
-    const registry =
-      require('../../deviceBinding/registry') as typeof import('../../deviceBinding/registry');
-    const locked = vi
-      .spyOn(registry, 'withRegistryLockAsync')
-      .mockRejectedValue(new Error('lock wait timed out'));
-    const code = await devStopAsync(projectRoot, options({ eas: true, followups: true })).finally(
-      () => locked.mockRestore()
-    );
+    vi.mocked(eas().stopEasSessionAsync).mockResolvedValue({ ok: false, reason: 'refused' });
 
-    expect(code).toBe(EXIT_OUTCOME_FAILED);
-    const report = JSON.parse(printed());
-    expect(report.devices).toMatchObject([
-      { id: 'sess-2', released: null, shutDown: true, reason: 'lock wait timed out' },
-    ]);
-    expect(report.followups.map((f: { why: string }) => f.why).join('\n')).toContain('sess-2');
-    expect(readCloudBindings(projectRoot).bindings).toMatchObject([{ device: { id: 'sess-2' } }]);
+    await devStopAsync(projectRoot, options({ eas: true }));
+
+    expect(JSON.parse(printed()).deviceError).toMatch(/^refused; .* --id sess-2"/);
   });
 
   it(`names an unreadable cloud binding file`, async () => {

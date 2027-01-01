@@ -101,32 +101,32 @@ async function stopLocalDevicesAsync(
             !released.some((done) => done.id === device.id && done.platform === device.platform)
         );
         report.devices = [...released, ...remaining];
-        const [unreadable] = unreadableBindingFiles(projectRoot, options.platform);
-        if (unreadable)
-          report.deviceError ??= deviceUnavailableError('unreadable', {
-            platform: unreadable.platform,
-            path: unreadable.file,
-          }).message;
-        const failed = report.devices.filter((device) => device.released === false);
-        if (failed.length > 0) {
-          const step = failed
-            .flatMap((device) => device.reason?.split('\n') ?? [])
-            .find((line) => line.startsWith('How:'));
-          report.deviceError ??= `Some devices could not be released; see devices for details.\n${step ?? `How: run "${PROGRAM_PREFIX} dev:stop --release" again.`}`;
-        }
       }
     }
   } catch (error) {
     report.deviceError = error instanceof Error ? error.message : String(error);
-  } finally {
-    try {
-      const reaped = await reapDevicesAsync(projectRoot);
-      report.reaped = reaped.reports;
-      report.deviceError ??=
-        reaped.error ?? reaped.reports.find((device) => device.error)?.error ?? null;
-    } catch (error) {
-      report.deviceError ??= error instanceof Error ? error.message : String(error);
-    }
+  }
+  // A record that cannot be read can name a device or a session that still runs. `--eas` checks
+  // the records of the sessions itself.
+  const unreadable = unreadableBindingFiles(projectRoot, options.platform).find(
+    ({ backend, fault }) =>
+      backend === 'cloud' ? !options.eas && !fault.remove : options.release || !fault.remove
+  );
+  if (unreadable) report.deviceError ??= deviceUnavailableError('unreadable', unreadable).message;
+  const failed = report.devices.filter((device) => device.released === false);
+  if (failed.length > 0) {
+    const step = failed
+      .flatMap((device) => device.reason?.split('\n') ?? [])
+      .find((line) => line.startsWith('How:'));
+    report.deviceError ??= `Some devices could not be released; see devices for details.\n${step ?? `How: run "${PROGRAM_PREFIX} dev:stop --release" again.`}`;
+  }
+  try {
+    const reaped = await reapDevicesAsync(projectRoot);
+    report.reaped = reaped.reports;
+    report.deviceError ??=
+      reaped.error ?? reaped.reports.find((device) => device.error)?.error ?? null;
+  } catch (error) {
+    report.deviceError ??= error instanceof Error ? error.message : String(error);
   }
   return report;
 }

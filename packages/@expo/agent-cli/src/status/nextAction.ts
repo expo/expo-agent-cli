@@ -9,7 +9,7 @@ import type { LastDevRequest } from '../dev/lastRequest';
 import { RUN_PHASE } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
-import type { DevicePlatform } from '../deviceBinding/types';
+import type { BindingFault, DevicePlatform } from '../deviceBinding/types';
 import type { CheckStatus } from '../installedApp/installedAppAsync';
 import type { LastBuildRecord } from '../plan/lastBuild';
 import { rebuildNeed } from '../plan/rebuildNeed';
@@ -122,7 +122,8 @@ export interface NextActionHost {
   devicesDisabled: boolean;
   bindsPlatform(platform: DevicePlatform): boolean;
   childStartsSession(lock: DevServerLockInfo, platform: NativePlatform): boolean;
-  unreadableBindingFile(platform: DevicePlatform): string | null;
+  /** The fault of an own local binding file that gives no binding, or null. */
+  bindingFault(platform: DevicePlatform): BindingFault | null;
   /** Whether the run writes the log that `dev:logs` reads. A run in a terminal does not. */
   runHasLog(pid: number): boolean;
 }
@@ -224,7 +225,7 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
   ) {
     // @ref llp/0021-honest-reports.rfc.md §How they show up
     const restart = ownServer != null && easServer == null ? restartStop(ownServer) : null;
-    const unreadable = host.unreadableBindingFile(platform);
+    const fault = host.bindingFault(platform);
     // A re-run finds the running EAS Metro through its lock, which names its port: no --port.
     const command = easServer
       ? rerunDevCommand(platform, ['--eas', ...withoutPortArgs(devArgs.slice(backend ? 1 : 0))])
@@ -234,15 +235,14 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     const easWhy = easServer ? easServerWhy(host, easServer, platform) : null;
     next = {
       ...devNext,
-      command: unreadable ? `rm -f '${unreadable}' && ${command}` : command,
+      command: fault?.remove ? `${fault.remove} && ${command}` : command,
       why:
-        (unreadable
-          ? `The binding file ${unreadable} does not parse; a newer CLI may have written it.`
-          : (easWhy ??
-            REBUILD_WHY[rebuild]?.(platform) ??
-            (bound.length
-              ? `The lease on the bound ${platform} device expired.`
-              : `No ${platform} device is bound to this worktree.${restart ? ' The running dev server must restart to bind one.' : ''}`))) +
+        ((fault?.remove === null ? `${fault.why} Let the CLI read it first.` : fault?.why) ??
+          easWhy ??
+          REBUILD_WHY[rebuild]?.(platform) ??
+          (bound.length
+            ? `The lease on the bound ${platform} device expired.`
+            : `No ${platform} device is bound to this worktree.${restart ? ' The running dev server must restart to bind one.' : ''}`)) +
         (restart?.ends ?? ''),
     };
   }

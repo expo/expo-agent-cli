@@ -95,12 +95,21 @@ export type InspectState =
 
 export type InspectCause = 'expired' | 'device-gone' | 'timeout' | 'tool';
 
+/** Why a binding file gives no binding. */
+export interface BindingFault {
+  file: string;
+  why: string;
+  /** The command that removes the file. Null when it cannot be read, so it can hold a good record. */
+  remove: string | null;
+}
+
 export interface Inspection {
   binding: Binding | null;
   path: string;
   state: InspectState;
   cause?: InspectCause;
   toolError?: CommandError;
+  fault?: BindingFault;
 }
 
 export interface ReleasedDevice {

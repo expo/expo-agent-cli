@@ -118,7 +118,7 @@ async function findScopeBindingAsync(
   }
   const { bindings, unreadable } = readCloudBindings(projectRoot);
   const own = unreadable.find((each) => flags.platform == null || each.platform === flags.platform);
-  if (own) throw noBoundDeviceError('unreadable', own);
+  if (own) throw noBoundDeviceError('unreadable', { ...own, eas: true });
   const sessions = live(bindings, new Date()).filter(
     (binding) => flags.platform == null || binding.device.platform === flags.platform
   );
@@ -141,7 +141,7 @@ function liveLocalBinding(
     const path = bindingPathFor(projectRoot, each, localBackendOf(each));
     const read = readBindingFile(path);
     if (read.kind === 'unreadable')
-      throw noBoundDeviceError('unreadable', { platform: each, path });
+      throw noBoundDeviceError('unreadable', { platform: each, fault: read.fault });
     if (read.kind !== 'binding' || isExpired(read.binding, now)) continue;
     if (newest == null || read.binding.boundAt > newest.boundAt) newest = read.binding;
   }

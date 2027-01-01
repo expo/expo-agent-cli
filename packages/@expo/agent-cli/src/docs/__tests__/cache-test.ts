@@ -260,6 +260,17 @@ describe(readManifestAsync, () => {
 });
 
 describe(acquireDocsLockAsync, () => {
+  it('names the setting that moves the cache when its directory cannot be created', async () => {
+    const file = path.join(makeTempDir(), 'file');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+
+    await expect(acquireDocsLockAsync(path.join(file, 'docs'))).rejects.toMatchObject({
+      code: 'DOCS_CACHE_UNWRITABLE',
+      message: expect.stringContaining('AGENT_CLI_DOCS_DIR'),
+    });
+  });
+
   it('makes a second taker wait until the first releases', async () => {
     const dir = makeTempDir();
     const first = await acquireDocsLockAsync(dir);

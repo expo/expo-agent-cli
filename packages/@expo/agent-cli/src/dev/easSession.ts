@@ -29,7 +29,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
 import { easCommandPrefix, resolveEasCli } from '../utils/easCli';
 import { ensureGitExcludedAsync } from '../utils/gitExclude';
-import type { CommandError } from '../utils/errors';
+import { CommandError } from '../utils/errors';
 import { firstLine } from '../utils/text';
 import { fetchAdvertisedUrlAsync } from './advertisedUrl';
 import { startEasSessionAsync, type NamedStart } from './easSessionStart';
@@ -231,14 +231,9 @@ async function ensureSessionAsync(
   try {
     claim = await claimCloudBindingsAsync(projectRoot, platform);
   } catch (error) {
-    return failed(
-      `the device registry could not be read, so no session was started: ${error instanceof Error ? firstLine(error.message) : String(error)}`
-    );
+    if (error instanceof CommandError) return refused(error);
+    return failed(`no session was started: ${error instanceof Error ? error.message : error}`);
   }
-  if (claim.unreadable)
-    return failed(
-      `the EAS binding at ${claim.unreadable} cannot be read, so no session was started; remove that file after "${PROGRAM_PREFIX} dev:stop --eas"`
-    );
   const probe = await probeCloudSessionAsync({
     projectRoot,
     easCli,

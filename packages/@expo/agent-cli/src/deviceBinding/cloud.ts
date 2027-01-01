@@ -13,7 +13,14 @@ import {
 } from './registry';
 import { WRITE_LOCK_WAIT_MS } from './release';
 import { defaultTools } from './tools';
-import type { Binding, BoundDevice, DevicePlatform, DeviceTools, SessionApp } from './types';
+import type {
+  Binding,
+  BindingFault,
+  BoundDevice,
+  DevicePlatform,
+  DeviceTools,
+  SessionApp,
+} from './types';
 
 export type CloudDevice = Extract<BoundDevice, { backend: 'cloud' }>;
 export type CloudBinding = Binding & { device: CloudDevice };
@@ -21,14 +28,14 @@ export type CloudBinding = Binding & { device: CloudDevice };
 /** This worktree's cloud bindings at any age, and the cloud binding files that cannot be read. */
 export function readCloudBindings(projectRoot: string): {
   bindings: CloudBinding[];
-  unreadable: { platform: DevicePlatform; path: string }[];
+  unreadable: { platform: DevicePlatform; fault: BindingFault }[];
 } {
   const bindings: CloudBinding[] = [];
-  const unreadable: { platform: DevicePlatform; path: string }[] = [];
+  const unreadable: { platform: DevicePlatform; fault: BindingFault }[] = [];
   for (const platform of ['ios', 'android'] as const) {
     const file = bindingPathFor(projectRoot, platform, 'cloud');
     const read = readBindingFile(file);
-    if (read.kind === 'unreadable') unreadable.push({ platform, path: file });
+    if (read.kind === 'unreadable') unreadable.push({ platform, fault: read.fault });
     else if (read.kind === 'binding' && isCloudBinding(read.binding)) bindings.push(read.binding);
   }
   return { bindings, unreadable };
@@ -76,18 +83,21 @@ export interface RenewedLease {
  * expired lease under the registry lock first, so a reap in another worktree cannot stop that
  * session while the probe runs. `renewed` names that renewal, so a probe that does not list the
  * session can undo it ({@link restoreRenewedLeaseAsync}).
+ *
+ * @throws `DEVICE_UNAVAILABLE` for a file of this platform that gives no binding.
  */
 export async function claimCloudBindingsAsync(
   projectRoot: string,
   platform: DevicePlatform,
   tools: DeviceTools = defaultTools()
-): Promise<{ boundIds: string[]; unreadable: string | null; renewed: RenewedLease | null }> {
+): Promise<{ boundIds: string[]; renewed: RenewedLease | null }> {
   try {
     return await withRegistryLockAsync(
       async () => {
         const file = bindingPathFor(projectRoot, platform, 'cloud');
         const read = readBindingFile(file);
-        if (read.kind === 'unreadable') return { boundIds: [], unreadable: file, renewed: null };
+        if (read.kind === 'unreadable')
+          throw deviceUnavailableError('unreadable', { platform, fault: read.fault, eas: true });
         let renewed: RenewedLease | null = null;
         if (
           read.kind === 'binding' &&
@@ -106,7 +116,6 @@ export async function claimCloudBindingsAsync(
         const { bindings } = readCloudBindings(projectRoot);
         return {
           boundIds: claimable(bindings, platform, tools.now()).map(({ device }) => device.id),
-          unreadable: null,
           renewed,
         };
       },
@@ -169,7 +178,7 @@ export async function acquireCloudBindingAsync(
     const file = bindingPathFor(projectRoot, platform, 'cloud');
     const read = readBindingFile(file);
     if (read.kind === 'unreadable')
-      throw deviceUnavailableError('unreadable', { platform, path: file });
+      throw deviceUnavailableError('unreadable', { platform, fault: read.fault, eas: true });
     const before = read.kind === 'binding' && isCloudBinding(read.binding) ? read.binding : null;
     const lease = leaseFrom(tools.now());
     const binding: CloudBinding =

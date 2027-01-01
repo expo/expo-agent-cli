@@ -111,7 +111,7 @@ export function readExplicitChoice(
   const file = bindingPathFor(projectRoot, platform, backend);
   const read = readBindingFile(file);
   if (read.kind === 'unreadable')
-    throw deviceUnavailableError('unreadable', { platform, path: file });
+    throw deviceUnavailableError('unreadable', { platform, fault: read.fault });
   let own = read.kind === 'binding' ? read.binding : null;
   if (own?.device.backend === 'local-android' && own.device.origin.kind === 'spawned') {
     const device = own.device;

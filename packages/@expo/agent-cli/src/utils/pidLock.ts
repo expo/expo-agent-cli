@@ -3,6 +3,7 @@
 // the pid of the holder. The only way in is the rename of a complete directory onto the lock name. A
 // lock with no marker is free, so the delete of an old lock directory does not have to work.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,18 +20,22 @@ const MARKER = /^(?:pid-)?(\d+)-/;
  * Take `lock` when it is free or its holder is gone. Null: another process has it, so try again later.
  * The directory of `lock` must exist.
  *
- * @param marker a new name for each call. {@link MARKER} must find the pid in it.
+ * @param prefix the start of the marker name. {@link MARKER} must find the pid in it.
  * @throws when this process cannot write the lock. A wait does not help then.
  */
 export function tryPidLock(
   lock: string,
   {
-    marker,
+    prefix,
     contents = '',
     isHolderGone,
-  }: { marker: string; contents?: string; isHolderGone: (holder: PidLockHolder) => boolean }
+  }: { prefix: string; contents?: string; isHolderGone: (holder: PidLockHolder) => boolean }
 ): (() => void) | null {
-  const staged = fs.mkdtempSync(path.join(path.dirname(lock), '.lock-'));
+  const nonce = randomBytes(4).toString('hex');
+  const marker = prefix + nonce;
+  const staged = path.join(path.dirname(lock), `.lock-${nonce}`);
+  // Not `mkdtemp`, which hides the marker from other users: a `sudo` run shares the home of its user.
+  fs.mkdirSync(staged);
   try {
     fs.writeFileSync(path.join(staged, marker), contents);
     if (!renameTo(lock, staged)) {

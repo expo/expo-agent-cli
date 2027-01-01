@@ -1,5 +1,6 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Entry points
 import { vol } from 'memfs';
+import path from 'path';
 
 import { canonicalizeExistingPath } from '../../utils/dir';
 import { acquireDeviceAsync, releaseWorktreeDevicesAsync } from '..';
@@ -231,11 +232,21 @@ describe(releaseWorktreeDevicesAsync, () => {
     expect(tools.lockedAt[shutdownAt]).toBe(false);
     const read = readBindingFile(file());
     expect(read.kind === 'binding' && read.binding.expiresAt).toBe('2026-10-08T10:00:00.000Z');
+
+    // A second release has nothing to write, so it does not wait for the lock of another process.
+    const lock = path.join(path.dirname(file()), '.lock');
+    vol.fromJSON({ [path.join(lock, `pid-${process.pid}-0`)]: '' });
+    expect(await releaseWorktreeDevicesAsync(ROOT, { tools })).toEqual([
+      { ...released[0], shutDown: false },
+    ]);
   });
 
-  it('removes the file of a simulator the inventory does not list', async () => {
+  it.each([
+    ['live', undefined],
+    ['expired', '2026-10-08T09:00:00.000Z'],
+  ])('removes the %s file of a simulator the inventory does not list', async (_name, expiresAt) => {
     const tools = fakeTools();
-    writeBinding(file(), bindingFor(ROOT, 'GONE'));
+    writeBinding(file(), bindingFor(ROOT, 'GONE', { expiresAt }));
 
     await releaseWorktreeDevicesAsync(ROOT, { tools });
 

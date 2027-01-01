@@ -562,8 +562,10 @@ export async function collectStatusReportAsync(
           bindsPlatform: hostBindsPlatform,
           childStartsSession: (lock, lockPlatform) =>
             childStartsSessionSync(projectRoot, lock, lockPlatform),
-          unreadableBindingFile: (bindingPlatform) =>
-            unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
+          bindingFault: (bindingPlatform) =>
+            unreadableBindingFiles(projectRoot, bindingPlatform).find(
+              ({ backend }) => backend !== 'cloud'
+            )?.fault ?? null,
           runHasLog: (pid) => runLogFileSync(projectRoot, pid) != null,
         },
       };

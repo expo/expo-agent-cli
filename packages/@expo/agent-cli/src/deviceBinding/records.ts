@@ -46,12 +46,11 @@ export function keptDevices(projectRoot: string, platform?: DevicePlatform): Rel
 }
 
 export function unreadableBindingFiles(projectRoot: string, platform?: DevicePlatform) {
-  return ownBindingFiles(projectRoot).filter(
-    (entry) =>
-      entry.backend !== 'cloud' &&
-      (!platform || entry.platform === platform) &&
-      readBindingFile(entry.file).kind === 'unreadable'
-  );
+  return ownBindingFiles(projectRoot).flatMap((entry) => {
+    if (platform && entry.platform !== platform) return [];
+    const read = readBindingFile(entry.file);
+    return read.kind === 'unreadable' ? [{ ...entry, fault: read.fault }] : [];
+  });
 }
 
 export const KEPT_SESSION_REASON = `recorded, not checked; use ${PROGRAM_PREFIX} dev:stop --eas to stop it`;

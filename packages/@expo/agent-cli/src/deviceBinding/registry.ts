@@ -2,7 +2,6 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Lock
 // The registry directory, its binding files, and the one machine-wide lock every write runs under.
 
-import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -10,14 +9,14 @@ import { writeFileAtomicSync } from '../utils/atomicWrite';
 import { digestOf } from '../devLock/address';
 import { canonicalizeExistingPath } from '../utils/dir';
 import { getAgentCliHomeDirectory, getAllExpoHomeDirectories } from '../utils/expoHome';
-import { pidLockHolder, tryPidLock, type PidLockHolder } from '../utils/pidLock';
-import { registryLockedError } from './errors';
-import { event } from './events';
+import { pidLockHolder, tryPidLock } from '../utils/pidLock';
+import { registryLockedError, registryUnwritableError } from './errors';
 import { commandOf } from './tools';
 import {
   parseBinding,
   type Binding,
   type BindingBackend,
+  type BindingFault,
   type DevicePlatform,
   type DeviceTools,
 } from './types';
@@ -71,7 +70,7 @@ export function listBindingFiles(
 
 export type BindingRead =
   | { kind: 'none' }
-  | { kind: 'unreadable' }
+  | { kind: 'unreadable'; fault: BindingFault }
   | { kind: 'binding'; binding: Binding };
 
 export function readBindingFile(file: string): BindingRead {
@@ -79,17 +78,21 @@ export function readBindingFile(file: string): BindingRead {
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT') {
       return { kind: 'none' };
     }
-    return { kind: 'unreadable' };
+    const why = `The binding file ${file} cannot be read (${code}).`;
+    return { kind: 'unreadable', fault: { file, why, remove: null } };
   }
   try {
     const binding = parseBinding(JSON.parse(text));
-    return binding ? { kind: 'binding', binding } : { kind: 'unreadable' };
+    if (binding) return { kind: 'binding', binding };
   } catch {
-    return { kind: 'unreadable' };
+    // The same as a record that this version does not know.
   }
+  const why = `The binding file ${file} does not parse; a newer CLI may have written it.`;
+  return { kind: 'unreadable', fault: { file, why, remove: `rm -f '${file}'` } };
 }
 
 /** Only for a caller under the lock. */
@@ -103,7 +106,11 @@ export function removeBindingFile(file: string): void {
   fs.rmSync(file, { force: true });
 }
 
-/** Run `work` while this process holds the registry lock. No nesting. */
+/**
+ * Run `work` while this process holds the registry lock. No nesting.
+ *
+ * @throws `DEVICE_REGISTRY_UNWRITABLE` at once, or `DEVICE_REGISTRY_LOCKED` after `waitMs`.
+ */
 export async function withRegistryLockAsync<T>(
   work: () => Promise<T>,
   { waitMs, tools }: { waitMs: number; tools: Pick<DeviceTools, 'isPidAlive'> }
@@ -122,16 +129,20 @@ async function takeRegistryLockAsync(
 ): Promise<() => void> {
   const directory = registryDirectory();
   const lock = path.join(directory, LOCK_NAME);
-  const isHolderGone = ({ pid }: PidLockHolder) => {
-    if (tools.isPidAlive(pid)) return false;
-    event('device_registry_lock_removed', { lock, pid });
-    return true;
+  const tryLock = () => {
+    try {
+      fs.mkdirSync(directory, { recursive: true });
+      return tryPidLock(lock, {
+        prefix: `pid-${process.pid}-`,
+        isHolderGone: ({ pid }) => !tools.isPidAlive(pid),
+      });
+    } catch (error) {
+      throw registryUnwritableError(directory, error);
+    }
   };
   const deadline = Date.now() + waitMs;
-  fs.mkdirSync(directory, { recursive: true });
   for (;;) {
-    const marker = `pid-${process.pid}-${randomBytes(4).toString('hex')}`;
-    const release = tryPidLock(lock, { marker, isHolderGone });
+    const release = tryLock();
     if (release) return release;
     if (Date.now() >= deadline) throw registryLockedError(describeLock(lock));
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));

@@ -127,7 +127,9 @@ export async function acquireDocsLockAsync(
   dir: string,
   { staleMs = DOCS_LOCK_STALE_MS, pollMs = 200, onWait }: DocsLockOptions = {}
 ): Promise<DocsLock> {
-  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.mkdir(dir, { recursive: true }).catch((error) => {
+    throw unwritableCacheError(dir, error);
+  });
   const file = path.join(dir, LOCK_FILE);
   const token = lockToken();
   let waited = false;
@@ -180,11 +182,15 @@ async function createLockFileAsync(
     if (error.code === 'EEXIST') {
       return false;
     }
-    throw new CommandError(
-      'DOCS_CACHE_UNWRITABLE',
-      `Could not lock the docs cache at ${dir}: ${error.message}. Set AGENT_CLI_DOCS_DIR to a writable directory.`
-    );
+    throw unwritableCacheError(dir, error);
   }
+}
+
+function unwritableCacheError(dir: string, error: Error): CommandError {
+  return new CommandError(
+    'DOCS_CACHE_UNWRITABLE',
+    `Could not lock the docs cache at ${dir}: ${error.message}. Set AGENT_CLI_DOCS_DIR to a writable directory.`
+  );
 }
 
 function heldLock(file: string, token: string, waited: boolean): DocsLock {

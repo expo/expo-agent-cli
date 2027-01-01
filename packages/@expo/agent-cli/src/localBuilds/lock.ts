@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -30,7 +29,7 @@ function tryStoreLock(name: string, deadline = Infinity): ReleaseBuildLock | nul
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   ownStart ??= processIdentity(process.pid) ?? '';
   return tryPidLock(path.join(root, name), {
-    marker: `${process.pid}-.lock-${randomBytes(4).toString('hex')}`,
+    prefix: `${process.pid}-.lock-`,
     contents: ownStart,
     isHolderGone: ({ pid, marker }) => ownerGone(pid, marker, deadline),
   });

@@ -3,6 +3,7 @@
 // subprocess at most.
 
 import * as Log from '../log';
+import { firstLine } from '../utils/text';
 import { getEmulatorStateAsync, instanceGone } from './emulator';
 import { cloudBindingError, noBoundDeviceError } from './errors';
 import { listSimulatorAsync, SIMCTL_CALL_TIMEOUT_MS } from './ios';
@@ -35,7 +36,7 @@ export async function inspectBindingAsync(
     return { binding: null, path, state: 'none' };
   }
   if (read.kind === 'unreadable') {
-    return { binding: null, path, state: 'unreadable' };
+    return { binding: null, path, state: 'unreadable', fault: read.fault };
   }
   const { binding } = read;
   const expired = isExpired(binding, tools.now());
@@ -113,8 +114,8 @@ export async function useBoundDeviceAsync(
 }
 
 /**
- * Extend the lease of the binding a read verb drives. A locked registry warns and goes on; `lost`,
- * a rebind to another device included, throws `gone` with cause `expired`.
+ * Extend the lease of the binding a read verb drives. A lease that cannot be written warns and goes
+ * on; `lost`, a rebind to another device included, throws `gone` with cause `expired`.
  */
 export async function extendBoundLeaseAsync(
   binding: Binding,
@@ -129,17 +130,13 @@ export async function extendBoundLeaseAsync(
       deviceId: deviceIdOf(binding.device),
     });
   } catch (error: unknown) {
-    if ((error as { code?: string }).code !== 'DEVICE_REGISTRY_LOCKED') {
-      throw error;
-    }
-    Log.warn(
-      `The device registry is locked, so the lease on ${deviceLabel(binding.device)} was not extended.`
-    );
+    const why = firstLine(error instanceof Error ? error.message : String(error));
+    Log.warn(`The lease on ${deviceLabel(binding.device)} was not extended: ${why}`);
     return;
   }
   if (outcome === 'lost') {
     if (backend === 'cloud') throw cloudBindingError(platform, 'expired');
-    throw noBoundDeviceError('gone', { platform, cause: 'expired', path });
+    throw noBoundDeviceError('gone', { platform, cause: 'expired' });
   }
 }
 

@@ -152,7 +152,7 @@ describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends',
 
     const result = await foregroundOpenAsync(projectRoot, 8547);
 
-    expect(result.stderr).toContain('cannot be read, so no session was started');
+    expect(result.stderr).toMatch(/does not parse.*\nHow: run ".* dev:stop --eas", then "rm -f '/);
     expect(result.verbs).not.toContain('simulator');
     expect(result.verbs).not.toContain('simulator:list');
   });

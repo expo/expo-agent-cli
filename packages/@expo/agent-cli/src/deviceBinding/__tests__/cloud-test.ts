@@ -129,7 +129,6 @@ it('a claim renews an expired own binding, so another worktree does not reap it'
   tools.clock.now = later;
   expect(await claimCloudBindingsAsync(root, 'ios', tools)).toEqual({
     boundIds: ['A'],
-    unreadable: null,
     renewed: expect.objectContaining({ id: 'A' }),
   });
   tools.stopCloud = vi.fn();
@@ -202,9 +201,11 @@ describe(readCloudBindings, () => {
     writeCloudBinding(root, 'ios', 'A', { expiresAt: '2026-10-08T09:30:00.000Z' });
     fs.mkdirSync(path.dirname(bindingPathFor(root, 'android', 'cloud')), { recursive: true });
     fs.writeFileSync(bindingPathFor(root, 'android', 'cloud'), 'garbage');
-    expect(readCloudBindings(root)).toEqual({
+    expect(readCloudBindings(root)).toMatchObject({
       bindings: [cloudBindingFor(root, 'ios', 'A', { expiresAt: '2026-10-08T09:30:00.000Z' })],
-      unreadable: [{ platform: 'android', path: bindingPathFor(root, 'android', 'cloud') }],
+      unreadable: [
+        { platform: 'android', fault: { file: bindingPathFor(root, 'android', 'cloud') } },
+      ],
     });
   });
 });
@@ -243,7 +244,7 @@ describe(claimable, () => {
 describe(releaseCloudSessionsAsync, () => {
   it('removes the bindings before the stops, and stops an unbound id too', async () => {
     const tools = fakeTools();
-    const binding = writeCloudBinding(root, 'ios', 'A');
+    writeCloudBinding(root, 'ios', 'A');
     tools.stopCloud = vi.fn(async () => {
       expect(readCloudBindings(root).bindings).toEqual([]);
       return { ok: true, reason: null };
@@ -251,8 +252,8 @@ describe(releaseCloudSessionsAsync, () => {
     const result = await releaseCloudSessionsAsync(root, ['P', 'A'], 'test', tools);
     expect(result).toEqual({
       releases: [
-        { id: 'P', binding: null, ok: true, reason: null },
-        { id: 'A', binding, ok: true, reason: null },
+        { id: 'P', ok: true, reason: null },
+        { id: 'A', ok: true, reason: null },
       ],
       lockError: null,
     });

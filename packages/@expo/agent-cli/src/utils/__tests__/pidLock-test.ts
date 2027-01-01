@@ -46,7 +46,7 @@ const isHolderGone = ({ pid, marker }) => {
 };
 (async () => {
   for (let done = 0; done < ${SECTIONS}; ) {
-    const release = tryPidLock(LOCK, { marker: 'pid-' + process.pid + '-' + done, isHolderGone });
+    const release = tryPidLock(LOCK, { prefix: 'pid-' + process.pid + '-', isHolderGone });
     if (release) {
       const count = Number(fs.readFileSync(COUNTER, 'utf8'));
       await sleepAsync(1);
@@ -96,10 +96,10 @@ it.each([
 ])('%s', (_name, marker, holder, taken) => {
   leaveLock(marker);
 
-  const release = tryPidLock(lock, { marker: 'pid-8-b', ...holder });
+  const release = tryPidLock(lock, { prefix: 'pid-8-', ...holder });
 
   expect(release != null).toBe(taken);
-  expect(fs.readdirSync(lock)).toEqual(taken ? ['pid-8-b'] : [marker]);
+  expect(fs.readdirSync(lock)).toEqual([taken ? expect.stringMatching(/^pid-8-/) : marker]);
   release?.();
   expect(fs.existsSync(lock)).toBe(!taken);
 });
@@ -116,7 +116,7 @@ it.each(['renameSync', 'readdirSync', 'unlinkSync', 'rmdirSync'] as const)(
 
     let release: (() => void) | null = null;
     for (let attempt = 0; !release && attempt < 3; attempt++) {
-      release = tryPidLock(lock, { marker: 'pid-8-b', ...GONE });
+      release = tryPidLock(lock, { prefix: 'pid-8-', ...GONE });
     }
 
     expect(refused).toHaveBeenCalled();
@@ -125,9 +125,16 @@ it.each(['renameSync', 'readdirSync', 'unlinkSync', 'rmdirSync'] as const)(
       throw errno('EPERM');
     });
     release!();
-    expect(tryPidLock(lock, { marker: 'pid-9-c', ...ALIVE })).not.toBeNull();
+    expect(tryPidLock(lock, { prefix: 'pid-9-', ...ALIVE })).not.toBeNull();
   }
 );
+
+// A `sudo` run has the home of its user. That user must see that the process still runs, and wait.
+it.skipIf(process.platform === 'win32')('lets another user read which process has the lock', () => {
+  tryPidLock(lock, { prefix: 'pid-8-', ...ALIVE });
+
+  expect(fs.statSync(lock).mode & 0o777).toBe(0o777 & ~process.umask());
+});
 
 // A mode of a directory stops no write on Windows, and none by root.
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([
@@ -137,7 +144,7 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([
   leaveLock('pid-7-a');
   fs.chmodSync(target(), 0o555);
   try {
-    expect(() => tryPidLock(lock, { marker: 'pid-8-b', ...GONE })).toThrow('EACCES');
+    expect(() => tryPidLock(lock, { prefix: 'pid-8-', ...GONE })).toThrow('EACCES');
   } finally {
     fs.chmodSync(target(), 0o755);
   }

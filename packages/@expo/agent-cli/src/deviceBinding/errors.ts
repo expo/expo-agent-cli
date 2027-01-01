@@ -1,11 +1,14 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Output and errors
 // Every refusal of the device registry, with its exit code and its How line.
 
+import path from 'path';
+
 import { EXIT_NEEDS_HUMAN, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { PROGRAM_PREFIX } from '../programName';
+import { firstMissingDirectory } from '../utils/dir';
 import { CommandError } from '../utils/errors';
 import type { BoundSerial } from './choose';
-import type { DevicePlatform, InspectCause, InspectState } from './types';
+import type { BindingFault, DevicePlatform, InspectCause, InspectState } from './types';
 
 /** Re-exported so a binding module types a refusal without its own edge to the error module. */
 export type { CommandError };
@@ -30,22 +33,31 @@ export type UnavailableReason =
 
 const RERUN = 'run the command again';
 
+function unreadableError(code: string, fault: BindingFault, next: string, eas = false) {
+  const { file, why, remove } = fault;
+  // With the file gone, no command finds a session that it named, and that session still bills.
+  const stop = eas ? `"${PROGRAM_PREFIX} dev:stop --eas", then ` : '';
+  return refusal(code, 'unreadable', EXIT_NEEDS_HUMAN, [
+    why,
+    remove
+      ? `How: run ${stop}"${remove}", then ${next}.`
+      : `How: let this command read the files in ${path.dirname(file)}, then run it again.`,
+  ]);
+}
+
 /** The refusal of a read verb: no device is bound, or the bound one cannot be driven now. */
 export function noBoundDeviceError(
   state: Exclude<InspectState, 'recorded' | 'up'>,
   {
     platform,
     cause,
-    path,
+    fault,
     eas,
-  }: { platform: DevicePlatform; cause?: InspectCause; path?: string; eas?: boolean }
+  }: { platform: DevicePlatform; cause?: InspectCause; fault?: BindingFault; eas?: boolean }
 ): CommandError {
   const command = deviceCommand(platform, { eas });
   if (state === 'unreadable') {
-    return refusal('NO_BOUND_DEVICE', 'unreadable', EXIT_NEEDS_HUMAN, [
-      `The binding file ${path} does not parse; a newer CLI may have written it.`,
-      `How: run "rm -f '${path}'", then "${command}".`,
-    ]);
+    return unreadableError('NO_BOUND_DEVICE', fault!, `"${command}"`, eas);
   }
   if (state === 'unknown') {
     return refusal('NO_BOUND_DEVICE', 'unknown', EXIT_OUTCOME_TIMEOUT, [
@@ -75,17 +87,21 @@ export function deviceUnavailableError(
   reason: UnavailableReason,
   {
     platform,
-    path,
+    fault,
+    eas,
     detail,
     boundBy = [],
-  }: { platform: DevicePlatform; path?: string; detail?: string; boundBy?: BoundSerial[] }
+  }: {
+    platform: DevicePlatform;
+    fault?: BindingFault;
+    eas?: boolean;
+    detail?: string;
+    boundBy?: BoundSerial[];
+  }
 ): CommandError {
   switch (reason) {
     case 'unreadable':
-      return refusal('DEVICE_UNAVAILABLE', reason, EXIT_NEEDS_HUMAN, [
-        `The binding file ${path} does not parse; a newer CLI may have written it.`,
-        `How: run "rm -f '${path}'", then this command again.`,
-      ]);
+      return unreadableError('DEVICE_UNAVAILABLE', fault!, 'this command again', eas);
     case 'no-ios-runtime':
       return refusal('DEVICE_UNAVAILABLE', reason, EXIT_NEEDS_HUMAN, [
         'No iOS runtime with an iPhone is installed, so no simulator can be created.',
@@ -163,6 +179,20 @@ export function registryLockedError({
     `How: ${RERUN}${pid == null ? '' : `, or "kill ${pid}" when it repeats`}.`,
   ]);
   return error;
+}
+
+/** The refusal of a section in an Expo home that this process cannot write. */
+export function registryUnwritableError(directory: string, cause: unknown): CommandError {
+  const { code, message } = cause as NodeJS.ErrnoException;
+  return refusal('DEVICE_REGISTRY_UNWRITABLE', 'unwritable', EXIT_NEEDS_HUMAN, [
+    `The device registry ${directory} cannot be written (${code ?? message}).`,
+    'Why: it records which worktree uses each device, so two worktrees never share a device.',
+    `How: let this command write to ${firstMissingDirectory(directory)}, then run it again.`,
+  ]);
+}
+
+export function isRegistryUnwritable(error: unknown): error is CommandError {
+  return error instanceof CommandError && error.code === 'DEVICE_REGISTRY_UNWRITABLE';
 }
 
 function refusal(code: string, reason: string, exitCode: number, lines: string[]): CommandError {

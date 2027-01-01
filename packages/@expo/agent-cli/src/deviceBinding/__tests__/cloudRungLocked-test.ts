@@ -52,7 +52,9 @@ it('warns and goes on when the registry is locked', async () => {
   const rung = await pending;
 
   expect(rung).toMatchObject({ kind: 'device', device: { platform: 'ios', id: 'sess-1' } });
-  expect(Log.warn).toHaveBeenCalledWith(expect.stringContaining('registry is locked'));
+  expect(Log.warn).toHaveBeenCalledWith(
+    expect.stringContaining('The lease on sess-1 was not extended')
+  );
   const read = readBindingFile(bindingPathFor(root, 'ios', 'cloud'));
   expect(read.kind === 'binding' && read.binding.expiresAt).toBe('2026-10-08T10:20:00.000Z');
 });
