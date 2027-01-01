@@ -5,6 +5,7 @@ import { findEasBlockerAsync } from '../needsHuman/easBlocker';
 import { needsHumanErrorFrom } from '../needsHuman/error';
 import { PROGRAM_PREFIX } from '../programName';
 import { EAS_RUNNER_RECOVERY } from '../utils/easCli';
+import { readEasFailure } from '../utils/easFailure';
 import { CommandError } from '../utils/errors';
 import {
   checkBinaryCommand,
@@ -40,10 +41,8 @@ export function cloudSessionUnavailableError(
       'CLOUD_SIMULATOR_UNAVAILABLE',
       [
         'EAS Simulator is not enabled on this account, so there is no cloud simulator to open the link on.',
-        `Why: ${probe.reason}. It is a limited-access EAS feature that is still rolling out, so it is not a thing this command can turn on.`,
-        // The URL comes from the service when it sends one, so a refusal ends in where access comes
-        // from rather than only in "no".
-        `How: ask for access at ${probe.waitlistUrl}. Until then, open the link on a local device — boot a simulator or attach a device and run this command again — or hand the URL to whatever can open it with "${PROGRAM_PREFIX} navigate <route> --print-url".`,
+        `Why: ${probe.reason}. The plan of the account decides that, or a payment that is past due.`,
+        `How: upgrade the account, or update its billing, at ${probe.upgradeUrl}. Until then, open the link on a local device — boot a simulator or attach a device and run this command again — or hand the URL to whatever can open it with "${PROGRAM_PREFIX} navigate <route> --print-url".`,
       ].join('\n')
     );
     error.suggestedCommand = `${PROGRAM_PREFIX} navigate / --print-url`;
@@ -277,6 +276,17 @@ export function cloudVerbFailedError(
       detail,
     ].join('\n')
   );
+}
+
+/**
+ * What a failed verb said, as one line: the error of the controller, or all that the run printed.
+ * Empty when it printed nothing.
+ */
+export function quoteCloudVerb(result: CloudVerbResult): string {
+  const controller = controllerErrorOf(result);
+  if (controller) return describeControllerError(controller);
+  const said = readEasFailure(result);
+  return said.kind === 'text' ? said.text : said.kind === 'runner-only' ? said.runnerLine : '';
 }
 
 /**

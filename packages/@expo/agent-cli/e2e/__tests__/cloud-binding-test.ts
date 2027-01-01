@@ -890,13 +890,14 @@ it('an explicit stop failure keeps the binding for retry', async () => {
   });
   expect(readBinding(root).device).toMatchObject({ id: 'A' });
 });
-it('a failed start records the billed session, and dev:stop --eas stops it', async () => {
+it('a failed start records the session that it left up, and dev:stop --eas stops it', async () => {
   const root = await project();
   const result = await executeAgentCliAsync(root, ['dev', '--ios', '--eas', '--detach', '--json'], {
     env: {
       ...envFor(root),
       STUB_SIM_START_EXIT: '1',
       STUB_SIM_START_ID: 'billed',
+      STUB_SIM_START_LEAVES_SESSION: '1',
       STUB_EXPO_DEV_SERVER_PORT: '8761',
       STUB_EXPO_LISTEN: '1',
       STUB_EXPO_DELAY_MS: '90000',

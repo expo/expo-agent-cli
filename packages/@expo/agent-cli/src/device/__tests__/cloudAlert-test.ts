@@ -1,13 +1,19 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
 import { hasAlertElement, parseAlert } from '../cloudAlert';
+import type { CloudVerbResult } from '../cloudSimulator';
 import { readControllerAnswer } from '../controllerAnswer';
 import { controllerRefusal } from './controllerRefusal';
 
-const answer = (data: Record<string, unknown>) => ({
-  controller: { data },
+const RUN: CloudVerbResult = {
+  command: 'eas simulator:exec npx agent-device alert get',
+  stdout: '',
   stderr: '',
   exitCode: 0,
-});
+  spawnError: null,
+  binPath: null,
+  controller: null,
+};
+const answer = (data: Record<string, unknown>) => ({ ...RUN, controller: { data } });
 const dialog = {
   status: 'visible',
   title: 'Delete?',
@@ -66,17 +72,17 @@ describe(parseAlert, () => {
     {
       name: 'a refusal',
       run: {
+        ...RUN,
         controller: readControllerAnswer(
           controllerRefusal({ code: 'SESSION_NOT_FOUND', message: 'No active session.' }).stdout
         ),
-        stderr: '',
         exitCode: 1,
       },
       alert: { status: 'unknown', reason: 'SESSION_NOT_FOUND: "No active session."' },
     },
     {
       name: 'an EAS CLI that failed before the controller ran',
-      run: { controller: null, stderr: 'Request failed\n', exitCode: 1 },
+      run: { ...RUN, stderr: 'Request failed\n', exitCode: 1 },
       alert: { status: 'unknown', reason: 'Request failed' },
     },
   ])('reads $name', ({ run, alert }) => {

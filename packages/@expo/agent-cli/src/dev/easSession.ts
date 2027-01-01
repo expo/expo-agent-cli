@@ -26,22 +26,18 @@ import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
-import { easCliArgs, easCliLabel, easCommandPrefix, resolveEasCli } from '../utils/easCli';
-import { spawnCaptureAsync } from '../utils/spawnCapture';
+import { easCommandPrefix, resolveEasCli } from '../utils/easCli';
 import { ensureGitExcludedAsync } from '../utils/gitExclude';
-import { easFailureReason } from '../utils/easFailure';
 import type { CommandError } from '../utils/errors';
 import { firstLine } from '../utils/text';
 import { fetchAdvertisedUrlAsync } from './advertisedUrl';
+import { startEasSessionAsync, type NamedStart } from './easSessionStart';
 import { event } from './events';
 import { sessionAppAsync } from './sessionApp';
 
 export const EAS_TUNNEL_WAIT_MS = 120_000;
 
 const TUNNEL_POLL_MS = 2_000;
-
-/** Above the EAS CLI's own ten-minute ready wait, so the CLI gives up first and says why. */
-export const EAS_SESSION_START_TIMEOUT_MS = 15 * 60_000;
 
 export interface EnsureEasSessionOptions {
   platform: NativePlatform;
@@ -54,18 +50,21 @@ export interface EnsureEasSessionOptions {
   /** Whether that lookup may read the per-platform fingerprint out of the project's record. */
   fingerprintCache?: boolean;
   stillWanted?: () => boolean;
-  /** What the session is called on expo.dev, for a person scanning the list later. */
-  sessionName?: string;
+  /** The start of the name of the session, for a person who reads the list on expo.dev. */
+  sessionLabel?: string;
   /** Only the progress line reads it here. @see llp/0035-one-device-per-worktree.rfc.md §Preserved sessions */
   keepSession: boolean;
   noBuildReason?: string;
-  waits?: { tunnelMs?: number; sessionStartMs?: number };
+  waits?: { tunnelMs?: number };
 }
 
 export interface EnsureEasSessionReport {
   ok: boolean;
   sessionId: string | null;
+  /** Whether a session of this run's start can be up. */
   started: boolean;
+  /** The start of that session, when EAS did not say its id. */
+  unnamedStart?: NamedStart;
   tunnelHost: string | null;
   openUrl: string | null;
   sessionUrl: string | null;
@@ -77,66 +76,6 @@ export interface EnsureEasSessionReport {
   gitExclude?: 'added' | 'tracked' | 'overridden';
 }
 
-export function buildSessionStartArgs({
-  platform,
-  app,
-  openUrl,
-  name,
-}: {
-  platform: NativePlatform;
-  app: { expoGo: true } | { expoGo: false; buildId: string };
-  openUrl: string;
-  name: string;
-}): string[] {
-  return [
-    // Not `simulator:start`: only `simulator` takes `--expo-go`.
-    'simulator',
-    '--platform',
-    platform,
-    '--type',
-    'agent-device',
-    ...(app.expoGo ? ['--expo-go'] : ['--build-id', app.buildId]),
-    '--open-url',
-    openUrl,
-    '--non-interactive',
-    '--name',
-    name,
-    '--max-idle-time-minutes',
-    '30',
-  ];
-}
-
-/**
- * `Simulator session created (id: <id>)` prints before the ready wait, so a start that then fails
- * still names the session it billed. Without `--json` the id is followed by `, saved to …`.
- */
-export function readSessionId(output: string): string | null {
-  const created = /Simulator session created\s*\(id:\s*([^\s,)]+)/.exec(output);
-  if (created) {
-    return created[1]!;
-  }
-  const fromUrl = /simulator-sessions\/([^\s/)]+)/.exec(output);
-  if (fromUrl) {
-    return fromUrl[1]!;
-  }
-  const start = output.indexOf('{');
-  if (start >= 0) {
-    try {
-      const parsed = JSON.parse(output.slice(start)) as { id?: unknown };
-      if (typeof parsed.id === 'string' && parsed.id) {
-        return parsed.id;
-      }
-    } catch {
-      // Not the JSON of a session.
-    }
-  }
-  return null;
-}
-
-export function readSessionUrl(output: string): string | null {
-  return /https:\/\/expo\.dev\/\S*simulator-sessions\/[^\s)]+/.exec(output)?.[0] ?? null;
-}
-
 /** Reuses the session on `platform`, or starts one, then binds it. Never throws. */
 export async function ensureEasSessionAsync(
   projectRoot: string,
@@ -144,17 +83,6 @@ export async function ensureEasSessionAsync(
 ): Promise<EnsureEasSessionReport> {
   const startedAt = new Date();
   const session = await ensureSessionAsync(projectRoot, options);
-  if (
-    session.sessionId &&
-    session.started &&
-    options.stillWanted?.() === false &&
-    (await endedBeforeBindAsync(projectRoot, options.platform, session.sessionId))
-  ) {
-    const reason = `Session ${session.sessionId} ended before it was recorded; nothing is bound.`;
-    Log.log(reason);
-    const gitExclude = await excludeCloudSessionEnvFromGitAsync(projectRoot);
-    return { ...session, ok: false, reason, ...(gitExclude && { gitExclude }) };
-  }
   if (session.sessionId) {
     let binding: CloudBinding;
     try {
@@ -217,23 +145,6 @@ async function excludeCloudSessionEnvFromGitAsync(
     return excluded.result;
   }
   return undefined;
-}
-
-// A concurrent `dev:stop --eas` may have ended the session after Metro stopped.
-// @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-async function endedBeforeBindAsync(
-  projectRoot: string,
-  platform: NativePlatform,
-  sessionId: string
-): Promise<boolean> {
-  const probe = await probeCloudSessionAsync({
-    projectRoot,
-    platform,
-    boundIds: [sessionId],
-    timeoutMs: CLOUD_SESSION_TIMEOUT_MS,
-  });
-  if (probe.state === 'unknown' || probe.state === 'unavailable') return false;
-  return !(isLive(probe) && probe.session.id === sessionId);
 }
 
 // @ref llp/0035-one-device-per-worktree.rfc.md §Session binding
@@ -347,7 +258,9 @@ async function ensureSessionAsync(
       reason: null,
     };
   }
-  if (probe.state === 'unknown' || probe.state === 'unavailable') return failed(probe.reason);
+  if (probe.state === 'unknown') return failed(probe.reason);
+  if (probe.state === 'unavailable')
+    return failed(`${probe.reason}; upgrade the account at ${probe.upgradeUrl}`);
   if (probe.state === 'queued' && probe.session.platform === platform)
     return failed(
       `EAS Simulator session ${probe.session.id} is not up yet${probe.session.status ? ` (status ${probe.session.status})` : ''}; run this again in a minute`,
@@ -405,13 +318,6 @@ async function ensureSessionAsync(
     return failed('the dev server stopped before a session was started', { tunnelHost, openUrl });
   }
 
-  const app = buildId ? ({ expoGo: false, buildId } as const) : ({ expoGo: true } as const);
-  const args = buildSessionStartArgs({
-    platform,
-    app,
-    openUrl,
-    name: options.sessionName ?? `${path.basename(projectRoot)} — agent-cli dev`,
-  });
   event('open_app_eas_session_start', {
     platform,
     app: options.expoGo ? 'expo-go' : 'dev-build',
@@ -426,46 +332,26 @@ async function ensureSessionAsync(
         : 'This run will stop the session afterwards.'
     }`
   );
-  const result = await spawnCaptureAsync(easCli.command, easCliArgs(easCli, args), {
-    cwd: projectRoot,
-    timeoutMs: options.waits?.sessionStartMs ?? EAS_SESSION_START_TIMEOUT_MS,
+  const start = await startEasSessionAsync(projectRoot, easCli, {
+    platform,
+    app: buildId ? { expoGo: false, buildId } : { expoGo: true },
+    openUrl,
+    label: options.sessionLabel ?? `${path.basename(projectRoot)} — agent-cli dev`,
   });
-  const output = `${result.stdout}\n${result.stderr}`;
-  const sessionId = readSessionId(output);
-  const sessionUrl = readSessionUrl(output);
-  if (result.spawnError) {
-    return failed(`"${easCliLabel(easCli)} ${args[0]}" could not be run (${result.spawnError})`, {
-      tunnelHost,
-      openUrl,
-    });
-  }
-  if (result.exitCode !== 0) {
-    return failed(
-      `${easFailureReason(result, `${easCliLabel(easCli)} ${args.join(' ')}`)}${
-        sessionId
-          ? ` — the session ${sessionId} was created before it failed and may be billing; "${cloudStopCommand(sessionId)}" ends it`
-          : ''
-      }`,
-      {
-        tunnelHost,
-        openUrl,
-        sessionId,
-        sessionUrl,
-        app: sessionApp,
-        started: sessionId != null,
-      }
-    );
-  }
-  return {
-    ok: true,
-    sessionId,
-    started: true,
+  const created = 'session' in start ? start.session : null;
+  const session = {
+    sessionId: created?.id ?? null,
+    started: start.state !== 'none',
+    ...(start.state === 'unnamed' && { unnamedStart: start.start }),
     tunnelHost,
     openUrl,
-    sessionUrl,
+    sessionUrl: created?.url ?? null,
     app: sessionApp,
-    reason: null,
   };
+  if (start.state === 'ready') return { ok: true, ...session, reason: null };
+  // The start can leave a token in the dotenv, and only a bind excludes that file from git.
+  const gitExclude = created ? undefined : await excludeCloudSessionEnvFromGitAsync(projectRoot);
+  return failed(start.reason, { ...session, ...(gitExclude && { gitExclude }) });
 }
 
 export async function resolveEasOpenUrlAsync(

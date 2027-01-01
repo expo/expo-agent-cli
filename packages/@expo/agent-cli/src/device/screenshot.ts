@@ -20,7 +20,6 @@ import fs from 'fs';
 import path from 'path';
 
 import type { DeviceBackend } from '../navigate/device';
-import { readEasFailure } from '../utils/easFailure';
 import { shellLine, shellWord } from '../utils/shellLine';
 import { resolveSpawnTarget } from '../utils/windowsShim';
 import { resolveAdb, type AdbResolution } from './adb';
@@ -31,9 +30,9 @@ import {
   cloudExecCommand,
   captureCloudScreenshotAsync,
   openAppOnCloudSimulatorAsync,
-  type CloudVerbResult,
 } from './cloudSimulator';
-import { controllerErrorOf, describeControllerError } from './controllerAnswer';
+import { quoteCloudVerb } from './cloudErrors';
+import { controllerErrorOf } from './controllerAnswer';
 
 /** Platforms a screenshot can be taken on: the two with a device tool this CLI already spawns. */
 export type ScreenshotPlatform = 'ios' | 'android';
@@ -312,7 +311,7 @@ async function runCloudScreenshotAsync(
         return {
           exitCode: opened.exitCode,
           stderr: `opening ${appId} to bind the controller failed: ${
-            opened.spawnError ?? quoteEas(opened)
+            opened.spawnError ?? quoteCloudVerb(opened)
           }`,
           spawnError: opened.spawnError ?? undefined,
         };
@@ -321,7 +320,7 @@ async function runCloudScreenshotAsync(
     }
     return {
       exitCode: result.exitCode,
-      stderr: quoteEas(result),
+      stderr: quoteCloudVerb(result),
       spawnError: result.spawnError ?? undefined,
     };
   } catch (error) {
@@ -412,14 +411,6 @@ function runScreenshotAsync(
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Why a cloud verb failed, as the one line that a reason has room for. */
-function quoteEas(result: CloudVerbResult): string {
-  const controller = controllerErrorOf(result);
-  if (controller) return describeControllerError(controller);
-  const said = readEasFailure(result);
-  return said.kind === 'text' ? said.text : said.kind === 'runner-only' ? said.runnerLine : '';
 }
 
 /**

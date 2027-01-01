@@ -1,5 +1,6 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — `reload`.
 
+import { AGENT_DEVICE_SPEC } from '../../device/cloudSimulator';
 import { shellLine } from '../../utils/shellLine';
 import { buildReloadFollowUps } from '../reload';
 
@@ -43,7 +44,7 @@ describe(`${buildReloadFollowUps.name} and the session's platform`, () => {
     expect(commands.join('\n')).not.toContain('simctl');
     expect(commands.join('\n')).not.toContain('adb');
     expect(commands).toContain(
-      'npx --yes eas-cli simulator:exec npx agent-device@latest screenshot screen.png'
+      `npx --yes eas-cli simulator:exec npx ${AGENT_DEVICE_SPEC} screenshot screen.png`
     );
     // The backend is carried on: `navigate /` alone looks for a device on this machine.
     expect(commands).toContain('npx @expo/agent-cli navigate / --ios --eas');

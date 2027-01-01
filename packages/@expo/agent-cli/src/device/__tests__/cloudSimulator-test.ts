@@ -17,14 +17,14 @@
 import { vol } from 'memfs';
 import path from 'path';
 
-import { guardedCloudArgs } from '../cloudCommand';
+import { guardedCloudArgs, unwrapGuardedExec } from '../cloudCommand';
 import recordedAvailability from '../../__fixtures__/eas/simulator-availability.json';
 import { isNeedsHumanError } from '../../utils/errors';
 import {
   AGENT_DEVICE_SPEC,
   CLOUD_SESSION_LIST_LIMIT,
   CLOUD_SESSION_MAX_PAGES,
-  CLOUD_SIMULATOR_WAITLIST_URL,
+  CLOUD_SIMULATOR_PLANS_URL,
   buildAvailabilityArgs,
   cloudExecArgs,
   cloudSessionListCommand,
@@ -112,6 +112,8 @@ function mockEas({
   });
 }
 
+const BILLING_URL = 'https://expo.dev/accounts/acme/settings/billing';
+
 /** One session row, in the shape `simulator:list --json` prints [observed — eas-cli@22.2.0]. */
 function sessionRow({
   id = 'sess-1',
@@ -161,6 +163,7 @@ describe('the payloads the service really sent', () => {
         status: 'IN_PROGRESS',
         platform: 'ios',
         createdAt: '2026-08-26T09:56:35.286Z',
+        url: 'https://expo.dev/accounts/expo-ci/projects/expo-workflow-testing/simulator-sessions/01a03d80-0556-7d22-98df-f415d9392b98',
       },
     ]);
     expect(
@@ -353,6 +356,7 @@ describe(parseSessionListJson, () => {
         type: DRIVABLE_SESSION_TYPE,
         name: 'Checkout flow screenshots',
         createdAt: '2026-08-26T10:00:00.000Z',
+        url: null,
       },
     ]);
   });
@@ -514,7 +518,7 @@ describe(parseAvailabilityJson, () => {
   it(`reads the recorded answer, and ignores the account it names`, () => {
     expect(parseAvailabilityJson(JSON.stringify(recordedAvailability))).toEqual({
       available: true,
-      waitlistUrl: null,
+      billingUrl: null,
     });
   });
 
@@ -523,15 +527,15 @@ describe(parseAvailabilityJson, () => {
     expect(parseAvailabilityJson('{"available": false}').available).toBe(false);
   });
 
-  // The service sends the waitlist URL only for a gated account, and reading it is what lets the
+  // The service sends the upgrade URL only for a gated account, and reading it is what lets the
   // refusal end in where access comes from rather than only in "no".
-  it(`reads the waitlist URL the service sends to a gated account`, () => {
+  it(`reads the upgrade URL the service sends to a gated account`, () => {
     expect(
       parseAvailabilityJson(
-        `{"available": false, "accountName": "acme", "waitlistUrl": "${CLOUD_SIMULATOR_WAITLIST_URL}"}`
+        `{"available": false, "accountName": "acme", "billingUrl": "${BILLING_URL}"}`
       )
-    ).toEqual({ available: false, waitlistUrl: CLOUD_SIMULATOR_WAITLIST_URL });
-    expect(parseAvailabilityJson('{"available": true}').waitlistUrl).toBeNull();
+    ).toEqual({ available: false, billingUrl: BILLING_URL });
+    expect(parseAvailabilityJson('{"available": true}').billingUrl).toBeNull();
   });
 
   it(`answers null for an answer it cannot read`, () => {
@@ -635,7 +639,7 @@ describe(probeCloudSessionAsync, () => {
     project();
     spawned = mockSpawnQueue([
       { stdout: listJson() },
-      { stdout: `{"available": false, "waitlistUrl": "${CLOUD_SIMULATOR_WAITLIST_URL}"}` },
+      { stdout: `{"available": false, "billingUrl": "${BILLING_URL}"}` },
     ]);
 
     const probe = await probeCloudSessionAsync({ projectRoot: '/project', boundIds: ['gone'] });
@@ -719,18 +723,23 @@ describe(probeCloudSessionAsync, () => {
     ]);
   });
 
-  it(`says so when the account does not have the feature at all`, async () => {
+  it.each([
+    [
+      'the link that EAS sends',
+      `{"available": false, "billingUrl": "${BILLING_URL}"}`,
+      BILLING_URL,
+    ],
+    // An EAS CLI below 28.
+    ['the page of the plans', `{"available": false}`, CLOUD_SIMULATOR_PLANS_URL],
+  ])(`says that the account does not have the feature, with %s`, async (_, stdout, upgradeUrl) => {
     project();
-    spawned = mockSpawnQueue([
-      { stdout: listJson() },
-      { stdout: `{"available": false, "waitlistUrl": "${CLOUD_SIMULATOR_WAITLIST_URL}"}` },
-    ]);
+    spawned = mockSpawnQueue([{ stdout: listJson() }, { stdout }]);
 
     const probe = await probeCloudSessionAsync({ projectRoot: '/project', boundIds: [] });
 
     expect(probe).toMatchObject({
       state: 'unavailable',
-      waitlistUrl: CLOUD_SIMULATOR_WAITLIST_URL,
+      upgradeUrl,
       reason: expect.stringContaining('not enabled on this account'),
     });
   });
@@ -922,6 +931,49 @@ describe(openUrlOnCloudSimulatorAsync, () => {
 describe(captureCloudScreenshotAsync, () => {
   afterEach(() => vol.reset());
 
+  // [observed: agent-device 0.22.21 against a daemon with a newer RPC protocol]
+  const MISMATCH = controllerRefusal({
+    code: 'COMMAND_FAILED',
+    message:
+      'Remote daemon RPC protocol is incompatible: this client runs agent-device 0.22.21 (RPC protocol 3); the remote agent-device-daemon runs 0.23.0 (RPC protocol 4). Upgrade agent-device on this client.',
+    details: { remoteVersion: '0.23.0', upgradeSide: 'client', dispatched: 'no' },
+  });
+
+  it(`keeps the answer of the controller when npm cannot supply the version of the session`, async () => {
+    project();
+    const calls = mockSpawnQueue([
+      MISMATCH,
+      { exitCode: 1, stderr: 'npm error notarget No matching version found\n' },
+    ]);
+
+    const result = await captureCloudScreenshotAsync({
+      projectRoot: '/project',
+      sessionId: 'sess-1',
+      filePath: '/project/shot.png',
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(result.controller).toMatchObject({ error: { sessionVersion: '0.23.0' } });
+  });
+
+  it(`runs a verb again with the version of the session when the protocols differ`, async () => {
+    project();
+    const calls = mockSpawnQueue([MISMATCH, { stdout: '{"success":true,"data":{}}' }]);
+
+    const result = await captureCloudScreenshotAsync({
+      projectRoot: '/project',
+      sessionId: 'sess-1',
+      filePath: '/project/shot.png',
+    });
+
+    expect(calls.map(({ args }) => unwrapGuardedExec(args)?.args[0])).toEqual([
+      AGENT_DEVICE_SPEC,
+      'agent-device@0.23.0',
+    ]);
+    expect(result).toMatchObject({ exitCode: 0, controller: { data: {} } });
+    expect(result.command).toContain('npx agent-device@0.23.0 screenshot');
+  });
+
   it(`runs the pinned screenshot argv`, async () => {
     project();
     mockEas();
@@ -998,7 +1050,7 @@ describe(cloudSessionUnavailableError, () => {
     const error = cloudSessionUnavailableError(
       {
         state: 'unavailable',
-        waitlistUrl: CLOUD_SIMULATOR_WAITLIST_URL,
+        upgradeUrl: CLOUD_SIMULATOR_PLANS_URL,
         reason: 'EAS Simulator is not enabled on this account',
       },
       'ios'
@@ -1028,7 +1080,7 @@ describe(cloudNeedsTunnelError, () => {
 
 describe(cloudVerbFailedError, () => {
   const base: CloudVerbResult = {
-    command: 'eas simulator:exec npx agent-device@latest open exp://x',
+    command: `eas simulator:exec npx ${AGENT_DEVICE_SPEC} open exp://x`,
     stdout: '',
     stderr: '',
     exitCode: 1,
@@ -1072,24 +1124,6 @@ describe(cloudVerbFailedError, () => {
 
     expect(error.code).toBe('CLOUD_SIMULATOR_TOOL_MISSING');
     expect(error.message).toContain('spawn eas ENOENT');
-  });
-
-  it(`says that no command went to the device when the controller says so`, () => {
-    const error = cloudVerbFailedError(
-      refused({
-        code: 'COMMAND_FAILED',
-        message: 'Remote daemon is unavailable',
-        details: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
-      }),
-      { what: 'the deep link was not opened.', how: 'Check the session.' }
-    );
-
-    expect(error.code).toBe('CLOUD_SIMULATOR_COMMAND_FAILED');
-    expect(error.data).toMatchObject({
-      controller: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
-    });
-    expect(error.message).toContain('did not run on the cloud simulator');
-    expect(error.message).toContain('it sent no command to the device');
   });
 
   // A failure with no dispatch fact can be the device, the app or the controller.

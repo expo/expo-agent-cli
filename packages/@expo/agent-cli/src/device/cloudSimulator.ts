@@ -40,7 +40,7 @@ import {
   sessionPhase,
   type CloudSessionInfo,
 } from './cloudSessionList';
-import { readControllerAnswer, type ControllerAnswer } from './controllerAnswer';
+import { controllerErrorOf, readControllerAnswer, type ControllerAnswer } from './controllerAnswer';
 import path from 'path';
 
 import { PROGRAM_PREFIX } from '../programName';
@@ -88,16 +88,17 @@ export type CloudPlatform = 'ios' | 'android';
 export const CLOUD_SESSION_ENV_FILE = '.env.eas-simulator';
 
 /**
- * The controller package `simulator:exec` is asked to run, pinned in one place.
+ * The one version of the controller that this CLI starts a session with and drives it with. The
+ * live suite runs it on EAS, so a release of the controller changes nothing before this line does.
  *
- * `@latest` rather than a version, because `simulator:*` is experimental and the controller moves
- * with it; a pin here would be a version this CLI has never tested either.
+ * @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
  */
-export const AGENT_DEVICE_SPEC = 'agent-device@latest';
+export const AGENT_DEVICE_VERSION = '0.22.21';
+export const AGENT_DEVICE_SPEC = `agent-device@${AGENT_DEVICE_VERSION}`;
 
 /** The `eas` argv that runs one controller verb (`['open', url]`) on the session's device. */
-export function cloudExecArgs(controllerArgv: string[]): string[] {
-  return ['simulator:exec', 'npx', AGENT_DEVICE_SPEC, ...controllerArgv];
+export function cloudExecArgs(controllerArgv: string[], spec = AGENT_DEVICE_SPEC): string[] {
+  return ['simulator:exec', 'npx', spec, ...controllerArgv];
 }
 
 /** The same command as one line for the shell of the reader. */
@@ -117,8 +118,8 @@ export const CLOUD_SESSION_LIST_LIMIT = 25;
 /** A cursor that never advances must end in `unknown`, not in an endless loop of `eas` spawns. */
 export const CLOUD_SESSION_MAX_PAGES = 10;
 
-/** Where an account without EAS Simulator asks for it, when the service names one. [observed] */
-export const CLOUD_SIMULATOR_WAITLIST_URL = 'https://expo.dev/services/simulators';
+/** Where EAS Simulator and its plans are described, for an EAS CLI that sends no billing link. */
+export const CLOUD_SIMULATOR_PLANS_URL = 'https://expo.dev/services/simulators';
 
 /**
  * Start a usable app, including Metro and the project's Expo Go/development-build choice.
@@ -178,8 +179,7 @@ export function cloudSessionListCommand(): string {
  * with no usable session, to tell "this account cannot start one" apart from "this project has none
  * running" — two facts with two different next actions.
  *
- * [observed — `build/commands/simulator/availability.js`: `{available, accountName}`, plus
- * `waitlistUrl` only when the account is gated.]
+ * The answer is {@link parseAvailabilityJson}'s.
  */
 export function buildAvailabilityArgs(): string[] {
   return ['simulator:availability', '--json', '--non-interactive'];
@@ -316,8 +316,8 @@ export type CloudSessionProbe =
   | {
       state: 'unavailable';
       reason: string;
-      /** Where a gated account asks for access. */
-      waitlistUrl: string;
+      /** Where the account upgrades its plan. */
+      upgradeUrl: string;
     }
   | {
       state: 'unknown';
@@ -534,7 +534,7 @@ function listingFailure(
  *
  * This is the one branch that pays for the availability check, and it pays for it because it is the
  * one branch whose instruction changes: "start a session" is wrong for an account that cannot have
- * one, and telling somebody to run a command that will refuse them is a dead end where a waitlist
+ * one, and telling somebody to run a command that will refuse them is a dead end where the billing
  * link is a next step.
  */
 async function noUsableSessionAsync({
@@ -556,14 +556,14 @@ async function noUsableSessionAsync({
   const availability = await runEasAsync(cli, buildAvailabilityArgs(), { projectRoot, timeoutMs });
   // A check that failed says nothing about the access. The listing answered, so the account is
   // signed in and "no session" is true.
-  const { available, waitlistUrl } = availability.spawnError
-    ? { available: null, waitlistUrl: null }
+  const { available, billingUrl } = availability.spawnError
+    ? { available: null, billingUrl: null }
     : parseAvailabilityJson(availability.stdout);
 
   if (available === false) {
     return {
       state: 'unavailable',
-      waitlistUrl: waitlistUrl ?? CLOUD_SIMULATOR_WAITLIST_URL,
+      upgradeUrl: billingUrl ?? CLOUD_SIMULATOR_PLANS_URL,
       reason:
         'EAS Simulator is not enabled on this account, so no session can be started for this project',
     };
@@ -668,7 +668,13 @@ export function captureCloudScreenshotAsync({
   return runCloudVerbAsync(buildCloudScreenshotArgs({ filePath }), options);
 }
 
-/** Every verb asks for `--json`. The reported `command` has the form without it, for a person. */
+/**
+ * Every verb asks for `--json`. The reported `command` has the form without it, for a person.
+ *
+ * A session that this version of the CLI did not start can run a controller with another protocol.
+ * The controller then sends no command and names the version of the session, which runs the verb.
+ * When npm cannot supply that version, the first answer stays: it says why the verb did not run.
+ */
 export async function runCloudVerbAsync(
   controllerArgv: string[],
   { projectRoot, easCli, sessionId, timeoutMs = CLOUD_VERB_TIMEOUT_MS }: CloudVerbOptions
@@ -677,15 +683,22 @@ export async function runCloudVerbAsync(
   if (!cli) {
     throw easCliMissingError();
   }
-  const args = cloudExecArgs([...controllerArgv, '--json']);
-  const result = await runEasAsync(cli, guardedCloudArgs(args, sessionId), {
-    projectRoot,
-    timeoutMs,
-    display: cloudExecArgs(controllerArgv),
-  });
-  const refusal = guardRefusal(result);
-  if (refusal) throw cloudSessionMismatchError(sessionId, refusal.loadedId);
-  return { ...result, controller: readControllerAnswer(result.stdout) };
+  const runAsync = async (spec: string): Promise<CloudVerbResult> => {
+    const args = cloudExecArgs([...controllerArgv, '--json'], spec);
+    const result = await runEasAsync(cli, guardedCloudArgs(args, sessionId), {
+      projectRoot,
+      timeoutMs,
+      display: cloudExecArgs(controllerArgv, spec),
+    });
+    const refusal = guardRefusal(result);
+    if (refusal) throw cloudSessionMismatchError(sessionId, refusal.loadedId);
+    return { ...result, controller: readControllerAnswer(result.stdout) };
+  };
+  const result = await runAsync(AGENT_DEVICE_SPEC);
+  const sessionVersion = controllerErrorOf(result)?.sessionVersion;
+  if (!sessionVersion) return result;
+  const again = await runAsync(`agent-device@${sessionVersion}`);
+  return again.controller ? again : result;
 }
 
 async function runEasAsync(

@@ -33,6 +33,7 @@ import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync } from '../stubDevServer';
 import { alertAnswer } from '../alertAnswers';
 import { automationConnectUrl, expoGoConnectUrl } from '../../src/navigate/connectUrl';
+import { AGENT_DEVICE_SPEC } from '../../src/device/cloudSimulator';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import { BOOTED_SIMULATOR, bindingFixture, installStubXcrunAsync } from './installedAppStubs';
 
@@ -190,7 +191,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     expect(invocations[1]).toEqual([
       'simulator:exec',
       'npx',
-      'agent-device@latest',
+      AGENT_DEVICE_SPEC,
       'open',
       'myapp://notes?id=1&tab=2',
       '--platform',
@@ -202,8 +203,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
       platform: 'ios',
       deviceId: 'sess-e2e',
       url: 'myapp://notes?id=1&tab=2',
-      command:
-        "npx --yes eas-cli simulator:exec npx agent-device@latest open 'myapp://notes?id=1&tab=2' --platform ios",
+      command: `npx --yes eas-cli simulator:exec npx ${AGENT_DEVICE_SPEC} open 'myapp://notes?id=1&tab=2' --platform ios`,
     });
   });
 
@@ -302,7 +302,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('not enabled on this account');
-    expect(result.stderr).toContain('https://expo.dev/services/simulators');
+    expect(result.stderr).toContain('https://expo.dev/accounts/e2e-user/settings/billing');
     expect(result.stderr).not.toContain('simulator:start');
   });
 
@@ -520,6 +520,15 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         accepted: false,
         reason: expect.stringContaining('“Expo Go” Would Like to Open Your Photos'),
       },
+    ],
+    [
+      'the alert has the form of Android',
+      alertAnswer('android', {
+        title: 'Open with',
+        message: 'Expo Go',
+        buttons: ['Just once', 'Always'],
+      }),
+      { found: true, accepted: false, reason: expect.stringContaining('Open with') },
     ],
   ])(`accepts nothing when %s`, async (_, alert, attachAlert) => {
     const projectRoot = await setupAsync('go-app');
@@ -758,7 +767,7 @@ describe('@expo/agent-cli runtime:stop --eas', () => {
       deviceBackend: 'cloud',
       deviceId: 'sess-e2e',
       bundleId: 'host.exp.Exponent',
-      command: 'npx --yes eas-cli simulator:exec npx agent-device@latest close host.exp.Exponent',
+      command: `npx --yes eas-cli simulator:exec npx ${AGENT_DEVICE_SPEC} close host.exp.Exponent`,
     });
     // The live finding, held at the process boundary: `close` reports success for any id, so this
     // command must not claim the app it named had been running (llp/0005 §Cloud simulator).
@@ -769,7 +778,7 @@ describe('@expo/agent-cli runtime:stop --eas', () => {
     expect(invocations[invocations.length - 1]).toEqual([
       'simulator:exec',
       'npx',
-      'agent-device@latest',
+      AGENT_DEVICE_SPEC,
       'close',
       'host.exp.Exponent',
     ]);

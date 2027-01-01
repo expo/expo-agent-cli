@@ -25,7 +25,8 @@ import { PROGRAM_PREFIX } from '../programName';
 import { devCommand, hostPlatform } from '../smoke/suggest';
 import { PACKAGER_STATUS_READY } from '../runtime/waitReady';
 import { env } from '../utils/env';
-import { EAS_SESSION_START_TIMEOUT_MS, EAS_TUNNEL_WAIT_MS } from './easSession';
+import { EAS_TUNNEL_WAIT_MS } from './easSession';
+import { EAS_SESSION_START_TIMEOUT_MS } from './easSessionStart';
 import { debugEvent, event } from './events';
 import { readLastDevRequest } from './lastRequest';
 import { findPortListenerAsync, isPortInUseAsync, type PortListener } from './portListener';
@@ -552,7 +553,10 @@ export function buildFollowUps(
     }
     // A kept session is reused by the next dev --eas.
     const easPlatform =
-      report.easPlatform ?? report.session?.platform ?? cloudRows[0]?.platform ?? null;
+      report.easPlatform ??
+      report.session?.platform ??
+      cloudRows.find((d) => d.platform)?.platform ??
+      null;
     const localPlatforms = [
       ...new Set(report.devices?.filter((d) => d.backend !== 'cloud').map((d) => d.platform)),
     ];
@@ -603,15 +607,15 @@ function keptSessionFollowUp(
     return easStopFollowUp(
       `The stop of EAS Simulator session ${failedStop.id} failed${failedStop.reason ? `: ${failedStop.reason.split('\n')[0]}` : ''}. If it still runs, it bills until this ends it.`
     );
-  const unchecked = cloudRows.find((d) => d.released == null);
-  if (unchecked)
-    return easStopFollowUp(
-      `EAS Simulator session ${unchecked.id} is recorded for this worktree and was not checked. If it still runs, it bills until this ends it.`
-    );
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions — no binding names the session yet.
   if (finishing && report.session?.id == null)
     return easStopFollowUp(
       `pid ${report.pid} is still starting its EAS Simulator session and binds it to this worktree when the start returns. A session it keeps bills until this ends it.`
+    );
+  const unchecked = cloudRows.find((d) => d.released == null);
+  if (unchecked)
+    return easStopFollowUp(
+      `EAS Simulator session ${unchecked.id} is recorded for this worktree and was not checked. If it still runs, it bills until this ends it.`
     );
   return null;
 }
@@ -639,7 +643,7 @@ function printHumanReport(report: DevStopResultJson, finishing: boolean): void {
   if (report.session) {
     lines.push(
       report.session.id == null
-        ? chalk`{bold Session} ${chalk.dim('none in progress for this project')}`
+        ? chalk`{bold Session} ${chalk.dim(report.session.reason ? `none found — ${report.session.reason}` : 'none in progress for this project')}`
         : chalk`{bold Session} ${report.session.id}${
             report.session.stopped
               ? chalk.dim(' · stopped')

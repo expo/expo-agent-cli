@@ -2,9 +2,9 @@
 import fs from 'fs';
 import * as Log from '../../log';
 import {
+  AGENT_DEVICE_VERSION,
   probeCloudSessionAsync,
   readCloudSessionIdSync,
-  type CloudSessionProbe,
 } from '../../device/cloudSimulator';
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { acquireCloudBindingAsync } from '../../deviceBinding/cloud';
@@ -26,12 +26,8 @@ import {
   otherPlatformRefusalAsync,
   type OpenAppOnEasOptions,
 } from '../openAppEas';
-import {
-  buildSessionStartArgs,
-  ensureEasSessionAsync,
-  readSessionId,
-  readSessionUrl,
-} from '../easSession';
+import { ensureEasSessionAsync } from '../easSession';
+import { buildSessionStartArgs } from '../easSessionStart';
 import { stopEasSessionAsync } from '../../device/eas';
 
 vi.mock('../../log');
@@ -91,8 +87,63 @@ const open = (options: Partial<OpenAppOnEasOptions> = {}) =>
 const spawned = (stdout: string, result: { stderr?: string; exitCode?: number } = {}) =>
   ({ stdout, stderr: '', exitCode: 0, spawnError: null, ...result }) as any;
 
+/** Stands for the name that the list was asked for. */
+const ASKED_NAME = '<asked name>';
+
+/** The list that EAS prints for the name of a start. */
+const listOf = (...sessions: { id: string; status?: string; name?: string }[]) =>
+  spawned(
+    JSON.stringify({
+      sessions: sessions.map(({ id, status = 'IN_PROGRESS', name = ASKED_NAME }) => ({
+        id,
+        status,
+        name,
+        platform: 'IOS',
+        type: 'agent-device',
+        deviceRunSessionUrl: `https://expo.dev/accounts/e2e/projects/app/simulator-sessions/${id}`,
+      })),
+      pageInfo: { hasNextPage: false },
+    })
+  );
+
+const askedName = (args: string[]) => args[args.indexOf('--name') + 1]!;
+const answerList = (list: any, args: string[]) => ({
+  ...list,
+  stdout: list.stdout.replaceAll(ASKED_NAME, askedName(args)),
+});
+
+/** Answers a start and the list of its session, and every other command with an empty success. */
+function mockStart({
+  start = spawned(''),
+  list = listOf({ id: STARTED }),
+  stop = spawned(''),
+}: { start?: unknown; list?: any; stop?: unknown } = {}) {
+  vi.mocked(spawnCaptureAsync).mockImplementation((async (_command: string, args: string[]) => {
+    if (args.includes('simulator')) return start;
+    if (args.includes('simulator:list')) return answerList(list, args);
+    return args.includes('simulator:stop') ? stop : spawned('');
+  }) as any);
+}
+
 const stopCalls = () =>
   vi.mocked(spawnCaptureAsync).mock.calls.filter(([, args]) => args.includes('simulator:stop'));
+
+/** Runs `work` with a clock that jumps, so that its pauses take no real time. */
+async function passTimeAsync<T>(work: Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  let settled = false;
+  const settle = () => (settled = true);
+  work.then(settle, settle);
+  try {
+    while (!settled) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return await work;
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 function mockTunnel(host: string | null) {
   vi.mocked(fetchAdvertisedUrlAsync).mockResolvedValue(
@@ -123,11 +174,7 @@ beforeEach(() => {
   } as any);
   vi.mocked(probeCloudSessionAsync).mockResolvedValue(cloudProbe.none());
   vi.mocked(openRouteAsync).mockResolvedValue({ exitCode: 0, command: 'x' } as any);
-  vi.mocked(spawnCaptureAsync).mockResolvedValue(
-    spawned(
-      `Simulator session created (id: ${STARTED}) https://expo.dev/accounts/e2e/projects/app/simulator-sessions/${STARTED}\n`
-    )
-  );
+  mockStart();
 });
 
 afterEach(() => {
@@ -149,6 +196,8 @@ describe(buildSessionStartArgs, () => {
       'ios',
       '--type',
       'agent-device',
+      '--package-version',
+      AGENT_DEVICE_VERSION,
       '--expo-go',
       '--open-url',
       'exp://abc.tunnel.example',
@@ -176,48 +225,6 @@ describe(buildLatestSimulatorBuildArgs, () => {
       '--json',
       '--non-interactive',
     ]);
-  });
-});
-
-describe(readSessionId, () => {
-  const warning = 'Overwriting previous simulator session (id: sess-old).';
-
-  it.each([
-    [
-      'the created line, which comes before the readiness wait',
-      '🚀 Simulator session created (id: abc-123) https://expo.dev/x\n',
-      'abc-123',
-    ],
-    [
-      'the line the dotenv-writing form prints, which carries a suffix after the id',
-      '✔ Simulator session created (id: 01a08318-958d-7369-a88e-ab94a2c55fae, saved to .env.eas-simulator) https://expo.dev/accounts/expo-ci/projects/expo-agent-cli/simulator-sessions/01a08318-958d-7369-a88e-ab94a2c55fae\n',
-      '01a08318-958d-7369-a88e-ab94a2c55fae',
-    ],
-    [
-      'the created session past an overwrite warning',
-      `${warning}\nSimulator session created (id: sess-new, saved to .env.eas-simulator)`,
-      'sess-new',
-    ],
-    ['no older session that an overwrite warning names', warning, null],
-    [
-      "the id in the session page's URL",
-      'see https://expo.dev/accounts/e/projects/p/simulator-sessions/abc-1 for it\n',
-      'abc-1',
-    ],
-    ['the --json form', 'progress\n{"id":"sess-json","type":"agent-device"}\n', 'sess-json'],
-    ['null for output with no session in it', 'Error: not logged in\n', null],
-  ])(`reads %s`, (_case, output, expected) => {
-    expect(readSessionId(output)).toBe(expected);
-  });
-});
-
-describe(readSessionUrl, () => {
-  it(`finds the session page`, () => {
-    expect(
-      readSessionUrl(
-        'created (id: a) https://expo.dev/accounts/e/projects/p/simulator-sessions/a\n'
-      )
-    ).toBe('https://expo.dev/accounts/e/projects/p/simulator-sessions/a');
   });
 });
 
@@ -446,9 +453,8 @@ describe('the session half on its own', () => {
       if (args.includes('simulator')) {
         await acquireCloudBindingAsync(root, { platform: 'ios', id: 'A', origin: 'started' });
         fs.writeFileSync(`${root}/.env.eas-simulator`, 'EAS_SIMULATOR_SESSION_ID=A\n');
-        return spawned('Simulator session created (id: B)');
       }
-      return spawned('');
+      return args.includes('simulator:list') ? answerList(listOf({ id: 'B' }), args) : spawned('');
     }) as any);
     const report = await ensureEasSessionAsync(root, OPTIONS);
     expect(report).toMatchObject({ ok: false, sessionId: null, started: false });
@@ -476,10 +482,7 @@ describe('the session half on its own', () => {
     });
 
     it(`keeps it started, and names the stop, when the stop fails`, async () => {
-      vi.mocked(spawnCaptureAsync).mockImplementation((async (_command: string, args: string[]) =>
-        args.includes('simulator:stop')
-          ? spawned('', { stderr: 'boom', exitCode: 1 })
-          : spawned(`Simulator session created (id: ${STARTED})`)) as any);
+      mockStart({ stop: spawned('', { stderr: 'boom', exitCode: 1 }) });
       const report = await ensureEasSessionAsync(projectRoot, OPTIONS);
       expect(report).toMatchObject({ ok: false, started: true, sessionId: STARTED });
       expect(report.reason).toContain(`simulator:stop --id ${STARTED}`);
@@ -498,59 +501,90 @@ describe('the session half on its own', () => {
     });
   });
 
-  // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-  describe('a session start that returns after Metro stopped', () => {
-    const root = '/project/late-app';
-    let wanted: boolean;
-    const options = { ...OPTIONS, stillWanted: () => wanted };
-    const bound = () => readBindingFile(bindingPathFor(root, 'ios', 'cloud')).kind === 'binding';
-    const listingAfterStart = (probe: CloudSessionProbe) =>
-      vi
-        .mocked(probeCloudSessionAsync)
-        .mockResolvedValueOnce(cloudProbe.none())
-        .mockResolvedValueOnce(probe);
-
-    beforeEach(() => {
-      wanted = true;
-      vi.mocked(spawnCaptureAsync).mockImplementation((async () => {
-        wanted = false;
-        return spawned(`Simulator session created (id: ${STARTED})`);
-      }) as any);
-    });
-
-    it(`binds nothing when the listing no longer shows the session, and still keeps the env file out of git`, async () => {
-      listingAfterStart(cloudProbe.inactive(STARTED));
-      const report = await ensureEasSessionAsync(root, options);
-      expect(probeCloudSessionAsync).toHaveBeenLastCalledWith(
-        expect.objectContaining({ boundIds: [STARTED] })
-      );
-      expect(report).toMatchObject({ ok: false });
-      expect(report.reason).toContain('nothing is bound');
-      expect(bound()).toBe(false);
-      expect(ensureGitExcludedAsync).toHaveBeenCalledWith(root, '.env.eas-simulator');
-    });
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Session start
+  describe('which session a start created', () => {
+    const TIMED_OUT = spawned('', { stderr: 'Timed out after 600s', exitCode: 1 });
+    const UNREADABLE = spawned('', { stderr: 'fetch failed', exitCode: 1 });
+    const bound = () =>
+      readBindingFile(bindingPathFor(projectRoot, 'ios', 'cloud')).kind === 'binding';
 
     it.each([
-      ['cannot be read', cloudProbe.unknown()],
-      ['still shows it', cloudProbe.queued({ id: STARTED, platform: 'ios' })],
-    ])(`binds the session when the listing %s`, async (_case, probe) => {
-      listingAfterStart(probe);
-      const report = await ensureEasSessionAsync(root, options);
-      expect(report).toMatchObject({ ok: true, sessionId: STARTED });
-      expect(bound()).toBe(true);
+      ['a start that worked', {}, { ok: true, sessionId: STARTED, started: true }, null],
+      [
+        'a failed start that left its session up',
+        { start: TIMED_OUT },
+        { ok: false, sessionId: STARTED, started: true },
+        /Timed out after 600s.*simulator:stop --id 1111/,
+      ],
+      [
+        'a failed start whose session EAS stopped',
+        { start: TIMED_OUT, list: listOf({ id: STARTED, status: 'STOPPED' }) },
+        { ok: false, sessionId: null, started: false },
+        /Timed out after 600s$/,
+      ],
+      [
+        'a start that failed before it created a session',
+        { start: TIMED_OUT, list: listOf() },
+        { ok: false, sessionId: null, started: false },
+        /Timed out after 600s$/,
+      ],
+      [
+        'a start that failed, and the session of a start with a longer name',
+        { start: TIMED_OUT, list: listOf({ id: 'other', name: `${ASKED_NAME}0` }) },
+        { ok: false, sessionId: null, started: false },
+        /Timed out after 600s$/,
+      ],
+      [
+        'a failed start, and a list that cannot be read',
+        { start: TIMED_OUT, list: UNREADABLE },
+        { ok: false, sessionId: null, started: true },
+        /Timed out after 600s.*simulator:list --name 'my-app — agent-cli dev [0-9a-f]{8}'" shows it.*simulator:stop --id <id>" stops it/,
+      ],
+      [
+        'a start that worked, and a list that cannot be read',
+        { list: UNREADABLE },
+        { ok: false, sessionId: null, started: true },
+        /EAS did not name it.*simulator:list --name 'my-app.*simulator:stop --id <id>" stops it/,
+      ],
+      [
+        'a start that worked, and a list that stays empty',
+        { list: listOf() },
+        { ok: false, sessionId: null, started: true },
+        /EAS did not name it.*simulator:list --name 'my-app.*simulator:stop --id <id>" stops it/,
+      ],
+      [
+        'a session that ended before the run recorded it',
+        { list: listOf({ id: STARTED, status: 'STOPPED' }) },
+        { ok: false, sessionId: null, started: false },
+        /ended before it was recorded; nothing is bound$/,
+      ],
+    ])('reports %s', async (_case, answers, report, reason) => {
+      mockStart(answers);
+      const session = await passTimeAsync(ensureEasSessionAsync(projectRoot, OPTIONS));
+
+      expect(session).toMatchObject(report);
+      expect(session.reason ?? '').toMatch(reason ?? /^$/);
+      expect(bound()).toBe(report.sessionId != null);
+      // The start can leave a token in this file, bound or not.
+      expect(ensureGitExcludedAsync).toHaveBeenCalledWith(projectRoot, '.env.eas-simulator');
     });
 
-    it(`lists nothing more while the run is still wanted`, async () => {
-      vi.mocked(spawnCaptureAsync).mockResolvedValue(
-        spawned(`Simulator session created (id: ${STARTED})`)
-      );
-      const report = await ensureEasSessionAsync(root, options);
-      expect(report).toMatchObject({ ok: true, sessionId: STARTED });
-      expect(probeCloudSessionAsync).toHaveBeenCalledTimes(1);
-      expect(
-        vi.mocked(spawnCaptureAsync).mock.calls.some(([, args]) => args.includes('simulator:list'))
-      ).toBe(false);
-      expect(bound()).toBe(true);
+    it('asks for the name of the start, until EAS lists the session', async () => {
+      const answers = [UNREADABLE, listOf(), UNREADABLE, listOf({ id: STARTED })];
+      vi.mocked(spawnCaptureAsync).mockImplementation((async (_command: string, args: string[]) => {
+        if (!args.includes('simulator:list')) return spawned('');
+        return answerList(answers.shift(), args);
+      }) as any);
+
+      const session = await passTimeAsync(ensureEasSessionAsync(projectRoot, OPTIONS));
+      expect(session).toMatchObject({
+        ok: true,
+        sessionId: STARTED,
+        sessionUrl: expect.stringContaining(STARTED),
+      });
+      const names = vi.mocked(spawnCaptureAsync).mock.calls.map(([, args]) => askedName(args));
+      expect(names).toHaveLength(5);
+      expect(new Set(names).size).toBe(1);
     });
   });
 });
@@ -577,6 +611,49 @@ describe(easRunLifecycle, () => {
     expect(vi.mocked(Log.warn).mock.calls.length).toBe(failed ? 1 : 0);
     const progress = vi.mocked(Log.progress).mock.calls.map(([line]) => String(line));
     expect(progress.some((line) => line.startsWith('Finishing EAS session work'))).toBe(open);
+  });
+});
+
+// @ref llp/0035-one-device-per-worktree.rfc.md §Session start
+describe('the end of a run whose session EAS did not name', () => {
+  const NO_ANSWER = spawned('', { exitCode: 1, stderr: 'fetch failed' });
+  const WORKED = { start: spawned(''), keepSession: false };
+  const FAILED = {
+    start: spawned('', { exitCode: 1, stderr: 'fetch failed' }),
+    keepSession: false,
+  };
+  const ENDED = listOf({ id: STARTED, status: 'STOPPED' });
+
+  it.each([
+    ['stops the session when EAS names it now', WORKED, listOf({ id: STARTED }), 1, 0],
+    ['stops nothing when the session is over now', WORKED, ENDED, 0, 0],
+    ['says that it can be up when EAS has no answer', WORKED, NO_ANSWER, 0, 1],
+    ['says that it can be up when the list has no such session', WORKED, listOf(), 0, 1],
+    ['says nothing when a failed start created no session', FAILED, listOf(), 0, 0],
+    [
+      'says that it can be up in a detached run',
+      { ...WORKED, keepSession: true },
+      listOf({ id: STARTED }),
+      0,
+      1,
+    ],
+  ])('%s', async (_case, { start, keepSession }, listAtEnd, stops, warnings) => {
+    mockStart({ start, list: NO_ANSWER });
+    const eas = easRunLifecycle(projectRoot, { platform: 'ios', expoGo: true, keepSession });
+    // The dev server is gone when the start returns, so the open itself reports nothing.
+    const stillWanted = () => vi.mocked(spawnCaptureAsync).mock.calls.length === 0;
+    eas.open({ devServerUrl: DEV_SERVER, stillWanted, buildId: null });
+    await passTimeAsync(eas.finished);
+    mockStart({ list: listAtEnd });
+
+    await eas.finishAsync();
+
+    expect(stopCalls()).toHaveLength(stops);
+    expect(vi.mocked(Log.warn).mock.calls.flat()).toEqual(
+      Array(warnings).fill(
+        expect.stringMatching(/simulator:list --name .*simulator:stop --id <id>/)
+      )
+    );
   });
 });
 

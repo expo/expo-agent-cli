@@ -14,6 +14,7 @@ import {
   cloudExecCommand,
   stopAppOnCloudSimulatorAsync,
 } from '../device/cloudSimulator';
+import { quoteCloudVerb } from '../device/cloudErrors';
 import {
   controllerErrorOf,
   describeControllerError,
@@ -94,7 +95,7 @@ export interface StopAppResult {
   /** Why the app was not stopped, or null when it was. */
   reason: string | null;
   /** The error that the controller of a cloud session answered, when it answered one. */
-  controller?: ControllerError | null;
+  controller?: ControllerError;
 }
 
 /**
@@ -246,8 +247,8 @@ async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult
       wasRunning: null,
       reason: controller
         ? `the session's controller answered ${describeControllerError(controller)}`
-        : result.stderr.trim() || result.stdout.trim() || `exit code ${result.exitCode}`,
-      controller,
+        : quoteCloudVerb(result) || `exit code ${result.exitCode}`,
+      ...(controller && { controller }),
     };
   }
   return { command: result.command, ok: true, wasRunning: null, reason: null };

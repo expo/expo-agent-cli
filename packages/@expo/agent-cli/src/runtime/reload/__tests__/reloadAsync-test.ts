@@ -1219,7 +1219,7 @@ describe('reloading an app on a cloud simulator session', () => {
     expect(commands[1]).toContain('open host.exp.Exponent --platform ios --relaunch');
     expect(commands[1]).not.toContain('exp://');
     expect(commands[2]).toContain(`open ${expoGoLoadLink('tunnel.example')} --platform ios`);
-    expect(commands.join('\n')).not.toContain('agent-device@latest close');
+    expect(commands.join('\n')).not.toMatch(/agent-device@\S+ close/);
   });
 
   // Both proofs are watched at once, and the first to answer ends the wait. Waiting out the whole

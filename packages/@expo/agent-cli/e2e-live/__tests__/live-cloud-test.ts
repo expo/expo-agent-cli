@@ -70,6 +70,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { buildSessionByNameArgs, buildSessionStartArgs } from '../../src/dev/easSessionStart';
+import { parseSessionListJson } from '../../src/device/cloudSessionList';
 import { cloudExecArgs, cloudExecCommand } from '../../src/device/cloudSimulator';
 import { acquireCloudBindingAsync } from '../../src/deviceBinding/cloud';
 import { logMarkExpression } from '../../src/runtime/androidTwins';
@@ -199,6 +201,7 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
   /** Host and port of {@link origin}, which is what an `exp://` link carries. */
   let publicHost = '';
   let sessionId: string | null = null;
+  const sessionName = `live-cloud — agent-cli ${randomUUID()}`;
 
   /** `eas` through the same package runner this CLI uses, with the evidence kept. */
   async function easAsync(label: string, args: string[], timeoutMs: number = BOUND_MS) {
@@ -582,7 +585,8 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     // AGENT_CLI_LIVE_CLOUD_BUILD_ID override, or the newest finished development build for this platform.
     // Its launch URL is the dev-launcher form (`<scheme>://?__expo_url=<origin>`), which
     // `--open-url` accepts, rather than Expo Go's `exp://<host>`.
-    let appFlags: string[];
+    let app: Parameters<typeof buildSessionStartArgs>[0]['app'];
+    let openUrl: string;
     if (CLOUD_MODE === 'dev-build') {
       let buildId = CLOUD_BUILD_ID;
       if (!buildId) {
@@ -608,22 +612,15 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
             `AGENT_CLI_LIVE_CLOUD_BUILD_ID (harness, not a finding)`
         );
       }
-      const launchUrl = `${EAS_EXAMPLE_SCHEME}://?__expo_url=${encodeURIComponent(origin)}`;
-      appFlags = ['--build-id', buildId, '--open-url', launchUrl];
+      app = { expoGo: false, buildId };
+      openUrl = `${EAS_EXAMPLE_SCHEME}://?__expo_url=${encodeURIComponent(origin)}`;
     } else {
-      appFlags = ['--expo-go', '--open-url', `exp://${publicHost}`];
+      app = { expoGo: true };
+      openUrl = `exp://${publicHost}`;
     }
 
     const startArgs = [
-      'simulator',
-      '--platform',
-      CLOUD_PLATFORM,
-      '--type',
-      'agent-device',
-      ...appFlags,
-      '--non-interactive',
-      '--name',
-      'agent-cli-live',
+      ...buildSessionStartArgs({ platform: CLOUD_PLATFORM, app, openUrl, name: sessionName }),
       '--json',
     ];
     // The start gets one retry. A session is sometimes created and then never becomes ready, and
@@ -671,6 +668,20 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     const envFile = path.join(projectRoot, '.env.eas-simulator');
     expect(await waitForAsync(() => fs.existsSync(envFile), 60_000, 2_000)).toBe(true);
     expect(fs.readFileSync(envFile, 'utf8')).toContain(sessionId as string);
+  });
+
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Session start — `dev --eas` identifies the session
+  // that it started in this way. A start that the suite did again has the same name.
+  it('EAS lists the session by the name of its start', async () => {
+    const listed = await easAsync('simulator-list-name', buildSessionByNameArgs(sessionName));
+    expect(parseSessionListJson(listed.stdout)).toContainEqual(
+      expect.objectContaining({
+        id: sessionId,
+        name: sessionName,
+        platform: CLOUD_PLATFORM,
+        url: expect.stringContaining(sessionId as string),
+      })
+    );
   });
 
   it('navigate --eas opens the route on the cloud simulator, over the public origin', async () => {

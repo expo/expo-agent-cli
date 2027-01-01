@@ -14,8 +14,8 @@
 // **What it does instead.** Two controller verbs, both of them the controller's own answer to this
 // exact question:
 //
-//     eas simulator:exec npx agent-device@latest open <app-id> --platform ios --relaunch
-//     eas simulator:exec npx agent-device@latest open <url>      --platform ios
+//     eas simulator:exec npx agent-device@<version> open <app-id> --platform ios --relaunch
+//     eas simulator:exec npx agent-device@<version> open <url>      --platform ios
 //
 // `--relaunch` "terminate[s] the app process before launching it", so the force-stop and the
 // restart are one call and nothing has to `close` first — `close` is what ends the controller's

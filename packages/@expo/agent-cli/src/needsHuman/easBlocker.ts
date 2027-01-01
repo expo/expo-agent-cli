@@ -44,7 +44,7 @@ export async function findSignInBlockerAsync(projectRoot: string): Promise<EasBl
   return auth.loggedIn === false ? signInBlocker(auth) : null;
 }
 
-/** Whether the EAS CLI ran to an end, so that its failure can be about the account or the project. */
+/** Whether the EAS CLI ran to an end, so that a failure can be about the account or the project. */
 export function easAnswered(result: {
   exitCode: number | null;
   stdout: string;
@@ -52,7 +52,6 @@ export function easAnswered(result: {
 }): boolean {
   return (
     result.exitCode !== null &&
-    result.exitCode !== 0 &&
     !looksLikeWrapperCrash({ tool: 'eas', ...result }) &&
     readEasFailure(result).kind !== 'runner-only'
   );

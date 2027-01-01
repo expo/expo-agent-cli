@@ -11,6 +11,7 @@ import {
 } from '../stopAsync';
 import type { MockInstance } from 'vitest';
 import { vol } from 'memfs';
+import path from 'path';
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { readCloudBindings } from '../../deviceBinding/cloud';
 import { bindingPathFor } from '../../deviceBinding/registry';
@@ -525,6 +526,8 @@ describe('dev:stop --eas', () => {
   const eas = () => require('../../device/eas') as typeof import('../../device/eas');
 
   beforeEach(() => {
+    vol.reset();
+    vol.fromJSON({ [`${projectRoot}/package.json`]: '{}' });
     vi.spyOn(cloud(), 'probeCloudSessionAsync');
     vi.spyOn(eas(), 'stopEasSessionAsync');
   });
@@ -706,6 +709,47 @@ describe('dev:stop --eas', () => {
     }
   );
 
+  it.each([
+    ['a stop that works', { ok: true, reason: null }, EXIT_OK],
+    ['a stop that fails', { ok: false, reason: 'getaddrinfo ENOTFOUND' }, EXIT_OUTCOME_FAILED],
+  ])(`stops the session of the dotenv when the listing failed: %s`, async (_, stop, expected) => {
+    vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(
+      cloudProbe.unknown({ reason: 'listing failed', sessionId: 'sess-dotenv' })
+    );
+    vi.mocked(eas().stopEasSessionAsync).mockResolvedValue(stop);
+
+    const code = await devStopAsync(projectRoot, options({ eas: true }));
+
+    expect(code).toBe(expected);
+    expect(JSON.parse(printed()).session).toMatchObject({ id: 'sess-dotenv', stopped: stop.ok });
+  });
+
+  // A start that EAS did not name leaves only the dotenv, and its session can be up.
+  it.each([
+    ['names the session of the dotenv before an older binding', 0, {}, ['sess-dotenv', 'sess-old']],
+    ['does not name a session that is over by its age', 2 * 60 * 60_000, {}, ['sess-old']],
+    ['of `smoke`, for one platform, does not name it', 0, { platform: 'ios' }, ['sess-old']],
+  ] as const)(`a plain stop %s`, async (_, ageMs, asked, kept) => {
+    writeCloudBinding(projectRoot, 'ios', 'sess-old');
+    const file = path.join(projectRoot, '.env.eas-simulator');
+    vol.writeFileSync(file, 'EAS_SIMULATOR_SESSION_ID=sess-dotenv\n');
+    const writtenAt = new Date(Date.now() - ageMs);
+    vol.utimesSync(file, writtenAt, writtenAt);
+
+    await devStopAsync(projectRoot, options({ followups: true, ...asked }));
+
+    const { devices, followups } = JSON.parse(printed());
+    expect(devices).toEqual(
+      kept.map((id) => expect.objectContaining({ backend: 'cloud', id, released: null }))
+    );
+    expect(followups).toEqual([
+      expect.objectContaining({
+        command: 'npx @expo/agent-cli dev:stop --eas',
+        why: expect.stringContaining(kept[0]!),
+      }),
+    ]);
+  });
+
   it(`exits 0 when every bound session stopped though the listing failed`, async () => {
     writeCloudBinding(projectRoot, 'android', 'sess-2');
     vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(
@@ -804,6 +848,12 @@ describe(buildFollowUps, () => {
     [
       'a kept cloud session, on its platform',
       { devices: [cloud(null)] },
+      ['stop-session', 'dev'],
+      '--android --eas',
+    ],
+    [
+      'a kept session whose platform is not known, beside one with a platform',
+      { devices: [{ ...cloud(null), platform: null }, cloud(null)] },
       ['stop-session', 'dev'],
       '--android --eas',
     ],

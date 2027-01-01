@@ -1,5 +1,5 @@
 import {
-  CLOUD_SIMULATOR_WAITLIST_URL,
+  CLOUD_SIMULATOR_PLANS_URL,
   type CloudRunResult,
   type CloudSessionProbe,
   type LiveCloudSessionProbe,
@@ -15,6 +15,7 @@ function session(fields: SessionFields): CloudSessionInfo {
     type: 'agent-device',
     name: null,
     createdAt: null,
+    url: null,
     ...fields,
   };
 }
@@ -50,9 +51,9 @@ export const cloudProbe = {
     unboundCount,
   }),
   unavailable: (
-    waitlistUrl = CLOUD_SIMULATOR_WAITLIST_URL,
+    upgradeUrl = CLOUD_SIMULATOR_PLANS_URL,
     reason = 'EAS Simulator is not enabled on this account, so no session can be started for this project'
-  ): CloudSessionProbe => ({ state: 'unavailable', reason, waitlistUrl }),
+  ): CloudSessionProbe => ({ state: 'unavailable', reason, upgradeUrl }),
   unknown: ({
     reason = 'EAS session discovery failed',
     sessionId = null,
