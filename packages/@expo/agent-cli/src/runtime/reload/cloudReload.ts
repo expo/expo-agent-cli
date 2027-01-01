@@ -30,11 +30,9 @@
 // line on the dev server and the app's debugger target back. Neither verb hands the link to the
 // system while nothing is running, so the "Open in 'Expo Go'?" dialog (S10) does not appear.
 //
-// **The URL is the one that opens the app**, resolved by the same function `navigate --eas` uses
-// (`src/navigate/routeResolution.ts`): the manifest-derived tunnel host, never
-// `exp+<slug>://<host>`. And the tunnel precondition is checked **before** anything is asked of
-// the device, which is the other half of the S12 fix — a run that stops the app and only then
-// discovers the URL is unusable is how the app was stranded.
+// **The URL is the load link of `navigate`** (`src/navigate/openRoute.ts`), and each check that can
+// refuse it runs **before** anything is asked of the device. A run that stops the app and only then
+// finds that the URL is unusable strands the app, which is the other half of the S12 fix.
 
 import {
   openUrlOnCloudSimulatorAsync,
@@ -42,68 +40,37 @@ import {
   type CloudPlatform,
   type CloudRunResult,
 } from '../../device/cloudSimulator';
-import { cloudNeedsTunnelError, readHeldSessionName } from '../../device/cloudErrors';
-import { resolveDeviceAsync, type NavigateDevice } from '../../navigate/device';
-import { hostPlatform } from '../../smoke/suggest';
+import { readHeldSessionName } from '../../device/cloudErrors';
+import { type NavigateDevice } from '../../navigate/device';
+import { prepareAppLoadAsync, type SentLink } from '../../navigate/openRoute';
 import { easFailureReason, readEasFailure } from '../../utils/easFailure';
-import { resolveRouteUrlAsync } from '../../navigate/routeResolution';
 import { readConfiguredAppId, resolveAppId } from '../appId';
+import { openOptionsOf, type RelaunchResult } from './deviceReload';
 import { debugEvent } from './events';
-import type { ReloadAttempt } from './attempt';
 import type { ReloadOptions } from './resolveOptions';
-
-/** What one cloud reload amounted to. */
-export interface CloudReloadResult {
-  attempt: ReloadAttempt;
-  /** The session the verb was sent to, or null when none was resolved. */
-  device: NavigateDevice | null;
-  /** The URL the app was relaunched on, or null when nothing was opened. */
-  url: string | null;
-}
 
 /**
  * Reload the app on this project's cloud simulator session, by relaunching it on the served bundle.
  *
  * @throws {CommandError} `CLOUD_SIMULATOR_UNREACHABLE_DEV_SERVER` for a dev server the session
- * cannot reach, `DEEP_LINK_UNRESOLVED` for a project with no resolvable URL, and whatever
- * {@link resolveDeviceAsync} throws when this project has no session to drive — all of them
- * **before** the app is touched, so a refusal never leaves it closed.
+ * cannot reach, `DEEP_LINK_UNRESOLVED` for a project with no resolvable URL, and the refusal of a
+ * project with no session to drive — all of them **before** the app is touched, so a refusal never
+ * leaves it closed.
  */
 export async function reloadOnCloudSimulatorAsync(
   projectRoot: string,
   options: ReloadOptions,
-  { targetAppIds, session }: { targetAppIds: string[]; session?: NavigateDevice }
-): Promise<CloudReloadResult> {
-  // The same resolution `navigate --eas` runs, which is the one that has been seen to open an app
-  // on a live session [observed — 2026-08-26, exit 0]. `routeCheck: false` because the caller
-  // checked the route already, and checking it twice would walk the routes twice.
-  const resolved = await resolveRouteUrlAsync(projectRoot, {
-    route: options.route ?? '/',
-    platform: options.platform,
-    scheme: options.scheme,
-    appId: options.appId,
-    devServerUrl: options.devServerUrl,
-    routeCheck: false,
-    command: 'runtime:reload',
-    cloud: 'required',
-  });
-
-  // @ref src/device/cloudSimulator.ts §cloudNeedsTunnelError — before the device, not after it.
-  // A `127.0.0.1` or LAN host in the link resolves to something that is not this machine, and there
-  // is no `adb reverse` for a session in a datacenter. Refusing here is what stops the relaunch from
-  // terminating an app it cannot start again.
-  if (resolved.hostType === 'localhost' || resolved.hostType === 'lan') {
-    // The last dev's session names its own platform, and its dev server came from `dev --eas`.
-    throw cloudNeedsTunnelError(
-      resolved.url,
-      resolved.hostType,
-      session?.platform ?? options.platform ?? hostPlatform(),
-      { eas: session != null }
-    );
-  }
-
-  const device =
-    session ?? (await resolveDeviceAsync(options.platform, { cloud: 'required', projectRoot }));
+  {
+    devServerUrl,
+    targetAppIds,
+    session,
+  }: { devServerUrl: string; targetAppIds: string[]; session?: NavigateDevice }
+): Promise<RelaunchResult> {
+  const load = await prepareAppLoadAsync(
+    projectRoot,
+    openOptionsOf(options, devServerUrl, session ?? null)
+  );
+  const { device } = load;
 
   // @see ../appId — the same rule the local device method applies: the dev server outranks the app
   // config, because the config says what a build of this project would be called and the dev server
@@ -125,7 +92,7 @@ export async function reloadOnCloudSimulatorAsync(
   // [observed — 2026-08-27, twice, session `01a04378-bf7f-74d3-b9c9-7603b2ff27d3`, SDK 57 Expo Go
   // on an iOS cloud simulator]. Restarting the shell first and *then* sending the link is the
   // sequence that loaded the project, and llp/0010 §Upstream asks records the Expo Go bug.
-  const relaunch = async (session?: string): Promise<CloudRunResult> =>
+  const relaunch = async (): Promise<CloudRunResult> =>
     await openUrlOnCloudSimulatorAsync({
       projectRoot,
       sessionId: device.deviceId,
@@ -133,22 +100,25 @@ export async function reloadOnCloudSimulatorAsync(
       url: appId,
       platform: device.platform as CloudPlatform,
       relaunch: true,
-      session,
+      session: device.controllerSession,
     });
 
-  let boundSession: string | undefined;
   let restarted = await relaunch();
-  debugEvent('cloud_relaunch', { exitCode: restarted.exitCode, url: resolved.url, appId });
+  debugEvent('cloud_relaunch', { exitCode: restarted.exitCode, url: load.url, appId });
 
   // @ref llp/0005 §Cloud simulator — S14. The one controller refusal whose remedy is in its own
   // message: it names the session holding the device, and binding this verb to that session is the
   // fix. Once, and never a second session: another session bills another machine.
   const held = controllerErrorOf(restarted);
   if (held?.code === 'DEVICE_IN_USE') {
-    boundSession = readHeldSessionName(held.message) ?? undefined;
-    if (boundSession != null) {
-      restarted = await relaunch(boundSession);
-      debugEvent('cloud_relaunch_bound', { session: boundSession, exitCode: restarted.exitCode });
+    // Each later verb of this run needs the name too, so the device keeps it.
+    device.controllerSession = readHeldSessionName(held.message) ?? undefined;
+    if (device.controllerSession != null) {
+      restarted = await relaunch();
+      debugEvent('cloud_relaunch_bound', {
+        session: device.controllerSession,
+        exitCode: restarted.exitCode,
+      });
     }
   }
 
@@ -168,23 +138,17 @@ export async function reloadOnCloudSimulatorAsync(
     };
   }
 
-  // Step two: the link, into the app that is now running. The same verb `navigate --eas` runs.
-  const linked = await openUrlOnCloudSimulatorAsync({
-    projectRoot,
-    sessionId: device.deviceId,
-    url: resolved.url,
-    platform: device.platform as CloudPlatform,
-    session: boundSession,
-  });
-  if (linked.spawnError || linked.exitCode !== 0) {
+  // Step two: the link that names the dev server, into the app that is now running.
+  let loaded: SentLink;
+  try {
+    loaded = await load.loadAsync();
+  } catch (error: unknown) {
+    const said = error instanceof Error ? error.message.split('\n') : [String(error)];
     return {
       attempt: {
         method: 'device',
         ok: false,
-        reason: refusalReason(
-          linked,
-          `the app was restarted and the device refused the link that puts it on this project, so ${appId} is running its own screen rather than the app`
-        ),
+        reason: `the app was restarted and the device refused the link that loads this project, so ${appId} shows its own screen: ${said[1] ?? said[0]}`,
         leftAppStopped: null,
       },
       device,
@@ -196,11 +160,11 @@ export async function reloadOnCloudSimulatorAsync(
     attempt: {
       method: 'device',
       ok: true,
-      reason: `${restarted.command} restarted ${appId}, then ${linked.command} opened ${resolved.url} on it`,
+      reason: `${restarted.command} restarted ${appId}, then ${loaded.command} opened ${loaded.url} on it`,
       leftAppStopped: null,
     },
     device,
-    url: resolved.url,
+    url: loaded.url,
   };
 }
 

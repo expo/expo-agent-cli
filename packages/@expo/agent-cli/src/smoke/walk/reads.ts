@@ -1,3 +1,4 @@
+import { routePendingReason } from './app';
 import { stopWithPicture } from './capture';
 import type { SmokeErrorsResult, SmokeEvaluateResult } from '../contract';
 import { isFailingRecord, noReload } from '../results';
@@ -93,17 +94,22 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
   }
   const route = options.route;
   const { value: opened } = await walk.record('route', async () => {
+    // A reload empties the target list for a moment, and an app that is not listed gets loaded again.
+    await walk.app.settleAsync();
     const result = await deps.openRoute(route, walk.report.devServerUrl, walk.attachBudget());
     walk.app.noteOpened(result);
-    return result.exitCode === 0
+    if (result.exitCode !== 0) {
+      return {
+        status: 'failed' as const,
+        reason: `the device refused the deep link ("${result.command}" exited ${result.exitCode ?? 'on a signal'})`,
+        value: result,
+      };
+    }
+    return result.routeSent
       ? { status: 'ok' as const, reason: `sent ${result.url}`, value: result }
-      : {
-          status: 'failed' as const,
-          reason: `the device refused the deep link ("${result.command}" exited ${result.exitCode ?? 'on a signal'})`,
-          value: result,
-        };
+      : { status: 'inconclusive' as const, reason: routePendingReason(result), value: result };
   });
-  if (opened.exitCode === 0) {
+  if (opened.routeSent) {
     return { next: null };
   }
   walk.skipRest(
@@ -111,7 +117,13 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
     'the route was not opened, so the app is not on the screen under test',
     'screenshot'
   );
-  return { stop: await stopWithPicture(walk, 'failed', 'route-pending') };
+  return {
+    stop: await stopWithPicture(
+      walk,
+      opened.exitCode === 0 ? 'inconclusive' : 'failed',
+      'route-pending'
+    ),
+  };
 }
 
 /**

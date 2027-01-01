@@ -13,6 +13,7 @@ import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures'
 import {
   executeAgentCliAsync,
   expoHomeOf,
+  holdLockForAsync,
   installStubFingerprintAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -333,7 +334,9 @@ it.each([
         ? []
         : [runtimeTarget('session', { deviceName: SESSION_DEVICE[platform], appId })],
       inspectorEvaluate: () => 1,
+      manifestOrigin: 'https://stub-tunnel.example',
     });
+    const releaseLock = await holdLockForAsync(root, server);
     try {
       const result = await executeAgentCliAsync(
         root,
@@ -341,7 +344,10 @@ it.each([
           'smoke',
           `--${platform}`,
           '--eas',
-          ...attachArgs(server.url).filter((arg) => arg !== '--no-followups'),
+          '--json',
+          '--no-screenshot',
+          '--window',
+          '100ms',
           '--no-start',
           '--no-reload',
           '--timeout',
@@ -367,6 +373,7 @@ it.each([
         kind === 'stale-build' ? [restart] : expect.not.arrayContaining([restart])
       );
     } finally {
+      releaseLock();
       await server.close();
     }
   }

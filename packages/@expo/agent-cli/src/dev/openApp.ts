@@ -121,7 +121,6 @@ export async function openAppOnDeviceAsync(
       // On Android, the package keeps the link away from every other app.
       appId: options.expoGo ? EXPO_GO_APP_ID[platform] : undefined,
       device: bound ? navigateDeviceOf(bound) : undefined,
-      launchDevClient: true,
     });
     if (result.exitCode !== 0) {
       return stopped(

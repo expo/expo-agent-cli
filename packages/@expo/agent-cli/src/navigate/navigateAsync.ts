@@ -22,13 +22,9 @@ import { PROGRAM_PREFIX } from '../programName';
 import { deviceFlags, NO_BUNDLE_WHY, noBundleRemedy } from '../runtime/appLoadedText';
 import type { DevServerSource } from '../runtime/devServer';
 import { openInPhrase } from './connectUrl';
-import {
-  openRouteAsync,
-  type AlertCheck,
-  attachRecoveryText,
-  type OpenRouteResult,
-} from './openRoute';
-import type { NavigateOptions } from './resolveOptions';
+import type { AlertCheck } from './openDialog';
+import { attachRecoveryText, openRouteAsync, type OpenRouteResult } from './openRoute';
+import { navigateCommand, type NavigateOptions } from './resolveOptions';
 import type { RouteCheckJson } from './routeCheck';
 import { resolveRouteUrlAsync } from './routeResolution';
 import { CommandError } from '../utils/errors';
@@ -44,7 +40,7 @@ import type { OutcomeExitCode } from '../exitCodes';
 export interface NavigateResultJson {
   /** Route as it was passed on the command line. */
   route: string;
-  /** URL that was opened on the device. */
+  /** The link of the route. {@link routeSent} says whether the device took it. */
   url: string;
   /** Dev server the URL was built from, whether named with `--dev-server-url` or discovered. */
   devServerUrl: string;
@@ -104,24 +100,20 @@ export interface NavigateResultJson {
   /** Device command that was run, for reproducing the step by hand. */
   command: string | null;
   /**
-   * The dev launcher URL that was opened **before** {@link url}, or null when none was.
+   * The link that loads the app from this dev server, or null when none was sent.
    *
-   * Two links are delivered when the target is a development build with nothing loaded: this one
-   * gets the app running against the dev server, and {@link url} then navigates it. Null in every
-   * other case — Expo Go, an app that is already attached, no dev server to point at, and any run
-   * that waits for nothing (`--no-wait-attach`), because the bundle this fetches takes seconds and a
-   * route link delivered into that gap reaches an app that has not finished loading.
+   * An app that is not loaded does not understand {@link url}, unless that link names the server.
+   * So it gets this link first, and the route link when it is loaded.
    *
-   * @see llp/0005-runtime-loop-tools.rfc.md §Pointing an app at this dev server — F123.
+   * @see llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it
    */
-  launch: {
-    url: string;
-    command: string;
-    exitCode: number | null;
-    /** Whether an app attached after it, which is what made the route link worth sending. */
-    attached: boolean;
-    waitedMs: number;
-  } | null;
+  launch: { url: string; command: string; exitCode: number | null } | null;
+  /**
+   * Whether the device took a link that opens the route. `false` is exit 22: the app was not loaded,
+   * so only {@link launch} was sent. The load link opens the first screen, so it counts for `/`.
+   * Null under `--print-url`.
+   */
+  routeSent: boolean | null;
   /**
    * Whether the route was checked against the project's routes, and what the check said.
    *
@@ -154,7 +146,7 @@ export interface NavigateResultJson {
   appLoaded: boolean | null;
   /** How long the wait for that took, in milliseconds. */
   attachWaitedMs: number;
-  /** Whether the app had to be stopped and the link opened again to get there. */
+  /** Whether the app had to be stopped and loaded again to get there. */
   attachRecovered: boolean;
   /**
    * The system dialog this run's own link raised on a cloud session, or null when none was sought.
@@ -163,7 +155,7 @@ export interface NavigateResultJson {
    * is what an unattended `open` of a custom-scheme URL produces on iOS (S10), and `found` beside
    * `accepted` is the pair that says whether it was in the way and whether this run cleared it.
    *
-   * @see src/navigate/openRoute.ts §resolveOpenDialogAsync
+   * @see src/navigate/openDialog.ts
    */
   attachAlert: AlertCheck | null;
   /**
@@ -186,7 +178,8 @@ export interface NavigateResultJson {
  * command drives a device, so a wrong dev server does not produce a wrong reading: it loads
  * another project's app onto the user's simulator and reports success.
  *
- * @returns the exit code: `22` when no app attached, `0` otherwise.
+ * @returns the exit code: `22` when no app attached or loaded, or when the route was not opened, `0`
+ * otherwise.
  * @throws {CommandError} `DEEP_LINK_REFUSED` when the device refused the deep link.
  */
 export async function navigateAsync(
@@ -214,7 +207,7 @@ export async function navigateAsync(
   // device accepted has a screen to capture, so a refusal carries no follow-up: its own what/why/
   // how below is the next step.
   const followups =
-    opened.exitCode === 0 &&
+    opened.routeSent &&
     opened.attach.confirmed !== false &&
     opened.attach.loaded !== false &&
     followUpsEnabled(wantFollowUps)
@@ -233,7 +226,8 @@ export async function navigateAsync(
       Log.log(formatNavigateSummary(opened, route));
     }
     const error = new CommandError('DEEP_LINK_REFUSED', openRefusedMessage(opened));
-    error.data = { url: opened.url, command: opened.command, exitCode: opened.exitCode };
+    const refused = opened.launch?.exitCode === 0 ? opened.url : (opened.launch?.url ?? opened.url);
+    error.data = { url: refused, command: opened.command, exitCode: opened.exitCode };
     throw error;
   }
 
@@ -264,6 +258,10 @@ export async function navigateAsync(
     Log.error(appNotLoaded(opened));
     return EXIT_OUTCOME_TIMEOUT;
   }
+  if (!opened.routeSent) {
+    Log.error(routeNotOpened(options));
+    return EXIT_OUTCOME_TIMEOUT;
+  }
 
   // Last, so the `Suggested next:` section is the last thing in the terminal, after what the device said.
   reportFollowUps('navigate', followups, { json });
@@ -288,6 +286,7 @@ function buildNavigateReport(opened: OpenRouteResult, followups: FollowUp[]): Na
     appId: opened.appId,
     command: opened.command,
     launch: opened.launch,
+    routeSent: opened.routeSent,
     routeCheck: opened.routeCheck,
     reversedPort: opened.reverse?.ok ? opened.reverse.port : null,
     attached: opened.attach.confirmed,
@@ -329,18 +328,16 @@ function formatNavigateSummary(opened: OpenRouteResult, route: string): string {
         ]
       : []),
     chalk`{dim  ${opened.command}}`,
-    // Above `App`, in the order the two links went out. Without this line the report names one
-    // URL for a run that delivered two, and the reader cannot tell a navigation from a cold
-    // load — which is the difference between "the app moved" and "the app started" (F123).
+    // The report has to tell "the app moved" from "the app started".
     ...(opened.launch
       ? [
           chalk`{bold Launch} ${opened.launch.url}`,
-          chalk`{dim  the app was not loaded, so the dev launcher URL was opened first · ${
-            opened.launch.exitCode === 0
-              ? opened.launch.attached
-                ? `it attached after ${opened.launch.waitedMs}ms`
-                : `nothing attached within ${opened.launch.waitedMs}ms`
-              : `the device refused it (exit ${opened.launch.exitCode ?? 'on a signal'})`
+          chalk`{dim  the app was not loaded, so this link was opened first · ${
+            opened.launch.exitCode !== 0
+              ? `the device refused it (exit ${opened.launch.exitCode ?? 'on a signal'})`
+              : opened.routeSent
+                ? 'the device took it'
+                : `the link of ${opened.route} was not opened`
           }}`,
         ]
       : []),
@@ -431,8 +428,8 @@ async function printRouteUrlAsync(
       deviceId: null,
       appId: options.appId ?? null,
       command: null,
-      // Nothing was opened, so neither of the two links this command can deliver was.
       launch: null,
+      routeSent: null,
       routeCheck: resolved.routeCheck,
       // Nothing was opened, so nothing downstream of the device happened. `adb reverse` belongs to
       // opening a loopback link on an Android device (F50) and this run opened none; `attached` is
@@ -532,6 +529,16 @@ function appLine(platform: string, attach: OpenRouteResult['attach']): string {
   );
 }
 
+/** The what / why / how for a run without a wait that could only load the app. */
+function routeNotOpened(options: NavigateOptions): string {
+  const { route } = options;
+  return [
+    chalk.red(`${route} was not opened. This run only opened the link that loads the app.`),
+    `Why: the app was not loaded, and only a loaded app can open a route. With --no-wait-attach, this run did not wait for the load.`,
+    `How: run "${navigateCommand(options)}". It waits for the load, and then it opens ${route}.`,
+  ].join('\n');
+}
+
 /** The what / why / how for an attached app whose runtime ran no bundle before the deadline. */
 function appNotLoaded(opened: OpenRouteResult): string {
   const flags = deviceFlags({
@@ -543,7 +550,7 @@ function appNotLoaded(opened: OpenRouteResult): string {
       `The link was opened on the device, and the ${opened.platform} app attached to ${opened.devServerUrl} ran no JavaScript bundle in ${opened.attach.waitedMs}ms.`
     ),
     `Why: the dev server lists the app's debugger target and the app's runtime answers, but no bundle ran in it. ${NO_BUNDLE_WHY}`,
-    `How: run this command again, or raise the wait with --attach-timeout 90s. ${noBundleRemedy(flags)}`,
+    `How: run this command again, or raise the wait with --attach-timeout 180s. ${noBundleRemedy(flags)}`,
   ].join('\n');
 }
 
@@ -553,7 +560,7 @@ function appNotLoaded(opened: OpenRouteResult): string {
  * **The cloud clauses are not decoration** (S10, and the first live-cloud run). On an EAS Simulator
  * session the most common cause of this exact outcome is not the app at all: iOS asks "Open in
  * 'Expo Go'?" and nothing on an unattended device answers it. This run reads and answers that dialog
- * itself (`openRoute.ts §resolveOpenDialogAsync`), so the report says which of the three states it
+ * itself (`openDialog.ts`), so the report says which of the three states it
  * found — answered, some other alert, or none — and names the verb a reader can run by hand either
  * way. A report that left the dialog unmentioned sent readers to debug a bundle that was never
  * fetched.
@@ -592,6 +599,6 @@ function attachNotConfirmed(opened: OpenRouteResult): string {
       `The link was opened on the device, and no ${opened.appId ?? opened.platform} app connected to ${opened.devServerUrl} within ${opened.attach.waitedMs}ms.`
     ),
     `Why: "${opened.command}" exited 0, which says the device accepted the intent and nothing more — an app that fails to load its bundle sits on an error screen having accepted one.${reverseClause}${attachRecoveryText(opened.attach.recovery).why}${alertClause}`,
-    `How: look at what the dev server was asked for with "${PROGRAM_PREFIX} dev:logs", and at the screen with "${look}". A first bundle on a cold device can take longer than this wait — raise it with --attach-timeout 90s. Pass --no-wait-attach to report only what the device tool said, which is what this command used to do.${appIdHow}${alertHow}`,
+    `How: look at what the dev server was asked for with "${PROGRAM_PREFIX} dev:logs", and at the screen with "${look}". A first bundle on a cold device can take longer than this wait — raise it with --attach-timeout 180s.${appIdHow}${alertHow}`,
   ].join('\n');
 }

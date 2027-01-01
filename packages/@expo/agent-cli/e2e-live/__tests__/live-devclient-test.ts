@@ -477,12 +477,9 @@ describeDevClient('live-devclient: the loop on a real Android development build'
       label: 'f123-stop-first',
     });
 
-    // `--attach-timeout` raised above the 45s default, because this is the one open in the suite
-    // that pays a whole cold app start: a run on this emulator measured the launcher attach at just
-    // over the default, so the route link confirmed the app and `launch.attached` read false — a
-    // coin toss around the budget, not a finding ([[0022-live-tier]] §What a live assertion may be:
-    // a bound, never an expectation) [observed — 2026-09-05, launch.waitedMs 45438, route attach
-    // 1661ms right after].
+    // `--attach-timeout` above the default, because this open pays a whole cold app start, and one
+    // took 45.4s on this emulator ([[0022-live-tier]] §What a live assertion may be: a bound, never
+    // an expectation) [observed — 2026-09-05].
     const result = await runLiveAsync(
       run,
       projectRoot,
@@ -496,10 +493,13 @@ describeDevClient('live-devclient: the loop on a real Android development build'
     // Two links, in order: the launcher's, which loads the bundle…
     expect(report.launch.url).toContain(`${project.scheme}://?__expo_url=`);
     expect(report.launch.exitCode).toBe(0);
-    expect(report.launch.attached).toBe(true);
-    // …and the route link, which is what was asked for.
-    expect(report.url).toBe(`${project.scheme}://`);
-    expect(report.attached).toBe(true);
+    // …and the route link, which is what was asked for. Only a loaded app gets it.
+    expect(report).toMatchObject({
+      url: `${project.scheme}://`,
+      command: expect.stringContaining(`${project.scheme}://`),
+      routeSent: true,
+      attached: true,
+    });
   });
 });
 

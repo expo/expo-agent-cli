@@ -280,13 +280,10 @@ describe(runSmokePhasesAsync, () => {
     expect(reasonOf(run, id)).toContain(text);
   });
 
-  it.each([
-    [null, '/', 'project-only'],
-    ['/notes', '/notes', 'project-then-route'],
-  ] as const)(
+  it.each([null, '/notes'])(
     'opens an app on route %s when none is attached, and passes once one is',
-    async (route, opens, mode) => {
-      const openRoute = vi.fn(async (asked: string) => opened({ route: asked }));
+    async (route) => {
+      const openRoute = vi.fn(async (asked: string | null) => opened({ route: asked }));
       const run = await runSmokePhasesAsync(
         deps({ ...attachesAfterOpen(), openRoute }),
         options({ route })
@@ -294,10 +291,10 @@ describe(runSmokePhasesAsync, () => {
 
       expect(openRoute).toHaveBeenCalledTimes(1);
       expect(openRoute).toHaveBeenCalledWith(
-        opens,
+        route,
         'http://127.0.0.1:8081',
         expect.any(Number),
-        mode
+        false
       );
       expect(run.outcome).toBe('passed');
       expect(run.appsConnected).toBe(1);
@@ -306,7 +303,7 @@ describe(runSmokePhasesAsync, () => {
   );
 
   it(`opens the route on the dev server this run settled on, when an app is attached`, async () => {
-    const openRoute = vi.fn(async (route: string) => opened({ route }));
+    const openRoute = vi.fn(async (route: string | null) => opened({ route }));
     const run = await runSmokePhasesAsync(
       deps({
         discoverDevServer: async () => discovery({ devServerUrl: 'http://127.0.0.1:8210' }),

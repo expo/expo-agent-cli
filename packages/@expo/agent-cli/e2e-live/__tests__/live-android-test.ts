@@ -716,7 +716,7 @@ describeAndroid('live-android: the loop on a real Android emulator', () => {
   // Conditional rather than gated: an Android-only machine still runs everything above.
   (simulator ? describe : describe.skip)('with an iOS app on the same dev server', () => {
     beforeAll(async () => {
-      // `--attach-timeout` far above the 45s default: this is the one open on iOS in this suite,
+      // `--attach-timeout` far above the default: this is the one open on iOS in this suite,
       // so it pays Expo Go's whole cold start *and* Metro's first iOS compile — every test above
       // is Android-only, so no iOS bundle exists yet, and the same budget smoke gives a first
       // compile is 3 minutes. A busy machine measured 46.5s and then 121s for an app that was

@@ -7,8 +7,7 @@ import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { openUrlOnCloudSimulatorAsync } from '../../device/cloudSimulator';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
 import { mockDevServer } from '../../runtime/__tests__/fakeDevServer';
-import { openRouteAfterReloadAsync } from '../../runtime/reload/deviceReload';
-import { openUrlOnDeviceAsync } from '../deepLink';
+import { landOnRouteAsync } from '../../runtime/reload/reloadAsync';
 import { resolveDeviceAsync, type NavigateDevice } from '../device';
 import { openRouteAsync } from '../openRoute';
 import { resolveRouteUrlAsync } from '../routeResolution';
@@ -16,10 +15,6 @@ import { resolveRouteUrlAsync } from '../routeResolution';
 vi.mock('../../devLock', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock')>()),
   readDevServerLockAsync: vi.fn(),
-}));
-vi.mock('../deepLink', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../deepLink')>()),
-  openUrlOnDeviceAsync: vi.fn(async () => ({ command: 'open', exitCode: 0 })),
 }));
 vi.mock('../device', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../device')>()),
@@ -52,7 +47,7 @@ function setup(session: FakeEasSession, { serverGo }: { serverGo: boolean }) {
   vi.mocked(readDevServerLockAsync).mockResolvedValue(
     lockInfo({ url: ROUTE.devServerUrl, port: 8081, expoGo: serverGo })
   );
-  mockDevServer([]);
+  mockDevServer([], { manifestOrigin: `https://${ROUTE.tunnelHost}` });
 }
 
 const originalFetch = globalThis.fetch;
@@ -88,11 +83,13 @@ const SESSION = {
   deviceId: 'session-1',
 } as unknown as NavigateDevice;
 
+const openedLink = () => vi.mocked(openUrlOnCloudSimulatorAsync).mock.lastCall?.[0].url;
+
 /** The link that `runtime:reload --route` opens. With no device, the reload did not need one. */
 async function linkAfterReloadAsync(known: NavigateDevice | null, appIds: string[] = []) {
-  const options = { ...ROUTE, platform: 'ios', cloud: false } as never;
-  await openRouteAfterReloadAsync('/project', options, ROUTE.devServerUrl, known, appIds);
-  return vi.mocked(openUrlOnDeviceAsync).mock.lastCall?.[0].url;
+  const options = { platform: 'ios', cloud: false } as never;
+  await landOnRouteAsync('/project', options, known, { ...ROUTE, budgetMs: 0, appIds });
+  return openedLink();
 }
 
 it.each<[string, () => Promise<string | undefined>]>([
@@ -111,7 +108,7 @@ it.each<[string, () => Promise<string | undefined>]>([
     'an open',
     async () => {
       await openRouteAsync('/project', { ...ROUTE, device: SESSION });
-      return vi.mocked(openUrlOnCloudSimulatorAsync).mock.lastCall?.[0].url;
+      return openedLink();
     },
   ],
   ['an open after a reload', () => linkAfterReloadAsync(SESSION)],

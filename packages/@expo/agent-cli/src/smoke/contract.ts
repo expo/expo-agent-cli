@@ -5,7 +5,7 @@ import type { NativeCrashCheck, readNativeCrashesAsync } from '../runtime/native
 import type { ScreenshotResult } from '../device/screenshot';
 import type { AcquireAction, ReleasedDevice } from '../deviceBinding';
 import type { CloudPreference, DeviceBackend } from '../navigate/device';
-import type { ExpoGoProjectOpen, OpenRouteResult } from '../navigate/openRoute';
+import type { OpenRouteResult } from '../navigate/openRoute';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { DevServerDiscovery } from '../runtime/devServer';
@@ -168,13 +168,17 @@ export interface SmokeDeps {
     backend: DeviceBackend | null;
     reason: string | null;
   }>;
-  /** The dev server is passed in so that every phase talks to the same one. */
+  /**
+   * The dev server is passed in so that every phase talks to the same one.
+   * @param route null when the caller named none, so the app stays on its first screen.
+   * @param appReplaced this run just installed the app, so a listed app is the old process.
+   */
   openRoute(
-    route: string,
+    route: string | null,
     devServerUrl: string,
     /** @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it */
     attachBudgetMs: number,
-    expoGoProjectOpen?: ExpoGoProjectOpen
+    appReplaced?: boolean
   ): Promise<OpenRouteResult>;
   /**
    * @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
