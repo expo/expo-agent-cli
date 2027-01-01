@@ -1,6 +1,6 @@
 import Module from 'node:module';
 import path from 'node:path';
-import { afterEach, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 
 import { resetInvokerCache } from './src/utils/invoker';
 
@@ -33,6 +33,26 @@ const realPlatform = process.platform;
 afterEach(() => {
   Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
 });
+
+// A fake pid of a test can be a real process of this computer, so a test signals only what it started.
+const started = new Set<number>();
+const { ChildProcess } = await vi.importActual<typeof import('child_process')>('child_process');
+const childProcess = ChildProcess.prototype as unknown as { spawn(options: object): number };
+const realSpawn = childProcess.spawn;
+childProcess.spawn = function (this: { pid?: number }, options) {
+  const result = realSpawn.call(this, options);
+  if (this.pid != null) started.add(this.pid);
+  return result;
+};
+const realKill = process.kill;
+process.kill = (pid, signal = 'SIGTERM') => {
+  if (signal !== 0 && !started.has(Math.abs(pid))) {
+    throw new Error(
+      `"${expect.getState().currentTestName}" sent ${signal} to process ${pid}, which it did not start.`
+    );
+  }
+  return realKill.call(process, pid, signal);
+};
 
 vi.mock('fs', () => fsMock);
 vi.mock('node:fs', () => fsMock);

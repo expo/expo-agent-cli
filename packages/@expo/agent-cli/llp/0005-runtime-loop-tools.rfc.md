@@ -139,7 +139,7 @@ One device scope decides the app kind, the URL, the launcher choice and the atta
 
 A device-facing URL uses the current tunnel host before the listen address. A dev server that the caller named (`--dev-server-url`, `--port`) skips the tunnel lookup: the URL uses the named address. The lock's `http://127.0.0.1:<port>` serves the CLI's own HTTP calls only.
 
-The host comes from the `Waiting on <url>` line of `.expo/dev/logs/dev-detached.log`. A log older than the lock's `startedAt` belongs to an earlier run. When the log names no tunnel, the dev server's manifest (`launchAsset.url`) may, and its tunnel wins. A tunnel host is used only while its dev server runs; its transport health is not checked.
+The host comes from the `Waiting on <url>` line of `.expo/dev/logs/dev-detached.log`. That log belongs to the run that holds the lock ([[0004-smart-start-and-project-state]] §Daemonization). When the log names no tunnel, the dev server's manifest (`launchAsset.url`) may, and its tunnel wins. A tunnel host is used only while its dev server runs; its transport health is not checked.
 
 `--wait-ready` returns before the tunnel is up. `dev --detach --tunnel` waits up to 20 s for the host and reports `tunnelUrl` (`null` when none came) in `--json` and on `cli:dev_detach`.
 
@@ -164,7 +164,7 @@ Every runtime command asks one question before it does any work: is a dev server
 
 The refusals:
 
-- `NO_DEV_SERVER`, exit 1: nothing answered `GET /json/list` on the dev server the command was going to use. The dev server is probed first, so "no dev server" and "no app on a running dev server" stay two facts.
+- `NO_DEV_SERVER`, exit 1: nothing answered `GET /json/list` on the dev server the command was going to use. The dev server is probed first, so "no dev server" and "no app on a running dev server" stay two facts. Beside a run of this project whose dev server does not answer, the same code names that run, what it does, and the Next command of its phase ([[0004-smart-start-and-project-state]] §Dev-server lock). It names no `dev`, which that run refuses (`dev-detach-outcome-test`).
 - `NO_APP_CONNECTED`, exit 22: the target list was still empty after the reconnect wait. A reloading app is absent from the list for a short time, so a command that needs a debugger target polls an empty list for 3 s ([[0010-agent-conventions]] §An empty target list is inconclusive).
 - `NO_APP_CONNECTED`, exit 1: the dev server lists apps, and none is in the run's scope (§Which app a run reads). Asking again gives the same answer until the app is opened.
 - `APP_NOT_LOADED`, exit 22: an app is attached, and its runtime still answered that no JavaScript bundle ran when the reconnect wait ended (§A loaded app). The two waits share one 3 s budget. The suggested command is `navigate / --<platform>`, which waits for the bundle and restarts nothing. `runtime:eval` does not refuse: it reports a value and makes no claim about the app, and it is the command that can read a runtime with no bundle. It says on stderr that no bundle ran.

@@ -73,45 +73,83 @@ function holdLockAsync(projectRoot: string, port: number, fields: Record<string,
 }
 
 describe('@expo/agent-cli dev --detach', () => {
-  it('retains the Android request for status after stopping its server', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const port = await freePortAsync();
-    const env = { ...detachEnv(projectRoot, port), STUB_EXPO_LISTEN: '1' };
-    const args = [
-      '--android',
-      '--local',
-      '--go',
-      '--port',
-      String(port),
-      '--detach',
-      '--wait-ready',
-    ];
-    try {
-      const started = await executeAgentCliAsync(projectRoot, ['dev', ...args, '--json'], {
-        env,
-        reject: false,
-      });
-      expect(started.exitCode, started.all).toBe(0);
-      expect(
-        JSON.parse(fs.readFileSync(path.join(projectRoot, LAST_REQUEST), 'utf8'))
-      ).toMatchObject({ platform: 'android', port, buildBackend: 'local', runTarget: 'expo-go' });
-      await cleanUpDetachedAsync(projectRoot);
-      const status = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
-        env,
-        reject: false,
-      });
-      expect(status.exitCode, status.all).toBe(0);
-      const report = JSON.parse(status.stdout);
-      expect(report.next.command).toBe(`npx @expo/agent-cli dev ${args.join(' ')}`);
-      expect(report.devServer).toMatchObject({
-        url: `http://127.0.0.1:${port}`,
-        running: false,
-        source: 'last-request',
-      });
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §One dev server per project
+  it.each([
+    { platform: 'android', other: 'ios' },
+    { platform: 'ios', other: 'android' },
+  ])(
+    'keeps the $platform request and its log after its server stops and a dev --$other is refused',
+    async ({ platform, other }) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const port = await freePortAsync();
+      const env = { ...detachEnv(projectRoot, port), STUB_EXPO_LISTEN: '1' };
+      const args = [
+        `--${platform}`,
+        '--local',
+        '--go',
+        '--port',
+        String(port),
+        '--detach',
+        '--wait-ready',
+      ];
+      const busy = net.createServer();
+      await new Promise<void>((resolve) => busy.listen(0, resolve));
+      const busyPort = (busy.address() as net.AddressInfo).port;
+      const request = () => fs.readFileSync(path.join(projectRoot, LAST_REQUEST), 'utf8');
+      try {
+        const started = await executeAgentCliAsync(projectRoot, ['dev', ...args, '--json'], {
+          env,
+          reject: false,
+        });
+        expect(started.exitCode, started.all).toBe(0);
+        const { pid } = JSON.parse(started.stdout);
+        const recorded = request();
+        expect(JSON.parse(recorded)).toMatchObject({
+          platform,
+          port,
+          buildBackend: 'local',
+          runTarget: 'expo-go',
+        });
+        await cleanUpDetachedAsync(projectRoot);
+
+        const refused = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${other}`, '--local', '--port', String(busyPort), '--json'],
+          { env, reject: false }
+        );
+        expect(JSON.parse(refused.stdout).error.code).toBe('PORT_IN_USE');
+        expect(request()).toBe(recorded);
+        const logs = await executeAgentCliAsync(projectRoot, ['dev:logs', '--json'], {
+          reject: false,
+        });
+        expect(JSON.parse(logs.stdout).lines).toContain(`Detached dev run, pid ${pid}.`);
+
+        const status = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+          env,
+          reject: false,
+        });
+        expect(status.exitCode, status.all).toBe(0);
+        const report = JSON.parse(status.stdout);
+        expect(report.next.command).toBe(`npx @expo/agent-cli dev ${args.join(' ')}`);
+        expect(report.devServer).toMatchObject({
+          url: `http://127.0.0.1:${port}`,
+          running: false,
+          source: 'last-request',
+        });
+
+        const next = report.next.command.replace('npx @expo/agent-cli ', '').split(' ');
+        const again = await executeAgentCliAsync(projectRoot, [...next, '--json'], {
+          env,
+          reject: false,
+        });
+        expect(again.exitCode, again.all).toBe(0);
+        expect(JSON.parse(again.stdout)).toMatchObject({ port, alreadyRunning: false });
+      } finally {
+        busy.close();
+        await cleanUpDetachedAsync(projectRoot);
+      }
     }
-  });
+  );
 
   it.each(['foreign', 'hanging'] as const)(
     'refuses a repeat at once beside a %s status endpoint',

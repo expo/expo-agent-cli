@@ -166,7 +166,10 @@ function keptSessionError(
   platform: NativePlatform,
   devCommand: string
 ): CommandError {
-  const row = runningRow({ phase: 'serving', rebuild: 'proven' }, devCommand, { eas: true });
+  const row = runningRow({ phase: 'serving', rebuild: 'proven' }, devCommand, {
+    eas: true,
+    hasLog: true,
+  });
   const error = new CommandError(
     'DEVICE_UNAVAILABLE',
     [

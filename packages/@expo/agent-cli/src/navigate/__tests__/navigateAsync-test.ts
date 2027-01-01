@@ -21,6 +21,7 @@ vi.mock('@expo/config', () => ({
   getConfigFilePaths: () => ({ staticConfigPath: null, dynamicConfigPath: null }),
 }));
 vi.mock('../../devLock', () => ({
+  readDevRunAsync: vi.fn(async () => null),
   readDevServerLockAsync: vi.fn(async () => null),
   readLastLoggedDevServerPort: vi.fn(() => null),
 }));

@@ -100,6 +100,17 @@ export function unansweredPhase<P extends DevRunInfo['phase']>(
   return phase === 'serving' ? 'starting' : (phase as Exclude<P, 'serving'>);
 }
 
+/** The row of a run that does not serve. A run in a terminal has no log for `dev:logs` to show. */
+export function unservedRow<P extends Exclude<RunPhaseName, 'serving'>>(
+  phase: P,
+  hasLog: boolean
+): (typeof RUN_PHASE)[P] {
+  const row = RUN_PHASE[phase];
+  if (hasLog || (phase !== 'planning' && phase !== 'building')) return row;
+  const { command, does, how } = RUN_PHASE.starting;
+  return { ...row, command, does, how };
+}
+
 export function restartCommand(devCommand: string, { eas = false } = {}): string {
   return `${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''} && ${devCommand}`;
 }
@@ -160,9 +171,10 @@ function staleSessionRow(devCommand: string): RunPhase & { command: string; rest
 export function runningRow(
   { phase, rebuild }: { phase: RunningDevServerPhase; rebuild: RebuildNeed },
   devCommand: string,
-  { eas = false } = {}
+  { eas = false, hasLog }: { eas?: boolean; hasLog: boolean }
 ): RunPhase & { restarts?: true } {
-  if (phase !== 'serving' || rebuild === 'none') return RUN_PHASE[phase];
+  if (phase !== 'serving') return unservedRow(phase, hasLog);
+  if (rebuild === 'none') return RUN_PHASE.serving;
   if (eas && rebuild === 'proven') return staleSessionRow(devCommand);
   return rebuild === 'stored' ? storedBuildRow(devCommand) : rebuildRow(devCommand, { eas });
 }

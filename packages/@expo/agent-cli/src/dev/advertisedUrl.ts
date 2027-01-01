@@ -2,7 +2,6 @@
 // The structured `devserver:url` event is in no released SDK yet, so this reads the printed
 // `Waiting on <url>` line. Tunnel health is the Expo CLI's to report, not this file's.
 
-import fs from 'fs';
 import { stripVTControlCharacters } from 'util';
 
 import { readDevServerLockAsync } from '../devLock';
@@ -64,29 +63,13 @@ export function readDevServerLog(lines: string[]): DevServerLogReading {
 export function readDevServerLogSync(
   projectRoot: string,
   { tail = ADVERTISED_LOG_LINES }: { tail?: number } = {}
-): CapturedDevServerLog | null {
+): DevServerLogReading | null {
   const read = readDetachedLogSync(projectRoot, tail);
-  if (read == null) {
-    return null;
-  }
-  return { ...readDevServerLog(read.lines), modifiedAt: modifiedAtSync(read.logFile) };
-}
-
-export interface CapturedDevServerLog extends DevServerLogReading {
-  /** Epoch milliseconds of the log's last write. */
-  modifiedAt: number | null;
-}
-
-function modifiedAtSync(logFile: string): number | null {
-  try {
-    return fs.statSync(logFile).mtimeMs;
-  } catch {
-    return null;
-  }
+  return read && readDevServerLog(read.lines);
 }
 
 export interface DevServerReach {
-  /** Null when nothing captured one, or when the log belongs to an earlier run. */
+  /** Null when nothing captured one. */
   advertised: AdvertisedDevServerUrl | null;
   /** Per the lock. */
   running: boolean;
@@ -101,16 +84,11 @@ export function isTunnelCurrent(reach: DevServerReach): boolean {
   return reach.running && reach.advertised?.hostType === 'tunnel';
 }
 
-/**
- * A log older than the lock is an earlier run's: a dev server started attached leaves the old
- * detached log in place, and its tunnel host would point a device at a stopped dev server.
- */
+/** The log is the lock holder's own (`./logFile`). */
 export function resolveDevServerReach(
-  captured: CapturedDevServerLog | null,
-  lock: { startedAt: string } | null
+  captured: DevServerLogReading | null,
+  running: boolean
 ): DevServerReach {
-  const running = lock != null;
-
   if (captured == null) {
     return {
       advertised: null,
@@ -118,20 +96,6 @@ export function resolveDevServerReach(
       reason: running
         ? 'this dev server was started attached, so nothing captured the URL it printed'
         : 'this project has no detached dev server log',
-    };
-  }
-
-  const lockStartedAt = lock ? Date.parse(lock.startedAt) : NaN;
-  if (
-    Number.isFinite(lockStartedAt) &&
-    captured.modifiedAt != null &&
-    captured.modifiedAt < lockStartedAt
-  ) {
-    return {
-      advertised: null,
-      running,
-      reason:
-        'the captured log was last written before the dev server that is running started, so it belongs to an earlier run',
     };
   }
 
@@ -151,7 +115,7 @@ export async function resolveDevServerReachAsync(
     readDevServerLockAsync(projectRoot),
     Promise.resolve(readDevServerLogSync(projectRoot)),
   ]);
-  const fromLog = resolveDevServerReach(captured, lock);
+  const fromLog = resolveDevServerReach(captured, lock != null);
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
   if (lock == null && devServerUrl != null) {
     const fromServer = await fetchAdvertisedUrlAsync(devServerUrl);

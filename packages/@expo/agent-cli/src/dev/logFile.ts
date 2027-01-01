@@ -171,12 +171,25 @@ export function claimDetachedLog(projectRoot: string, env: NodeJS.ProcessEnv = p
     fs.linkSync(ownLog, link);
     fs.renameSync(link, detachedLogPath(projectRoot));
   } catch {
-    // The run goes on. Its parent reads the own log, and the project's log stays the older one.
+    // The run goes on, and its parent reads the own log.
     try {
       fs.rmSync(link, { force: true });
     } catch {
       // A leftover link is removed with the leftover own logs.
     }
+  }
+}
+
+/**
+ * For a run that names its dev server: an earlier run's log goes, so the project's log is the log
+ * of the run that holds the lock. A run in a terminal has none.
+ */
+export function removeOlderLogSync(projectRoot: string): void {
+  if (runLogFileSync(projectRoot, process.pid) != null) return;
+  try {
+    fs.rmSync(detachedLogPath(projectRoot), { force: true });
+  } catch {
+    // The run goes on.
   }
 }
 

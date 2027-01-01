@@ -5,7 +5,7 @@
 import type { DevRunInfo, DevServerLockInfo } from '../devLock';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
-import { RUN_PHASE } from '../dev/runPhase';
+import { unservedRow } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
@@ -359,10 +359,8 @@ function unservedRunNext(
   if (!ownLock) return null;
   const phase = devServer?.run?.phase ?? ownLock.phase;
   if (phase === 'serving') return null;
-  const row = RUN_PHASE[phase];
-  const prepares = phase === 'planning' || phase === 'building';
-  const { command, does } = prepares && !host.runHasLog(ownLock.pid) ? RUN_PHASE.starting : row;
-  return { ...devNext, command, why: `${row.state(ownLock)}. ${does}` };
+  const { state, command, does } = unservedRow(phase, host.runHasLog(ownLock.pid));
+  return { ...devNext, command, why: `${state(ownLock)}. ${does}` };
 }
 
 /** The `dev` re-run that keeps the saved request's flags and the recovery port. */
