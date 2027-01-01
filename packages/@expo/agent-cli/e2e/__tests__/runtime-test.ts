@@ -248,7 +248,9 @@ describe.concurrent('@expo/agent-cli runtime:errors', () => {
       await fs.writeFile(path.join(registryLock, `pid-${process.pid}-abcdef`), '');
       const recovering = runErrors();
       try {
-        expect(await waitForAsync(() => loaded.answers().includes(1), 10_000)).toBe(true);
+        // The first "bundle:ran" is for the preflight, and the second is for the window.
+        const windowRead = () => loaded.answers().filter((a) => a === 'bundle:ran').length > 1;
+        expect(await waitForAsync(windowRead, 10_000)).toBe(true);
         await delay(1_000);
       } finally {
         await fs.rm(registryLock, { recursive: true });

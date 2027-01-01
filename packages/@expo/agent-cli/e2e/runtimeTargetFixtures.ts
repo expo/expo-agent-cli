@@ -4,7 +4,9 @@ import { runInNewContext } from 'node:vm';
 
 import type { CdpTarget } from '../src/runtime/cdpClient';
 import { makeTarget } from '../src/runtime/__tests__/targetSelectionFixtures';
+import { APP_LOADED_EXPRESSION } from '../src/runtime/appLoaded';
 import { BOOTED_SIMULATOR, bindingFixture } from './__tests__/installedAppStubs';
+import { NO_ANSWER } from './stubDevServer';
 import { expoHomeOf } from './utils';
 
 /** A reloadable app whose protocol socket can identify which device was evaluated. */
@@ -54,6 +56,24 @@ export function appRuntime(
     },
     /** The value of each evaluate, in order. */
     answers: () => [...answers],
+  };
+}
+
+/**
+ * The runtime, without the answers to the bundle question that `answers` refuses. `answers` gets the
+ * number of the bundle question, from 0. The question of the target selector always gets its answer.
+ */
+export function losingAnswers(
+  runtime: ReturnType<typeof appRuntime>,
+  answers: (question: number) => boolean
+) {
+  let question = 0;
+  return {
+    ...runtime,
+    evaluate: (expression: string) =>
+      expression !== APP_LOADED_EXPRESSION || answers(question++)
+        ? runtime.evaluate(expression)
+        : NO_ANSWER,
   };
 }
 

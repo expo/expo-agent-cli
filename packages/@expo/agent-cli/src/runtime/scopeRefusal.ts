@@ -125,7 +125,7 @@ export function appNotLoadedError({
   debuggerTargets,
 }: {
   devServerUrl: string;
-  /** The time since the first "no bundle" answer. Zero when the fact was read one time. */
+  /** How long the command waited for a bundle. */
   waitedMs: number;
   cloud?: boolean;
   platform?: NavigatePlatform;
@@ -137,7 +137,7 @@ export function appNotLoadedError({
     'APP_NOT_LOADED',
     [
       `The app connected to ${devServerUrl} ran no JavaScript bundle.`,
-      `Why: the dev server lists the app's debugger target and the app's runtime answers, but no bundle ran in it${waitedMs > 0 ? `, and none had run ${waitedMs}ms later` : ''}. ${NO_BUNDLE_WHY}`,
+      `Why: the dev server lists the app's debugger target and the app's runtime answered that no bundle ran in it. ${waitedMs}ms later, it had not said that one ran. ${NO_BUNDLE_WHY}`,
       `How: run this command again when the bundle has loaded. "${navigate}" waits for the bundle inside --attach-timeout. ${noBundleRemedy(flags)}`,
     ].join('\n')
   );

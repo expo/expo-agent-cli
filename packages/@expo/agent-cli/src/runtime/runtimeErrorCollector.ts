@@ -7,6 +7,7 @@
 import type CdpMessageType from 'devtools-protocol';
 import { type WebSocket } from 'ws';
 
+import { APP_LOADED_EXPRESSION, appLoadedFromAnswer, type AppLoaded } from './appLoaded';
 import {
   CdpClient,
   RPC_METHOD_NOT_FOUND,
@@ -151,9 +152,6 @@ export interface RuntimeDebuggerCapability {
 export const NO_CDP_DEBUGGER_ANNOUNCEMENT =
   'does not support debugging over the Chrome DevTools Protocol';
 
-/** The expression the capability probe evaluates. Nothing about the app: only "does this answer". */
-const CAPABILITY_EXPRESSION = '1';
-
 /**
  * Collects runtime errors from the running app over a time window, over the debugger protocol.
  *
@@ -168,7 +166,7 @@ export class CdpRuntimeErrorCollector {
   get observation(): RuntimeAppObservation | undefined {
     const app = this.client?.selectedApp;
     if (!app) return undefined;
-    return { ...app, answeredAt: this.capability.blind === false ? this.answeredAt : undefined };
+    return { ...app, answeredAt: this.answeredAt };
   }
 
   /**
@@ -178,6 +176,9 @@ export class CdpRuntimeErrorCollector {
    * a caller that has to qualify an empty window can ask (F52).
    */
   public capability: RuntimeDebuggerCapability = { blind: null, evidence: null };
+
+  /** Whether the app said inside the window that it ran a bundle. Null when it did not say. */
+  public appLoaded: AppLoaded = null;
 
   constructor(private readonly config: CdpRuntimeErrorCollectorConfig) {}
 
@@ -214,6 +215,7 @@ export class CdpRuntimeErrorCollector {
     // Starts as "answers the debugger" and is only ever moved by something the runtime said, so a
     // socket that closes early leaves `null` rather than an unearned verdict in either direction.
     this.capability = { blind: null, evidence: null };
+    this.appLoaded = null;
     const sawEvidence = (blind: boolean, evidence: string) => {
       // The first answer wins, so a later `{}` cannot erase a `-32601`.
       if (this.capability.blind == null || (blind && !this.capability.blind)) {
@@ -261,7 +263,7 @@ export class CdpRuntimeErrorCollector {
           JSON.stringify({
             id: capabilityRequestId,
             method: 'Runtime.evaluate',
-            params: { expression: CAPABILITY_EXPRESSION, returnByValue: true },
+            params: { expression: APP_LOADED_EXPRESSION, returnByValue: true },
           })
         );
 
@@ -299,7 +301,8 @@ export class CdpRuntimeErrorCollector {
             sawEvidence(true, announced);
           }
           if (message.id === capabilityRequestId && capabilityRequestId > 0) {
-            if (!message.error && message.result?.result?.value === 1) this.answeredAt = Date.now();
+            this.appLoaded = appLoadedFromAnswer(message.result?.result?.value);
+            if (this.appLoaded) this.answeredAt = Date.now();
             sawEvidence(
               message.error?.code === RPC_METHOD_NOT_FOUND,
               message.error?.code === RPC_METHOD_NOT_FOUND

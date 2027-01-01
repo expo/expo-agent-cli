@@ -36,7 +36,7 @@ function mockEvaluate(implementation: () => Promise<any>) {
 function mockCollect(implementation: () => Promise<any>) {
   const collectAsync = vi.fn(implementation);
   vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
-    return { collectAsync } as any;
+    return { collectAsync, appLoaded: true } as any;
   });
   return collectAsync;
 }
@@ -415,6 +415,7 @@ describe(runtimeErrorsAsync, () => {
       errors: [],
       runtimeReadable: null,
       runtimeEvidence: null,
+      appLoaded: true,
       devServerLog: {
         read: false,
         logFile: null,
@@ -451,6 +452,7 @@ describe(runtimeErrorsAsync, () => {
 
     expect(console.log).toHaveBeenCalledTimes(1);
     expect(Object.keys(JSON.parse(printed())).sort()).toEqual([
+      'appLoaded',
       'count',
       'devServerLog',
       'devServerUrl',

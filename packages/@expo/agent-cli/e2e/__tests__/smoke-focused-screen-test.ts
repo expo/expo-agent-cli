@@ -1,5 +1,6 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
 // `smoke` names the focused screen of an app that has no path to read.
+import { APP_LOADED_EXPRESSION } from '../../src/runtime/appLoaded';
 import { devToolsHook, routerScreen } from '../../src/runtime/interact/__tests__/fiberTree';
 import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv } from '../utils';
@@ -7,8 +8,8 @@ import { NO_ANSWER, startStubDevServerAsync } from '../stubDevServer';
 import { attachArgs } from './smokeFixtures';
 
 const HOOK = '__REACT_DEVTOOLS_GLOBAL_HOOK__';
-/** What the error window evaluates when it opens. */
-const WINDOW_PROBE = '1';
+/** What the error window evaluates when it opens. The `runtime` phase sends it inside a wrapper. */
+const WINDOW_PROBE = APP_LOADED_EXPRESSION;
 
 const tabs = (focused: string) =>
   devToolsHook([

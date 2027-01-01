@@ -59,11 +59,12 @@ Expo Go for Android has no CDP debugger: `RUNTIME_EVALUATE_UNSUPPORTED` (§Andro
 
 `runtime:errors` collects `Runtime.exceptionThrown` and `console.error` over a window. Both are required: React Native reports a thrown error through the console path, as one string with the error's own frames. The CLI takes the project's frames from that string and symbolicates them through the dev server's `POST /symbolicate`. Symbolication is not a precondition: a frame it cannot map keeps its bundle location, printed without the query string.
 
-| Case                                                                    | Exit |
-| ----------------------------------------------------------------------- | ---- |
-| No `--fail-on-error`                                                    | 0    |
-| `--fail-on-error`, one error or more                                    | 20   |
-| `--fail-on-error`, a runtime that cannot answer, no dev-server log read | 22   |
+| Case                                                                           | Exit |
+| ------------------------------------------------------------------------------ | ---- |
+| No `--fail-on-error`                                                           | 0    |
+| `--fail-on-error`, one error or more                                           | 20   |
+| `--fail-on-error`, a runtime that cannot answer, no dev-server log read        | 22   |
+| `--fail-on-error`, an app that did not say that its bundle ran (§A loaded app) | 22   |
 
 An empty window means that nothing happened while the CLI watched, not that the app is healthy. Only `runtime:errors` has `--fail-on-error`; a report on the app does not gate on itself ([[0010-agent-conventions]] §Exit codes).
 
@@ -272,7 +273,9 @@ The runtime gives one of three answers. Only the second answer changes a verdict
 | no bundle ran | attached, not loaded      | the command waits, then exits 22 |
 | cannot ask    | the command does not know | none: the command does not wait  |
 
-"Cannot ask" is each of these: no own target that reloads natively; a debugger socket that refuses the connection or sends no answer; a runtime with no debugger (`-32601`, as Expo Go for Android has); an answer that is not one of the two expected values. Such a runtime gets the verdicts that it gets without the question.
+"Cannot ask" is each of these: no own target that reloads natively; a debugger socket that refuses the connection or sends no answer; a runtime with no debugger (`-32601`, as Expo Go for Android has); an answer that is not one of the two expected values. Such a runtime gets the verdicts that it gets without the question, with one exception: `runtime:errors --fail-on-error` passes an empty window only when the app said that a bundle ran.
+
+No answer is not "a bundle ran". A later question with no answer does not take back an earlier "no bundle ran", so the wait goes on, and at its end the command exits 22. When the app left the target list before that end, a `runtime:*` command says that no app is connected. An app that gave no answer before the error window gets the same question inside it. `--json` has `appLoaded`: `true`, `false`, or `null` when the app did not say.
 
 States of a development build on an iOS simulator [observed, 2026-11-18]:
 
@@ -306,6 +309,9 @@ Contracts:
 | `runtime:eval` evaluates in an attached app that ran no bundle, exits as the expression decides, and says on stderr that no bundle ran.                                                                                                      | same file, "runtime:eval evaluates in an app that ran no bundle, and says so"                                                                                                                                                     |
 | `navigate` does not stop and reopen an Android app that ran no bundle, also when the app leaves the target list before the wait ends: a stop discards the load in progress.                                                                  | `e2e/__tests__/navigate-target-selection-test.ts` "does not stop an Android app that ran no bundle"                                                                                                                               |
 | `runtime:stop` stops an attached app that ran no bundle.                                                                                                                                                                                     | `e2e/__tests__/runtime-preflight-test.ts` "runtime:stop stops an app that ran no bundle"                                                                                                                                          |
+| `runtime:errors --fail-on-error` exits 0 only for an app that said inside the window that its bundle ran. A runtime with no debugger is §Android.                                                                                            | same file, "--fail-on-error exits … for an app that …"                                                                                                                                                                            |
+| A question with no answer does not take back an earlier "no bundle ran".                                                                                                                                                                     | same file, "--fail-on-error exits 22 for an app that says that no bundle ran, and then nothing"; `e2e/__tests__/navigate-test.ts` "exits 22 when no bundle ran inside the attach wait (ios, then no answer)"                      |
+| A `runtime:*` command says that no app is connected when an app that ran no bundle quits inside the wait.                                                                                                                                    | same file, "says that no app is connected when the empty app quits"                                                                                                                                                               |
 | A reader command continues when the bundle runs inside the reconnect wait.                                                                                                                                                                   | same file, "waits for a bundle that runs inside the wait"                                                                                                                                                                         |
 | `navigate` exits 22 with `attached: true`, `appLoaded: false` and no follow-ups when no bundle ran inside the attach wait, with and without a launcher open. The text result has the line `App attached, not loaded`.                        | `e2e/__tests__/navigate-test.ts` "exits 22 when no bundle ran inside the attach wait", "prints the App line as attached, not loaded"                                                                                              |
 | `navigate` waits inside `--attach-timeout` and exits 0 when the bundle runs.                                                                                                                                                                 | same file, "waits inside --attach-timeout and exits 0 when the bundle runs"                                                                                                                                                       |
@@ -324,6 +330,7 @@ Rejected:
 
 - Attached includes the bundle. `smoke` boots a device and opens an app when nothing is attached, and both `navigate` recoveries fire on the same count. An app that loads would look like no app.
 - `RN$isRuntimeReady()` as the question. It answers `false` after a crash at module top level, so `runtime:errors` would refuse an app whose crash it can report.
+- A longer question near the deadline. A runtime can always be slower than the limit.
 - "Cannot ask" counts as not loaded. Expo Go for Android always answers `-32601`, and a stale target would cost each command its full wait.
 - A reader refuses at once. Each reload has an empty runtime for about 165 ms [observed].
 - One answer from all own targets. A read command reads one target, so the fact must be about that target.

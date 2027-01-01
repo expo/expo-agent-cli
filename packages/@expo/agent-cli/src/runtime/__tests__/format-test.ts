@@ -193,6 +193,7 @@ describe(runtimeErrorsToJson, () => {
       errors,
       runtimeReadable: null,
       runtimeEvidence: null,
+      appLoaded: null,
       devServerLog: {
         read: false,
         logFile: null,

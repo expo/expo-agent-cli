@@ -17,7 +17,7 @@ import path from 'node:path';
 import { digestOf } from '../../src/devLock/address';
 import { hostPlatform } from '../../src/smoke/suggest';
 import { canonicalizeExistingPath } from '../../src/utils/dir';
-import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, expoGoRuntimeTarget, losingAnswers } from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
   expoHomeOf,
@@ -273,10 +273,11 @@ describe('a dev server whose app ran no bundle', () => {
   async function runOnAsync(
     platform: Platform,
     argv: string[],
-    runtime: ReturnType<typeof appRuntime>
+    runtime: ReturnType<typeof appRuntime>,
+    { quits = () => false }: { quits?: () => boolean } = {}
   ) {
     const stub = await startStubDevServerAsync({
-      targets: [expoGoRuntimeTarget(platform)],
+      targets: () => (quits() ? [] : [expoGoRuntimeTarget(platform)]),
       inspectorEvaluate: runtime.evaluate,
     });
     try {
@@ -314,6 +315,21 @@ describe('a dev server whose app ran no bundle', () => {
     expect(error.suggestedCommand).toBe(`npx @expo/agent-cli navigate / --${platform}`);
   });
 
+  it.concurrent.each([
+    [errors![0], 'android', errors![1]] as const,
+    [tree![0], 'ios', tree![1]] as const,
+    [evaluate![0], 'ios', evaluate![1]] as const,
+  ])('%s says that no app is connected when the empty app quits (--%s)', async (...row) => {
+    const [, platform, argv] = row;
+    const runtime = appRuntime({});
+    const quits = () => runtime.answers().includes('bundle:none');
+    const result = await runOnAsync(platform, argv, runtime, { quits });
+
+    expect(result.exitCode, result.all).toBe(22);
+    expect(JSON.parse(result.stdout).error.code).toBe('NO_APP_CONNECTED');
+    expect(result.stderr).not.toContain('ran no JavaScript bundle');
+  });
+
   // `runtime:eval` reports a value and makes no claim about the app, so it reads the empty runtime.
   it.each(['ios', 'android'] as const)(
     'runtime:eval evaluates in an app that ran no bundle, and says so (--%s)',
@@ -336,6 +352,47 @@ describe('a dev server whose app ran no bundle', () => {
 
       expect(result.exitCode, result.all).toBe(0);
       expect(JSON.parse(result.stdout).value).toBe('function');
+    }
+  );
+
+  // ENG-30853. The gate passes only an app that said that its bundle ran. Question 0 is the one that
+  // comes before the window.
+  it.concurrent.each([
+    {
+      app: 'says that no bundle ran, and then nothing',
+      platform: 'ios',
+      runtime: losingAnswers(appRuntime({}), (question) => question === 0),
+      exitCode: 22,
+      output: { error: { code: 'APP_NOT_LOADED' } },
+    },
+    {
+      app: 'says only inside the window that no bundle ran',
+      platform: 'android',
+      runtime: losingAnswers(appRuntime({}), (question) => question > 0),
+      exitCode: 22,
+      output: { count: 0, appLoaded: false },
+    },
+    {
+      app: 'says nothing',
+      platform: 'ios',
+      runtime: losingAnswers(appRuntime({}), () => false),
+      exitCode: 22,
+      output: { count: 0, appLoaded: null },
+    },
+    {
+      app: 'says only inside the window that its bundle ran',
+      platform: 'android',
+      runtime: losingAnswers(appRuntime({ __r() {} }), (question) => question > 0),
+      exitCode: 0,
+      output: { count: 0, appLoaded: true },
+    },
+  ] as const)(
+    '--fail-on-error exits $exitCode for an app that $app (--$platform)',
+    async ({ platform, runtime, exitCode, output }) => {
+      const result = await runOnAsync(platform, failOnError[1], runtime);
+
+      expect(result.exitCode, result.all).toBe(exitCode);
+      expect(JSON.parse(result.stdout)).toMatchObject(output);
     }
   );
 

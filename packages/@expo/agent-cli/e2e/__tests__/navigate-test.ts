@@ -10,7 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { devClientConnectUrl } from '../../src/navigate/connectUrl';
-import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
+import {
+  appRuntime,
+  expoGoRuntimeTarget,
+  losingAnswers,
+  runtimeTarget,
+} from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
   holdDevLockAsync,
@@ -549,8 +554,12 @@ describe.concurrent('the bundle of the attached app', () => {
       { name: 'ios', platform: 'ios' as const, launcher: false },
       { name: 'android', platform: 'android' as const, launcher: false },
       { name: 'ios, after a launcher open', platform: 'ios' as const, launcher: true },
+      { name: 'ios, then no answer', platform: 'ios' as const, launcher: false, answers: 1 },
     ])('exits 22 when no bundle ran inside the attach wait ($name)', async (row) => {
-      const noBundle = appRuntime({});
+      const noBundle = losingAnswers(
+        appRuntime({}),
+        (question) => question < (row.answers ?? Infinity)
+      );
       const { result, openedUrls } = await navigateAsync(
         row.launcher
           ? {
