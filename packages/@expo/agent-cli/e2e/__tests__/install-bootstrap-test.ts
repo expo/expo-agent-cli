@@ -364,22 +364,26 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
     expect(calls().map(({ args }) => args)).toEqual([['install', '--json', '--verbose']]);
   });
 
-  it.each([[['expo-sqlite']], [['--check']], [['--fix']], [['--npm', '--', '--verbose']]])(
-    `should refuse %j, which needs expo install, and name the bare install`,
-    async (args) => {
-      const { projectRoot, env, calls } = await setupUninstalledProjectAsync();
+  // A package after `--` would go to the package.json of the workspace root.
+  it.each([
+    [['expo-sqlite']],
+    [['--check']],
+    [['--fix']],
+    [['--npm', '--', '--verbose']],
+    [['--', '--verbose', 'expo-sqlite']],
+  ])(`should refuse %j, which needs expo install, and name the bare install`, async (args) => {
+    const { projectRoot, env, calls } = await setupUninstalledProjectAsync();
 
-      const result = await executeAgentCliAsync(projectRoot, ['install', '--json', ...args], {
-        env,
-        reject: false,
-      });
+    const result = await executeAgentCliAsync(projectRoot, ['install', '--json', ...args], {
+      env,
+      reject: false,
+    });
 
-      expect(result.exitCode).toBe(1);
-      expect(JSON.parse(result.stdout).error).toMatchObject({
-        code: 'DEPENDENCIES_NOT_INSTALLED',
-        suggestedCommand: INSTALL_DEPENDENCIES_COMMAND,
-      });
-      expect(calls()).toEqual([]);
-    }
-  );
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'DEPENDENCIES_NOT_INSTALLED',
+      suggestedCommand: INSTALL_DEPENDENCIES_COMMAND,
+    });
+    expect(calls()).toEqual([]);
+  });
 });

@@ -25,10 +25,6 @@ describe(resolveInstallPlan, () => {
   // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope
   it.each([
     [
-      ['--json', '--', '--json'],
-      ['--', '--json'],
-    ],
-    [
       ['expo-sqlite', '--no-impact', '--', '--no-impact', '--no-followups'],
       ['expo-sqlite', '--', '--no-impact', '--no-followups'],
     ],

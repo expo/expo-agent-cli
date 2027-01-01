@@ -83,7 +83,7 @@ function stillUnresolvedError(command: string, cwd: string, missing: string[]): 
     'DEPENDENCIES_NOT_INSTALLED',
     [
       `"${command}" exited 0 in ${cwd}, but no node_modules of this project or a directory above it holds ${names}, so its dependencies are not installed.`,
-      `Why: what that install installed does not include ${names}, for example a workspace that does not list this package.`,
+      `Why: what that install installed does not include ${names}, for example because of a flag such as --omit=dev, or a workspace that does not list this package.`,
       `How: install this project with its package manager directly, and check that package.json and the lockfile list ${names}.`,
     ].join('\n')
   );
