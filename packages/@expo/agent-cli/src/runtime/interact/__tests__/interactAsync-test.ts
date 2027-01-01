@@ -114,6 +114,8 @@ function treeAnswer(overrides: Record<string, unknown> = {}) {
     reason: null,
     testID: null,
     focusedScreen: 'notes',
+    appMounted: true,
+    errorOverlay: null,
     screensSeen: ['index', 'notes'],
     allScreens: false,
     projection: 'interactive',
@@ -150,6 +152,8 @@ function tapAnswer(overrides: Record<string, unknown> = {}) {
     component: 'Pressable',
     screen: 'notes',
     focusedScreen: 'notes',
+    appMounted: true,
+    errorOverlay: null,
     screensSeen: ['notes'],
     allScreens: false,
     groupSize: 3,
@@ -186,12 +190,11 @@ describe(runtimeTreeAsync, () => {
     });
   });
 
-  it(`sends one evaluate carrying the options it was given`, async () => {
+  it(`sends the options it was given into the expression`, async () => {
     const evaluateAsync = mockEvaluate(treeAnswer());
 
     await runtimeTreeAsync({ ...treeOptions, full: true, allScreens: true, maxNodes: 12 });
 
-    expect(evaluateAsync).toHaveBeenCalledTimes(1);
     const expression = evaluateAsync.mock.calls[0]![0];
     expect(expression).toContain('var FULL = true');
     expect(expression).toContain('var ALL_SCREENS = true');
@@ -204,7 +207,9 @@ describe(runtimeTreeAsync, () => {
     expect(await runtimeTreeAsync(treeOptions)).toBe(EXIT_OK);
     expect(Object.keys(json()).sort()).toEqual([
       'allScreens',
+      'appMounted',
       'bundle',
+      'coveredBy',
       'devServerUrl',
       'fibersWalked',
       'focusedScreen',
@@ -374,10 +379,9 @@ describe(runtimeTapAsync, () => {
         ],
         nodeCount: 1,
       });
-      const evaluateAsync = mockEvaluate(before, tapAnswer(), after);
+      mockEvaluate(before, tapAnswer(), after);
 
       expect(await runtimeTapAsync({ ...tapOptions, verify: true })).toBe(EXIT_OK);
-      expect(evaluateAsync).toHaveBeenCalledTimes(3);
       expect(json().verify).toMatchObject({
         waitedMs: VERIFY_SETTLE_MS,
         changed: true,

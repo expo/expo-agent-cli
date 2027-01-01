@@ -4,6 +4,8 @@ import { SHOWN_SCREEN_EXPRESSION } from './interact/expression';
 interface Answer {
   /** The name of the focused screen in its own navigator, as in `runtime:tree`. */
   focused: string | null;
+  /** The first line of the log that LogBox shows in front of the app, or null. */
+  errorOverlay: string | null;
   /** Identifies the JavaScript runtime that answered. */
   bundleStart: number | null;
 }
@@ -39,6 +41,11 @@ export function isBlank(screen: ShownScreen): boolean {
   return screen.shows === 'nothing' || (screen.shows === 'route' && screen.rendered === 'nothing');
 }
 
+/** Whether an error removed the tree of the app. A layout that has no view yet still has its tree. */
+export function hasLostTree(screen: ShownScreen): boolean {
+  return screen.shows === 'nothing' && screen.errorOverlay != null;
+}
+
 /** Ask the app once. Null when the app gave no answer. */
 export async function readShownScreenAsync(
   evaluateAsync: (expression: string) => Promise<unknown>
@@ -56,6 +63,7 @@ function shownScreenFromAnswer(answer: unknown): ShownScreen | null {
   }
   const told: Answer = {
     focused: typeof value.focused === 'string' ? value.focused : null,
+    errorOverlay: typeof value.errorOverlay === 'string' ? value.errorOverlay : null,
     bundleStart: typeof value.bundleStart === 'number' ? value.bundleStart : null,
   };
   switch (value.shows) {

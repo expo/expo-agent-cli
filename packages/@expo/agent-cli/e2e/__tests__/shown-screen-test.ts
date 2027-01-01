@@ -142,7 +142,7 @@ describe.each(['local-ios', 'local-android'] as const)('an app on %s', (backend)
     ['smoke', SMOKE],
     ['runtime:reload', ['runtime:reload', '--method', 'device']],
   ])('%s does not pass an app with no view', async (command, args) => {
-    const globals = appWith(() => [logBoxRoot]);
+    const globals = appWith(() => [logBoxRoot(-1)]);
     await using app = await deviceAppAsync(backend, { attached: true, globals });
     const result = await app.runAsync(...args, ...(command === 'smoke' ? ['--no-reload'] : []));
 

@@ -17,6 +17,7 @@ export interface TouchRoute {
 
 // Named args, so that `src/lint/foreignFlags.ts` sees each option.
 const PRESS_ARGS = ['press', '@eN', '--settle'];
+const SNAPSHOT_ARGS = ['snapshot', '-i'];
 
 /** The route on an EAS session, whose device `simulator:exec` picks. */
 export function easTouchRoute(appId: string | null): TouchRoute {
@@ -31,15 +32,30 @@ export function touchRoute({ device, appId }: TouchTarget): TouchRoute {
   if (device?.backend === 'cloud') {
     return easTouchRoute(appId);
   }
-  const openArgs = ['open', appId ?? '<app-id>'];
-  if (device?.backend === 'local-ios') {
-    openArgs.push('--udid', device.udid);
-  } else if (device?.backend === 'local-android') {
-    openArgs.push('--serial', device.serial);
-  }
-  return { open: localCommand(openArgs), press: localCommand(PRESS_ARGS) };
+  return {
+    open: localCommand(['open', appId ?? '<app-id>'], device),
+    press: localCommand(PRESS_ARGS),
+  };
 }
 
-function localCommand(controllerArgs: string[]): string {
-  return shellLine(['npx', AGENT_DEVICE_SPEC, ...controllerArgs]);
+/**
+ * The command that shows what is in front of the app. Null when the device is not known. On an EAS
+ * session it also prints a ref for each button. Not `open`: that command can start the app again,
+ * and the dialog goes away with the app.
+ */
+export function readDialogCommand(device: SelectedDevice | null): string | null {
+  if (device == null) return null;
+  return device.backend === 'cloud'
+    ? cloudExecCommand(SNAPSHOT_ARGS)
+    : localCommand(['alert', 'get'], device);
+}
+
+function localCommand(controllerArgs: string[], device: SelectedDevice | null = null): string {
+  const args = [...controllerArgs];
+  if (device?.backend === 'local-ios') {
+    args.push('--udid', device.udid);
+  } else if (device?.backend === 'local-android') {
+    args.push('--serial', device.serial);
+  }
+  return shellLine(['npx', AGENT_DEVICE_SPEC, ...args]);
 }

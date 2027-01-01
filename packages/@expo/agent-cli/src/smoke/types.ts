@@ -7,6 +7,7 @@ import type { AcquireAction } from '../deviceBinding';
 import type { FollowUp } from '../followups';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import type { BundleCheckJson } from '../runtime/bundleCheck';
+import type { ScreenCover } from '../runtime/interact/screenCover';
 import type { TargetReloadOutcome } from '../runtime/reload/attempt';
 import type { DevServerSource } from '../runtime/devServer';
 import type { RuntimeErrorRecord } from '../runtime/runtimeErrorCollector';
@@ -145,6 +146,8 @@ export interface SmokeResultJson {
   routeShown: boolean | null;
   /** The route that the app shows, with its query, or null when the app did not tell one. */
   screen: string | null;
+  /** What is in front of the app. A cover stops a pass (llp/0018 §What covers the app). */
+  coveredBy: ScreenCover;
   reload: SmokeReloadJson;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;

@@ -7,6 +7,7 @@ import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoa
 import { NO_BUNDLE_STATES, REFUSED_QUESTION_WHY } from '../../runtime/appLoadedText';
 import { CdpClient, isMethodNotFoundError } from '../../runtime/cdpClient';
 import { probeDevServerAsync } from '../../runtime/devServer';
+import { readScreenCoverAsync } from '../../runtime/interact/screenCover';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
@@ -215,6 +216,14 @@ async function evaluate(
       reason: null,
       readShownScreen: () =>
         readShownScreenAsync((expression) => evaluateOrNothing(answered, expression)),
+      readCover: (errorOverlay) =>
+        readScreenCoverAsync({
+          client: answered,
+          device: targetSelection.device,
+          projectRoot: ctx.projectRoot,
+          errorOverlay,
+          lookForDialog: true,
+        }),
     };
   } catch (error: unknown) {
     if (isMethodNotFoundError(error)) {

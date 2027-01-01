@@ -3,6 +3,7 @@
 
 import type { ScreenshotResult } from '../../device/screenshot';
 import type { OpenRouteResult } from '../../navigate/openRoute';
+import { notAsked } from '../../navigate/showRoute';
 import type { BundleCheckResult } from '../../runtime/bundleCheck';
 import type { DevServerDiscovery } from '../../runtime/devServer';
 import type { RuntimeErrorRecord } from '../../runtime/runtimeErrorCollector';
@@ -96,7 +97,7 @@ export function opened({
       alert: null,
       reason: 'this run did not wait for the app to attach',
     },
-    shown: { shown: null, screen: null, reason: 'this run did not wait for the app' },
+    shown: notAsked('this run did not wait for the app'),
     ...overrides,
   };
 }

@@ -50,6 +50,8 @@ export const runtimeTypeHelp: CommandHelp = {
       'component',
       'screen',
       'focusedScreen',
+      'coveredBy',
+      'appMounted',
       'screensSeen',
       'allScreens',
       'groupSize',

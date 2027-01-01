@@ -16,6 +16,7 @@ import { smokeCommand, statedSmokePlatform } from '../../smoke/suggest';
 import type { BundleCheckJson } from '../bundleCheck';
 import { describeManifestFailure } from '../manifestFailure';
 import { wrapUntrustedAppOutput } from '../untrusted';
+import { coverWords, UNTRUSTED_COVER_FIELDS, type ScreenCover } from './screenCover';
 import { easTouchRoute, touchRoute, type TouchTarget } from './touchRoute';
 import type {
   RuntimeTapJson,
@@ -27,7 +28,13 @@ import type {
 } from './types';
 
 /** Fields of a tree report that hold app-originated content. */
-export const UNTRUSTED_TREE_FIELDS = ['nodes', 'matches', 'focusedScreen', 'screensSeen'];
+export const UNTRUSTED_TREE_FIELDS = [
+  'nodes',
+  'matches',
+  'focusedScreen',
+  'screensSeen',
+  ...UNTRUSTED_COVER_FIELDS,
+];
 
 /** Fields of a tap or type report that hold app-originated content. */
 export const UNTRUSTED_CALL_FIELDS = [
@@ -39,6 +46,7 @@ export const UNTRUSTED_CALL_FIELDS = [
   'screensSeen',
   'threw',
   'verify',
+  ...UNTRUSTED_COVER_FIELDS,
 ];
 
 /** A testID that a shell passes through as one word, so it needs no quoting on a command line. */
@@ -56,12 +64,30 @@ function quoted(testID: string): string {
   return PLAIN_TESTID.test(testID) ? testID : JSON.stringify(testID);
 }
 
+const NO_APP_TREE =
+  'Scope: nothing, because React has no tree of the app: the app did not render yet, or an uncaught error removed the tree.';
+
+/** The lines that say what is in front of the app. */
+function coverLines({ coveredBy }: { coveredBy: ScreenCover }): string[] {
+  return coveredBy.kind === 'unknown' ? [] : [`Covered: ${coveredBy.reason}.`];
+}
+
+/** The lines of a fenced block, below the words of what is in front of the app. */
+function withCoverWords({ coveredBy }: { coveredBy: ScreenCover }, body: string[]): string {
+  const words = coverWords(coveredBy);
+  return (words == null ? body : [words, '', ...body]).join('\n');
+}
+
 /** One sentence naming what the walk was scoped to, which is never left implicit. */
 function scopeLine(report: {
   allScreens: boolean;
+  appMounted: boolean | null;
   focusedScreen: string | null;
   screensSeen: string[];
 }): string {
+  if (report.appMounted === false) {
+    return NO_APP_TREE;
+  }
   if (report.allScreens) {
     return `Scope: every screen that is mounted (--all-screens), which is ${
       report.screensSeen.length || 'an unknown number of'
@@ -151,7 +177,12 @@ export function formatTree(report: RuntimeTreeJson): string {
       `${report.matched} element(s) carry the testID (dev server ${report.devServerUrl}).`
     );
   }
-  header.push(scopeLine(report));
+  header.push(scopeLine(report), ...coverLines(report));
+  if (report.coveredBy.kind === 'unknown' && report.coveredBy.command && report.testID == null) {
+    header.push(
+      `A native dialog, a sheet or a picker is not in this tree. To look for a dialog, run "${report.coveredBy.command}".`
+    );
+  }
   if (report.truncated) {
     // The pre-truncation total, and then what came back — in that order, and each named for what it
     // is. `kept 42` above `the first 4` was one run described twice (F74).
@@ -171,7 +202,7 @@ export function formatTree(report: RuntimeTreeJson): string {
   }
   if (report.nodes.length) {
     body.push(...report.nodes.map(nodeLine));
-  } else if (report.testID == null) {
+  } else if (report.testID == null && report.appMounted !== false) {
     body.push(
       `  (nothing) — no element on this screen carries a handler or a testID. An app with no testIDs cannot be driven by testID; add them, or read the whole projection with --all.`
     );
@@ -179,7 +210,7 @@ export function formatTree(report: RuntimeTreeJson): string {
     body.push(`  (nothing)`);
   }
 
-  return [...header, wrapUntrustedAppOutput(body.join('\n'))].join('\n');
+  return [...header, wrapUntrustedAppOutput(withCoverWords(report, body))].join('\n');
 }
 
 /** The line that says what an interaction found, for both tap and type. */
@@ -204,7 +235,8 @@ export function formatTap(report: RuntimeTapJson): string {
     return [
       `Nothing was tapped (dev server ${report.devServerUrl}).`,
       scopeLine(report),
-      wrapUntrustedAppOutput(candidateBlock(report)),
+      ...coverLines(report),
+      wrapUntrustedAppOutput(withCoverWords(report, [candidateBlock(report)])),
     ].join('\n');
   }
 
@@ -222,17 +254,25 @@ export function formatTap(report: RuntimeTapJson): string {
       `Forced: the app reports this element disabled (${report.disabledOn} on ${report.disabledComponent}), so a user could not have pressed it.`
     );
   }
-  lines.push(toggled ? TOGGLE_CAVEAT : CALL_CAVEAT);
+  lines.push(toggled ? TOGGLE_CAVEAT : CALL_CAVEAT, ...coverLines(report));
+  const { kind, reason, command } = report.coveredBy;
+  if (report.verify && report.appMounted === false) {
+    lines.push(NO_APP_TREE);
+  } else if (report.verify && kind === 'unknown') {
+    lines.push(
+      `${capitalize(reason)}.${command == null ? '' : ` To look for a dialog, run "${command}".`}`
+    );
+  }
 
   const body = [foundLine(report)];
   if (report.threw) {
     body.push('', report.threw.text, ...(report.threw.stack ? [report.threw.stack] : []));
   }
   if (report.verify) {
-    body.push('', ...verifyLines(report.verify));
+    body.push('', ...verifyLines(report.verify, { covered: kind !== 'unknown' }));
   }
 
-  return [...lines, wrapUntrustedAppOutput(body.join('\n'))].join('\n');
+  return [...lines, wrapUntrustedAppOutput(withCoverWords(report, body))].join('\n');
 }
 
 /** The human report of `@expo/agent-cli runtime:type`. */
@@ -241,7 +281,8 @@ export function formatType(report: RuntimeTypeJson): string {
     return [
       `Nothing was typed (dev server ${report.devServerUrl}).`,
       scopeLine(report),
-      wrapUntrustedAppOutput(candidateBlock(report)),
+      ...coverLines(report),
+      wrapUntrustedAppOutput(withCoverWords(report, [candidateBlock(report)])),
     ].join('\n');
   }
 
@@ -260,14 +301,15 @@ export function formatType(report: RuntimeTypeJson): string {
     );
   }
   lines.push(
-    `${CALL_CAVEAT} The input was never focused, and no keystroke was delivered — the app's onChangeText ran with this string.`
+    `${CALL_CAVEAT} The input was never focused, and no keystroke was delivered — the app's onChangeText ran with this string.`,
+    ...coverLines(report)
   );
 
   const body = [foundLine(report)];
   if (report.threw) {
     body.push('', report.threw.text, ...(report.threw.stack ? [report.threw.stack] : []));
   }
-  return [...lines, wrapUntrustedAppOutput(body.join('\n'))].join('\n');
+  return [...lines, wrapUntrustedAppOutput(withCoverWords(report, body))].join('\n');
 }
 
 /** What the app carries under this testID, for a run that acted on none of it. */
@@ -287,10 +329,13 @@ function candidateBlock(report: RuntimeTapJson | RuntimeTypeJson): string {
 }
 
 /** What `--verify` saw, as lines of the report. */
-function verifyLines(verify: TapVerifyJson): string[] {
+function verifyLines(verify: TapVerifyJson, { covered }: { covered: boolean }): string[] {
   if (!verify.changed) {
+    const unchanged = `Verified after ${verify.waitedMs}ms: no element, text, switch value or row order changed.`;
     return [
-      `Verified after ${verify.waitedMs}ms: no element, text, switch value or row order changed. The handler ran; whatever it did is not in this comparison — it may have been a change to another prop, such as disabled, a network call, a navigation this walk cannot see, or nothing at all.`,
+      covered
+        ? unchanged
+        : `${unchanged} The handler ran; whatever it did is not in this comparison — it may have been a change to another prop, such as disabled, a network call, a navigation this walk cannot see, or nothing at all.`,
     ];
   }
   const lines = [`Verified after ${verify.waitedMs}ms, and the screen changed:`];
@@ -335,6 +380,28 @@ function allScreensClause(report: RuntimeTapJson | RuntimeTypeJson): string {
     return ` The whole tree was searched — focus could not be determined — so this testID is not mounted anywhere.`;
   }
   return ` Only the focused screen (${report.focusedScreen}) was searched: an app keeps its other screens mounted, and --all-screens searches those too.`;
+}
+
+/** What, why and how for a testID that is not there because the app has an error, or null. */
+export function explainAppError(
+  report: Pick<RuntimeTreeJson, 'coveredBy' | 'appMounted' | 'devServerUrl' | 'testID'>,
+  nothing: string
+): InteractFailure | null {
+  const overlay = report.coveredBy.kind === 'error-overlay';
+  if (!overlay && report.appMounted !== false) {
+    return null;
+  }
+  const errors = `${PROGRAM_PREFIX} runtime:errors`;
+  return {
+    message: [
+      `No element carrying the testID ${report.testID} was found, so ${nothing} (dev server ${report.devServerUrl}).`,
+      overlay
+        ? `Why: ${report.coveredBy.reason}. The error can be the reason that the element is not there. Its message is in the report above, fenced as app output.`
+        : 'Why: React has no tree of the app. The app did not render yet, or an uncaught error removed the tree.',
+      `How: run "${errors}" for the error and its stack. Fix it, run "${PROGRAM_PREFIX} runtime:reload", then run this again.`,
+    ].join('\n'),
+    suggestedCommand: errors,
+  };
 }
 
 /** What, why and how for a `runtime:tap` that called nothing, or whose handler threw. */
@@ -408,14 +475,16 @@ function explainFailure(
 
   switch (report.reason) {
     case 'no-match':
-      return {
-        message: [
-          `No element carrying the testID ${report.testID} was found, so ${nothing(false)} (dev server ${report.devServerUrl}).`,
-          `Why: this walks the app's own component tree and matches on the testID prop as written in the JSX, so an element with no testID cannot be addressed at all.${allScreensClause(report)}`,
-          `How: run "${PROGRAM_PREFIX} runtime:tree" for the testIDs this screen is carrying${report.allScreens ? '' : `, or "${PROGRAM_PREFIX} runtime:tree --all-screens" for every mounted screen`}. If the element has no testID, add one.`,
-        ].join('\n'),
-        suggestedCommand: `${PROGRAM_PREFIX} runtime:tree`,
-      };
+      return (
+        explainAppError(report, nothing(false)) ?? {
+          message: [
+            `No element carrying the testID ${report.testID} was found, so ${nothing(false)} (dev server ${report.devServerUrl}).`,
+            `Why: this walks the app's own component tree and matches on the testID prop as written in the JSX, so an element with no testID cannot be addressed at all.${allScreensClause(report)}`,
+            `How: run "${PROGRAM_PREFIX} runtime:tree" for the testIDs this screen is carrying${report.allScreens ? '' : `, or "${PROGRAM_PREFIX} runtime:tree --all-screens" for every mounted screen`}. If the element has no testID, add one.`,
+          ].join('\n'),
+          suggestedCommand: `${PROGRAM_PREFIX} runtime:tree`,
+        }
+      );
     case 'ambiguous':
       return {
         message: [

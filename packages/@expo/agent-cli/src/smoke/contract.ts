@@ -12,6 +12,7 @@ import type { RouteCheckJson } from '../navigate/routeCheck';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { DevServerDiscovery } from '../runtime/devServer';
 import type { RuntimeAppObservation } from '../runtime/cdpClient';
+import type { ScreenCover } from '../runtime/interact/screenCover';
 import type { RuntimeErrorRecord } from '../runtime/runtimeErrorCollector';
 import type { SkippedApp } from '../runtime/targetSelection';
 import type { AppConnectionResult, BundlerReadyResult } from '../runtime/waitReady';
@@ -78,6 +79,8 @@ export interface SmokeEvaluateResult {
   reason: string | null;
   /** Asks the app that answered. Never rejects: null when the app gives no answer. */
   readShownScreen?: () => Promise<ShownScreen | null>;
+  /** What is in front of the app. `errorOverlay` is from the screen that was read. Never rejects. */
+  readCover?: (errorOverlay: string | null) => Promise<ScreenCover>;
 }
 
 /**
@@ -254,6 +257,7 @@ export interface SmokeRun {
   focusedScreen: string | null;
   /** What the app showed at the last read, or null when no read answered. */
   shown: RouteShown | null;
+  coveredBy: ScreenCover;
   observation?: RuntimeAppObservation;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reload: SmokeReloadJson;

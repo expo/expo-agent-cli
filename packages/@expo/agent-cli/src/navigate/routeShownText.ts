@@ -15,7 +15,7 @@ export function describeRouteShown({ screen, reason }: RouteShown): string {
 
 /** The `Why:` and the `How:` for a route that is not on the screen. */
 export function explainRouteMissing(
-  { screen }: RouteShown,
+  { screen, error }: RouteShown,
   {
     platform,
     cloud,
@@ -32,6 +32,12 @@ export function explainRouteMissing(
   // The commands that only read the app have no `--eas`.
   const command = (name: string, flags = deviceFlags({ platform, cloud: false })) =>
     `"${PROGRAM_PREFIX} ${name}${flags}${server}"`;
+  if (error != null) {
+    return {
+      why: `an error stopped the app. LogBox shows ${JSON.stringify(error)}.`,
+      how: `read the error and its stack with ${command('runtime:errors')}. After you correct the error, run "${again}" again.`,
+    };
+  }
   return screen == null
     ? {
         why: 'the bundle ran in the app, and no screen came. An error at the start of the app can cause this, and also a layout that renders nothing while it waits.',

@@ -6,8 +6,8 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - The working directory is the repo root.
 - `V=.claude/skills/verify/verify.mjs`.
-- `node $V launch` printed `"ready": true`. The app is the committed `apps/eas-example`: SDK 59, Expo Router, `expo-dev-client`, routes `/`, `/explore` and `/_sitemap`, app id `dev.expo.easexample`.
-- The home screen has the `testID`s `home-title` (text `EAS Example home`), `counter-button`, `counter-value` (text `Count: 0`), `reminders-switch` (off) and `explore-link`. The explore screen has `explore-title` (text `EAS Example explore`).
+- `node $V launch` printed `"ready": true`. The app is the committed `apps/eas-example`: SDK 59, Expo Router, `expo-dev-client`, routes `/`, `/explore`, `/covers`, `/sheet` and `/_sitemap`, app id `dev.expo.easexample`.
+- The home screen has the `testID`s `home-title` (text `EAS Example home`), `counter-button`, `counter-value` (text `Count: 0`), `reminders-switch` (off) and `explore-link`. The explore screen has `explore-title` (text `EAS Example explore`). The covers screen has `open-alert`, `alert-answer` (text `Answer: none`) and `break-render`. The sheet screen is a half-height sheet with `close-sheet`.
 - `node $V doctor` exits 0.
 - macOS with Xcode, and the Android SDK with one AVD. `dev --ios` creates a simulator for this checkout. `dev --android` starts an emulator for it.
 - Never drive a dev server, a simulator or an emulator that this run did not start.

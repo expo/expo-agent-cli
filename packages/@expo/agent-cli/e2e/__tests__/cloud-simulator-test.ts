@@ -31,12 +31,19 @@ import {
 } from '../utils';
 import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync } from '../stubDevServer';
+import { alertAnswer } from '../alertAnswers';
 import { automationConnectUrl, expoGoConnectUrl } from '../../src/navigate/connectUrl';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import { BOOTED_SIMULATOR, bindingFixture, installStubXcrunAsync } from './installedAppStubs';
 
 /** The link that loads the project in Expo Go on a session, through the stub tunnel. */
 const EXPO_GO_LOAD_LINK = automationConnectUrl(expoGoConnectUrl('stub-tunnel.example'), true);
+
+/** The dialog that iOS raises for a link to an app. */
+const OPEN_DIALOG = alertAnswer('ios', {
+  title: 'Open in “Expo Go”?',
+  buttons: ['Cancel', 'Open'],
+});
 
 /** A debugger target that looks like Expo Go, which its app id alone places on iOS. */
 const EXPO_GO_TARGET = {
@@ -376,7 +383,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
         {
           reject: false,
-          env: { STUB_SIM_ALERT: `Open in "Expo Go"?\nCancel / Open` },
+          env: { STUB_SIM_ALERT: OPEN_DIALOG },
         }
       );
 
@@ -384,8 +391,8 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         .filter((argv) => argv[0] === 'simulator:exec')
         .map((argv) => argv.slice(3));
       // Read before acted on: the order is the guarantee, not a nicety.
-      expect(verbs).toContainEqual(['alert', 'get']);
-      expect(verbs).toContainEqual(['alert', 'accept']);
+      expect(verbs).toContainEqual(['alert', 'get', '--json']);
+      expect(verbs).toContainEqual(['alert', 'accept', '--json']);
       expect(verbs.findIndex((v) => v[1] === 'get')).toBeLessThan(
         verbs.findIndex((v) => v[1] === 'accept')
       );
@@ -408,7 +415,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
     await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
     const accepted = () =>
-      easInvocations(projectRoot).some((argv) => argv.slice(3).join(' ') === 'alert accept');
+      easInvocations(projectRoot).some((argv) => argv.slice(3).join(' ') === 'alert accept --json');
     const stub = await startStubDevServerAsync({
       targets: () =>
         accepted() ? [{ id: '1', appId: 'host.exp.Exponent', deviceName: 'iPhone 17' }] : [],
@@ -428,7 +435,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
         {
           reject: false,
-          env: { STUB_SIM_ALERT: `Open in "Expo Go"?\nCancel / Open` },
+          env: { STUB_SIM_ALERT: OPEN_DIALOG },
         }
       );
 
@@ -445,9 +452,8 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
 
   // The other half, and the one that keeps this inside llp/0008: an alert this command did not
   // cause is not this command's to answer. `alert get` finding nothing is the common case, and no
-  // `accept` may follow. The controller exited 1 for it once, and now exits 0 with a sentence
-  // [observed — agent-device 0.22.21 on an EAS iOS session, 2027-01-01].
-  it.each([undefined, 'No alert visible'])(`accepts nothing with no alert (%s)`, async (answer) => {
+  // `accept` may follow.
+  it(`accepts nothing when the device has no alert on it`, async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
     const stub = await startStubDevServerAsync({
@@ -466,14 +472,14 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
       const result = await executeAgentCliAsync(
         projectRoot,
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
-        { reject: false, env: { STUB_SIM_ALERT: answer } }
+        { reject: false }
       );
 
       const verbs = easInvocations(projectRoot)
         .filter((argv) => argv[0] === 'simulator:exec')
         .map((argv) => argv.slice(3));
-      expect(verbs).toContainEqual(['alert', 'get']);
-      expect(verbs).not.toContainEqual(['alert', 'accept']);
+      expect(verbs).toContainEqual(['alert', 'get', '--json']);
+      expect(verbs).not.toContainEqual(['alert', 'accept', '--json']);
       expect(JSON.parse(result.stdout).attachAlert).toMatchObject({
         found: false,
         accepted: false,

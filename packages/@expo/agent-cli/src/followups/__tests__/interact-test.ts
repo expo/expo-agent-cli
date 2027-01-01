@@ -99,6 +99,7 @@ describe(buildTapFollowUps, () => {
       toggled: false,
       verified: false,
       changed: null,
+      dialogCommand: null,
       platform: null,
     });
 
@@ -112,6 +113,7 @@ describe(buildTapFollowUps, () => {
       toggled: true,
       verified: false,
       changed: null,
+      dialogCommand: null,
       platform: 'ios',
     });
 
@@ -127,6 +129,7 @@ describe(buildTapFollowUps, () => {
       toggled: false,
       verified: true,
       changed: false,
+      dialogCommand: null,
       platform: null,
     });
 
@@ -140,6 +143,7 @@ describe(buildTapFollowUps, () => {
       toggled: false,
       verified: true,
       changed: true,
+      dialogCommand: null,
       platform: 'ios',
     });
 

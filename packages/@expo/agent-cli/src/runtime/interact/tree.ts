@@ -44,6 +44,8 @@ export const runtimeTreeHelp: CommandHelp = {
       'devServerUrl',
       'testID',
       'focusedScreen',
+      'coveredBy',
+      'appMounted',
       'screensSeen',
       'allScreens',
       'projection',
@@ -65,6 +67,8 @@ export const runtimeTreeHelp: CommandHelp = {
   notes: [
     `It reads React's component tree through the DevTools hook, not a screenshot and not the`,
     `native view hierarchy. It has no geometry: a button behind a modal reads like a visible one.`,
+    `coveredBy says when LogBox is in front of the app or the app is not active. The tree never has a`,
+    `native dialog: coveredBy.command is the command that looks for one.`,
     `It defaults to the focused screen and to the nodes you can act on, so the answer stays a`,
     `fixed size as the app grows. --all-screens and --all ask for the rest.`,
     `One row is one element, not one fiber, which is the unit runtime:tap --index counts.`,

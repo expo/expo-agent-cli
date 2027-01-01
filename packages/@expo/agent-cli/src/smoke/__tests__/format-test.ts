@@ -4,6 +4,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { formatSmokeResult, smokeResultToJson } from '../format';
+import { UNREAD_COVER, UNTRUSTED_COVER_FIELDS } from '../../runtime/interact/screenCover';
 import type { SmokeRun } from '../contract';
 import { noReload, noScreenshot } from '../results';
 import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
@@ -70,6 +71,7 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
     runtimeSupported: true,
     focusedScreen: null,
     shown: null,
+    coveredBy: UNREAD_COVER,
     reload: {
       disposition: 'reloaded',
       verifiedBy: 'message-socket-peers',
@@ -124,6 +126,7 @@ describe(smokeResultToJson, () => {
       'appMismatchKind',
       'appsConnected',
       'bundle',
+      'coveredBy',
       'devServerUrl',
       'deviceBackend',
       'deviceId',
@@ -241,6 +244,7 @@ describe(smokeResultToJson, () => {
         'errors.records',
         'focusedScreen',
         'screen',
+        ...UNTRUSTED_COVER_FIELDS,
         'bundle.error',
         'phases[1].reason',
       ]);

@@ -11,6 +11,7 @@ import {
   formatTree,
   formatType,
 } from '../format';
+import { unknownCover } from '../screenCover';
 import { diffSnapshots } from '../verifyDiff';
 import { easCommandPrefix } from '../../../utils/easCli';
 import type { RuntimeTapJson, RuntimeTreeJson, RuntimeTypeJson, TreeNodeJson } from '../types';
@@ -41,6 +42,8 @@ function tree(overrides: Partial<RuntimeTreeJson> = {}): RuntimeTreeJson {
     devServerUrl: 'http://127.0.0.1:8081',
     testID: null,
     focusedScreen: 'notes',
+    coveredBy: unknownCover('this run did not look'),
+    appMounted: true,
     screensSeen: ['index', 'explore', 'notes'],
     allScreens: false,
     projection: 'interactive',
@@ -78,6 +81,8 @@ function tap(overrides: Partial<RuntimeTapJson> = {}): RuntimeTapJson {
     component: 'Pressable',
     screen: 'notes',
     focusedScreen: 'notes',
+    coveredBy: unknownCover('this run did not look'),
+    appMounted: true,
     screensSeen: ['notes'],
     allScreens: false,
     groupSize: 3,
@@ -319,6 +324,28 @@ describe(formatTap, () => {
 
     expect(output).toContain('the screen changed');
     expect(output).toContain('Order changed: rows moved, or texts traded places.');
+  });
+
+  // A screen that changed can also have a dialog in front of it.
+  it.each([
+    { appMounted: true, says: 'To look for a dialog, run "look"', not: 'no tree of the app' },
+    { appMounted: false, says: 'React has no tree of the app', not: 'run "look"' },
+  ])(`says what a changed screen does not tell: $says`, ({ appMounted, says, not }) => {
+    const verify = {
+      waitedMs: 1000,
+      changed: true,
+      reordered: false,
+      omittedChanges: 0,
+      added: [node()],
+      removed: [],
+      changedText: [],
+      changedValue: [],
+    };
+    const coveredBy = unknownCover('this run did not look', 'look');
+    const output = formatTap(tap({ appMounted, coveredBy, verify }));
+
+    expect(output).toContain(says);
+    expect(output).not.toContain(not);
   });
 
   it(`says --verify saw nothing change, which is a real answer`, () => {

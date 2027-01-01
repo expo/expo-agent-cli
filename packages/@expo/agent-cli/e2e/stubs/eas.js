@@ -106,9 +106,9 @@
 // `simulator:exec`
 // - STUB_SIM_EXEC_EXIT / STUB_SIM_STDERR: a verb the session refused
 // - STUB_SIM_OPEN_FAILS_AFTER_CLOSE: an `open` that comes after a `close` exits 1
-// - STUB_SIM_ALERT: what `alert get` answers. Unset is the controller's own empty answer — exit 1
-//   and `Error (COMMAND_FAILED): alert not found` [observed — `agent-device@latest alert get`,
-//   2026-08-27]
+// - STUB_SIM_ALERT: the `data` of `alert get --json` for the alert on the device, as JSON. iOS and
+//   Android have different shapes: see `e2e/alertAnswers.ts`. Unset is no alert.
+// - STUB_SIM_ELEMENTS: the `nodes` of `snapshot --raw --json`, as JSON. Unset is an empty screen.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -621,16 +621,22 @@ if (command === 'simulator:exec') {
     printJson({ success: true, data: { session: 'default', message: 'Closed: default' } });
     process.exit(0);
   }
-  // The alert verbs. `get` on a device with nothing on screen is a **refusal**, verbatim, which is
-  // what makes it safe to ask speculatively: the read costs a non-zero exit rather than an action.
+  // The alert verbs, in the controller's `--json` envelope.
   if (has('alert')) {
-    if (args[args.length - 1] === 'get') {
-      if (!process.env.STUB_SIM_ALERT) {
-        exitWith(process.stderr, 'Error (COMMAND_FAILED): alert not found', 1);
-      }
-      exitWith(process.stdout, process.env.STUB_SIM_ALERT, 0);
-    }
-    printJson({ success: true, data: { message: 'Accepted' } });
+    const none = { kind: 'alertStatus', action: 'get', alert: null, status: 'none' };
+    printJson({
+      success: true,
+      data: has('get')
+        ? process.env.STUB_SIM_ALERT
+          ? JSON.parse(process.env.STUB_SIM_ALERT)
+          : none
+        : { kind: 'alertHandled', action: 'accept', handled: true },
+    });
+    process.exit(0);
+  }
+  if (has('snapshot') && has('--raw')) {
+    const nodes = JSON.parse(process.env.STUB_SIM_ELEMENTS || '[]');
+    printJson({ success: true, data: { nodes, truncated: false } });
     process.exit(0);
   }
   if (has('install-from-source') || has('install')) {

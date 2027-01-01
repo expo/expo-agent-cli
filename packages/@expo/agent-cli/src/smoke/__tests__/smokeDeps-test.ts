@@ -250,17 +250,22 @@ describe(cleanupLeft, () => {
     [
       'a reused dev server and a released device',
       { boundDevice: { ...device, released: true }, cleanup: [deviceRow] },
-      { serverStopped: false, deviceReleased: true },
+      { serverStopped: false, deviceReleased: true, sessionEnded: false },
     ],
     [
       'a dev server this run stopped',
       { devServer: 'started', boundDevice: { ...device, released: true }, cleanup: [serverRow] },
-      { serverStopped: true, deviceReleased: true },
+      { serverStopped: true, deviceReleased: true, sessionEnded: false },
+    ],
+    [
+      'an EAS session this run ended',
+      { cleanup: [{ ...deviceRow, resource: 'session' }] },
+      { serverStopped: false, deviceReleased: false, sessionEnded: true },
     ],
     [
       'a device the run did not bind',
       { device: 'reused', boundDevice: { ...device, action: 'existing', released: null } },
-      { serverStopped: false, deviceReleased: false },
+      { serverStopped: false, deviceReleased: false, sessionEnded: false },
     ],
   ])('reports %s', (_, overrides, expected) => {
     expect(

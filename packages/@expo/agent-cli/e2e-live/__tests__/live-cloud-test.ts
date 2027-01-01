@@ -70,7 +70,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { cloudExecArgs } from '../../src/device/cloudSimulator';
+import { cloudExecArgs, cloudExecCommand } from '../../src/device/cloudSimulator';
+import { acquireCloudBindingAsync } from '../../src/deviceBinding/cloud';
 import { logMarkExpression } from '../../src/runtime/androidTwins';
 import {
   connectMessageSocketAsync,
@@ -166,7 +167,7 @@ const EAS_EXAMPLE_SCHEME = 'easexample';
 /** The Android app id, declared in the same file. */
 const EAS_EXAMPLE_PACKAGE = 'dev.expo.easexample';
 const onAndroidDevBuild = CLOUD_MODE === 'dev-build' && CLOUD_PLATFORM === 'android' ? it : it.skip;
-const onDevBuild = CLOUD_MODE === 'expo-go' ? it.skip : it;
+const onDevBuild = CLOUD_MODE === 'dev-build' ? it : it.skip;
 
 /** A route that the app does not start on: the lab screen of the scaffold, or one of the example. */
 const SECOND_ROUTE = CLOUD_MODE === 'dev-build' ? '/explore' : '/lab';
@@ -179,6 +180,8 @@ const NEVER_ATTACHES = CLOUD_MODE === 'expo-go' && CLOUD_PLATFORM === 'ios';
 const read = (answer: unknown) => (NEVER_ATTACHES ? expect.toBeOneOf([answer, null]) : answer);
 /** What a command reports on {@link SECOND_ROUTE}. */
 const ON_SECOND_ROUTE = { routeShown: read(true), screen: read(SECOND_ROUTE) };
+/** How long the app gets to show the effect of a press. */
+const TREE_BOUND_MS = 60_000;
 
 /**
  * Expo Go on an iOS session never enters the debugger list of this suite's dev server [observed —
@@ -1056,6 +1059,115 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
       // The next test needs the app that the last pass leaves open.
       if (learns) expectExit(await runAsync('stop-after-learn', ['runtime:stop', '--eas']), 0);
     }
+  });
+
+  // @ref llp/0018-interaction-commands.rfc.md §What covers the app
+  // Last before `runtime:stop`, because it breaks the render of the app.
+  onDevBuild('runtime:tap --verify and smoke name what is in front of the app', async () => {
+    // What `dev --eas` records. `runtime:` commands have no `--eas`: they read the record.
+    await acquireCloudBindingAsync(projectRoot, {
+      platform: CLOUD_PLATFORM,
+      id: sessionId!,
+      origin: 'dotenv',
+    });
+    const cliAsync = async (label: string, args: string[], exitCode = 0) => {
+      const result = await runLiveEasAsync(
+        run,
+        projectRoot,
+        [...args, `--${CLOUD_PLATFORM}`, '--json'],
+        { label: `covers-${label}`, env: { ...suiteEnv(), AGENT_CLI_NO_DEVICE: '1' } }
+      );
+      expectExit(result, exitCode);
+      return parseJson(result);
+    };
+    const tapAsync = (testID: string) =>
+      cliAsync(`tap-${testID}`, ['runtime:tap', testID, '--verify']);
+    const suggestedAsync = async (label: string, command: string) => {
+      const result = await execAsync('sh', ['-c', command], {
+        cwd: projectRoot,
+        timeoutMs: BOUND_MS,
+      });
+      run.writeArtifact(`covers-${label}.txt`, `$ ${command}\n${result.stdout}\n${result.stderr}`);
+      expect(result.exitCode, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
+      return result.stdout;
+    };
+
+    await cliAsync('navigate', ['navigate', '/covers', '--eas']);
+    expect(await cliAsync('tree', ['runtime:tree'])).toMatchObject({
+      appMounted: true,
+      coveredBy: { kind: 'unknown' },
+    });
+
+    // `agent-device` 0.22.21 gives no message on iOS. On Android it gives the title as a button,
+    // because React Native makes the title focusable.
+    const words = ['Delete parcel?', 'NO', 'YES'];
+    if (CLOUD_PLATFORM === 'android') words.push('You cannot undo this.');
+    const expectDialog = async ({ coveredBy }: any) => {
+      // The elements name the cause when the controller gives an alert another name.
+      const elements =
+        coveredBy.kind === 'native-dialog'
+          ? ''
+          : await suggestedAsync('elements', cloudExecCommand(['snapshot', '--raw', '--json']));
+      expect(coveredBy.kind, `${JSON.stringify(coveredBy)}\n${elements}`).toBe('native-dialog');
+      expect([coveredBy.title, coveredBy.message, ...coveredBy.buttons]).toEqual(
+        expect.arrayContaining(words)
+      );
+    };
+    const opened = await tapAsync('open-alert');
+    await expectDialog(opened);
+    const smoke = ['smoke', '--eas', '--no-start', '--no-reload', '--no-screenshot'];
+    await expectDialog(await cliAsync('smoke', smoke, 22));
+
+    const [show] = opened.followups;
+    const screen = await suggestedAsync('show', show.command);
+    const button = /(@e\d+) \[button\] "YES"/.exec(screen)?.[1];
+    expect(button, screen).toBeDefined();
+    const press = /"([^"]* press @eN [^"]*)"/.exec(show.why)?.[1];
+    expect(press, show.why).toBeDefined();
+    const pressed = await suggestedAsync('press', press!.replace('@eN', button!));
+    const isAnswered = await waitForAsync(async () => {
+      const tree = await cliAsync('answered', ['runtime:tree', '--testID', 'alert-answer']);
+      return JSON.stringify(tree.nodes).includes('Answer: YES');
+    }, TREE_BOUND_MS);
+    const later = isAnswered ? '' : await suggestedAsync('later', show.command);
+    expect(isAnswered, `${screen}\n${pressed}\n${later}`).toBe(true);
+
+    // JavaScript runs on in an Android app that is not in front. iOS suspends the app.
+    if (CLOUD_PLATFORM === 'android') {
+      await suggestedAsync('home', cloudExecCommand(['home']));
+      expect((await cliAsync('tree-home', ['runtime:tree'])).coveredBy).toMatchObject({
+        kind: 'app-not-active',
+        reason: expect.stringContaining('"background"'),
+      });
+    }
+
+    // A sheet of the app is the app. On iOS, `alert get` answers with it.
+    const sheet = await cliAsync('smoke-sheet', [...smoke, '--route', '/sheet']);
+    expect(sheet).toMatchObject({ focusedScreen: 'sheet', coveredBy: { kind: 'unknown' } });
+    console.log(`[live] the cover of a sheet on ${CLOUD_PLATFORM}: ${sheet.coveredBy.reason}`);
+    await tapAsync('close-sheet');
+
+    expect(await tapAsync('break-render')).toMatchObject({ appMounted: false });
+    // React Native opens LogBox after the error.
+    let broken: any;
+    await waitForAsync(async () => {
+      broken = await cliAsync('tree-broken', ['runtime:tree', '--all']);
+      return broken.coveredBy.kind === 'error-overlay';
+    }, TREE_BOUND_MS);
+    expect(broken).toMatchObject({
+      appMounted: false,
+      coveredBy: {
+        kind: 'error-overlay',
+        message: expect.stringContaining('Covers screen render failed'),
+      },
+      nodes: [],
+    });
+    // The command that the report suggests. The debugger gives old errors to each new connection.
+    const errors = await cliAsync('errors', ['runtime:errors', '--fail-on-error'], 20);
+    expect(JSON.stringify(errors.errors)).toContain('Covers screen render failed');
+    // The next test watches an app with no error, and only a new process has none.
+    await cliAsync('stop', ['runtime:stop', '--eas']);
+    await cliAsync('open-again', ['navigate', '/', '--eas']);
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early. A stub closes the socket at a
