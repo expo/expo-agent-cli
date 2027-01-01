@@ -411,6 +411,61 @@ describe('device lifecycle across two worktrees', () => {
       expect(listed(renamed)).toMatchObject({ name: 'My demo phone' });
     }, 300_000);
 
+    // TEMPORARY: facts for the review of this pull request. The next commit removes it.
+    it('PROBE', async () => {
+      const facts: string[] = [];
+      const timed = (label: string, work: () => unknown) => {
+        const from = Date.now();
+        let said = '';
+        try {
+          said = String(work() ?? '').slice(0, 300);
+        } catch (error) {
+          said = `threw ${(error as { status?: number }).status}: ${String((error as { stderr?: string }).stderr).slice(0, 300)}`;
+        }
+        facts.push(`${label}: ${Date.now() - from} ms ${said}`);
+      };
+      const root = path.join(canonicalRoot(machine), 'probe');
+      const [a, b] = ['agent-cli 0000000a', 'agent-cli 0000000b'].map((name) =>
+        makeSimulator(name, root, 0)
+      ) as [string, string];
+      const old = new Date(Date.now() - 8 * 24 * 3_600_000);
+      const dates = (label: string) => {
+        for (const [name, udid] of Object.entries({ a, b })) {
+          const ageMs = Math.round(Date.now() - fs.statSync(deviceStatePath(udid)).mtimeMs);
+          facts.push(`${label} ${name}: plist age ${ageMs} ms, ${JSON.stringify(listed(udid))}`);
+        }
+      };
+      const sleepAsync = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      fs.utimesSync(deviceStatePath(b), old, old);
+      dates('created, b aged 8 days');
+      timed('boot a', () => simctl('boot', a));
+      dates('a booted');
+      timed('bootstatus a', () => void simctl('bootstatus', a));
+      await sleepAsync(3000);
+      fs.utimesSync(deviceStatePath(a), old, old);
+      await sleepAsync(3000);
+      dates('a runs, a aged 8 days');
+      timed('kill the service', () =>
+        execFileSync('killall', ['-9', 'com.apple.CoreSimulator.CoreSimulatorService'])
+      );
+      await sleepAsync(3000);
+      timed('list after the kill', () => void listed(a));
+      dates('service restarted');
+      timed('shutdown a', () => simctl('shutdown', a));
+      dates('a shut down');
+      timed('plist', () =>
+        execFileSync('plutil', ['-p', deviceStatePath(a)], { encoding: 'utf8' })
+      );
+      timed('disk use of a', () =>
+        execFileSync('du', ['-sk', path.dirname(deviceStatePath(a))], { encoding: 'utf8' })
+      );
+      timed('delete a, which ran', () => simctl('delete', a));
+      timed('delete b, never booted', () => simctl('delete', b));
+      timed('delete a again', () => simctl('delete', a));
+      timed('xcode', () => execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }));
+      fs.writeSync(2, `\nPROBE FACTS\n${facts.join('\n')}\n`);
+    }, 600_000);
+
     // @ref llp/0035-one-device-per-worktree.rfc.md §Idle limit
     it('dev --ios deletes an idle simulator, and keeps one that stopped today', async () => {
       const age = -8 * 24 * 3_600_000;
