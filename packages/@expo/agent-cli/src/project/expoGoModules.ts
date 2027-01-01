@@ -21,7 +21,10 @@ export interface ExpoGoModulesDump {
 
 const DUMP = dump as ExpoGoModulesDump;
 
-/** Packages Go implements without autolinking them. Templates depend on these. */
+/**
+ * Packages Go implements without autolinking them. Templates depend on the `expo-*` ones, and
+ * `react-native-get-random-values` calls `expo-crypto` when the app has it.
+ */
 const ALSO_COMPATIBLE = new Set(DUMP.alsoCompatible);
 
 /**
@@ -39,10 +42,37 @@ const INTERNAL_RUNTIME_MODULES = new Set(['@expo/log-box', 'expo-modules-jsi']);
 const INTERNAL_RUNTIME_MODULES_MIN_SDK = 57;
 
 /**
- * Packages whose native-looking files are build tooling, not something the app links.
- * `expo-modules-autolinking` ships `android/` for its Gradle plugin.
+ * Packages that the catalog lists and Expo Go leaves out, with the first SDK whose Expo Go has them.
+ * From the dependencies and the `exclude` lists of `apps/expo-go`. Only packages whose JavaScript
+ * throws on import without the native module. Captured SDK dumps stay authoritative.
  */
-const TOOLING_PACKAGES = new Set(['expo-modules-autolinking', '@react-native/gradle-plugin']);
+const CATALOG_ONLY_BEFORE_SDK = new Map([
+  ['@expo/ui', 56],
+  ['expo-app-metrics', Infinity],
+  ['expo-brownfield', Infinity],
+  ['expo-maps', 58],
+  ['expo-observe', Infinity],
+  ['expo-widgets', Infinity],
+  ['react-native-bootsplash', Infinity],
+]);
+
+/**
+ * `expo-dev-client` and the packages below it that an app can name in its config plugins. They are
+ * not needed in Expo Go: their JavaScript looks up an optional native module, and `expo start --go`
+ * runs a project that depends on them.
+ */
+const DEV_CLIENT_PACKAGES = new Set(['expo-dev-client', 'expo-dev-launcher', 'expo-dev-menu']);
+
+/**
+ * Packages whose native-looking files are tooling, not something the app links.
+ * `expo-modules-autolinking` ships `android/` for its Gradle plugin, and `jest-expo` has a preset in
+ * `ios/` and `android/`.
+ */
+const TOOLING_PACKAGES = new Set([
+  'expo-modules-autolinking',
+  '@react-native/gradle-plugin',
+  'jest-expo',
+]);
 
 /** One Set per SDK major, built once. `modules` ∪ `alsoCompatible`. */
 const MODULES_BY_SDK = new Map<string, Set<string>>();
@@ -59,6 +89,13 @@ export function sdkMajor(sdkVersion: string | null | undefined): string | null {
   return match?.[1] ?? null;
 }
 
+/** What the installed `expo` of a project says about its Expo Go. */
+interface ProjectExpoSdk {
+  sdkVersion: string | null;
+  /** The catalog in `expo/bundledNativeModules.json`. */
+  bundledNativeModules: Record<string, string> | null;
+}
+
 /** Whether this CLI has a captured autolink dump for the project's SDK major. */
 export function dumpCoversSdk(sdkVersion: string | null | undefined): boolean {
   const major = sdkMajor(sdkVersion);
@@ -66,7 +103,7 @@ export function dumpCoversSdk(sdkVersion: string | null | undefined): boolean {
 }
 
 /**
- * Whether a package's native code is in Expo Go for this project.
+ * Whether a package's native code is in Expo Go for this project, or is not needed there.
  *
  * Prefer the captured dump (O(1) Set). When this CLI has no dump for the SDK — a new release
  * we have not recaptured yet — fall back to the installed `expo` package's
@@ -77,15 +114,10 @@ export function dumpCoversSdk(sdkVersion: string | null | undefined): boolean {
  * output on purpose and still run there. Runtime and tooling packages are never a reason:
  * `react-native` is the engine, and `expo-modules-autolinking` is a Gradle plugin.
  */
-export function isExpoGoNativeModule(
-  packageName: string,
-  options: {
-    sdkVersion: string | null;
-    bundledNativeModules: Record<string, string> | null;
-  }
-): boolean {
+export function isExpoGoNativeModule(packageName: string, options: ProjectExpoSdk): boolean {
   if (
     RUNTIME_PACKAGES.has(packageName) ||
+    DEV_CLIENT_PACKAGES.has(packageName) ||
     ALSO_COMPATIBLE.has(packageName) ||
     TOOLING_PACKAGES.has(packageName)
   ) {
@@ -103,7 +135,21 @@ export function isExpoGoNativeModule(
   ) {
     return true;
   }
-  return options.bundledNativeModules?.[packageName] != null;
+  return (
+    options.bundledNativeModules?.[packageName] != null &&
+    Number(dumped) >= (CATALOG_ONLY_BEFORE_SDK.get(packageName) ?? 0)
+  );
+}
+
+/**
+ * Whether a config plugin of this package does no harm in Expo Go. Optimistic: the catalog also has
+ * plugins that only change the native projects, such as `expo-build-properties`.
+ */
+export function isExpoGoConfigPlugin(packageName: string, options: ProjectExpoSdk): boolean {
+  return (
+    options.bundledNativeModules?.[packageName] != null ||
+    isExpoGoNativeModule(packageName, options)
+  );
 }
 
 export const EXPO_GO_MODULES_DUMP: ExpoGoModulesDump = DUMP;

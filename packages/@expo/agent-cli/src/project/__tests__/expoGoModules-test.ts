@@ -68,9 +68,9 @@ describe(isExpoGoNativeModule, () => {
 
   it(`should ignore the catalog when the dump covers the SDK`, () => {
     expect(
-      isExpoGoNativeModule('expo-dev-client', {
+      isExpoGoNativeModule('expo-maps', {
         sdkVersion: dumpSdk,
-        bundledNativeModules: { 'expo-dev-client': '~57.0.0' },
+        bundledNativeModules: { 'expo-maps': '~57.0.0' },
       })
     ).toBe(false);
   });
@@ -88,6 +88,19 @@ describe(isExpoGoNativeModule, () => {
         bundledNativeModules: { 'expo-camera': '~99.0.0' },
       })
     ).toBe(false);
+  });
+
+  it.each([
+    ['@expo/ui', '55.0.0', false],
+    ['@expo/ui', '56.0.0', true],
+    ['expo-maps', '56.0.0', false],
+    ['expo-maps', '58.0.0', true],
+    ['expo-observe', '99.0.0', false],
+    ['react-native-bootsplash', '99.0.0', false],
+  ])(`should read the catalog entry %s on SDK %s as %s`, (name, sdkVersion, expected) => {
+    expect(isExpoGoNativeModule(name, { sdkVersion, bundledNativeModules: { [name]: '*' } })).toBe(
+      expected
+    );
   });
 
   it.each(['58.0.0-preview.2', '99.0.0'])(
