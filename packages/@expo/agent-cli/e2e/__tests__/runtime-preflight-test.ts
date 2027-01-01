@@ -833,7 +833,9 @@ describe('a dev server whose app does not answer', () => {
     );
 
     expect(result.exitCode, result.all).toBe(22);
-    const { phases } = JSON.parse(result.stdout);
+    const { phases, coveredBy } = JSON.parse(result.stdout);
+    // An app that answers can name what covers it. This one is not read.
+    expect(coveredBy).toMatchObject({ kind: 'unknown', reason: 'this run did not read the app' });
     expect(phases.find(({ id }: { id: string }) => id === 'runtime')).toMatchObject({
       reason: expect.stringContaining('its JavaScript did not answer'),
     });
