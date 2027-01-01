@@ -105,7 +105,8 @@ export interface Inspection {
 
 export interface ReleasedDevice {
   backend: BindingBackend;
-  platform: DevicePlatform;
+  /** Null for a cloud session that only the dotenv names: the file has no platform. */
+  platform: DevicePlatform | null;
   id: string;
   name: string;
   /** Null when the release was not attempted (the device was kept), false when it failed. */

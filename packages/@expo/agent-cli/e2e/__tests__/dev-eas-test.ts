@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
+import { buildSessionStartArgs } from '../../src/dev/easSessionStart';
+import { cloudExecArgs } from '../../src/device/cloudSimulator';
 import { devClientConnectUrl } from '../../src/navigate/connectUrl';
 import { STALE_TARGET_SETTLE_MS } from '../../src/runtime/appLoaded';
 import {
@@ -283,7 +285,6 @@ describe('@expo/agent-cli dev — the EAS route', () => {
       code: 'EAS_LOGIN_REQUIRED',
       needsHuman: { scenario: 'eas-login', command: 'npx @expo/agent-cli login' },
       said: ['no Expo account is signed in', 'An account is necessary for this.'],
-      notSaid: [],
     },
     {
       stop: 'the cloud build asks a question',
@@ -292,31 +293,26 @@ describe('@expo/agent-cli dev — the EAS route', () => {
       code: 'EAS_NEEDS_INPUT',
       needsHuman: { scenario: 'eas-prompt' },
       said: ['EAS CLI'],
-      notSaid: [],
     },
-  ])(
-    'exits 7 with the handoff when $stop',
-    async ({ stderr, whoami, code, needsHuman, said, notSaid }) => {
-      const projectRoot = await setupAsync();
+  ])('exits 7 with the handoff when $stop', async ({ stderr, whoami, code, needsHuman, said }) => {
+    const projectRoot = await setupAsync();
 
-      const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--eas', '--json'], {
-        env: {
-          STUB_EAS_BUILD_EXIT: '1',
-          STUB_EAS_BUILD_STDERR: stderr,
-          STUB_EAS_WHOAMI: whoami,
-        },
-        reject: false,
-      });
+    const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--eas', '--json'], {
+      env: {
+        STUB_EAS_BUILD_EXIT: '1',
+        STUB_EAS_BUILD_STDERR: stderr,
+        STUB_EAS_WHOAMI: whoami,
+      },
+      reject: false,
+    });
 
-      expect(result.exitCode).toBe(7);
-      const { error } = JSON.parse(result.stdout);
-      expect(error.code).toBe(code);
-      expect(error.needsHuman).toMatchObject(needsHuman);
-      for (const text of said) expect(error.message).toContain(text);
-      for (const text of notSaid) expect(error.message).not.toContain(text);
-      expect(expoInvocationArgs(projectRoot)).toEqual([['config', '--json']]);
-    }
-  );
+    expect(result.exitCode).toBe(7);
+    const { error } = JSON.parse(result.stdout);
+    expect(error.code).toBe(code);
+    expect(error.needsHuman).toMatchObject(needsHuman);
+    for (const text of said) expect(error.message).toContain(text);
+    expect(expoInvocationArgs(projectRoot)).toEqual([['config', '--json']]);
+  });
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §Running an `eas` step
   // The package runner rung downloads the CLI, so the failure needs a `PATH` with no runner either.
@@ -508,19 +504,14 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
       expect(invocations).toContainEqual(easBuildArgs('ios'));
       expect(invocations).toContainEqual(easBuildListArgs('ios'));
       const start = invocations.find((args) => args[0] === 'simulator')!;
-      expect(start.slice(0, 7)).toEqual([
-        'simulator',
-        '--platform',
-        'ios',
-        '--type',
-        'agent-device',
-        '--build-id',
-        'build-e2e',
-      ]);
-      expect(start[start.indexOf('--open-url') + 1]).toBe(
-        devClientConnectUrl('devclient', TUNNEL_HOST, 'tunnel', true)
+      expect(start).toEqual(
+        buildSessionStartArgs({
+          platform: 'ios',
+          app: { expoGo: false, buildId: 'build-e2e' },
+          openUrl: devClientConnectUrl('devclient', TUNNEL_HOST, 'tunnel', true),
+          name: start[start.indexOf('--name') + 1]!,
+        })
       );
-      expect(start).toContain('--non-interactive');
       expect(expoInvocationArgs(projectRoot)).toContainEqual([
         'start',
         '--dev-client',
@@ -683,7 +674,10 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
         env: {
           ...easRunEnv(projectRoot, await freePortAsync()),
           STUB_SIM_SESSIONS: state === 'reused' ? '1' : '0',
-          STUB_SIM_START_EXIT: state === 'failed' ? '1' : '0',
+          ...(state === 'failed' && {
+            STUB_SIM_START_EXIT: '1',
+            STUB_SIM_START_LEAVES_SESSION: '1',
+          }),
         },
       });
       const output = collectOutput(child);
@@ -1053,7 +1047,7 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
       const invocations = await easInvocationsAfterAsync(projectRoot, 'simulator:exec');
       expect(invocations.map((args) => args[0])).not.toContain('simulator');
       const open = invocations.find((args) => args[0] === 'simulator:exec')!;
-      expect(open.slice(0, 4)).toEqual(['simulator:exec', 'npx', 'agent-device@latest', 'open']);
+      expect(open.slice(0, 4)).toEqual(cloudExecArgs(['open']));
       expect(open[4]).toMatch(new RegExp(`^exp://${TUNNEL_HOST.replace(/\./g, '\\.')}/--/\\??$`));
     } finally {
       await cleanUpAsync(projectRoot);

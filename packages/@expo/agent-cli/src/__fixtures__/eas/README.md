@@ -30,17 +30,6 @@ Nothing else is altered: keys, casing, ordering and null-ness are as the CLI pri
 | `fingerprint-compare.json`     | `eas fingerprint:compare --build-id <id> --json --non-interactive`                                             | `{ fingerprint1, fingerprint2 }`, each `{ hash, sources }` — **two whole fingerprints, not a diff**. `fingerprint1` is the build, `fingerprint2` is the working tree. See `src/impact/compare.ts`.                                                                            |
 | `simulator-availability.json`  | `eas simulator:availability --json --non-interactive`                                                          | `{ available, accountName }`. The one `simulator:*` payload that can be recorded without starting a session. See `src/device/cloudSimulator.ts`.                                                                                                                              |
 
-## Failure stream fixtures
-
-`simulator-failures.json` is source-derived test data, not a live recording. It preserves the
-non-TTY stdout/stderr split from EAS CLI: disabled ora progress and failure messages go to stdout,
-while oclif writes the generic closing error to stderr. Session/account values are placeholders.
-The stop case uses a synthetic service refusal. Sources checked on 2026-10-08 at
-[`expo/eas-cli@1016aa3`](https://github.com/expo/eas-cli/tree/1016aa35f3aa3d22903c0a6d6ea682c19d5dad87/packages/eas-cli/src):
-`ora.ts`, `commands/simulator/index.ts`, `commands/simulator/stop.ts`, and
-`commandUtils/EasCommand.ts`. The permissions fixture reproduces the account-switching guidance,
-without the variable GraphQL request details.
-
 ## The non-terminal statuses
 
 `NEW`, `IN_QUEUE` and `IN_PROGRESS` are only observable while a build is running, so recording them

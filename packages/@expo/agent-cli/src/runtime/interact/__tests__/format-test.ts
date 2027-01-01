@@ -13,6 +13,7 @@ import {
 } from '../format';
 import { unknownCover } from '../screenCover';
 import { diffSnapshots } from '../verifyDiff';
+import { AGENT_DEVICE_SPEC } from '../../../device/cloudSimulator';
 import { easCommandPrefix } from '../../../utils/easCli';
 import type { RuntimeTapJson, RuntimeTreeJson, RuntimeTypeJson, TreeNodeJson } from '../types';
 
@@ -434,15 +435,15 @@ describe('the touch route of a tap with no handler', () => {
   it.each([
     {
       device: { backend: 'local-ios' as const, udid: 'SIM-1', name: 'agent-cli 1' },
-      route: 'npx agent-device@latest open dev.app --udid SIM-1',
+      route: `npx ${AGENT_DEVICE_SPEC} open dev.app --udid SIM-1`,
     },
     {
       device: { backend: 'local-android' as const, serial: 'emulator-5554' },
-      route: 'npx agent-device@latest open dev.app --serial emulator-5554',
+      route: `npx ${AGENT_DEVICE_SPEC} open dev.app --serial emulator-5554`,
     },
     {
       device: { backend: 'cloud' as const, deviceId: 'sess-1' },
-      route: `${easCommandPrefix()} simulator:exec npx agent-device@latest open dev.app`,
+      route: `${easCommandPrefix()} simulator:exec npx ${AGENT_DEVICE_SPEC} open dev.app`,
     },
   ])(`opens the app on $device.backend`, ({ device, route }) => {
     const failure = explainTapFailure(tap({ reason: 'no-handler', called: false, ok: false }), {

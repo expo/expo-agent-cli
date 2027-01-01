@@ -2,6 +2,10 @@
 // The JSON envelope that `agent-device --json` prints on stdout for each verb: `{ success: true,
 // data }`, or `{ success: false, error }` and exit 1 [observed — agent-device 0.22.21].
 
+import semver from 'semver';
+
+import { stringOf } from './cloudSessionList';
+
 export interface ControllerError {
   code: string;
   /** `details.reason`, which tells failures of one code apart. */
@@ -12,6 +16,8 @@ export interface ControllerError {
   dispatched: string | null;
   /** The controller session that holds the device, on `DEVICE_IN_USE`. */
   session: string | null;
+  /** The version that the EAS session runs, when this client cannot talk to it. */
+  sessionVersion: string | null;
 }
 
 export type ControllerAnswer = { data: Record<string, unknown> } | { error: ControllerError };
@@ -22,17 +28,18 @@ export function readControllerAnswer(stdout: string): ControllerAnswer | null {
   if (!envelope) return null;
   if (envelope.success === true) return { data: recordOf(envelope.data) };
   const error = recordOf(envelope.error);
-  const code = textOf(error.code);
+  const code = stringOf(error.code);
   if (envelope.success !== false || !code) return null;
   const details = recordOf(error.details);
   return {
     error: {
       code,
-      reason: textOf(details.reason),
-      message: textOf(error.message) ?? code,
-      hint: textOf(error.hint),
-      dispatched: textOf(details.dispatched),
-      session: textOf(details.session),
+      reason: stringOf(details.reason),
+      message: stringOf(error.message) ?? code,
+      hint: stringOf(error.hint),
+      dispatched: stringOf(details.dispatched),
+      session: stringOf(details.session),
+      sessionVersion: semver.valid(stringOf(details.remoteVersion)),
     },
   };
 }
@@ -53,15 +60,19 @@ export function controllerDataOf(result: {
 
 /** The sentence that the controller has for a verb that worked, or an empty string. */
 export function controllerMessageOf(result: { controller: ControllerAnswer | null }): string {
-  return textOf(controllerDataOf(result)?.message) ?? '';
+  return stringOf(controllerDataOf(result)?.message) ?? '';
 }
 
 /** One line for a failure reason, such as `COMMAND_FAILED (some_reason): "It did not open."`. */
 export function describeControllerError(error: ControllerError): string {
   const reason = error.reason ? ` (${error.reason})` : '';
   const notSent = error.dispatched === 'no' ? ', and it sent no command to the device' : '';
-  const hint = error.hint ? ` (hint: "${error.hint}")` : '';
-  return `${error.code}${reason}: "${error.message}"${notSent}${hint}`;
+  const hint = error.hint ? ` (hint: "${oneLine(error.hint)}")` : '';
+  return `${error.code}${reason}: "${oneLine(error.message)}"${notSent}${hint}`;
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s*\n\s*/g, ' ');
 }
 
 /** The package runner and EAS can print to stdout before the envelope, which starts its own line. */
@@ -79,8 +90,4 @@ function recordOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-}
-
-function textOf(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }

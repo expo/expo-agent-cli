@@ -1,13 +1,14 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
 // The dialog on the device of an EAS session, as the controller of the session reads and answers it.
 import { firstLine } from '../utils/text';
+import { quoteCloudVerb } from './cloudErrors';
 import {
   AGENT_DEVICE_SPEC,
   runCloudVerbAsync,
   type CloudVerbOptions,
   type CloudVerbResult,
 } from './cloudSimulator';
-import { controllerDataOf, controllerErrorOf, describeControllerError } from './controllerAnswer';
+import { controllerDataOf } from './controllerAnswer';
 
 interface VisibleAlert {
   status: 'visible';
@@ -114,7 +115,7 @@ export async function acceptCloudAlertAsync(options: CloudVerbOptions): Promise<
  * The answer of `agent-device` 0.22.22, read from its source. A visible dialog has two shapes:
  * Android `{status, alert: {title, message, buttons}}`, and iOS `{message: <title>, items: <buttons>}`.
  */
-export function parseAlert(run: FailedRun): CloudAlert {
+export function parseAlert(run: CloudVerbResult): CloudAlert {
   const data = controllerDataOf(run);
   const { status, alert, items } = data ?? {};
   if (status === 'none') {
@@ -150,13 +151,10 @@ function visibleAlert(title: unknown, message: unknown, buttons: unknown): Visib
   };
 }
 
-type FailedRun = Pick<CloudVerbResult, 'controller' | 'stderr' | 'exitCode'>;
-
-function refusalOf(run: FailedRun): string {
+function refusalOf(run: CloudVerbResult): string {
   // The deadline of a verb ends its process.
   if (run.exitCode == null) return 'it gave no answer in time';
-  const error = controllerErrorOf(run);
-  return error ? describeControllerError(error) : firstLine(run.stderr) || `exit ${run.exitCode}`;
+  return quoteCloudVerb(run) || `exit ${run.exitCode}`;
 }
 
 function field(value: unknown, key: string): unknown {

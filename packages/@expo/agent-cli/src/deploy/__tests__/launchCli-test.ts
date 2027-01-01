@@ -1,7 +1,6 @@
 import { vol } from 'memfs';
 import path from 'path';
 
-import { EXIT_NEEDS_HUMAN } from '../../exitCodes';
 import * as subprocess from '../../utils/subprocess';
 import { buildCreateLaunchArgs, resolveCreateLaunchCli, runCreateLaunchAsync } from '../launchCli';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -155,33 +154,17 @@ describe(runCreateLaunchAsync, () => {
     }));
   }
 
-  // The words of `create-launch` decide nothing: it has no error code to read, and a new wording
-  // lost the login while an upload that failed to authenticate somewhere else was taken for one.
-  it.each([
-    [
-      'hands the login to a person when nobody is signed in, whatever the CLI printed',
-      'Please sign in first.\n',
-      { exitCode: 1, stdout: '{"status":"signed-out"}' },
-      {
-        code: 'LAUNCH_NOT_AUTHENTICATED',
-        exitCode: EXIT_NEEDS_HUMAN,
-        needsHuman: { scenario: 'eas-login', command: 'npx @expo/agent-cli login' },
-        message: expect.stringContaining('Please sign in first.'),
-      },
-    ],
-    [
-      'carries the words of the CLI through when an account is signed in',
-      'The registry failed to authenticate this upload.\n',
-      { exitCode: 0, stdout: '{"status":"signed-in","actor":{"displayName":"alice"}}' },
-      {
-        code: 'LAUNCH_FAILED',
-        message: expect.stringContaining('The registry failed to authenticate this upload.'),
-      },
-    ],
-  ])('%s', async (_name, stderr, whoami, expected) => {
-    mockFailedLaunch(stderr, whoami);
+  // `deploy-test.ts` has the other half: an account that is signed out gives the login to a person.
+  it(`carries the words of the CLI through when an account is signed in`, async () => {
+    mockFailedLaunch('The registry failed to authenticate this upload.\n', {
+      exitCode: 0,
+      stdout: '{"status":"signed-in","actor":{"displayName":"alice"}}',
+    });
 
-    await expect(runCreateLaunchAsync(options)).rejects.toMatchObject(expected);
+    await expect(runCreateLaunchAsync(options)).rejects.toMatchObject({
+      code: 'LAUNCH_FAILED',
+      message: expect.stringContaining('The registry failed to authenticate this upload.'),
+    });
   });
 
   it(`should report a CLI that could not be started at all`, async () => {

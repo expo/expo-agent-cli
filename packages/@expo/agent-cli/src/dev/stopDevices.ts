@@ -1,12 +1,16 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Release
+import fs from 'fs';
+
 import {
   devicesDisabled,
   releaseWorktreeDevicesAsync,
   type ReleasedDevice,
 } from '../deviceBinding';
 import { deviceUnavailableError } from '../deviceBinding/errors';
-import { keptDevices, unreadableBindingFiles } from '../deviceBinding/records';
-import { reapDevicesAsync } from '../deviceBinding/reap';
+import { cloudSessionEnvPath, readCloudSessionIdSync } from '../device/cloudSimulator';
+import { readCloudBindings } from '../deviceBinding/cloud';
+import { KEPT_SESSION_REASON, keptDevices, unreadableBindingFiles } from '../deviceBinding/records';
+import { EAS_SESSION_CAP_MS, reapDevicesAsync } from '../deviceBinding/reap';
 import type { CleanupReport } from '../deviceBinding/cleanup';
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { PROGRAM_PREFIX } from '../programName';
@@ -35,10 +39,34 @@ export async function stopDevicesAsync(
     report.deviceError ??= cloud.deviceError;
   } else if (!devicesDisabled()) {
     report.devices.push(
+      // The dotenv has no platform, so its session matches no platform that a caller asks for.
+      ...(options.platform ? [] : unboundSession(projectRoot)),
       ...keptDevices(projectRoot, options.platform).filter((device) => device.backend === 'cloud')
     );
   }
   return report;
+}
+
+/** The session that only the dotenv names: EAS did not name it at its start, so nothing is bound. */
+function unboundSession(projectRoot: string): ReleasedDevice[] {
+  const id = readCloudSessionIdSync(projectRoot);
+  if (!id || readCloudBindings(projectRoot).bindings.some(({ device }) => device.id === id)) {
+    return [];
+  }
+  // A session that ends by itself leaves its dotenv.
+  const writtenAt = fs.statSync(cloudSessionEnvPath(projectRoot)).mtimeMs;
+  if (Date.now() - writtenAt > EAS_SESSION_CAP_MS) return [];
+  return [
+    {
+      backend: 'cloud',
+      platform: null,
+      id,
+      name: id,
+      released: null,
+      shutDown: false,
+      reason: KEPT_SESSION_REASON,
+    },
+  ];
 }
 
 async function stopLocalDevicesAsync(

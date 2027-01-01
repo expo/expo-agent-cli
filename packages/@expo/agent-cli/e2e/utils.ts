@@ -210,7 +210,7 @@ ${
 // \`--yes\` is npm's own flag, and never part of what the package is asked to do.
 const rest = args[0] === '--yes' ? args.slice(1) : args;
 const spec = rest[0] || '';
-const isAgentDevice = ${agentDeviceController} && spec === 'agent-device@latest';
+const isAgentDevice = ${agentDeviceController} && /^agent-device@\\d/.test(spec);
 if (!isAgentDevice && spec !== 'eas-cli') {
   process.stderr.write('stub runner: no such package ' + JSON.stringify(spec) + '\\n');
   process.exit(1);

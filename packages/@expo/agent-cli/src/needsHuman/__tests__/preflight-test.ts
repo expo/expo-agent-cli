@@ -255,7 +255,7 @@ describe(readAuthPreflightAsync, () => {
     it.each([
       [
         'the Expo CLI verifies it',
-        { exitCode: 0, stdout: 'alice\n' },
+        { exitCode: 0, stdout: 'A notice of the Expo CLI.\nalice\n' },
         { loggedIn: true, user: 'alice', source: 'expo whoami' },
       ],
       ['neither CLI verifies it', UNREACHABLE, { loggedIn: null, user: null, source: null }],
@@ -272,7 +272,8 @@ describe(readAuthPreflightAsync, () => {
     it('reports a signed-out machine the Expo CLI answered for', async () => {
       mockBothAsync({
         eas: { exitCode: null, spawnError: Object.assign(new Error('nope'), { code: 'EACCES' }) },
-        expo: { exitCode: 1, stderr: 'Not logged in\n' },
+        // FORCE_COLOR reaches the Expo CLI.
+        expo: { exitCode: 1, stderr: '\u001b[33mNot logged in\u001b[39m\n' },
       });
 
       await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({

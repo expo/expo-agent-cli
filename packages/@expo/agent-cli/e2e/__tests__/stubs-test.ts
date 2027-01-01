@@ -351,16 +351,26 @@ describe('the shared stub eas', () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ id: 'sess-json', type: 'agent-device' });
   });
 
-  it('names the session it billed when the start never became ready, in its output and the dotenv', () => {
-    const result = eas(['simulator:start', '--platform', 'ios'], { STUB_SIM_START_EXIT: '1' });
+  it.each([
+    ['stops the session', {}, 'STOPPED', /\n\n$/],
+    [
+      'leaves the session up when the stop does not work',
+      { STUB_SIM_START_LEAVES_SESSION: '1' },
+      'IN_PROGRESS',
+      /\n\nEAS_SIMULATOR_SESSION_ID='sess-e2e-started'\n$/,
+    ],
+  ])('%s when the start never became ready', (_, knobs, status, dotenv) => {
+    const result = eas(['simulator', '--platform', 'ios', '--name', 'Mine 1'], {
+      STUB_SIM_START_EXIT: '1',
+      ...knobs,
+    });
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('(id: sess-e2e-started, saved to .env.eas-simulator)');
     expect(result.stderr).toContain('Timed out');
-    expect(fs.readFileSync(path.join(cwd, '.env.eas-simulator'), 'utf8')).toMatch(
-      /\n\nEAS_SIMULATOR_SESSION_ID='sess-e2e-started'\n$/
-    );
-    const listed = JSON.parse(eas(['simulator:list', '--json'], { STUB_SIM_SESSIONS: '0' }).stdout);
-    expect(listed.sessions).toMatchObject([{ id: 'sess-e2e-started', status: 'STOPPED' }]);
+    expect(fs.readFileSync(path.join(cwd, '.env.eas-simulator'), 'utf8')).toMatch(dotenv);
+    const list = (name: string) =>
+      JSON.parse(eas(['simulator:list', '--name', name, '--json']).stdout).sessions;
+    expect(list('mine')).toMatchObject([{ id: 'sess-e2e-started', status, name: 'Mine 1' }]);
+    expect(list('other')).toEqual([]);
   });
 
   it('resets the dotenv on simulator:stop only when it names the stopped id', () => {

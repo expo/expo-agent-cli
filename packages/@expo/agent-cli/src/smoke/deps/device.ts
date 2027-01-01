@@ -49,7 +49,7 @@ async function ensureEasSession(
     expoGo: target.installWithKind === 'expo-go',
     devServerUrl,
     buildId: null,
-    sessionName: `${path.basename(projectRoot)} — agent-cli smoke`,
+    sessionLabel: `${path.basename(projectRoot)} — agent-cli smoke`,
     keepSession: false,
     noBuildReason: `no EAS Simulator session is up, and EAS has no finished "${EAS_SIMULATOR_PROFILE}" build of this project's ${options.platform} fingerprint to start one with — "${PROGRAM_PREFIX} dev --${options.platform} --eas" builds it and starts the session; this gate compiles nothing`,
   });

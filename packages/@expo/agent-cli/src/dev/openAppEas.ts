@@ -29,6 +29,7 @@ import {
   waitForTunnelHostAsync,
   type EnsureEasSessionOptions,
 } from './easSession';
+import { findStartedSessionAsync, isLiveSession, type NamedStart } from './easSessionStart';
 
 const BUILD_LOOKUP_TIMEOUT_MS = 60_000;
 
@@ -44,6 +45,8 @@ export interface OpenAppOnEasReport {
   opened: boolean;
   sessionId: string | null;
   started: boolean;
+  /** @see EnsureEasSessionReport */
+  unnamedStart?: NamedStart;
   tunnelHost: string | null;
   sessionUrl: string | null;
   /** The app from before the reload. Null when no read was made. */
@@ -150,6 +153,7 @@ export async function openAppOnEasAsync(
   const base = {
     sessionId: session.sessionId,
     started: session.started,
+    unnamedStart: session.unnamedStart,
     tunnelHost: session.tunnelHost,
     sessionUrl: session.sessionUrl,
     refusal: session.refusal,
@@ -304,14 +308,30 @@ export function easRunLifecycle(
       if (!task) return;
       Log.progress('Finishing EAS session work before exiting.');
       const session = await task;
-      if (keepSession || !session?.started || !session.sessionId) return;
-      const release = await releaseStartedSessionAsync(projectRoot, session.sessionId, 'dev');
+      if (!session?.started) return;
+      let { sessionId } = session;
+      if (session.unnamedStart) {
+        const easCli = keepSession ? null : resolveEasCli(projectRoot);
+        // EAS gave no answer after the start, and can have one now.
+        const found = easCli
+          ? await findStartedSessionAsync(projectRoot, easCli, session.unnamedStart)
+          : 'unknown';
+        if (found === 'unknown') {
+          Log.warn(
+            `This run leaves an EAS Simulator session that it cannot name: ${session.reason}.`
+          );
+          return;
+        }
+        if (found === 'none' || !isLiveSession(found)) return;
+        sessionId = found.id;
+      }
+      if (keepSession || !sessionId) return;
+      const release = await releaseStartedSessionAsync(projectRoot, sessionId, 'dev');
       if (release.outcome === 'stopped')
-        Log.progress(`Stopped EAS Simulator session ${session.sessionId}, created by this run.`);
+        Log.progress(`Stopped EAS Simulator session ${sessionId}, created by this run.`);
       else if (release.outcome === 'kept')
-        Log.progress(`Kept EAS Simulator session ${session.sessionId}: ${release.reason}.`);
-      else
-        Log.warn(`Could not stop EAS Simulator session ${session.sessionId}: ${release.reason}.`);
+        Log.progress(`Kept EAS Simulator session ${sessionId}: ${release.reason}.`);
+      else Log.warn(`Could not stop EAS Simulator session ${sessionId}: ${release.reason}.`);
     },
   };
 }

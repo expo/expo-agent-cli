@@ -575,10 +575,10 @@ describe('a tap on a switch', () => {
       expect(result.exitCode).toBe(20);
       expect(JSON.parse(result.stdout)).toMatchObject({ reason: 'no-handler', toggledTo: null });
       expect(result.stderr).toContain('has no onPress and no switch');
-      expect(result.stderr).toMatch(/^Try: npx agent-device@latest open host\.exp\.Exponent$/m);
+      expect(result.stderr).toMatch(/^Try: npx agent-device@\d\S+ open host\.exp\.Exponent$/m);
       expect(result.stderr).toContain(shellLine(['press', '@eN', '--settle']));
       expect(result.stderr).toMatch(
-        /simulator:exec npx agent-device@latest open host\.exp\.Exponent/
+        /simulator:exec npx agent-device@\d\S+ open host\.exp\.Exponent/
       );
       expect(result.stderr).not.toContain('Try: npx @expo/agent-cli runtime:tree');
     } finally {

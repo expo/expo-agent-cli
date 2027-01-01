@@ -54,10 +54,10 @@ export function unreadableBindingFiles(projectRoot: string, platform?: DevicePla
   );
 }
 
+export const KEPT_SESSION_REASON = `recorded, not checked; use ${PROGRAM_PREFIX} dev:stop --eas to stop it`;
+
 function backendReason(binding: Binding): string | null {
-  return binding.device.backend === 'cloud'
-    ? `recorded, not checked; use ${PROGRAM_PREFIX} dev:stop --eas to stop it`
-    : null;
+  return binding.device.backend === 'cloud' ? KEPT_SESSION_REASON : null;
 }
 
 /** A live local iOS binding, keyed the way a booted simulator is reported: by udid. */

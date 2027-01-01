@@ -19,7 +19,7 @@ import type { CloudBinding } from './cloud';
 import type { Binding, DeviceTools } from './types';
 
 /** The longest an EAS Simulator session runs; a binding older than this names an ended session. */
-const EAS_SESSION_CAP_MS = 115 * 60_000;
+export const EAS_SESSION_CAP_MS = 115 * 60_000;
 
 export function rootDeleted(root: string): boolean {
   try {

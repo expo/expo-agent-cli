@@ -11,7 +11,8 @@ import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { parseDetachedChildPid } from './childVerdict';
 import { readDetachedLogSync } from './logFile';
-import { EAS_SESSION_START_TIMEOUT_MS, EAS_TUNNEL_WAIT_MS } from './easSession';
+import { EAS_TUNNEL_WAIT_MS } from './easSession';
+import { EAS_SESSION_START_TIMEOUT_MS } from './easSessionStart';
 import { isProcessAlive } from './processLiveness';
 
 const WHOLE_LOG = Number.MAX_SAFE_INTEGER;

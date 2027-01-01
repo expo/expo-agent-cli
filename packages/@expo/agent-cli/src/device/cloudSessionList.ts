@@ -31,6 +31,8 @@ export interface CloudSessionInfo {
   name: string | null;
   /** When the service says it was created, used as the last tiebreaker between live sessions. */
   createdAt: string | null;
+  /** The page of the session on expo.dev. */
+  url: string | null;
 }
 
 /**
@@ -97,6 +99,7 @@ export function parseSessionListJson(stdout: string): CloudSessionInfo[] | null 
       type: stringOf(entry.type),
       name: stringOf(entry.name),
       createdAt: stringOf(entry.createdAt),
+      url: stringOf(entry.deviceRunSessionUrl),
     });
   }
   return sessions;
@@ -180,27 +183,26 @@ function rank(value: boolean): number {
 export interface CloudAvailability {
   /** Whether the feature is on. Null when the answer could not be read. */
   available: boolean | null;
-  /** Where access comes from, which the service returns only for a gated account. */
-  waitlistUrl: string | null;
+  /** Where the account upgrades its plan. EAS sends it only for an account without the feature. */
+  billingUrl: string | null;
 }
 
 /**
  * Read `simulator:availability --json`.
  *
  * `{available, accountName}` [observed — 2026-08-26, eas-cli 22.4.0, recorded in
- * `src/__fixtures__/eas/simulator-availability.json`], plus `waitlistUrl` when and only when the account is gated [observed
- * — `build/commands/simulator/availability.js`]. The URL is read rather than hard-coded here so a
- * refusal quotes the service; `CLOUD_SIMULATOR_WAITLIST_URL` is the fallback for an older CLI
- * that answers without one.
+ * `src/__fixtures__/eas/simulator-availability.json`], plus `billingUrl` for an account without the
+ * feature [observed — eas-cli 28.0.0 to 28.5.0, `build/commands/simulator/availability.js`]. An older
+ * EAS CLI sends no `billingUrl`, and `CLOUD_SIMULATOR_PLANS_URL` stands in.
  */
 export function parseAvailabilityJson(stdout: string): CloudAvailability {
   try {
     const parsed: unknown = JSON.parse(stdout.trim());
     if (isRecord(parsed) && typeof parsed.available === 'boolean') {
-      return { available: parsed.available, waitlistUrl: stringOf(parsed.waitlistUrl) };
+      return { available: parsed.available, billingUrl: stringOf(parsed.billingUrl) };
     }
   } catch {}
-  return { available: null, waitlistUrl: null };
+  return { available: null, billingUrl: null };
 }
 
 function normalizePlatform(value: string | null): CloudPlatform | null {
@@ -208,7 +210,8 @@ function normalizePlatform(value: string | null): CloudPlatform | null {
   return lower === 'ios' || lower === 'android' ? lower : null;
 }
 
-function stringOf(value: unknown): string | null {
+/** The text without the space around it, null when there is none. */
+export function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { unwrapGuardedExec } from '../src/device/cloudCommand';
+import { cloudExecArgs } from '../src/device/cloudSimulator';
 import { digestForRoot } from '../src/deviceBinding/registry';
 import type { SessionApp } from '../src/deviceBinding/types';
 import { installStubEasRunnerAsync, linkFixtureToEasAsync } from './utils';
@@ -92,7 +93,7 @@ export function stubEasArgs(projectRoot: string): string[][] {
       if (args[0] === '__controller') {
         // Each verb asks for JSON, and the stub answers JSON only then.
         const verb = args.slice(1).filter((arg) => arg !== '--json');
-        return ['simulator:exec', 'npx', 'agent-device@latest', ...verb];
+        return cloudExecArgs(verb);
       }
       return args;
     });

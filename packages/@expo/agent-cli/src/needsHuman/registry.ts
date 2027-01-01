@@ -32,8 +32,8 @@ export interface NeedsHumanScenario {
   /**
    * Stderr patterns that identify this scenario in a captured subprocess. Any one of them matches.
    *
-   * Empty for a scenario that is never recognised from output: those are the ones a caller raises
-   * by construction, because the command it was about to run has no non-interactive mode at all.
+   * Empty for a scenario that a caller raises: from the state of the account or the project, or
+   * because the command it was about to run has no non-interactive mode at all.
    */
   signatures: RegExp[];
   /**

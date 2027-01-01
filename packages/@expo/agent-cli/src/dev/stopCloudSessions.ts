@@ -14,12 +14,18 @@ export async function stopCloudSessionsAsync(projectRoot: string) {
     boundIds: live(bindings, new Date()).map(({ device }) => device.id),
   });
   const primary = isLive(probe) ? probe.session : null;
+  // EAS gave no answer, so the session that the dotenv names can still be up.
+  const unverified =
+    probe.state === 'unknown' && !bindings.some(({ device }) => device.id === probe.sessionId)
+      ? probe.sessionId
+      : null;
+  const primaryId = primary?.id ?? unverified;
   const ids = new Set([
-    ...(primary ? [primary.id] : []),
+    ...(primaryId ? [primaryId] : []),
     ...bindings.map(({ device }) => device.id),
   ]);
   let session = {
-    id: primary?.id ?? null,
+    id: primaryId,
     stopped: false,
     reason: probe.state === 'unknown' || probe.state === 'unavailable' ? probe.reason : null,
     platform: primary?.platform ?? null,
@@ -38,7 +44,7 @@ export async function stopCloudSessionsAsync(projectRoot: string) {
     const platform = binding?.device.platform ?? (id === primary?.id ? primary.platform : null);
     debugEvent('stop_session', { sessionId: id, ok, platform });
     if (!ok) deviceError ??= reason ?? `Could not stop EAS session ${id}`;
-    if (id === primary?.id) session = { id, stopped: ok, reason, platform };
+    if (id === primaryId) session = { id, stopped: ok, reason, platform };
     else if (binding)
       devices.push({
         ...deviceReport(binding),

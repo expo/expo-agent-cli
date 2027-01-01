@@ -26,6 +26,7 @@ import {
   defaultScreenshotPath,
 } from '../screenshot';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
+import { AGENT_DEVICE_SPEC } from '../cloudSimulator';
 import { controllerRefusal } from './controllerRefusal';
 
 /** The eight bytes every PNG starts with, which is what a capture is checked against. */
@@ -334,7 +335,7 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
 
     expect(result).toMatchObject({ ok: true, reason: null });
     expect(result.command).toBe(
-      "bunx eas-cli simulator:exec npx agent-device@latest screenshot '/project/my app/cloud.png'"
+      `bunx eas-cli simulator:exec npx ${AGENT_DEVICE_SPEC} screenshot '/project/my app/cloud.png'`
     );
     // The controller is given the path and downloads to it, so no descriptor is handed over: a
     // number here would be the Android redirect aimed at a tool that never writes to stdout.
@@ -377,8 +378,8 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
   describe('when the controller has no session', () => {
     const PICTURE = Buffer.concat([PNG_HEADER, Buffer.from('bytes')]);
     const FILE = '/project/.expo/agent-cli/cloud.png';
-    const SHOT = ['agent-device@latest', 'screenshot', FILE];
-    const OPEN = ['agent-device@latest', 'open', 'host.exp.Exponent', '--platform', 'ios'];
+    const SHOT = [AGENT_DEVICE_SPEC, 'screenshot', FILE];
+    const OPEN = [AGENT_DEVICE_SPEC, 'open', 'host.exp.Exponent', '--platform', 'ios'];
     const NO_SESSION = controllerRefusal({
       code: 'SESSION_NOT_FOUND',
       message: 'No active session. Run open first.',

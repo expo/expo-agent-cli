@@ -72,6 +72,7 @@ describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends',
     said: string[];
     started: boolean;
     bound?: boolean;
+    stops?: number;
   }>([
     {
       port: 8541,
@@ -107,15 +108,28 @@ describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends',
     },
     {
       port: 8544,
-      name: 'a start that fails after the session was created, which bills until it is stopped',
+      name: 'a start that fails and leaves its session up, which bills until it is stopped',
       args: ['--ios'],
-      env: { STUB_SIM_START_EXIT: '1', STUB_SIM_START_ID: 'billed' },
-      said: ['exited 1', 'simulator:stop --id billed'],
+      env: {
+        STUB_SIM_START_EXIT: '1',
+        STUB_SIM_START_ID: 'billed',
+        STUB_SIM_START_LEAVES_SESSION: '1',
+      },
+      said: ['exited 1', 'simulator:stop --id billed" ends it', 'Stopped EAS Simulator session'],
+      started: true,
+      stops: 1,
+    },
+    {
+      port: 8546,
+      name: 'a start that fails and whose session EAS stopped',
+      args: ['--ios'],
+      env: { STUB_SIM_START_EXIT: '1', STUB_SIM_START_ID: 'ended' },
+      said: ['exited 1', 'Timed out after 600s'],
       started: true,
     },
   ])(
     'says why the app was not opened on $name',
-    async ({ port, args, env, dotenv, said, started, bound = false }) => {
+    async ({ port, args, env, dotenv, said, started, bound = false, stops = 0 }) => {
       const projectRoot = await setupAsync();
       if (dotenv) await writeCloudSessionFileAsync(projectRoot, dotenv);
       const result = await foregroundOpenAsync(projectRoot, port, { args, env });
@@ -125,6 +139,7 @@ describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends',
       }
       expect(result.stderr).not.toContain('Opened the app on EAS Simulator session');
       expect(result.verbs.filter((verb) => verb === 'simulator')).toHaveLength(started ? 1 : 0);
+      expect(result.verbs.filter((verb) => verb === 'simulator:stop')).toHaveLength(stops);
       expect(fs.existsSync(sessionBindingFile(projectRoot))).toBe(bound);
     }
   );

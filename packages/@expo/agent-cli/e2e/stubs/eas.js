@@ -55,13 +55,15 @@
 // `build:view <id>`
 // - STUB_EAS_BUILD_VIEW_PLATFORM: the platform of the build (default `IOS`)
 // - STUB_EAS_BUILD_VIEW_LOG_FILES: a JSON array of URLs printed as `logFileUrls` (default none)
-// - STUB_EAS_BUILD_VIEW_EXIT / STUB_EAS_BUILD_VIEW_STDERR: a refusal, and what goes to stderr
+// - STUB_EAS_BUILD_VIEW_EXIT: a refusal
 //   (default one `Error:` line naming a build that does not exist)
 //
 // `simulator:availability`
 // - STUB_SIM_AVAILABLE: `false` for an account without the feature
 //
 // `simulator:list` / `simulator:get`
+// - `--status` and `--name` filter as the real command does: `--name` is the start of a name, in any
+//   case
 // - STUB_SIM_STORE: shared session JSON file for several worktrees on the same EAS project
 // - STUB_SIM_SESSIONS: `0` for a project with nothing running (apart from sessions this stub
 //   started under the cwd, below)
@@ -80,10 +82,11 @@
 //   its targets from then on
 // - A `close` verb writes `stub-expo-target-unlisted`, and an open removes it: the stub `expo` does
 //   not list the target STUB_EXPO_UNLIST_TARGET_ID in between
-// - STUB_SIM_START_EXIT / STUB_SIM_START_STDERR: a session that never became ready. Without
-//   `--json` the dotenv names the billed id, which the real command writes right after the create
-//   mutation (`commands/simulator/index.js` 276-281) and leaves after a failed wait; the session is
-//   remembered as stopped
+// - STUB_SIM_START_EXIT / STUB_SIM_START_STDERR: a session that never became ready. As the real
+//   command does (eas-cli 28.5.0, `commands/simulator/index.js` 466-490), it stops the session and
+//   resets the dotenv
+// - STUB_SIM_START_LEAVES_SESSION: that stop does not work, so the session stays up and the dotenv
+//   names it
 // - STUB_SIM_START_DELAY_MS: how long the start takes before it does any of that
 // - STUB_SIM_START_REJECT_FLAG: a flag this eas-cli does not know. A start that names it is refused
 //   at flag parsing, before it creates a session: `Nonexistent flag: <flag>` and `See more help
@@ -143,6 +146,7 @@ try {
 
 const command = args[0];
 const has = (flag) => args.includes(flag);
+const valuesOf = (flag) => args.flatMap((arg, index) => (arg === flag ? [args[index + 1]] : []));
 const valueOf = (flag) => {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : undefined;
@@ -322,12 +326,7 @@ if (command === 'fingerprint:compare') {
 if (command === 'build:view') {
   const exitCode = Number(process.env.STUB_EAS_BUILD_VIEW_EXIT || 0);
   if (exitCode !== 0) {
-    exitWith(
-      process.stderr,
-      process.env.STUB_EAS_BUILD_VIEW_STDERR ||
-        `    Error: Build with ID ${args[1]} does not exist.`,
-      exitCode
-    );
+    exitWith(process.stderr, `    Error: Build with ID ${args[1]} does not exist.`, exitCode);
   }
   printJson({
     id: args[1],
@@ -424,6 +423,10 @@ function loadSessionEnv(env) {
   return env;
 }
 
+function sessionUrl(id) {
+  return `https://expo.dev/accounts/e2e-user/projects/e2e/simulator-sessions/${id}`;
+}
+
 function rememberSession(id, status) {
   writeRememberedSessions([
     {
@@ -433,6 +436,7 @@ function rememberSession(id, status) {
       status,
       platform: (valueOf('--platform') || 'ios').toUpperCase(),
       createdAt: new Date().toISOString(),
+      deviceRunSessionUrl: sessionUrl(id),
       // What the session was started with, so a test can read the app off the listing too.
       app: has('--expo-go')
         ? 'expo-go'
@@ -449,7 +453,7 @@ if (command === 'simulator:availability') {
   printJson({
     available,
     accountName: process.env.STUB_EAS_USER || 'e2e-user',
-    ...(available ? {} : { waitlistUrl: 'https://expo.dev/services/simulators' }),
+    ...(available ? {} : { billingUrl: 'https://expo.dev/accounts/e2e-user/settings/billing' }),
   });
   process.exit(0);
 }
@@ -459,9 +463,8 @@ if (command === 'simulator:list') {
   if (exitCode !== 0) {
     exitWith(process.stderr, process.env.STUB_SIM_STDERR || 'Session not found', exitCode);
   }
-  const wanted = args.flatMap((arg, index) =>
-    arg === '--status' ? [args[index + 1].replace('-', '_')] : []
-  );
+  const wanted = valuesOf('--status').map((status) => status.replace('-', '_'));
+  const name = valueOf('--name')?.toLowerCase();
   const remembered = rememberedSessions();
   const sessions = [
     ...remembered,
@@ -469,7 +472,9 @@ if (command === 'simulator:list') {
   ];
   printJson({
     sessions: sessions.filter(
-      (session) => !wanted.length || wanted.some((status) => same(session.status, status))
+      (session) =>
+        (!wanted.length || wanted.some((status) => same(session.status, status))) &&
+        (!name || session.name?.toLowerCase().startsWith(name))
     ),
     pageInfo: { hasNextPage: false },
   });
@@ -508,9 +513,12 @@ if (command === 'simulator' || command === 'simulator:start') {
   const saved = json ? '' : ', saved to .env.eas-simulator';
   if (exitCode !== 0) {
     // The session is created before the wait for readiness, so a start that fails still names the
-    // id it billed [observed — expo-ci, 2026-09-06], and the dotenv keeps naming it.
-    if (!json) writeSessionEnv({ EAS_SIMULATOR_SESSION_ID: id });
-    rememberSession(id, 'STOPPED');
+    // id it billed [observed — expo-ci, 2026-09-06]. The real command then stops that session and
+    // resets the dotenv, or leaves both when the stop does not work (index.js 673-690).
+    const leftUp = Boolean(process.env.STUB_SIM_START_LEAVES_SESSION);
+    if (leftUp) writeSessionEnv({ EAS_SIMULATOR_SESSION_ID: id });
+    else if (!json) fs.writeFileSync(DOTENV, DOTENV_HEADER);
+    rememberSession(id, leftUp ? 'IN_PROGRESS' : 'STOPPED');
     process.stderr.write(`Simulator session created (id: ${id}${saved})\n`);
     exitWith(
       process.stderr,
@@ -526,15 +534,13 @@ if (command === 'simulator' || command === 'simulator:start') {
   });
   rememberSession(id, 'IN_PROGRESS');
   if (has('--open-url')) markAppOpened();
-  process.stderr.write(
-    `Simulator session created (id: ${id}${saved}) https://expo.dev/accounts/e2e-user/projects/e2e/simulator-sessions/${id}\n`
-  );
+  process.stderr.write(`Simulator session created (id: ${id}${saved}) ${sessionUrl(id)}\n`);
   if (json) {
     printJson({
       id,
       name: valueOf('--name') ?? null,
       type: valueOf('--type') || 'agent-device',
-      deviceRunSessionUrl: `https://expo.dev/accounts/e2e-user/projects/e2e/simulator-sessions/${id}`,
+      deviceRunSessionUrl: sessionUrl(id),
       remoteConfig: {
         __typename: 'AgentDeviceRunSessionRemoteConfig',
         agentDeviceRemoteSessionUrl: 'https://stub-daemon.example',

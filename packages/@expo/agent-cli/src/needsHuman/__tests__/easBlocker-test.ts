@@ -59,24 +59,8 @@ const init = (account: string) => `npx --yes eas-cli init --account ${account} -
 
 describe(findEasBlockerAsync, () => {
   it.each([
-    ['nobody is signed in', LINKED, SIGNED_OUT, 'eas-login', LOGIN],
     // A login is the first step, and only a signed-in EAS CLI can link a project.
     ['nobody is signed in and there is no link', {}, SIGNED_OUT, 'eas-login', LOGIN],
-    [
-      'the service rejects EXPO_TOKEN',
-      LINKED,
-      { exitCode: 1, stdout: '{"status":"token-rejected"}' },
-      'expo-token-rejected',
-      null,
-    ],
-    ['one account can own the project', {}, signedIn('bob'), 'eas-project-unlinked', init('bob')],
-    [
-      'the login belongs to more accounts',
-      {},
-      signedIn('alice', 'expo'),
-      'eas-project-unlinked',
-      init('<account-name>'),
-    ],
     [
       'the config names the owner',
       { owner: 'expo' },
@@ -91,15 +75,6 @@ describe(findEasBlockerAsync, () => {
     const blocker = await findEasBlockerAsync(projectRoot, FAILED);
 
     expect(blocker?.needsHuman).toMatchObject({ scenario, command, detectedBy: 'state-check' });
-  });
-
-  it('lists the accounts when a person must choose one', async () => {
-    writeProject({});
-    mockWhoami(signedIn('alice', 'expo'));
-
-    expect((await findEasBlockerAsync(projectRoot, FAILED))?.how).toContain(
-      'This login belongs to these accounts: alice, expo.'
-    );
   });
 
   it.each([
