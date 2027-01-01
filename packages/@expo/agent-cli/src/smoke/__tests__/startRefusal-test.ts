@@ -17,7 +17,9 @@ vi.mock('../../runtime/discoverDevServer', () => ({
     reason: null,
   })),
 }));
-vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn(async () => ({})) }));
+vi.mock('../../project/probe', () => ({
+  probeProjectStateAsync: vi.fn(async () => ({ app: 'ready' })),
+}));
 vi.mock('../../plan/resolveAsync', () => ({
   resolveStartPlanAsync: vi.fn(async () => ({
     plan: {

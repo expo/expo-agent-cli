@@ -9,7 +9,7 @@ import type { LocalDeviceState } from '../device/localDevice';
 import type { ChangedFiles, ChangedSource, ImpactClass, OtaSafety } from '../impact/types';
 import type { ConnectUrl } from '../navigate/connectUrl';
 import type { NativePlatform } from '../plan/types';
-import type { PlanStep, ProjectState, ProjectTarget } from '../project/types';
+import type { PlanStep, ProjectProbe, ProjectTarget } from '../project/types';
 import type { DevServerSource, ForeignDevServer } from '../runtime/devServer';
 import type { OutcomeExitCode } from '../exitCodes';
 import type { PlanBuildLocation } from '../toolchain/types';
@@ -31,8 +31,11 @@ export type FreshnessState =
  */
 export type ProjectAppFields =
   | {
-      /** This package declares no `expo`, so every other field describes a package that is not this CLI's subject. */
-      isExpoApp: false;
+      /**
+       * False: this package declares no `expo`, so every other field describes a package that is not
+       * this CLI's subject. Null: `package.json` was not read, and `errors.project` says why.
+       */
+      isExpoApp: false | null;
       /** No answer: the question is about an Expo app. */
       dependenciesInstalled: null;
     }
@@ -58,8 +61,9 @@ export type ProjectStatus = ProjectAppFields & {
   /** `bare` when a native directory is checked in, `cng` when prebuild generates it. */
   native: 'bare' | 'cng';
   nativeDirs: { ios: boolean; android: boolean };
-  usesDevClient: boolean;
-  hasWeb: boolean;
+  /** This and `hasWeb` are null for a package that is declared and not installed. */
+  usesDevClient: boolean | null;
+  hasWeb: boolean | null;
 };
 
 export interface ExpoGoStatus {
@@ -461,7 +465,8 @@ export interface NextActionStatus {
    * shape, and a reader that wants it does not stop wanting it because a dev server is up.
    */
   rule: string;
-  target: ProjectTarget;
+  /** `none` when there is no app to act on, so {@link rule} is a `NoAppRule`. */
+  target: ProjectTarget | 'none';
   /** The steps {@link command} would run. Empty for a command that is not `@expo/agent-cli dev`. */
   steps: PlanStep[];
   /**
@@ -609,7 +614,10 @@ export interface StatusReport {
    * this project", and every fact they round off — the Expo Go reasons, the fingerprint error —
    * is readable here, so no caller needs a second command. Null exactly when `project` is.
    */
-  probe: ProjectState | null;
-  /** Why a section is null, keyed by the section it belongs to. */
+  probe: ProjectProbe | null;
+  /**
+   * Why a section is null, keyed by the section it belongs to. With no app to act on, `project`
+   * says why `expoGo`, `freshness`, `installed` and `builds` are null, and none of them is an error.
+   */
   errors: Partial<Record<StatusSectionName, string>>;
 }

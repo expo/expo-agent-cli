@@ -6,7 +6,6 @@ import { decideStartPlan } from '../decide';
 import type { LastBuildRecord } from '../lastBuild';
 import type { NativePlatform } from '../types';
 import type { RunTargetChoice } from '../runTarget';
-import { INSTALL_DEPENDENCIES_COMMAND } from '../../project/expoApp';
 import {
   createProjectState,
   createDevClientState,
@@ -82,72 +81,6 @@ function runTarget(
 }
 
 describe(decideStartPlan, () => {
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
-  describe('rule: not-expo-app', () => {
-    it(`should plan nothing for a directory that declares no expo dependency`, () => {
-      const plan = decideStartPlan(createProjectState({ app: 'not-expo-app' }));
-
-      expect(plan.rule).toBe('not-expo-app');
-      expect(plan.target).toBe('none');
-      expect(plan.steps).toEqual([]);
-      expect(plan.buildLocation).toBeNull();
-      expect(plan.reasons.join(' ')).toContain('not an Expo app');
-    });
-
-    // The trap this row exists for: the table used to read "no `expo` dependency" as "lacks a dev
-    // client" and planned an install into whatever repository the caller was standing in.
-    it(`should never plan an install into a directory that is not an Expo app`, () => {
-      const plan = decideStartPlan(
-        createDevClientState({ app: 'not-expo-app', usesDevClient: false })
-      );
-
-      expect(argvOf(plan.steps)).toEqual([]);
-    });
-
-    it(`should outrank the web short-circuit, which is also about an app that is not here`, () => {
-      const plan = decideStartPlan(createProjectState({ app: 'not-expo-app' }), {
-        platform: 'web',
-      });
-
-      expect(plan.rule).toBe('not-expo-app');
-      expect(plan.steps).toEqual([]);
-    });
-
-    it(`should outrank checked-in native directories`, () => {
-      const plan = decideStartPlan(
-        createProjectState({ app: 'not-expo-app', nativeDirs: { ios: true, android: true } })
-      );
-
-      expect(plan.rule).toBe('not-expo-app');
-      expect(plan.steps).toEqual([]);
-    });
-  });
-
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
-  describe('rule: dependencies-not-installed', () => {
-    it.each([
-      ['web', { platform: 'web' as const }],
-      ['an EAS build', { platform: 'android' as const, buildBackend: backend('eas') }],
-    ])(`should plan nothing but the bare install for %s`, (_, options) => {
-      const plan = decideStartPlan(
-        createProjectState({
-          app: 'dependencies-not-installed',
-          sdkVersion: null,
-          usesDevClient: false,
-        }),
-        options
-      );
-
-      expect(plan).toMatchObject({
-        rule: 'dependencies-not-installed',
-        target: 'none',
-        steps: [],
-        buildLocation: null,
-      });
-      expect(plan.reasons.join(' ')).toContain(INSTALL_DEPENDENCIES_COMMAND);
-    });
-  });
-
   describe('rule: web', () => {
     it(`should start the dev server for web when the web platform is requested`, () => {
       const plan = decideStartPlan(createProjectState(), { platform: 'web' });

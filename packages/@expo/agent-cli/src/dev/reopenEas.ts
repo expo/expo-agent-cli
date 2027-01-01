@@ -3,7 +3,7 @@ import type { DevServerLockInfo } from '../devLock';
 import { readLastBuildRecord } from '../plan/lastBuild';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { NativePlatform } from '../plan/types';
-import { probeProjectStateAsync } from '../project/probe';
+import { probeReadyProjectAsync } from '../project/probe';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync, otherPlatformRefusalAsync } from './openAppEas';
@@ -40,7 +40,7 @@ export async function reopenEasAsync(
   if (!platform) return null;
   const refusal = await easOpenRefusalAsync(projectRoot, platform, { lock, tunnelUrl });
   if (refusal) throw refusal;
-  const state = await probeProjectStateAsync(projectRoot, {
+  const state = await probeReadyProjectAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });
   const { plan } = await resolveStartPlanAsync(projectRoot, state, {

@@ -11,7 +11,7 @@ import {
   readProjectPackageJsonAsync,
   readSdkVersionAsync,
 } from './nodeModules';
-import type { ProjectState } from './types';
+import type { ProjectProbe, ProjectState } from './types';
 
 export interface ProbeOptions {
   /**
@@ -30,9 +30,45 @@ export interface ProbeOptions {
  *
  * Never throws for a missing tool or an unreadable project: a field the probe cannot determine
  * is reported as `null` (with an error for the fingerprint), so an agent always receives a
- * complete state object it can reason about.
+ * complete state object it can reason about. With no app to act on, nothing reads the facts that
+ * only `node_modules` has: the answer would describe the missing install, not the project.
  */
 export async function probeProjectStateAsync(
+  projectRoot: string,
+  options: ProbeOptions = {}
+): Promise<ProjectProbe> {
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — the same read as the
+  // stops at the top of a command that acts on the app, which refuse what this describes.
+  const app = readAppStateSync(projectRoot);
+  if (app === 'ready') {
+    return await probeReadyProjectAsync(projectRoot, options);
+  }
+  const packageJson = await readProjectPackageJsonAsync(projectRoot);
+  const dependencyNames = listDependencyNames(packageJson);
+  const hasPackageAsync = async (name: string): Promise<boolean | null> => {
+    if (packageJson && !dependencyNames.includes(name)) return false;
+    return (await isInstalledDependencyAsync(projectRoot, dependencyNames, name)) || null;
+  };
+  const [sdkVersion, nativeDirs, usesDevClient, hasWeb] = await Promise.all([
+    readSdkVersionAsync(projectRoot),
+    readProjectNativeDirsAsync(projectRoot),
+    hasPackageAsync('expo-dev-client'),
+    hasPackageAsync('react-native-web'),
+  ]);
+  return {
+    projectRoot,
+    app,
+    sdkVersion,
+    nativeDirs,
+    usesDevClient,
+    hasWeb,
+    expoGo: null,
+    fingerprint: null,
+  };
+}
+
+/** The probe of a command that stops first when there is no app to act on. */
+export async function probeReadyProjectAsync(
   projectRoot: string,
   options: ProbeOptions = {}
 ): Promise<ProjectState> {
@@ -50,9 +86,7 @@ export async function probeProjectStateAsync(
 
   return {
     projectRoot,
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app — the same read as the
-    // stops at the top of a command that acts on the app, which refuse what this describes.
-    app: readAppStateSync(projectRoot),
+    app: 'ready',
     sdkVersion,
     nativeDirs,
     usesDevClient,

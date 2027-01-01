@@ -12,15 +12,13 @@ import { classifyAgainstRecordedBuild, type RecordedImpact } from '../impact/fro
 import { buildConnectUrls, openInPhrase, type ConnectUrl } from '../navigate/connectUrl';
 import { decideExpoGoTarget } from '../navigate/target';
 import { decideStartPlan } from '../plan/decide';
-import { NO_APP } from '../plan/noApp';
-import { appStateFields } from './appState';
 import type { LastBuildRecord } from '../plan/lastBuild';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { defaultSmokePlatform, devCommand, smokeCommand } from '../smoke/suggest';
 import { decidesAgainstExpoGo } from '../project/expoGo';
 import type { FingerprintResult } from '../project/fingerprint';
-import type { ProjectState, StartPlan } from '../project/types';
+import type { AppState, ProjectProbe, ProjectState, StartPlan } from '../project/types';
 import type { DevServerProbe, DevServerSource } from '../runtime/devServer';
 import { formatAge } from '../utils/age';
 import type {
@@ -32,6 +30,7 @@ import type {
   FreshnessStatus,
   LocalDeviceStatus,
   NextActionStatus,
+  ProjectAppFields,
   PlatformFreshness,
   ProjectStatus,
 } from './types';
@@ -85,15 +84,22 @@ const OPEN_APP_COMMAND = `${PROGRAM_PREFIX} navigate /`;
  */
 const PRINT_URL_COMMAND = `${PROGRAM_PREFIX} navigate / --print-url`;
 
+const APP_FIELDS: Record<AppState, ProjectAppFields> = {
+  ready: { isExpoApp: true, dependenciesInstalled: true },
+  'dependencies-not-installed': { isExpoApp: true, dependenciesInstalled: false },
+  'not-expo-app': { isExpoApp: false, dependenciesInstalled: null },
+  'package-json-unreadable': { isExpoApp: null, dependenciesInstalled: null },
+};
+
 /** What the project is: name, SDK, and how its native side is produced. */
-export function buildProjectStatus(state: ProjectState, packageName: string | null): ProjectStatus {
+export function buildProjectStatus(state: ProjectProbe, packageName: string | null): ProjectStatus {
   const bare = state.nativeDirs.ios || state.nativeDirs.android;
   // An unnamed `package.json` still has a directory to name the project after.
   const name = packageName ?? path.basename(state.projectRoot);
   return {
     root: state.projectRoot,
     name: name || null,
-    ...appStateFields(state.app),
+    ...APP_FIELDS[state.app],
     sdkVersion: state.sdkVersion,
     native: bare ? 'bare' : 'cng',
     nativeDirs: state.nativeDirs,
@@ -405,18 +411,18 @@ export function buildDevServerStatus(
  */
 function resolveConnectUrls(
   devServer: Pick<DevServerStatus, 'url' | 'tunnelUrl'>,
-  state: ProjectState,
+  state: ProjectProbe,
   scheme: string | null,
   { targetAppIds = [] }: { targetAppIds?: string[] } = {}
 ): ConnectUrl[] {
   const target = decideExpoGoTarget({
     targetAppIds,
     hasNativeDirs: state.nativeDirs.ios || state.nativeDirs.android,
-    usesDevClient: state.usesDevClient,
+    usesDevClient: state.usesDevClient === true,
     // Free here: the probe already answered it, and this is the same fact the `expo go` row of this
     // very report prints. A connect URL for Expo Go printed under "expo go not compatible" is this
     // report arguing with itself (llp/0021 §The rules).
-    expoGoCompatible: decidesAgainstExpoGo(state.expoGo),
+    expoGoCompatible: state.expoGo && decidesAgainstExpoGo(state.expoGo),
   });
   const tunnelHost = devServer.tunnelUrl ? hostOf(devServer.tunnelUrl) : null;
   return buildConnectUrls({
@@ -439,10 +445,11 @@ function resolveConnectUrls(
  */
 export function applyOpenUrls(
   devServer: DevServerStatus | null,
-  state: ProjectState,
+  state: ProjectProbe,
   scheme: string | null
 ): void {
-  if (!devServer?.running) {
+  // With no answer about Expo Go, only a dev client says which app opens the link.
+  if (!devServer?.running || (state.expoGo == null && !state.usesDevClient)) {
     return;
   }
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status — a tunnel the log names and
@@ -521,14 +528,6 @@ export function buildNextActionStatus(
   resolvedPlan: StartPlan | null = null
 ): NextActionStatus {
   const plan = resolvedPlan ?? decideStartPlan(state, { platform, lastBuild });
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
-  // Above the verify branch, because it outranks every reason to name a command at all: a plan that
-  // plans nothing has nothing to verify, and `@expo/agent-cli dev` there is the very trap this report
-  // would otherwise send the reader into.
-  if (state.app !== 'ready') {
-    const { command, why } = NO_APP[state.app];
-    return { command, why, rule: plan.rule, target: plan.target, steps: [], buildLocation: null };
-  }
   const verify = verifyAction(devServer, device, state, scheme, cloudSession);
   if (verify) {
     return {

@@ -10,14 +10,17 @@ vi.mock('../../utils/spawnCapture', () => ({ spawnCaptureAsync: vi.fn() }));
 afterEach(() => vol.reset());
 
 it.each([
-  ['com.example.app', 'com.example.app'],
-  ['com.example.app.debug', null],
-  ['$(APP_ID)', null],
-])('uses a literal bundle ID shared by Debug (%s) and Release', async (debugId, expected) => {
+  ['com.example.app', 'com.example.app', 'native-build'],
+  ['com.example.app.debug', null, 'native-build'],
+  ['$(APP_ID)', null, 'native-build'],
+  // The dependencies are not installed: the app is known, and how to install it is not.
+  ['com.example.app', 'com.example.app', null],
+])('uses a literal bundle ID shared by Debug (%s) and Release', async (debugId, appId, kind) => {
   mockPlatform('darwin');
   const projectFile = '/project/ios/App.xcodeproj/project.pbxproj';
   vol.fromJSON({
     '/project/package.json': JSON.stringify({ dependencies: { expo: '58.0.0' } }),
+    ...(kind && { '/project/node_modules/expo/package.json': '{"version":"58.0.0"}' }),
     [projectFile]: '',
   });
   vi.mocked(spawnCaptureAsync).mockResolvedValue({
@@ -45,8 +48,8 @@ it.each([
   });
 
   await expect(resolveLaunchTargetAsync('/project', 'ios', 'off')).resolves.toMatchObject({
-    installWithKind: 'native-build',
-    appId: expected,
+    installWithKind: kind,
+    appId,
   });
   expect(spawnCaptureAsync).toHaveBeenCalledWith(
     'plutil',

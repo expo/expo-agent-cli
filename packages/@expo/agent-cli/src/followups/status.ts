@@ -4,7 +4,6 @@
 // emitted as an event and embedded in `--json`; the text report keeps its single `next` line.
 
 import { NO_APP } from '../plan/noApp';
-import { appStateOf } from '../status/appState';
 import { PROGRAM_PREFIX } from '../programName';
 import { strongestClass } from '../status/assert';
 import type { StatusReport } from '../status/types';
@@ -33,7 +32,7 @@ export function buildStatusFollowUps(report: StatusReport): FollowUp[] {
   // After the billing orphan and instead of every other rung: with no app to act on, each of them is
   // a fact about the wrong directory or about a node_modules that is not there. The rung this
   // replaces was `npx @expo/agent-cli install expo-dev-client` — the trap, spelled as a follow-up.
-  const app = report.project ? appStateOf(report.project) : 'ready';
+  const app = report.probe?.app ?? 'ready';
   if (app !== 'ready') {
     const { command, why } = NO_APP[app];
     return [

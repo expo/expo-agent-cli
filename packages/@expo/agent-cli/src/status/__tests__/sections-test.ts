@@ -485,44 +485,6 @@ describe(buildDevServerStatus, () => {
 });
 
 describe(buildNextActionStatus, () => {
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
-  // `status` answers here rather than refusing, so its `next` line is the one place the trap could
-  // survive: `@expo/agent-cli dev` in a directory that is not an Expo app is exactly what `dev` now stops.
-  it(`should not name @expo/agent-cli dev for a directory that is not an Expo app`, () => {
-    const next = buildNextActionStatus(
-      createProjectState({ app: 'not-expo-app' }),
-      {},
-      'ios',
-      null
-    );
-
-    expect(next.command).not.toBe('npx @expo/agent-cli dev');
-    expect(next.rule).toBe('not-expo-app');
-    expect(next.target).toBe('none');
-    expect(next.steps).toEqual([]);
-    expect(next.buildLocation).toBeNull();
-    expect(next.why).toContain('not an Expo app');
-  });
-
-  it(`should say so even when a dev server this project could use is answering`, () => {
-    const next = buildNextActionStatus(createProjectState({ app: 'not-expo-app' }), {}, 'ios', {
-      url: 'http://127.0.0.1:8081',
-      running: true,
-      appsConnected: 1,
-      appsListed: 1,
-      appsStale: 0,
-      source: 'lock',
-      ready: true,
-      projectRootMatched: true,
-      hostType: null,
-      tunnelUrl: null,
-      openUrls: [],
-    });
-
-    expect(next.rule).toBe('not-expo-app');
-    expect(next.steps).toEqual([]);
-  });
-
   it(`should report the Expo Go rule and the command that runs it`, () => {
     const next = buildNextActionStatus(createProjectState(), {}, 'ios', null);
 
@@ -1184,6 +1146,29 @@ describe(applyOpenUrls, () => {
       },
     ]);
   });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
+  it.each([
+    { usesDevClient: true, targets: ['dev-build'] },
+    { usesDevClient: null, targets: [] },
+    { usesDevClient: false, targets: [] },
+  ])(
+    `links $targets with dev client $usesDevClient while a package is missing`,
+    ({ usesDevClient, targets }) => {
+      const devServer = { ...tunnelled };
+      const missing = {
+        ...createProjectState(),
+        app: 'dependencies-not-installed' as const,
+        usesDevClient,
+        expoGo: null,
+        fingerprint: null,
+      };
+
+      applyOpenUrls(devServer, missing, 'exp+sampleapp');
+
+      expect(devServer.openUrls.map((link) => link.target)).toEqual(targets);
+    }
+  );
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status — a tunnel the log names
   // and the dev server did not confirm: no link at all, not one built on the LAN address.

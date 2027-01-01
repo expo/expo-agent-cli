@@ -7,14 +7,8 @@ import type { RunsOn } from '../toolchain/runsOn';
 import type { PlanBuildLocation } from '../toolchain/types';
 import type { FingerprintResult, FingerprintSource } from './fingerprint';
 
-/**
- * How the app is expected to run during development.
- *
- * `none` is the one value that is not a way of running the app: it is what a directory that is not
- * an Expo app gets, because there is no app here to run in any of the others
- * (llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app).
- */
-export type ProjectTarget = 'expo-go' | 'dev-client' | 'bare' | 'web' | 'none';
+/** How the app is expected to run during development. */
+export type ProjectTarget = 'expo-go' | 'dev-client' | 'bare' | 'web';
 
 /** One reason a project cannot run in Expo Go. */
 export interface ExpoGoIncompatibility {
@@ -35,28 +29,15 @@ export interface ExpoGoCompatibility {
   reasons: ExpoGoIncompatibility[];
 }
 
-/** Whether there is an app to act on; see {@link ProjectState.app}. */
-export type AppState = 'ready' | 'not-expo-app' | 'dependencies-not-installed';
+/** Whether there is an app to act on; see {@link ProjectProbe}. */
+export type AppState = 'ready' | NoAppRule;
 
-/** Everything the decision table needs, gathered by the probe. All fields are observable
- * without a device: device/simulator install state is intentionally out of scope for v1. */
-export interface ProjectState {
+/** The states with no app to act on. */
+export type NoAppRule = 'package-json-unreadable' | 'not-expo-app' | 'dependencies-not-installed';
+
+/** The facts that need no `node_modules`, except the SDK version, which is null without it. */
+interface ProjectFacts {
   projectRoot: string;
-  /**
-   * Whether there is an app here to act on.
-   *
-   * - `not-expo-app`: the `package.json` declares no `expo`, which is what makes a package an Expo
-   *   app. **Declared, not installed**, and deliberately so: reading the installed package instead
-   *   would call every fresh clone "not an Expo app" (§Not an Expo app).
-   * - `dependencies-not-installed`: it declares `expo`, and a declared package does not resolve from
-   *   the project root or a directory above it. A fresh clone or a new git worktree, whose every
-   *   installed fact below is then absent, or a merge that added a package (§Dependencies not
-   *   installed).
-   * - `ready`: an Expo app with its dependencies installed.
-   *
-   * @see llp/0004-smart-start-and-project-state.rfc.md
-   */
-  app: AppState;
   /** From the installed `expo` package, e.g. "54.0.0". Null when unresolvable. */
   sdkVersion: string | null;
   /**
@@ -66,6 +47,13 @@ export interface ProjectState {
    * `.gitignore` ignores. Those do not count. See `readProjectNativeDirsAsync`.
    */
   nativeDirs: { ios: boolean; android: boolean };
+}
+
+/** Everything the decision table needs, gathered by the probe. All fields are observable
+ * without a device: device/simulator install state is intentionally out of scope for v1. */
+export interface ProjectState extends ProjectFacts {
+  /** An Expo app with its dependencies installed. */
+  app: 'ready';
   /** `expo-dev-client` is a dependency. */
   usesDevClient: boolean;
   /** `react-native-web` is a dependency. */
@@ -85,6 +73,34 @@ export interface ProjectState {
    */
   fingerprint: Omit<FingerprintResult, 'sources'> & { sources?: FingerprintSource[] | null };
 }
+
+/** A directory with no app to act on. Null is "not known": only an install gives the answer. */
+export interface NoAppProbe extends ProjectFacts {
+  /**
+   * - `package-json-unreadable`: the `package.json` does not parse, for example in a merge conflict,
+   *   so nothing says what the project is.
+   * - `not-expo-app`: the `package.json` declares no `expo`, which is what makes a package an Expo
+   *   app. **Declared, not installed**, and deliberately so: reading the installed package instead
+   *   would call every fresh clone "not an Expo app" (§Not an Expo app).
+   * - `dependencies-not-installed`: it declares `expo`, and a declared package does not resolve from
+   *   the project root or a directory above it. A fresh clone or a new git worktree, whose every
+   *   installed fact below is then absent, or a merge that added a package (§Dependencies not
+   *   installed).
+   *
+   * @see llp/0004-smart-start-and-project-state.rfc.md
+   */
+  app: NoAppRule;
+  /**
+   * This and `hasWeb` are null for a package that is declared and not installed, and for a
+   * `package.json` that does not parse.
+   */
+  usesDevClient: boolean | null;
+  hasWeb: boolean | null;
+  expoGo: null;
+  fingerprint: null;
+}
+
+export type ProjectProbe = ProjectState | NoAppProbe;
 
 /** Classification of one installed package's impact on the native surface. */
 export type InstallImpact = 'js-only' | 'native-module' | 'config-plugin';

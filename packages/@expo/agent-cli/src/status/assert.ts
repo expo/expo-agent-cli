@@ -17,7 +17,9 @@
 
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { isStrongerClass, type ImpactClass } from '../impact/types';
+import { NO_APP } from '../plan/noApp';
 import { PROGRAM_PREFIX } from '../programName';
+import type { NoAppRule } from '../project/types';
 import type { AssertStatus, FreshnessStatus } from './types';
 
 /**
@@ -85,17 +87,21 @@ export function strongestClass(freshness: FreshnessStatus | null): ImpactClass |
  */
 export function buildAssertStatus(
   asserted: ImpactClass,
-  freshness: FreshnessStatus | null
+  freshness: FreshnessStatus | null,
+  noApp: NoAppRule | null = null
 ): AssertStatus {
   const actual = strongestClass(freshness);
 
   if (actual == null) {
+    const unverified = `No class could be established, so "${asserted}" was not verified`;
     return {
       asserted,
       actual: null,
       ok: false,
       exitCode: EXIT_OUTCOME_TIMEOUT,
-      reason: `No class could be established, so "${asserted}" was not verified — ${undecidedCause(freshness)}. A gate that passed on an answer nothing measured would not be a gate; read the freshness lines of "${PROGRAM_PREFIX} status" to see what is missing, or run "${PROGRAM_PREFIX} dev --ios|--android" once to record a build to compare against.`,
+      reason: noApp
+        ? `${unverified} — run "${NO_APP[noApp].command}": ${NO_APP[noApp].why}.`
+        : `${unverified} — ${undecidedCause(freshness)}. A gate that passed on an answer nothing measured would not be a gate; read the freshness lines of "${PROGRAM_PREFIX} status" to see what is missing, or run "${PROGRAM_PREFIX} dev --ios|--android" once to record a build to compare against.`,
     };
   }
 

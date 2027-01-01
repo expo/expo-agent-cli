@@ -94,6 +94,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(100_000);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  // An app that Expo Go runs, so its plan builds nothing and asks no toolchain.
+  vol.fromJSON({
+    [path.join(projectRoot, 'package.json')]: '{"dependencies":{"expo":"57.0.0"}}',
+    [path.join(projectRoot, 'app.json')]: '{"expo":{}}',
+    [path.join(projectRoot, 'node_modules/expo/package.json')]: '{"version":"57.0.0"}',
+  });
   vi.mocked(isProcessAlive).mockReturnValue(true);
   vi.mocked(probeBundlerAsync).mockResolvedValue({
     answering: true,

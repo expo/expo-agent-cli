@@ -50,8 +50,7 @@ describe(declaresExpoSync, () => {
     expect(declaresExpoSync(projectRoot)).toBe(false);
   });
 
-  // A guard, not a diagnosis: nothing in an unreadable file declares `expo`, and the command that
-  // is about to be stopped has a better error to print than a JSON parse failure.
+  // The walk of `agents:setup` needs a yes or a no for each directory above the caller.
   it(`should be false for a malformed or missing package.json`, () => {
     writePackageJson('{ not json');
     expect(declaresExpoSync(projectRoot)).toBe(false);

@@ -151,12 +151,12 @@ Every one of these is a string in `caveats` on the payload.
 
 There is no `@expo/agent-cli impact`. Every rule below describes `@expo/agent-cli status`, which absorbed it. The status UI lives in [[0004-smart-start-and-project-state]].
 
-| Code | Meaning                                                                          |
-| ---- | -------------------------------------------------------------------------------- |
-| `0`  | a report was produced, and the assertion held if one was made                    |
-| `20` | `--assert` was given and the real class is stronger than it                      |
-| `22` | `--assert` was given and no class could be established. Nothing to gate on       |
-| `1`  | the tool could not do its job: bad flag, no fingerprint CLI, an unreadable build |
+| Code | Meaning                                                                                                                                              |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | a report was produced, and the assertion held if one was made                                                                                        |
+| `20` | `--assert` was given and the real class is stronger than it                                                                                          |
+| `22` | `--assert` was given and no class could be established. Nothing to gate on. A dependency or dev dependency that is not installed gives this code too |
+| `1`  | the tool could not do its job: bad flag, no fingerprint CLI, an unreadable build                                                                     |
 
 A failed `--assert` is `20`, not `1`. [[0010-agent-conventions]] §Exit codes reserves `20`–`29` for "the tool worked and the operation failed". The classification ran, the report is complete, and the gate the caller opted into did not pass. Without `--assert` the command is `0` always, because it is information rather than judgment. The whole report still prints on the run that exits `20`.
 

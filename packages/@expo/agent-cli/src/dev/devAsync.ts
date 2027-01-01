@@ -26,7 +26,7 @@ import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import { selectRunTarget } from '../plan/runTarget';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
-import { probeProjectStateAsync } from '../project/probe';
+import { probeReadyProjectAsync } from '../project/probe';
 import type { ProjectState, StartPlan } from '../project/types';
 import { CONFIG_LOCATION, readAgentCliSettings } from '../settings/read';
 import {
@@ -124,7 +124,7 @@ async function planOrRunAsync(
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
   const orphan = await findUntrackedDevServerAsync(projectRoot, lock, options);
 
-  const state = await probeProjectStateAsync(projectRoot, {
+  const state = await probeReadyProjectAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });
   // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the resolver binds the device
@@ -256,7 +256,7 @@ async function emitRefusedPlanAsync(
   options: DevOptions,
   { refusal, running }: EasRefusal
 ): Promise<void> {
-  const state = await probeProjectStateAsync(projectRoot, {
+  const state = await probeReadyProjectAsync(projectRoot, {
     fingerprintCache: options.fingerprintCache,
   });
   const { settings } = readAgentCliSettings(projectRoot);

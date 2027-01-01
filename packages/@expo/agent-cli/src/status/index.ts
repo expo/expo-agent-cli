@@ -10,7 +10,8 @@ export const statusHelp: CommandHelp = {
   options: [
     `--json                    Print the whole report as JSON, raw project probe included`,
     `--assert <class>          Exit 20 when the change costs more than this class, and 22\n` +
-      `                          when no class could be established. Without it, always 0`,
+      `                          when no class could be established, also when a dependency or\n` +
+      `                          dev dependency is not installed. Without it, always 0`,
     `--build <id>              Compare against an EAS build instead of the last build this CLI\n` +
       `                          recorded. Asks EAS for that build's fingerprint`,
     `--device <name>           Read the installed app on this simulator, emulator or device\n` +
