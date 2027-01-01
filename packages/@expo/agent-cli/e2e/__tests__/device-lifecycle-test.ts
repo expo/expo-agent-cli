@@ -195,16 +195,14 @@ describe('device lifecycle across two worktrees', () => {
     expect(binding?.device.backend).toBe('local-ios');
     const { name, udid } = binding!.device as { name: string; udid: string };
     expect(JSON.parse(started.stdout).device).toEqual(
-      expect.objectContaining({ platform: 'ios', id: udid, name, origin: 'created' })
+      expect.objectContaining({
+        platform: 'ios',
+        id: udid,
+        name,
+        origin: 'created',
+        action: 'created',
+      })
     );
-
-    await executeAgentCliAsync(projectRoot, ['dev:stop'], { env });
-    const reused = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--detach', '--no-open'],
-      { env }
-    );
-    expect(reused.stdout).toContain(`Device       ${name} (${udid}) · created`);
   });
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Reap

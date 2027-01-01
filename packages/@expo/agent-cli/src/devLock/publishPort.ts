@@ -4,7 +4,6 @@
 import { lockAddressOrEmpty } from './address';
 import { debugEvent } from './events';
 import {
-  hasGoFlag,
   readPortArg,
   resolveDevServerPortAsync,
   servesAnotherProjectAsync,
@@ -12,14 +11,11 @@ import {
   type ResolvedDevServerPort,
 } from './port';
 import type { PublishOutcome, RunLock } from './runLock';
-import { isHeld } from './runState';
-import type { DevServerLockInfo } from './types';
+import { namesServer } from './runState';
 
 export type PublishDevServerPortOptions = ResolveDevServerPortOptions & {
   /** The run's lock. The step publishes on it and leaves the release to the run. */
   lock: RunLock;
-  /** {@link DevServerLockInfo.easPlatform}; null when omitted. */
-  easPlatform?: DevServerLockInfo['easPlatform'];
   /** What the lock answers at the spawn: `building` for a step that compiles before it serves. */
   phase: 'building' | 'serving';
   /** The pid listening on a port, for the run record (`./runRecord`); no record without it. */
@@ -57,7 +53,7 @@ export async function publishDevServerPortAsync(
   const publishResolvedAsync = async (resolved: ResolvedDevServerPort) => {
     if (!options.isRunning()) {
       // The dev server exited before it said where it listens, so there is nothing to point at.
-      if (!isHeld(options.lock.state)) {
+      if (!namesServer(options.lock.state)) {
         debugEvent('dev_lock_skipped', {
           address: lockAddressOrEmpty(projectRoot),
           reason: 'dev-server-exited',
@@ -71,8 +67,6 @@ export async function publishDevServerPortAsync(
       port: resolved.port,
       source: resolved.source,
       since: options.since,
-      easPlatform: options.easPlatform ?? null,
-      expoGo: hasGoFlag(args),
     });
   };
 
@@ -129,7 +123,7 @@ async function noteServerPidAsync(
 export async function publishPlannedPortAsync(
   lock: RunLock,
   projectRoot: string,
-  planned: Pick<DevServerLockInfo, 'port' | 'easPlatform'> & { phase: 'building' | 'serving' }
+  planned: { port: number; phase: 'building' | 'serving' }
 ): Promise<PublishOutcome> {
   if (planned.phase === 'serving' && (await servesAnotherProjectAsync(projectRoot, planned.port))) {
     return { status: 'settled' };
@@ -138,8 +132,6 @@ export async function publishPlannedPortAsync(
     type: 'published',
     source: 'arg',
     since: Date.now(),
-    // Nothing serves yet. The step publishes the app with the port.
-    expoGo: false,
     ...planned,
   });
 }

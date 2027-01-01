@@ -9,11 +9,13 @@
 import fs from 'fs';
 import path from 'path';
 
-import { readDevServerLockAsync } from '../devLock';
+import { readDevRunAsync } from '../devLock';
 import { childStartsSessionSync } from '../dev/detachEasProgress';
 import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
 import { otherOwnerAsync } from '../dev/devPorts';
 import { acceptsConnectionAsync } from '../dev/portListener';
+import { runLogFileSync } from '../dev/logFile';
+import { unansweredPhase } from '../dev/runPhase';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
 import { cloudStopCommand } from '../deviceBinding/cleanup';
 import { deletedWorktreeSessions } from '../deviceBinding/reap';
@@ -22,7 +24,7 @@ import { readConnectedAppsAsync } from './connectedApps';
 import { readBindingSummaryAsync, type BindingSummary } from '../deviceBinding/summary';
 import { inspectBindingCachedAsync, devicesDisabled, hostBindsPlatform } from '../deviceBinding';
 import { resolveDevServerReachAsync } from '../dev/advertisedUrl';
-import type { DevServerLockInfo } from '../devLock';
+import type { DevRunInfo } from '../devLock';
 import { probeLocalDeviceAsync } from '../device/localDevice';
 import { event } from '../events';
 import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
@@ -325,7 +327,7 @@ export async function collectStatusReportAsync(
     attemptAsync(() => readSkillsStatusAsync(projectRoot)),
     authRead,
     attemptAsync(() => bindingRead),
-    readDevServerLockAsync(projectRoot, {
+    readDevRunAsync(projectRoot, {
       timeoutMs: options.devServerTimeoutMs ?? DEV_SERVER_PROBE_TIMEOUT_MS,
     }),
   ]);
@@ -412,6 +414,9 @@ export async function collectStatusReportAsync(
     report.devServer = devServer.value;
     if (await leftByKilledRunAsync(projectRoot, ownLock, report.devServer)) {
       report.devServer.ownerEnded = true;
+    } else if (ownLock && !devServer.value.running && options.devServerUrl == null) {
+      const { pid, url, phase } = ownLock;
+      report.devServer.run = { phase: unansweredPhase(phase), pid, url };
     }
   } else {
     errors.devServer = devServer.error;
@@ -559,6 +564,7 @@ export async function collectStatusReportAsync(
             childStartsSessionSync(projectRoot, lock, lockPlatform),
           unreadableBindingFile: (bindingPlatform) =>
             unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
+          runHasLog: (pid) => runLogFileSync(projectRoot, pid) != null,
         },
       };
     };
@@ -610,7 +616,7 @@ export async function collectStatusReportAsync(
     report.next = chooseNextAction({ ...nextFacts, installed: installedStatus ?? null });
   }
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
-  // A run that builds or finishes refuses another `dev`: `report.next` names the wait.
+  // While a run does not serve, another `dev` waits or is refused: `report.next` names the wait.
   const runInProgress = ownLock != null && ownLock.phase !== 'serving';
   for (const entry of report.installed?.platforms ?? []) {
     if (!MENDED_BY_AN_INSTALL.includes(entry.reason) || runInProgress) continue;
@@ -885,7 +891,7 @@ async function attemptAsync<T>(work: () => Promise<T>): Promise<Attempt<T>> {
  */
 async function leftByKilledRunAsync(
   projectRoot: string,
-  ownLock: DevServerLockInfo | null,
+  ownLock: DevRunInfo | null,
   devServer: DevServerStatus
 ): Promise<boolean> {
   if (ownLock || !devServer.running || devServer.projectRootMatched !== true) return false;

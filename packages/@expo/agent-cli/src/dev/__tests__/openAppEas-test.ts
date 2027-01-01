@@ -432,10 +432,22 @@ describe(openAppOnEasAsync, () => {
       {},
       'no package runner',
     ],
+    [
+      'says which command the session refused, and with which exit code',
+      () => {
+        mockActiveSession();
+        vi.mocked(openRouteAsync).mockResolvedValue({ exitCode: 5, command: 'eas open' } as any);
+      },
+      {},
+      'the session refused the deep link ("eas open" exited 5)',
+    ],
   ])(`%s`, async (_case, arrange, options, reason) => {
     arrange();
 
-    expect((await open(options)).reason).toContain(reason);
+    expect(await open(options)).toMatchObject({
+      opened: false,
+      reason: expect.stringContaining(reason),
+    });
   });
 });
 
@@ -513,7 +525,13 @@ describe('the session half on its own', () => {
       [
         'a failed start that left its session up',
         { start: TIMED_OUT },
-        { ok: false, sessionId: STARTED, started: true },
+        { ok: false, sessionId: STARTED, started: true, leftUp: true },
+        /Timed out after 600s.*simulator:stop --id 1111/,
+      ],
+      [
+        'a failed start that left its session in the queue',
+        { start: TIMED_OUT, list: listOf({ id: STARTED, status: 'QUEUED' }) },
+        { ok: false, sessionId: STARTED, started: true, leftUp: false },
         /Timed out after 600s.*simulator:stop --id 1111/,
       ],
       [

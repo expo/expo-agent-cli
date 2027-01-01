@@ -33,7 +33,7 @@ it.each([
     let running = true;
 
     try {
-      await publishPlannedPortAsync(lock, projectRoot, { port, phase, easPlatform: null });
+      await publishPlannedPortAsync(lock, projectRoot, { port, phase });
       expect(await readDevServerLockAsync(projectRoot)).toEqual(expected);
 
       const step = publishDevServerPortAsync(projectRoot, ['run:ios', '--port', `${port}`], {

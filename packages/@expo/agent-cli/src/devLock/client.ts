@@ -8,11 +8,19 @@
 
 import net from 'net';
 
+import type { StartPlan } from '../project/types';
 import type { RunTarget } from '../settings/types';
 import { lockAddressFor } from './address';
 import { debugEvent } from './events';
 import { localPortOf } from './port';
-import type { DevBuildStep, DevServerLockInfo } from './types';
+import type {
+  DevAppOpenResult,
+  DevBuildStep,
+  DevRunApp,
+  DevRunInfo,
+  DevServerLockInfo,
+  PlanningRunInfo,
+} from './types';
 
 /**
  * How long a reader waits for the lock to answer.
@@ -39,7 +47,7 @@ import type { DevBuildStep, DevServerLockInfo } from './types';
 export const DEV_LOCK_CONNECT_TIMEOUT_MS = 2000;
 
 /** Cap on what a reader will buffer, so a socket that streams forever cannot grow this process. */
-const MAX_ANSWER_BYTES = 64 * 1024;
+export const MAX_ANSWER_BYTES = 64 * 1024;
 
 /**
  * What a connection to a lock address found. Liveness is the connection, not the payload: each
@@ -48,27 +56,25 @@ const MAX_ANSWER_BYTES = 64 * 1024;
 export type DevLockProbe =
   /** Nothing accepted the connection: a refused connection, a socket file with no listener, no pipe. */
   | { status: 'gone' }
-  /** A live holder that wrote nothing: a run that plans, or a holder that did not answer in time. */
+  /** A live holder that wrote nothing: one that did not answer in time, or an older CLI that plans. */
   | { status: 'silent' }
   /** A live holder that wrote something that is no lock line. */
   | { status: 'unreadable' }
-  /** A live holder, and the lock line it answered with. */
+  /** A run that plans: it has no dev server to name. */
+  | { status: 'planning'; info: PlanningRunInfo }
+  /** A run that names its dev server. */
   | { status: 'named'; info: DevServerLockInfo };
 
-/** The run that the holder named, or null. */
-export function namedHolder(probe: DevLockProbe): DevServerLockInfo | null {
-  return probe.status === 'named' ? probe.info : null;
+/** The run that the holder answered with, in any phase, or null. */
+export function holderOf(probe: DevLockProbe): DevRunInfo | null {
+  return probe.status === 'named' || probe.status === 'planning' ? probe.info : null;
 }
 
-/**
- * Where this project's dev server says it listens, or null when no lock answers.
- *
- * Never throws: a project with no dev server is the ordinary case, not a failure.
- */
-export async function readDevServerLockAsync(
+/** The run that holds this project's lock, in any phase, or null when no holder answers. */
+export async function readDevRunAsync(
   projectRoot: string,
   { timeoutMs = DEV_LOCK_CONNECT_TIMEOUT_MS }: { timeoutMs?: number } = {}
-): Promise<DevServerLockInfo | null> {
+): Promise<DevRunInfo | null> {
   const { address } = lockAddressFor(projectRoot);
   const probe = await probeDevServerLockAsync(address, { timeoutMs });
   if (probe.status === 'unreadable') {
@@ -76,12 +82,12 @@ export async function readDevServerLockAsync(
     // line, because it is the one case where a live lock cannot be used.
     debugEvent('dev_lock_unreadable', { address });
   }
-  return namedHolder(probe);
+  return holderOf(probe);
 }
 
-/** Whether `lock` names the dev server at `url`, and that dev server started with `--go`. */
-export function lockServesExpoGo(lock: DevServerLockInfo | null, url: string): boolean {
-  return lock?.expoGo === true && lock.port === localPortOf(url);
+/** Whether `run` holds the dev server at `url`, and that dev server started with `--go`. */
+export function lockServesExpoGo(run: DevRunInfo | null, url: string): boolean {
+  return run != null && run.phase !== 'planning' && run.expoGo && run.port === localPortOf(url);
 }
 
 /**
@@ -93,22 +99,16 @@ export function servedTarget(lock: DevServerLockInfo, usesDevClient: boolean): R
 }
 
 /**
- * Wait for the holder of this project's lock address to say which run it is.
+ * Where this project's dev server says it listens, or null when no lock answers or its run plans.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
- * @returns the first probe that is `named` or `gone`, or the probe at `deadline`: a holder that
- *   still names no run.
+ * Never throws: a project with no dev server is the ordinary case, not a failure.
  */
-export async function waitForLockHolderAsync(
+export async function readDevServerLockAsync(
   projectRoot: string,
-  { deadline, intervalMs }: { deadline: number; intervalMs: number }
-): Promise<DevLockProbe> {
-  const { address } = lockAddressFor(projectRoot);
-  for (;;) {
-    const probe = await probeDevServerLockAsync(address);
-    if (probe.status === 'named' || probe.status === 'gone' || Date.now() >= deadline) return probe;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
+  options: { timeoutMs?: number } = {}
+): Promise<DevServerLockInfo | null> {
+  const run = await readDevRunAsync(projectRoot, options);
+  return run?.phase === 'planning' ? null : run;
 }
 
 type ProbeState =
@@ -143,7 +143,8 @@ export async function probeDevServerLockAsync(
         return;
       }
       const info = failed ? null : parseLockLine(pending.answer);
-      if (info) resolve({ status: 'named', info });
+      if (info?.phase === 'planning') resolve({ status: 'planning', info });
+      else if (info) resolve({ status: 'named', info });
       else resolve({ status: pending.answer.trim() ? 'unreadable' : 'silent' });
     };
 
@@ -171,11 +172,10 @@ export async function probeDevServerLockAsync(
 /**
  * Parse one lock line into the info it names, or null.
  *
- * Every field but `portReported`, `easPlatform`, `localOpenPlatform`, `easOpenFinished`, `expoGo`,
- * `step` and `phase` is required. A partial answer is treated as no answer, because the point of
- * the lock is that what a reader gets is complete and current — half of it is neither.
+ * The fields that say which run holds the lock, and where it serves, are required. An answer
+ * without them is no answer: a reader acts on what the lock says.
  */
-function parseLockLine(answer: string): DevServerLockInfo | null {
+function parseLockLine(answer: string): DevRunInfo | null {
   const line = answer.split('\n', 1)[0]?.trim();
   if (!line) {
     return null;
@@ -205,36 +205,78 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     sharedBuildWaiting,
     phase,
     step,
+    namedPort,
+    planningStep,
+    plan,
+    app,
   } = parsed as Record<string, unknown>;
-  if (
-    typeof url !== 'string' ||
-    typeof port !== 'number' ||
-    !Number.isInteger(port) ||
-    typeof pid !== 'number' ||
-    typeof startedAt !== 'string' ||
-    typeof projectRoot !== 'string'
-  ) {
+  if (typeof pid !== 'number' || typeof startedAt !== 'string' || typeof projectRoot !== 'string') {
     return null;
   }
-  const currentStep = parseBuildStep(step);
   // Optional on the wire: a lock held by an older CLI names no reported port, no EAS platform, no
-  // finished open, no Expo Go and no phase, and an older CLI took its lock only while it served.
-  return {
-    url,
-    port,
-    portReported: portReported === true,
+  // finished open, no plan, no app, no Expo Go and no phase, and an older CLI took its lock only while it served.
+  const run = {
     pid,
     startedAt,
     projectRoot,
-    easPlatform: easPlatform === 'ios' || easPlatform === 'android' ? easPlatform : null,
-    localOpenPlatform:
-      localOpenPlatform === 'ios' || localOpenPlatform === 'android' ? localOpenPlatform : null,
+    easPlatform: isPlatform(easPlatform) ? easPlatform : null,
+    localOpenPlatform: isPlatform(localOpenPlatform) ? localOpenPlatform : null,
     easOpenFinished: easOpenFinished === true,
+    app: parseApp(app),
+    ...(isPlan(plan) ? { plan } : {}),
+  };
+  if (phase === 'planning') {
+    return {
+      ...run,
+      phase,
+      port: null,
+      url: null,
+      namedPort: typeof namedPort === 'number' ? namedPort : null,
+      planningStep: planningStep === 'device' ? 'device' : 'project',
+    };
+  }
+  if (typeof url !== 'string' || typeof port !== 'number' || !Number.isInteger(port)) {
+    return null;
+  }
+  const currentStep = parseBuildStep(step);
+  return {
+    ...run,
+    url,
+    port,
+    portReported: portReported === true,
     expoGo: expoGo === true,
     phase: phase === 'building' || phase === 'finishing' ? phase : 'serving',
     ...(phase === 'building' && currentStep ? { step: currentStep } : {}),
     ...(phase === 'building' && sharedBuildWaiting === true ? { sharedBuildWaiting } : {}),
   };
+}
+
+function isPlatform(value: unknown): value is DevRunApp['platform'] {
+  return value === 'ios' || value === 'android';
+}
+
+/** Whether `value` has the parts of the plan that a reader uses. */
+function isPlan(value: unknown): value is StartPlan {
+  const plan = value as Partial<StartPlan> | null | undefined;
+  return (
+    Array.isArray(plan?.steps) &&
+    plan.steps.every((step) => Array.isArray(step?.argv)) &&
+    Array.isArray(plan.reasons)
+  );
+}
+
+function parseApp(value: unknown): DevRunApp | null {
+  const app = value as Partial<DevRunApp> | null;
+  if (!isPlatform(app?.platform)) return null;
+  return { platform: app.platform, device: app.device ?? null, open: parseOpen(app.open) };
+}
+
+function parseOpen(value: unknown): DevAppOpenResult | null {
+  const open = value as { opened?: unknown; sessionId?: unknown; reason?: unknown } | null;
+  if (typeof open?.opened !== 'boolean') return null;
+  if (open.opened) return { opened: true };
+  const sessionId = typeof open.sessionId === 'string' ? open.sessionId : null;
+  return { opened: false, sessionId, reason: String(open.reason ?? 'no reason was given') };
 }
 
 function parseBuildStep(value: unknown): DevBuildStep | null {

@@ -3,14 +3,15 @@
 // `dev:stop --release` take their words from this table, so they agree. The detach report keeps
 // its own words.
 
+import type { DevRunInfo } from '../devLock';
 import { PROGRAM_PREFIX } from '../programName';
 import type { RebuildNeed } from '../plan/types';
 import type { RunningDevServerPhase } from '../project/types';
 
-/** `pid` is left out where the reader does not know it. */
-export type RunAt = { port: number; pid?: number };
+/** `pid` is left out where the reader does not know it. `port` is null only for `planning`. */
+export type RunAt = { port: number | null; pid?: number };
 
-export interface RunPhase {
+interface RunPhase {
   /** The clause that names the run, e.g. `This project's dev server is starting on port 8081`. */
   state(at: RunAt): string;
   /** What a second run would start: "the run stops instead of starting a second …". */
@@ -35,7 +36,15 @@ export const RUN_PHASE: Record<
   RunPhase & { command: string }
 > & {
   serving: RunPhase & { command: null };
+  /** No run stops on this phase: a second run waits. `status` and `dev:stop --release` name it. */
+  planning: Pick<RunPhase, 'state' | 'does'> & { command: string };
 } = {
+  planning: {
+    state: (at) =>
+      `This project's dev run${pidOf(at)} is starting: it reads the project and gets its device ready`,
+    command: `${PROGRAM_PREFIX} dev:logs`,
+    does: `This shows a detached run; "${PROGRAM_PREFIX} dev:stop" stops it.`,
+  },
   building: {
     state: (at) =>
       `This project's dev run${pidOf(at)} is building before it serves on port ${at.port}`,
@@ -81,6 +90,15 @@ export const RUN_PHASE: Record<
       `run "${PROGRAM_PREFIX} dev:stop --eas", which waits for that start and stops the session, then run this command again. Or wait until "${PROGRAM_PREFIX} status" shows no dev run.`,
   },
 };
+
+export type RunPhaseName = keyof typeof RUN_PHASE;
+
+/** The row of a run whose dev server gives no answer for this project. */
+export function unansweredPhase<P extends DevRunInfo['phase']>(
+  phase: P
+): Exclude<P, 'serving'> | 'starting' {
+  return phase === 'serving' ? 'starting' : (phase as Exclude<P, 'serving'>);
+}
 
 export function restartCommand(devCommand: string, { eas = false } = {}): string {
   return `${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''} && ${devCommand}`;

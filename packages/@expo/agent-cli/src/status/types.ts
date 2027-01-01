@@ -5,6 +5,7 @@
 import type { ConnectedAppOwners } from './connectedApps';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevServerHostType } from '../dev/advertisedUrl';
+import type { RunPhaseName } from '../dev/runPhase';
 import type { LocalDeviceState } from '../device/localDevice';
 import type { ChangedFiles, ChangedSource, ImpactClass, OtaSafety } from '../impact/types';
 import type { ConnectUrl } from '../navigate/connectUrl';
@@ -348,6 +349,11 @@ export interface DevServerStatus {
    * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */
   ownerEnded?: true;
+  /**
+   * This project's dev run, while no dev server of it answers. Its lock knows the run before the
+   * server answers. Absent with no run, with a server that answers, and with `--dev-server-url`.
+   */
+  run?: { phase: RunPhaseName; pid: number; url: string | null };
   /**
    * How a device **off this machine** reaches this dev server, per what the dev server printed.
    *

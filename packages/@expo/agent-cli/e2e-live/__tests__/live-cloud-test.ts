@@ -1266,4 +1266,32 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     expect(result.exitCode).not.toBe(0);
     expect(JSON.stringify(report)).toMatch(/platform/i);
   });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+  // The bundle check and the report of the open must not fail a good run. The app can attach no
+  // debugger here, as for `navigate --eas` above, so that outcome is permitted. Last, because this
+  // run binds the session to the worktree. With a supplied origin there is no tunnel to open.
+  (PROXY_ORIGIN ? it.skip : it)(
+    'dev --eas --wait-ready opens the app again on the session',
+    async () => {
+      const result = await runLiveEasAsync(
+        run,
+        projectRoot,
+        ['dev', `--${CLOUD_PLATFORM}`, '--eas', '--detach', '--wait-ready', '--json'],
+        { label: 'dev-eas-reopen', env: suiteEnv() }
+      );
+      const report = parseJson(result);
+      if (result.exitCode === 22) {
+        expect(['DEV_DETACH_APP_NOT_ATTACHED', 'APP_NOT_LOADED']).toContain(report.error.code);
+        return;
+      }
+      expectExit(result, 0);
+      expect(report).toMatchObject({
+        alreadyRunning: true,
+        ready: true,
+        eas: { sessionId },
+        app: { attached: true },
+      });
+    }
+  );
 });

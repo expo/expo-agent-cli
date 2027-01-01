@@ -20,6 +20,7 @@ import {
   type CloudSessionProbe,
 } from '../device/cloudSimulator';
 import { otherPlatformSessionError } from '../device/cloudErrors';
+import { sessionPhase } from '../device/cloudSessionList';
 import * as Log from '../log';
 import { resolveRouteUrlAsync } from '../navigate/routeResolution';
 import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
@@ -61,6 +62,8 @@ export interface EnsureEasSessionOptions {
 export interface EnsureEasSessionReport {
   ok: boolean;
   sessionId: string | null;
+  /** Whether EAS says that the session of a failed start is up. */
+  leftUp?: boolean;
   /** Whether a session of this run's start can be up. */
   started: boolean;
   /** The start of that session, when EAS did not say its id. */
@@ -351,7 +354,11 @@ async function ensureSessionAsync(
   if (start.state === 'ready') return { ok: true, ...session, reason: null };
   // The start can leave a token in the dotenv, and only a bind excludes that file from git.
   const gitExclude = created ? undefined : await excludeCloudSessionEnvFromGitAsync(projectRoot);
-  return failed(start.reason, { ...session, ...(gitExclude && { gitExclude }) });
+  return failed(start.reason, {
+    ...session,
+    leftUp: start.state === 'left-up' && sessionPhase(start.session.status) === 'up',
+    ...(gitExclude && { gitExclude }),
+  });
 }
 
 export async function resolveEasOpenUrlAsync(

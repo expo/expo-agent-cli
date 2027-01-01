@@ -1,15 +1,15 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
 // The stop on a run that still plans is in `e2e/__tests__/dev-lock-race-test.ts`.
 
-import { RunLock, readDevServerLockAsync } from '../../devLock';
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+
+import { RunLock, lockAddressFor, readDevRunAsync, readDevServerLockAsync } from '../../devLock';
 import { cleanupTempProjects, makeTempProject } from '../../devLock/__tests__/tempProject';
 import type { StartPlan } from '../../project/types';
 import type { DevOptions } from '../resolveOptions';
-import {
-  reserveRunLockAsync,
-  takeRunLockAsync,
-  takeRunLockForPlanAsync,
-} from '../runningDevServer';
+import { startRunLockAsync, takeRunLockAsync, takeRunLockForPlanAsync } from '../runningDevServer';
 
 // The suite-wide `fs` mock is memfs, which the kernel cannot bind a socket inside.
 vi.unmock('fs');
@@ -22,7 +22,8 @@ const options = {
   timeoutMs: null,
   detachTimeoutMs: 120_000,
 } as DevOptions;
-const planned = { port: 8341, phase: 'building', easPlatform: null } as const;
+const win32 = process.platform === 'win32';
+const planned = { port: 8341, phase: 'building' } as const;
 
 afterEach(() => cleanupTempProjects());
 
@@ -43,11 +44,12 @@ describe(takeRunLockAsync, () => {
   });
 
   const TAKES = [
-    ['at its start', (lock: RunLock, root: string) => reserveRunLockAsync(lock, root, options)],
+    ['at its start', startRunLockAsync, { phase: 'planning' }],
     [
       'before a step',
-      (lock: RunLock, root: string) =>
-        takeRunLockAsync(lock, root, { ...planned, port: 8343 }, options),
+      (lock: RunLock, root: string, runOptions: DevOptions) =>
+        takeRunLockAsync(lock, root, { ...planned, port: 8343 }, runOptions),
+      { phase: 'building', port: 8343 },
     ],
   ] as const;
 
@@ -56,7 +58,7 @@ describe(takeRunLockAsync, () => {
     const holder = new RunLock(projectRoot);
     await takeRunLockAsync(holder, projectRoot, planned, options);
 
-    await expect(takeAsync(new RunLock(projectRoot), projectRoot)).rejects.toMatchObject({
+    await expect(takeAsync(new RunLock(projectRoot), projectRoot, options)).rejects.toMatchObject({
       code: 'DEV_SERVER_RUNNING',
       exitCode: 20,
       data: { port: 8341, pid: process.pid, phase: 'building' },
@@ -64,51 +66,81 @@ describe(takeRunLockAsync, () => {
     holder.apply({ type: 'run-ended' });
   });
 
+  // A run that plans answers, so the limit for a silent holder does not end the wait.
   it.each(TAKES)(
     `waits %s for a run that plans, and takes the address once that run ends`,
-    async (_when, takeAsync) => {
+    async (_when, takeAsync, answer) => {
       const projectRoot = makeTempProject();
       const planner = new RunLock(projectRoot);
-      await reserveRunLockAsync(planner, projectRoot, options);
+      await startRunLockAsync(planner, projectRoot, options);
       const lock = new RunLock(projectRoot);
 
-      const taken = takeAsync(lock, projectRoot);
-      setTimeout(() => planner.apply({ type: 'run-ended' }), 100);
+      const taken = takeAsync(lock, projectRoot, { ...options, detachTimeoutMs: 200 });
+      setTimeout(() => planner.apply({ type: 'run-ended' }), 600);
       await taken;
 
-      expect(lock.state.phase).not.toBe('unlocked');
-      expect(await new RunLock(projectRoot).reserveAsync()).toMatchObject({ status: 'in-use' });
+      expect(await readDevRunAsync(projectRoot)).toMatchObject(answer);
       lock.apply({ type: 'run-ended' });
     }
   );
 
-  it(`stops after half of the run's detach budget on a holder that names no run`, async () => {
+  // An older CLI accepts the connection while it plans, and writes nothing.
+  it(`stops on a holder that answers nothing, once the detach budget ends`, async () => {
     const projectRoot = makeTempProject();
-    const planner = new RunLock(projectRoot);
-    await reserveRunLockAsync(planner, projectRoot, options);
+    const older = net.createServer((socket) => socket.end());
+    fs.mkdirSync(path.join(projectRoot, '.expo'), { recursive: true });
+    await new Promise<void>((resolve) =>
+      older.listen(lockAddressFor(projectRoot).address, resolve)
+    );
 
     await expect(
-      reserveRunLockAsync(new RunLock(projectRoot), projectRoot, {
-        ...options,
-        detachTimeoutMs: 2000,
-      })
+      startRunLockAsync(new RunLock(projectRoot), projectRoot, { ...options, detachTimeoutMs: 300 })
     ).rejects.toMatchObject({
       code: 'DEV_LOCK_HELD',
-      message: expect.stringContaining('named no dev server for 1 s'),
+      exitCode: 20,
+      suggestedCommand: 'npx @expo/agent-cli status',
     });
-    planner.apply({ type: 'run-ended' });
+    older.close();
   });
 
-  it(`lets go of the reserved address for a plan that serves nothing`, async () => {
+  describe('a detached child', () => {
+    const child = { ...options, detachedChild: true };
+
+    it(`ends at once beside a run that plans, because its parent reads the lock again`, async () => {
+      const projectRoot = makeTempProject();
+      const planner = new RunLock(projectRoot);
+      await startRunLockAsync(planner, projectRoot, options);
+
+      await expect(
+        startRunLockAsync(new RunLock(projectRoot), projectRoot, child)
+      ).rejects.toMatchObject({ code: 'DEV_LOCK_HELD' });
+      planner.apply({ type: 'run-ended' });
+    });
+
+    // `dev:stop` finds a detached run by its lock only. A run in a terminal has its terminal.
+    // The lock of Windows is a named pipe, which needs no `.expo`.
+    it.skipIf(win32)(`does not run without a lock, and a run in a terminal does`, async () => {
+      const projectRoot = makeTempProject();
+      fs.rmSync(path.join(projectRoot, '.expo'), { recursive: true, force: true });
+      fs.writeFileSync(path.join(projectRoot, '.expo'), 'not a directory');
+
+      await expect(
+        startRunLockAsync(new RunLock(projectRoot), projectRoot, child)
+      ).rejects.toMatchObject({ code: 'DEV_LOCK_FAILED' });
+      await startRunLockAsync(new RunLock(projectRoot), projectRoot, options);
+    });
+  });
+
+  it(`lets go of the address for a plan that serves nothing`, async () => {
     const projectRoot = makeTempProject();
     const lock = new RunLock(projectRoot);
-    await reserveRunLockAsync(lock, projectRoot, options);
+    await startRunLockAsync(lock, projectRoot, options);
     const plan = { steps: [] } as unknown as StartPlan;
 
-    await takeRunLockForPlanAsync(lock, projectRoot, plan, null, options);
+    await takeRunLockForPlanAsync(lock, projectRoot, plan, options);
 
     const second = new RunLock(projectRoot);
-    expect(await second.reserveAsync()).toEqual({ status: 'settled' });
+    expect(await second.startPlanAsync()).toEqual({ status: 'settled' });
     second.apply({ type: 'run-ended' });
   });
 });

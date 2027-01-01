@@ -523,7 +523,7 @@ describe('@expo/agent-cli status, the installed section', () => {
           env: { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' },
         });
         const building = JSON.parse(during.stdout);
-        expect(building.next.command).toBe('npx @expo/agent-cli dev:logs');
+        expect(building.next.command).toBe('npx @expo/agent-cli status');
         for (const platform of ['android', 'ios']) {
           expect(platformRow(building, platform)).toMatchObject({
             status: 'rebuild-required',

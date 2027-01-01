@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 
 import type { IntrospectedConfig } from '../config/effective';
-import { outputTail, parseIntrospectedConfig } from '../config/introspectAsync';
+import { parseIntrospectedConfig } from '../config/introspectAsync';
 import { PROGRAM_PREFIX } from '../programName';
 import {
   declaresExpoSync,
@@ -18,6 +18,7 @@ import { ensureDotExpoProjectDirectoryInitialized } from '../utils/dotExpo';
 import { CommandError } from '../utils/errors';
 import { spawnExpoAsync } from '../utils/expoCli';
 import { spawnSubprocessAsync, type SubprocessResult } from '../utils/subprocess';
+import { outputTail } from '../utils/text';
 import { assertNotInterrupted } from './interrupted';
 
 const ROUTE_TYPES = '.expo/types/router.d.ts';

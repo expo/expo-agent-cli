@@ -8,7 +8,7 @@ import { bindingPathFor, readBindingFile } from '../../deviceBinding/registry';
 import * as deviceTools from '../../deviceBinding/tools';
 import { devDetachAsync } from '../../dev/detachAsync';
 import { devStopAsync } from '../../dev/stopAsync';
-import { readDevServerLockAsync } from '../../devLock';
+import { readDevRunAsync } from '../../devLock';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { resolveNativeSmokeOptions as resolveSmokeOptions } from './nativeOptions';
 import { buildSmokeDeps } from '../smokeAsync';
@@ -19,7 +19,7 @@ vi.mock('../../log');
 vi.mock('../../dev/stopAsync', () => ({ devStopAsync: vi.fn(async () => 0) }));
 vi.mock('../../devLock', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock')>()),
-  readDevServerLockAsync: vi.fn(async () => null),
+  readDevRunAsync: vi.fn(async () => null),
 }));
 vi.mock('../../deviceBinding', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../deviceBinding')>()),
@@ -199,7 +199,7 @@ it.skipIf(process.platform === 'win32')(
       hooks?.onSpawn?.(child.pid!);
       throw new Error('another run holds the lock');
     });
-    vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
+    vi.mocked(readDevRunAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
     const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
     expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: true });
     expect(await deps.stopDevServer()).toEqual({
@@ -215,7 +215,7 @@ it.skipIf(process.platform === 'win32')(
 it('a start that followed another run and spawned nothing signals nothing at cleanup', async () => {
   const kill = vi.spyOn(process, 'kill');
   vi.mocked(devDetachAsync).mockResolvedValueOnce({ code: 0, run: 'followed', pid: process.pid });
-  vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
+  vi.mocked(readDevRunAsync).mockResolvedValue(lockInfo({ pid: process.pid }));
   const deps = buildSmokeDeps(root, resolveSmokeOptions(['--ios']));
   expect(await deps.startDevServer()).toMatchObject({ started: false, spawned: false });
   expect(await deps.stopDevServer()).toEqual({ ok: true, target: null, reason: null });

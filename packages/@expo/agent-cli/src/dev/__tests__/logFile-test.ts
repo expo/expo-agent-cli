@@ -4,7 +4,7 @@
 import fs from 'fs';
 import { vol } from 'memfs';
 
-import { buildLogPath, prepareBuildLog } from '../logFile';
+import { buildLogPath, detachedPidLine, parseDetachedChildPid, prepareBuildLog } from '../logFile';
 
 const projectRoot = '/project';
 
@@ -24,5 +24,16 @@ describe(prepareBuildLog, () => {
     fs.mkdirSync(buildLogPath(projectRoot, 'ios'), { recursive: true });
 
     expect(prepareBuildLog(projectRoot, 'ios', 'inherit')).toBeUndefined();
+  });
+});
+
+describe(parseDetachedChildPid, () => {
+  // App output reaches the same log after Metro starts, so only line 1 counts.
+  it.each([
+    [[detachedPidLine(4242), 'Smart start plan'], 4242],
+    [['Smart start plan', detachedPidLine(4242)], null],
+    [[], null],
+  ])(`reads %j as %s`, (lines, pid) => {
+    expect(parseDetachedChildPid(lines)).toBe(pid);
   });
 });

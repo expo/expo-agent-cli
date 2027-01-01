@@ -4,8 +4,8 @@
 
 import chalk from 'chalk';
 
-import { lockAddressFor, namedHolder, probeDevServerLockAsync } from '../devLock';
-import type { DevBuildStep } from '../devLock/types';
+import { holderOf, lockAddressFor, probeDevServerLockAsync } from '../devLock';
+import type { DevBuildStep, DevPlanningStep } from '../devLock/types';
 import { event as cliEvent } from '../events';
 import { followUpsEnabled, reportFollowUps, type FollowUp } from '../followups';
 import * as Log from '../log';
@@ -34,7 +34,8 @@ export interface DevLogsResultJson {
   truncated: boolean;
   /** The current dev run while it prepares to serve or finishes an EAS session start. */
   devRun:
-    | { phase: 'preparing' }
+    /** `pid` and `step` are null for a holder that does not say what it does. */
+    | { phase: 'preparing'; pid: number | null; step: DevPlanningStep | null }
     | { phase: 'building'; pid: number; step: DevBuildStep | null }
     | { phase: 'finishing'; pid: number }
     | null;
@@ -54,7 +55,7 @@ export async function devLogsAsync(
   options: DevLogsOptions
 ): Promise<OutcomeExitCode> {
   const probe = await probeDevServerLockAsync(lockAddressFor(projectRoot).address);
-  const lock = namedHolder(probe);
+  const lock = holderOf(probe);
   const smokePlatform =
     lock?.easPlatform ??
     lock?.localOpenPlatform ??
@@ -66,8 +67,10 @@ export async function devLogsAsync(
     devRun = { phase: 'building', pid: lock.pid, step: lock.step ?? null };
   } else if (lock?.phase === 'finishing') {
     devRun = { phase: 'finishing', pid: lock.pid };
+  } else if (lock?.phase === 'planning') {
+    devRun = { phase: 'preparing', pid: lock.pid, step: lock.planningStep };
   } else if (probe.status === 'silent' || probe.status === 'unreadable') {
-    devRun = { phase: 'preparing' };
+    devRun = { phase: 'preparing', pid: null, step: null };
   }
 
   if (!read) {
@@ -81,7 +84,10 @@ export async function devLogsAsync(
   }
 
   // Not the `--tail` read: the `Waiting on` line is near the top of the log.
-  const reach = resolveDevServerReach(readDevServerLogSync(projectRoot), lock);
+  const reach = resolveDevServerReach(
+    readDevServerLogSync(projectRoot),
+    lock?.phase === 'planning' ? null : lock
+  );
 
   const report: DevLogsResultJson = {
     logFile: read.logFile,
@@ -134,7 +140,13 @@ function printHumanReport(report: DevLogsResultJson): void {
     } else if (run.phase === 'finishing') {
       message = `finishing EAS session start · pid ${run.pid}`;
     } else {
-      message = 'in progress · waiting for run details';
+      const step =
+        run.step == null
+          ? 'in progress · waiting for run details'
+          : run.step === 'device'
+            ? 'getting its device ready'
+            : 'reading the project';
+      message = run.pid == null ? step : `${step} · pid ${run.pid}`;
     }
     header.push(`${label('Dev run')}${message}`);
   } else if (report.devServer) {

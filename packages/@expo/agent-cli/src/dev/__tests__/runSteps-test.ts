@@ -7,7 +7,8 @@ import { withRunAsync } from '../runSteps';
 
 // A plan that serves nothing takes no lock, so the run touches no socket.
 const plan = { steps: [] } as unknown as StartPlan;
-const options = { platform: 'ios', deviceBackend: 'local' } as DevOptions;
+const callerArgv = ['--ios', '--detach'];
+const options = { platform: 'ios', deviceBackend: 'local', callerArgv } as DevOptions;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,7 +18,7 @@ describe(withRunAsync, () => {
   it(`ends the process at once on a signal between steps`, async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
-    await withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
+    await withRunAsync('/project', plan, options, new RunLock('/project'), async (steps) => {
       await steps.stepAsync(async () => {});
       process.emit('SIGTERM', 'SIGTERM');
     });
@@ -29,19 +30,23 @@ describe(withRunAsync, () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
     await expect(
-      withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
+      withRunAsync('/project', plan, options, new RunLock('/project'), async (steps) => {
         await steps.stepAsync(async () => {
           process.emit('SIGINT', 'SIGINT');
         });
         steps.assertNotInterrupted();
       })
-    ).rejects.toMatchObject({ code: 'DEV_INTERRUPTED', exitCode: 130 });
+    ).rejects.toMatchObject({
+      code: 'DEV_INTERRUPTED',
+      exitCode: 130,
+      suggestedCommand: 'npx @expo/agent-cli dev --ios --detach',
+    });
     expect(exit).not.toHaveBeenCalled();
   });
 
   it(`aborts the step's signal with DEV_INTERRUPTED before its child exists`, async () => {
     await expect(
-      withRunAsync('/project', plan, options, null, new RunLock('/project'), (steps) =>
+      withRunAsync('/project', plan, options, new RunLock('/project'), (steps) =>
         steps.stepAsync(async (signal) => {
           process.emit('SIGTERM', 'SIGTERM');
           signal.throwIfAborted();

@@ -20,6 +20,7 @@ import { resolvePackageRunner } from '../utils/packageRunner';
 import { resolveProjectBin } from '../utils/projectBin';
 import { findExecutableOnPath } from '../utils/pathLookup';
 import { spawnSubprocessAsync } from '../utils/subprocess';
+import { outputTail } from '../utils/text';
 import type { LaunchResult } from './types';
 
 /** The `create-launch` invocation to spawn. */
@@ -205,14 +206,4 @@ async function failureErrorAsync(
   );
   error.suggestedCommand = `${PROGRAM_PREFIX} deploy --native`;
   return error;
-}
-
-/** The last lines of a captured stream, which is where a CLI says what went wrong. */
-function outputTail(output: string, maxLines = 10): string {
-  return output
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
-    .slice(-maxLines)
-    .join('\n');
 }

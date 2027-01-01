@@ -652,6 +652,10 @@ function connectedSplit(devServer: DevServerStatus): string {
 }
 
 function devServerLine(devServer: DevServerStatus): string {
+  const { run } = devServer;
+  if (run) {
+    return `${chalk.yellow(run.phase)} · pid ${run.pid}${run.url ? ` (${run.url})` : ''}`;
+  }
   if (!devServer.running) {
     const foreign = devServer.foreignServers?.length
       ? `; another project's dev server answered on ${devServer.foreignServers

@@ -5,9 +5,8 @@ import { vol } from 'memfs';
 
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
-import { detachedPidLine } from '../childVerdict';
 import { childStartsSessionSync } from '../detachEasProgress';
-import { detachedLogPath } from '../logFile';
+import { detachedLogPath, detachedPidLine } from '../logFile';
 import { EAS_TUNNEL_WAIT_MS } from '../easSession';
 import { EAS_SESSION_START_TIMEOUT_MS } from '../easSessionStart';
 import { isProcessAlive } from '../processLiveness';
