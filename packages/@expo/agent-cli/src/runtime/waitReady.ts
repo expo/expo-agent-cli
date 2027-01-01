@@ -313,7 +313,7 @@ function listKey(targets: readonly Pick<CdpTarget, 'id'>[]): string {
  * poll. A changed list, such as a first app after an empty one, is read again within the budget, and
  * so is an unknown answer of a tool or an Android app, at most once every
  * {@link INVENTORY_RETRY_MS}; the caller's inventory counts as the first read. A read that loses a
- * tool's answer keeps the facts that placed the last list, and leaves the list to be read again.
+ * tool's answer keeps the earlier answer of that tool, and leaves the list to be read again.
  * `deadline` is the end of the wait that reads. The recorded apps of EAS sessions are read on each
  * poll, because an open can add one during the wait.
  */
@@ -342,10 +342,13 @@ export function scopedListClassifier(
         deviceInventory,
         Math.max(1, deadline - Date.now())
       );
-      if (silentTool(targetSelection, fresh) == null || unknown) {
-        deviceInventory = fresh;
-        inventoryListKey = key;
-      }
+      if (silentTool(targetSelection, fresh) == null) inventoryListKey = key;
+      const { booted, bootedStatus, androidDevices, androidPlacements } = deviceInventory;
+      deviceInventory = {
+        ...fresh,
+        ...(fresh.bootedStatus === 'unknown' && { booted, bootedStatus }),
+        ...(fresh.androidDevices == null && { androidDevices, androidPlacements }),
+      };
     }
     deviceInventory = { ...deviceInventory, sessionApps: recordedSessionApps() };
     return classifyTargets(targets, targetSelection, deviceInventory);

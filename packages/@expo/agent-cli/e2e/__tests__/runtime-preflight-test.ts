@@ -449,85 +449,70 @@ describe('a dev server whose app ran no bundle', () => {
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §Android
-// A run that names a platform reads only the apps it can place there. An app nothing places on
-// either platform (a development build on someone's phone) is not evidence about `--android`.
+// A run that names a platform reads only the apps it can place there.
 describe('a run that names a platform', () => {
-  const ANDROID_TARGET = {
+  const developmentBuild = (id: string, deviceName: string) => ({
     ...EXPO_GO_TARGET,
-    id: '2',
-    appId: 'host.exp.exponent',
-    description: 'host.exp.exponent',
-    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
-    webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=2&page=1',
-  };
-  const UNPLACED_TARGET = {
-    ...EXPO_GO_TARGET,
-    id: '3',
+    id,
     appId: 'com.example.app',
     description: 'com.example.app',
-    deviceName: 'Ada’s phone',
-    webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=3&page=1',
-  };
+    deviceName,
+    webSocketDebuggerUrl: `ws://127.0.0.1:8081/inspector/debug?device=${id}&page=1`,
+  });
+  // No device of this machine has these names: the apps run on a phone, or on an EAS session.
+  const IPHONE_TARGET = developmentBuild('1', 'Ada’s iPhone');
+  const ANDROID_TARGET = developmentBuild('2', 'Pixel 9 - 15 - API 35');
+  // The name that the dev server gives when the app sends none.
+  const UNPLACED_TARGET = developmentBuild('3', 'Unknown');
 
-  async function runAndroidAsync(stub: StubDevServer) {
-    return await executeAgentCliAsync(
-      projectRoot,
-      ['runtime:eval', '1 + 1', '--android', '--dev-server-url', stub.url, '--json'],
-      { reject: false, env: { ...stubExpoEnv(projectRoot), AGENT_CLI_NO_DEVICE: '1' } }
-    );
-  }
-
-  it(`reads the app it places on that platform, not the other platform's`, async () => {
+  async function evaluateAsync(platform: 'ios' | 'android', targets: object[]) {
     const evaluated = new Set<string>();
     const stub = await startStubDevServerAsync({
-      targets: [UNPLACED_TARGET, EXPO_GO_TARGET, ANDROID_TARGET],
+      targets,
       inspectorEvaluate: (_expression, device) => {
         evaluated.add(device);
         return undefined;
       },
     });
     try {
-      const result = await runAndroidAsync(stub);
-
-      expect(JSON.parse(result.stdout).error?.code).not.toBe('NO_APP_CONNECTED');
-      expect([...evaluated]).toEqual(['2']);
-    } finally {
-      await stub.close();
-    }
-  });
-
-  it('does not read an app nothing places on a run without --eas', async () => {
-    const stub = await startStubDevServerAsync({
-      targets: [{ ...UNPLACED_TARGET, deviceName: 'iPhone 17' }],
-      inspectorEvaluate: () => undefined,
-    });
-    try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        ['runtime:eval', '1 + 1', '--ios', '--dev-server-url', stub.url, '--json'],
+        ['runtime:eval', '1 + 1', `--${platform}`, '--dev-server-url', stub.url, '--json'],
         { reject: false, env: { ...stubExpoEnv(projectRoot), AGENT_CLI_NO_DEVICE: '1' } }
       );
-
-      expect(JSON.parse(result.stdout).error.code).toBe('NO_APP_CONNECTED');
+      return { result, evaluated: [...evaluated] };
     } finally {
       await stub.close();
     }
-  });
+  }
 
-  it('does not read an app nothing places', async () => {
-    const stub = await startStubDevServerAsync({
-      targets: [UNPLACED_TARGET],
-      inspectorEvaluate: () => undefined,
-    });
-    try {
-      const result = await runAndroidAsync(stub);
+  it.each([
+    { platform: 'ios', read: '1' },
+    { platform: 'android', read: '2' },
+  ] as const)(
+    `reads the app it places on that platform, not the other platform's (--$platform)`,
+    async ({ platform, read }) => {
+      const { result, evaluated } = await evaluateAsync(platform, [
+        UNPLACED_TARGET,
+        IPHONE_TARGET,
+        ANDROID_TARGET,
+      ]);
+
+      expect(JSON.parse(result.stdout).error?.code).not.toBe('NO_APP_CONNECTED');
+      expect(evaluated).toEqual([read]);
+    }
+  );
+
+  it.each(['ios', 'android'] as const)(
+    'does not read an app nothing places (--%s)',
+    async (platform) => {
+      const { result, evaluated } = await evaluateAsync(platform, [UNPLACED_TARGET]);
 
       expect(result.exitCode).toBe(1);
       expect(JSON.parse(result.stdout).error.code).toBe('NO_APP_CONNECTED');
-    } finally {
-      await stub.close();
+      expect(evaluated).toEqual([]);
     }
-  });
+  );
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §What proves a reload — **F141.** An app that is

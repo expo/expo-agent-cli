@@ -476,20 +476,34 @@ describe(`${waitForAppConnectionAsync.name} device facts`, () => {
   // simctl answers only on macOS; elsewhere the iOS facts are unsupported, not unknown.
   beforeEach(() => mockPlatform('darwin'));
 
-  it('keeps the facts that placed the last list when a device tool gives no answer', async () => {
-    const developmentBuild = { id: '1', appId: 'com.example.dev', deviceName: 'iPhone 15' };
-    const url = await startServerAsync(() => ({ body: JSON.stringify([developmentBuild]) }));
+  it.each([
+    { tool: 'simctl', booted: [{ name: 'iPhone 15', udid: 'U1' }], silent: 'xcrun' },
+    { tool: 'adb', booted: [], silent: 'adb' },
+  ])(
+    'keeps the facts that placed the last list when $tool gives no answer',
+    async ({ booted, silent }) => {
+      vi.mocked(spawnCaptureAsync).mockImplementation(async (command) =>
+        command === 'xcrun' && silent !== 'xcrun'
+          ? { exitCode: 0, stdout: JSON.stringify({ devices: {} }), stderr: '' }
+          : { exitCode: 1, stdout: '', stderr: '' }
+      );
+      const developmentBuild = { id: '1', appId: 'com.example.dev', deviceName: 'iPhone 15' };
+      const url = await startServerAsync(() => ({ body: JSON.stringify([developmentBuild]) }));
 
-    const result = await waitForAppConnectionAsync(url, {
-      targetSelection: makeTargetSelection({ platform: { value: 'ios', by: 'flag' } }),
-      deviceInventory: makeDeviceInventory({ booted: [{ name: 'iPhone 15', udid: 'U1' }] }),
-      inventoryTargets: [],
-      timeoutMs: 300,
-      intervalMs: 20,
-    });
+      const result = await waitForAppConnectionAsync(url, {
+        targetSelection: makeTargetSelection({ platform: { value: 'ios', by: 'flag' } }),
+        deviceInventory: makeDeviceInventory({
+          booted,
+          androidDevices: silent === 'adb' ? [] : null,
+        }),
+        inventoryTargets: [],
+        timeoutMs: 300,
+        intervalMs: 20,
+      });
 
-    expect(result).toMatchObject({ appsConnected: 1, timedOut: false });
-  });
+      expect(result).toMatchObject({ appsConnected: 1, timedOut: false });
+    }
+  );
 
   it('reads a changed list again after a device tool gave no answer on it', async () => {
     vi.mocked(spawnCaptureAsync)

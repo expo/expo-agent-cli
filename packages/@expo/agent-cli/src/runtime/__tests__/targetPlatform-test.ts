@@ -45,11 +45,23 @@ describe(platformOfTarget, () => {
     }
   );
 
-  it('answers null rather than guessing for a development build it cannot place', () => {
-    const verdict = platformOfTarget({ appId: 'com.example.app', deviceName: 'Ada’s phone' });
-    expect(verdict.platform).toBeNull();
-    expect(verdict.evidence).toContain('nothing in the target names a platform');
-  });
+  const pixel = { serial: 'R5CR10ABCDE', model: 'Pixel_9' };
+  it.each([
+    { adb: 'answered with no device', androidDevices: [], deviceName: 'iPhone', platform: 'ios' },
+    { adb: 'named another model', androidDevices: [pixel], deviceName: 'iPhone', platform: 'ios' },
+    { adb: 'gave no answer', androidDevices: null, deviceName: 'iPhone', platform: null },
+    { adb: 'answered', androidDevices: [pixel], deviceName: 'Unknown', platform: null },
+    { adb: 'answered', androidDevices: [pixel], deviceName: '', platform: null },
+  ])(
+    'places a development build named $deviceName on $platform when adb $adb',
+    ({ androidDevices, deviceName, platform }) => {
+      const verdict = platformOfTarget(
+        { appId: 'com.example.app', deviceName },
+        makeDeviceInventory({ androidDevices })
+      );
+      expect(verdict.platform).toBe(platform);
+    }
+  );
 
   it('does not read the Expo Go ids case-insensitively, because the case is the whole difference', () => {
     expect(platformOfTarget({ appId: 'HOST.EXP.EXPONENT', deviceName: '' }).platform).toBeNull();

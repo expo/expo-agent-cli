@@ -786,9 +786,9 @@ describe.concurrent("runtime:reload beside the other platform's app", () => {
     }
   );
 
-  // A development build on a physical iPhone names no platform, so it may be this worktree's app.
+  // The dev server gives this name to an app that sends none, so it may be this worktree's app.
   const unplaced = runtimeTarget('device-ios', {
-    deviceName: 'Ada iPhone',
+    deviceName: 'Unknown',
     appId: 'com.example.devclient',
   });
 

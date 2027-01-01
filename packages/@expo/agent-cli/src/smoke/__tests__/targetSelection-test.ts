@@ -105,7 +105,7 @@ it('publishes an acquired device to subsequent phases without another lookup', a
 it('asks the device tools once for a list that does not change', async () => {
   const tools = inventory();
   const url = await serverAsync(() => [
-    target({ appId: 'com.example.app', deviceName: 'Ada’s phone' }),
+    target({ appId: 'com.example.app', deviceName: 'Unknown' }),
   ]);
   const deps = buildSmokeDeps(projectRoot, resolveSmokeOptions(['--ios']));
   expect(await deps.waitForAppConnection(url, 600)).toMatchObject({

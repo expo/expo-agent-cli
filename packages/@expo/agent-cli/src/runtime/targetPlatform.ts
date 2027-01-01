@@ -30,7 +30,10 @@
 //     comes from. Nothing on iOS produces it.
 //  3. **The app id is Expo Go's, and the two platforms spell it differently.** `host.exp.Exponent`
 //     is the iOS bundle id and `host.exp.exponent` the Android package. A one-capital difference is
-//     thin evidence, which is why it is last — and it only ever fires for Expo Go.
+//     thin evidence, and it only ever fires for Expo Go.
+//  4. **`adb` answered, and the device name is not an Android name.** Only a Genymotion device sends
+//     its model without the shape of rule 2, and `adb` knows that model. So the app is on iOS: a
+//     development build on an iPhone, for example. With no answer from `adb`, this rule is silent.
 //
 // When none of them fires the answer is `null`, and `null` is never quietly folded into either
 // platform: a caller that cannot tell says so.
@@ -48,6 +51,9 @@ const EXPO_GO_ANDROID_APP_ID = 'host.exp.exponent';
  * [`AndroidInfoHelpers.getFriendlyDeviceName`]. A release has no space.
  */
 const ANDROID_FRIENDLY_DEVICE_NAME = /^(.*?) - [^ ]+ - API \d+$/;
+
+/** The device name that the dev server gives when the app sent none (dev-middleware's proxy). */
+const NO_DEVICE_NAME = 'Unknown';
 
 /**
  * A model in adb's spelling: `adb devices -l` replaces every character of `Build.MODEL` that is not
@@ -73,9 +79,8 @@ export interface TargetPlatformVerdict {
 /**
  * Work out which platform one debugger target is running on.
  *
- * @param facts what this machine's device tools reported, or nothing when they were not asked. The
- * last two rules need no facts at all, so a machine with no `adb` still tells an Expo Go Android
- * target apart from an iOS one.
+ * @param deviceInventory what this machine's device tools reported, or nothing when they were not
+ * asked. The name shape and the Expo Go ids need no tool.
  */
 export function platformOfTarget(
   target: Pick<CdpTarget, 'appId' | 'deviceName'>,
@@ -117,6 +122,13 @@ export function platformOfTarget(
     return {
       platform: 'android',
       evidence: `its app id is Expo Go's Android package (${EXPO_GO_ANDROID_APP_ID})`,
+    };
+  }
+
+  if (deviceName && deviceName !== NO_DEVICE_NAME && deviceInventory?.androidDevices != null) {
+    return {
+      platform: 'ios',
+      evidence: `its device name "${deviceName}" is not an Android device name, and adb knows no such model`,
     };
   }
 
