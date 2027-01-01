@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { version } from '../../package.json';
 import template from '../../src/agents/template.json';
 import {
   BLOCK_START,
@@ -105,7 +106,9 @@ describe('@expo/agent-cli agents:setup', () => {
     expect(agentsMd).not.toContain('skills-app');
     expect(agentsMd).not.toContain('54.0.0');
     const [before, after] = template.lines.join('\n').split(EMPTY_SKILLS);
-    expect(agentsMd).toContain(`${BLOCK_START}\n${before}`);
+    expect(agentsMd).toContain(
+      `${BLOCK_START}\n<!-- Written by @expo/agent-cli ${version} -->\n${before}`
+    );
     expect(agentsMd).toContain(`${after}\n\n${BLOCK_END}`);
     for (const command of ['status', 'install <pkg>', 'help workflow']) {
       expect(agentsMd).toContain(`@expo/agent-cli ${command}`);
@@ -325,7 +328,7 @@ describe('@expo/agent-cli agents:setup', () => {
   });
 
   // AGENTS.md is committed and the agent links are gitignored, so a new worktree has no links.
-  it('should keep package skill rows when installing in a new git worktree', async () => {
+  it('should not change AGENTS.md in a new git worktree with CRLF line endings', async () => {
     await executeAgentCliAsync(projectRoot, [
       'agents:setup',
       '--yes',
@@ -351,16 +354,26 @@ describe('@expo/agent-cli agents:setup', () => {
       expect(fs.existsSync(link)).toBe(false);
       await fs.promises.mkdir(path.dirname(path.dirname(link)), { recursive: true });
       await installStubExpoAsync(worktree);
-      const gitIgnore = readProjectFile(worktree, '.gitignore');
+      const agentsMd = readProjectFile(worktree, 'AGENTS.md')!;
+      expect(agentsMd).toContain(`${BLOCK_START}\r\n`);
       await executeAgentCliAsync(worktree, ['install', 'fake-module-plain', '--json'], {
         env: { GROK_HOME: path.join(worktree, 'no-grok-config') },
       });
-      expect(readProjectFile(worktree, '.gitignore')).toBe(gitIgnore);
+      expect(readProjectFile(worktree, 'AGENTS.md')).toBe(agentsMd);
       const index = readProjectFile(worktree, 'AGENTS.md')!.split('## Package skills')[1]!;
       const links = [...index.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]!);
       expect(links).toEqual(['node_modules/fake-module-with-skills/skills/usage/SKILL.md']);
       expect(await fs.promises.readFile(path.join(worktree, links[0]!), 'utf8')).toBeTruthy();
       expect(fs.existsSync(link)).toBe(false);
+
+      await executeAgentCliAsync(worktree, [
+        'agents:setup',
+        '--yes',
+        '--no-plugins',
+        '--agent',
+        'claude-code',
+      ]);
+      expect(readProjectFile(worktree, 'AGENTS.md')).toBe(agentsMd);
     } finally {
       await fs.promises.rm(worktree, { recursive: true, force: true });
     }
