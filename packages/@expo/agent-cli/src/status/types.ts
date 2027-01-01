@@ -190,11 +190,7 @@ export interface FingerprintHashSource {
 export interface FreshnessStatus {
   /** Current fingerprint of the native surface, or null when the tool is unavailable. */
   hash: string | null;
-  /**
-   * Where {@link hash} came from: measured now, or read off the project's record.
-   *
-   * Always present, so no consumer has to infer it from which flags were passed.
-   */
+  /** Where {@link hash} came from. Always present. */
   hashSource: FingerprintHashSource;
   /** Why the fingerprint is unavailable. */
   error?: string;

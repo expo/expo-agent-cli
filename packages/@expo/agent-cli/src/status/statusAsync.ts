@@ -124,8 +124,9 @@ export const DEV_SERVER_READY_PROBE_TIMEOUT_MS = 400;
 export const DEVICE_PROBE_TIMEOUT_MS = 2500;
 
 /**
- * How long the `installed` section gets for every device read together, after the fingerprints. One deadline over the chain, because a hung `adb` on one device would otherwise stall
- * `status` for as long as each tool's own timeout allows.
+ * How long the `installed` section gets for every device read together, after the fingerprints. One
+ * deadline over the chain, because a hung `adb` on one device would otherwise stall `status` for as
+ * long as each tool's own timeout allows.
  */
 export const INSTALLED_READ_TIMEOUT_MS = 15_000;
 
