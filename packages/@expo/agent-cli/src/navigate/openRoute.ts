@@ -570,7 +570,7 @@ async function openAndWaitAsync(
         : isFullUrlRoute(route)
           ? 'the route is a full URL'
           : isAttached()
-            ? 'the app has no debugger that answers'
+            ? 'the app did not say that its bundle ran'
             : 'no app is connected to the dev server';
     return { load, last: sent ?? (await sendAsync()), attach, shown: notAsked(reason) };
   }

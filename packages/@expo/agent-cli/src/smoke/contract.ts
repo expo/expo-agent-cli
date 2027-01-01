@@ -71,7 +71,7 @@ export interface SmokeEvaluateResult {
   observation?: RuntimeAppObservation;
   ok: boolean;
   /**
-   * No `Runtime.evaluate` handler (Expo Go Android, llp/0005-runtime-loop-tools.rfc.md §Android).
+   * No `Runtime.evaluate` handler (llp/0005-runtime-loop-tools.rfc.md §Android).
    * Such a runtime also reports an empty error window, so the run must never pass on it.
    */
   unsupported: boolean;
@@ -122,7 +122,7 @@ export interface SmokeErrorsResult {
   /** The app was observed to the end of the window. `records` count also when it was not. */
   ok: boolean;
   records: RuntimeErrorRecord[];
-  /** Why the window observed less than it asked for. Null for a runtime with no debugger. */
+  /** Why the window is no proof of a healthy app. Null when it is. */
   reason: string | null;
 }
 

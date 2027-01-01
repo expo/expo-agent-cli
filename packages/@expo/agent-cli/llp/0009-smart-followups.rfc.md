@@ -29,7 +29,7 @@ Follow-ups are computed from the same probes the command already ran (project st
 - `install <native module>` while targeting Expo Go: a warning plus `@expo/agent-cli dev`, because Go cannot load it.
 - `install <js-only>`: "reload is enough"; the module's skill, or `@expo/agent-cli skills:show <pkg>`.
 - `dev --plan`: `@expo/agent-cli dev` to execute; what would make the plan cheaper.
-- `navigate`: a screenshot; `@expo/agent-cli runtime:errors` to check the landing.
+- `navigate`: a screenshot; `@expo/agent-cli runtime:errors` to check the landing. The app can still load when the command returns, so the screenshot line names a command that waits, and it names only one that this app can answer: `runtime:tree --<platform>` for a local app whose runtime answered, else `smoke --<platform> --route <route> --no-reload` (with `--eas` for a cloud device), which needs no debugger. `smoke` opens an app that did not attach yet, so without the route it would report on the root screen. `e2e/__tests__/navigate-test.ts` "names runtime:tree…" and "names a smoke that keeps the route…" run the command that the line names.
 - `new`: `@expo/agent-cli start`; `@expo/agent-cli status` to orient.
 - `status`: already carries "next" by design ([[0004-smart-start-and-project-state]]).
 

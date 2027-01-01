@@ -14,7 +14,7 @@ import {
 } from './__tests__/installedAppStubs';
 import { DETACHED_LOG_PATH } from './detachUtils';
 import { appRuntime, runtimeTarget } from './runtimeTargetFixtures';
-import { NO_ANSWER, NO_METHOD, startStubDevServerAsync } from './stubDevServer';
+import { NO_ANSWER, METHOD_NOT_FOUND, startStubDevServerAsync } from './stubDevServer';
 import {
   installStubEasAsync,
   stubEasArgs,
@@ -61,7 +61,7 @@ export async function deviceAppAsync(
     globals?: (app: {
       links: string[];
       bundleStart: number;
-    }) => Record<string, unknown> | typeof NO_ANSWER | typeof NO_METHOD;
+    }) => Record<string, unknown> | typeof NO_ANSWER | typeof METHOD_NOT_FOUND;
   } = {}
 ) {
   const root = await fs.promises.realpath(

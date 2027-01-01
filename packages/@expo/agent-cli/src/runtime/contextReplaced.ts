@@ -24,8 +24,7 @@ const ACT_MS = 5000;
 /** How often the marker is read again after the action. */
 const POLL_MS = 250;
 
-const NO_DEBUGGER =
-  'the app\'s runtime has no debugger to ask: it answered "method not found" to Runtime.evaluate, which is what Expo Go for Android does';
+const REFUSED = 'the app answered Runtime.evaluate with "method not found"';
 
 /** The app answered the action and did not take it. An answer, so never a lost one. */
 export class ActionRefusedError extends Error {}
@@ -75,7 +74,7 @@ async function markAsync(
     if (read.value === true) return { kind: 'marked', session: open };
     return { kind: 'unmarkable', reason: read.exceptionText ?? 'the app did not keep the marker' };
   } catch (error: unknown) {
-    if (isMethodNotFoundError(error)) return { kind: 'unmarkable', reason: NO_DEBUGGER };
+    if (isMethodNotFoundError(error)) return { kind: 'unmarkable', reason: REFUSED };
     if (error instanceof CdpRequestError) return { kind: 'unmarkable', reason: describe(error) };
     throw error;
   }

@@ -436,6 +436,27 @@ describe('CdpClient.evaluateAsync, settling promises', () => {
     expect(requests.at(-1).params.expression).not.toContain('fulfilled');
   });
 
+  // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
+  it(`should count a "method not found" as a reload after the runtime gave a value`, async () => {
+    const sent: string[] = [];
+    const client = createClient(({ id, params }, socket) => {
+      sent.push(params.expression);
+      const nonce = /__agentCliPendingPromise_([0-9a-f]+)__/.exec(sent[0]!)![1]!;
+      const value = { [`__agentCliPendingPromise_${nonce}__`]: nonce };
+      const reply =
+        sent.length === 1
+          ? { result: { result: { type: 'object', value } } }
+          : { error: { code: RPC_METHOD_NOT_FOUND, message: 'Method not found' } };
+      socket.emit('message', JSON.stringify({ id, ...reply }));
+    });
+
+    const error = await client.evaluateAsync('expo.reloadAppAsync("test")').catch((e) => e);
+
+    expect(error).toMatchObject({ isCdpPromisePending: true, lost: true });
+    // The expression of the caller ran one time: a second run would reload the app again.
+    expect(sent.filter((each) => each.includes('reloadAppAsync'))).toHaveLength(1);
+  });
+
   it(`should say that a reload lost the outcome, rather than that it is slow`, async () => {
     const { client } = createPromiseClient([{ state: 'missing' }]);
 

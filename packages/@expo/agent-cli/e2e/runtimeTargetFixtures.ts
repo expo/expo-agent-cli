@@ -6,7 +6,7 @@ import type { CdpTarget } from '../src/runtime/cdpClient';
 import { makeTarget } from '../src/runtime/__tests__/targetSelectionFixtures';
 import { APP_LOADED_EXPRESSION } from '../src/runtime/appLoaded';
 import { BOOTED_SIMULATOR, bindingFixture } from './__tests__/installedAppStubs';
-import { NO_ANSWER } from './stubDevServer';
+import { METHOD_NOT_FOUND, NO_ANSWER } from './stubDevServer';
 import { expoHomeOf } from './utils';
 
 /** A reloadable app whose protocol socket can identify which device was evaluated. */
@@ -74,6 +74,26 @@ export function losingAnswers(
       expression !== APP_LOADED_EXPRESSION || answers(question++)
         ? runtime.evaluate(expression)
         : NO_ANSWER,
+  };
+}
+
+/**
+ * The runtime of an app that reloads: it refuses the first `refusals` evaluates with `-32601`. Then a
+ * new runtime exists before its bundle runs: one question gets no answer, because the app is busy, and
+ * the next one gets an empty runtime. It counts evaluates and reads no clock, because the start time
+ * of the CLI varies.
+ */
+export function reloadingRuntime(runtime: ReturnType<typeof appRuntime>, refusals: number) {
+  const empty = appRuntime({});
+  let asked = 0;
+  return {
+    ...runtime,
+    evaluate: (expression: string) => {
+      asked += 1;
+      if (asked <= refusals) return METHOD_NOT_FOUND;
+      if (asked === refusals + 1) return NO_ANSWER;
+      return asked === refusals + 2 ? empty.evaluate(expression) : runtime.evaluate(expression);
+    },
   };
 }
 

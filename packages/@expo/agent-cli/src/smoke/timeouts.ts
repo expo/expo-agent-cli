@@ -33,8 +33,6 @@ export const RUNTIME_READY_POLL_MS = 500;
 /** Bounds one evaluate, with its connection. The answer is optional. */
 export const SCREEN_READ_TIMEOUT_MS = 2_000;
 
-export { UNSUPPORTED_SETTLE_MS as RUNTIME_UNSUPPORTED_GRACE_MS } from '../runtime/appLoaded';
-
 /**
  * @ref llp/0027-everything-on-eas.rfc.md §smoke
  * The EAS CLI's own readiness wait, and then some. Not charged to `--timeout`.

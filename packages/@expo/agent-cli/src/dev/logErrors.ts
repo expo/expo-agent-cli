@@ -15,9 +15,12 @@ const ERROR_LEVELS = new Set(['ERROR']);
  */
 const LOG_LINE = new RegExp(`^(?:([A-Za-z][A-Za-z0-9]*) )? ?(${LOG_LEVELS.join('|')}) {2}(.*)$`);
 
+/** A bundle that failed. The error has no level when an import does not resolve. */
+const BUNDLE_FAILED = /^(?:(\S+) )?Bundling failed .*\(\d+ modules?\)$/;
+
 export interface DevServerLogEntry {
   level: string;
-  /** Usually null: a bridgeless app writes no platform. */
+  /** The tag, as `iOS` or `RSC(iOS)`. Null for an error of a bridgeless app. */
   platform: string | null;
   message: string;
   /** The code frame and the call stack, with trailing blanks removed. */
@@ -31,11 +34,15 @@ export function parseDevServerLogEntries(lines: readonly string[]): DevServerLog
   const entries: DevServerLogEntry[] = [];
   let open: DevServerLogEntry | null = null;
   let details: string[] = [];
+  /** The platform of a bundle whose failure is the line before this one. */
+  let failedOn: string | null = null;
 
   const close = () => {
     if (open) {
+      // After a failed bundle, the first line is the error. With none, an `ERROR` entry follows.
+      if (!open.message) open.message = details.shift()?.trim() ?? '';
       open.details = details.join('\n').replace(/^\n+|\s+$/g, '');
-      entries.push(open);
+      if (open.message) entries.push(open);
     }
     open = null;
     details = [];
@@ -47,18 +54,27 @@ export function parseDevServerLogEntries(lines: readonly string[]): DevServerLog
     const match = LOG_LINE.exec(line);
     if (match) {
       close();
-      const [, platform, level, message] = match;
+      const [, tag, level, message] = match;
       if (ERROR_LEVELS.has(level!)) {
         open = {
           level: level!,
-          platform: platform ?? null,
+          platform: tag ?? failedOn,
           message: message!.trim(),
           details: '',
           line: index,
         };
       }
+      failedOn = null;
       continue;
     }
+    const failed = BUNDLE_FAILED.exec(line);
+    if (failed) {
+      close();
+      failedOn = failed[1] ?? null;
+      open = { level: 'ERROR', platform: failedOn, message: '', details: '', line: index };
+      continue;
+    }
+    failedOn = null;
     if (open) {
       details.push(line);
     }
@@ -68,12 +84,23 @@ export function parseDevServerLogEntries(lines: readonly string[]): DevServerLog
   return entries;
 }
 
-/** @param markedAtLine the line count when the window opened. */
+/** What a tag of Expo CLI can name. `λ` is a server. `DOM` names a part of an app, and no platform. */
+const TAG_NAMES = ['ios', 'android', 'web', 'λ'];
+
+/**
+ * @param markedAtLine the line count when the window opened.
+ * @param platforms the platforms the app can have. The bundle of a website or of another app says
+ * nothing about it.
+ */
 export function readDevServerLogErrors(
   lines: readonly string[],
-  markedAtLine: number
+  markedAtLine: number,
+  platforms: readonly string[]
 ): { errors: DevServerLogEntry[]; older: number } {
-  const all = parseDevServerLogEntries(lines);
+  const others = TAG_NAMES.filter((name) => !platforms.includes(name));
+  const all = parseDevServerLogEntries(lines).filter(
+    ({ platform }) => !others.some((name) => platform?.toLowerCase().includes(name))
+  );
   return {
     errors: all.filter((entry) => entry.line >= markedAtLine),
     older: all.filter((entry) => entry.line < markedAtLine).length,

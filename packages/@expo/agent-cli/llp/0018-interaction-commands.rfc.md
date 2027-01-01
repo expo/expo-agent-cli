@@ -113,7 +113,7 @@ this section.
 4. `RUNTIME_TREE_UNSUPPORTED` is exit 1, and is a different failure from
    `RUNTIME_EVALUATE_UNSUPPORTED`. The tool did not work, and running the same command
    again unchanged will fail identically ([[0010-agent-conventions]]). One is "the
-   runtime cannot evaluate anything" (Expo Go for Android). The other is "the runtime
+   runtime cannot evaluate anything" (it has no debugger, or its bundle did not load). The other is "the runtime
    evaluated it and has no DevTools hook". Only the second is answered by opening a
    development bundle. Everything the app decides is the 20 band: no match, ambiguous,
    index out of range, disabled, no handler, no submit handler, and a handler that
@@ -271,9 +271,8 @@ the `--verify` diff and the refusal through the published bin).
 - An invisible button is still tapped. A button hidden behind a modal, scrolled off
   screen, or at zero opacity is indistinguishable from a visible one to this walk.
 - The event is synthetic. A handler that reads a real touch's `pageX` gets zero.
-- Nothing works on Expo Go for Android, which has no CDP debugger at all
-  ([[0005-runtime-loop-tools]]). Same refusal as `runtime:eval`. A development build on
-  the same emulator does answer.
+- Nothing works on an app whose runtime has no CDP debugger ([[0005-runtime-loop-tools]]
+  §Android). Same refusal as `runtime:eval`. A development build has a debugger.
 - Release bundles install no DevTools hook, so they are not a runtime these commands
   claim. They need a dev server and a debugger connection to run at all.
 

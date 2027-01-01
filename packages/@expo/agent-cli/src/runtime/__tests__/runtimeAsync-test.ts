@@ -24,7 +24,10 @@ vi.mock('../cdpClient', async () => ({
   ...(await vi.importActual('../cdpClient')),
   CdpClient: vi.fn(),
 }));
-vi.mock('../runtimeErrorCollector', () => ({ CdpRuntimeErrorCollector: vi.fn() }));
+vi.mock('../runtimeErrorCollector', async () => ({
+  ...(await vi.importActual('../runtimeErrorCollector')),
+  CdpRuntimeErrorCollector: vi.fn(),
+}));
 
 const devServerUrl = 'http://127.0.0.1:8081';
 
@@ -172,24 +175,41 @@ describe(runtimeEvalAsync, () => {
     expect(error.code).toBe('NO_APP_CONNECTED');
   });
 
-  // Expo Go for Android has no CDP debugger, so this is not a transient failure: no retry and no
-  // longer timeout will make it work, and the message must not promise a reading command works.
-  it(`should report an unsupported evaluate instead of a failed one`, async () => {
-    mockEvaluate(async () => {
-      throw new CdpRequestError('The app rejected the evaluate request', RPC_METHOD_NOT_FOUND);
-    });
+  // An engine with no debugger and an app that did not load its bundle answer the same (llp/0005 §A
+  // reloading runtime answers like one with no debugger), so the text names both and no product.
+  it.each([
+    [undefined, 'npx @expo/agent-cli runtime:errors'],
+    ['ios' as const, 'npx @expo/agent-cli runtime:errors --ios'],
+    ['android' as const, 'npx @expo/agent-cli runtime:errors --android'],
+  ])(
+    `should report an unsupported evaluate instead of a failed one (%s)`,
+    async (platform, next) => {
+      const evaluateAsync = async () => {
+        throw new CdpRequestError('The app rejected the evaluate request', RPC_METHOD_NOT_FOUND);
+      };
+      vi.mocked(CdpClient).mockImplementation(function ({ targetSelection }: any) {
+        return {
+          evaluateAsync,
+          selectedApp: { appId: TARGET.appId, scope: targetSelection },
+        } as any;
+      });
 
-    const error = await runtimeEvalAsync(evalOptions).catch((e) => e);
+      const target = platform === 'android' ? { ...TARGET, appId: 'host.exp.exponent' } : TARGET;
+      mockDevServer([target]);
 
-    expect(error.code).toBe('RUNTIME_EVALUATE_UNSUPPORTED');
-    expect(error.message).toContain('Expo Go for Android');
-    expect(error.message).toContain('reports an empty window');
-    // @ref ../runtimeAsync — friction run 6, F55. `dev --plan` prints the Expo Go path for a
-    // project Expo Go can serve, so it must not be offered as the way to see a development build.
-    expect(error.message).not.toContain('"npx @expo/agent-cli dev" prints the plan');
-    expect(error.message).not.toMatch(/--timeout/);
-    expect(error.suggestedCommand).toBe('npx @expo/agent-cli runtime:errors --android');
-  });
+      const error = await runtimeEvalAsync({ ...evalOptions, platform }).catch((e) => e);
+
+      expect(error.code).toBe('RUNTIME_EVALUATE_UNSUPPORTED');
+      expect(error.message).toContain('still loading the bundle');
+      expect(error.message).toContain('no debugger');
+      expect(error.message).not.toContain('Expo Go');
+      // @ref ../runtimeAsync — friction run 6, F55. `dev --plan` prints the Expo Go path for a
+      // project Expo Go can serve, so it must not be offered as the way to see a development build.
+      expect(error.message).not.toContain('"npx @expo/agent-cli dev" prints the plan');
+      expect(error.message).not.toMatch(/--timeout/);
+      expect(error.suggestedCommand).toBe(next);
+    }
+  );
 
   // F21: a rejected promise is the asynchronous form of a throw, so an agent gating on the exit
   // code must not read a failed `fetch` as a pass — but the two are different facts in the report.
@@ -426,14 +446,14 @@ describe(runtimeErrorsAsync, () => {
       count: 0,
       errors: [],
       runtimeReadable: true,
-      runtimeEvidence: 'the runtime answered Runtime.evaluate',
+      runtimeEvidence: 'the runtime answered Runtime.evaluate, so it does carry a debugger',
       appLoaded: true,
       devServerLog: {
         read: false,
         logFile: null,
         count: 0,
         older: 0,
-        reason: 'the runtime answered the debugger, so the dev server log was not needed',
+        reason: 'the debugger window was sufficient, so the dev server log was not read',
         otherPlatformsConnected: [],
       },
       nativeCrashCheck: null,
@@ -536,12 +556,7 @@ describe(runtimeErrorsAsync, () => {
 describe(`${runtimeErrorsAsync.name} on a runtime with no debugger`, () => {
   /** A collector that answers with nothing and says why nothing is all it can answer with. */
   function mockBlindCollect(readErrors: () => Promise<RuntimeErrorRecord[]> = async () => []) {
-    return mockCollect(readErrors, {
-      capability: {
-        blind: true,
-        evidence: 'the runtime answered Runtime.evaluate with "method not found" (-32601)',
-      },
-    });
+    return mockCollect(readErrors, { answer: 'refused' });
   }
 
   it(`puts a caveat above the empty window instead of reporting it as quiet`, async () => {
@@ -552,17 +567,8 @@ describe(`${runtimeErrorsAsync.name} on a runtime with no debugger`, () => {
     const said = printed();
     // Above, not after: a reader who takes one line takes the first one.
     expect(said.indexOf('CAVEAT')).toBeLessThan(said.indexOf('No runtime errors'));
-    expect(said).toContain('cannot report errors over the debugger protocol');
+    expect(said).toContain('an empty window means nothing about the app');
     expect(said).toContain('method not found');
-  });
-
-  it(`exits 22 rather than 0 when --fail-on-error has nothing to judge`, async () => {
-    mockBlindCollect();
-    const complaints = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-    await expect(runtimeErrorsAsync({ ...errorsOptions, failOnError: true })).resolves.toBe(22);
-
-    expect(printed(complaints)).toContain('has nothing to judge');
   });
 
   it(`reports the runtime as unreadable in the machine shape`, async () => {

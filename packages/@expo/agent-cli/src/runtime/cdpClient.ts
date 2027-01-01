@@ -68,10 +68,9 @@ export class CdpTimeoutError extends Error {
 }
 
 /**
- * Whether the runtime answered that it does not implement the method that was called.
- *
- * Not a failure of the request: the runtime is reachable and healthy, it simply carries no handler.
- * Expo Go on Android answers `Runtime.evaluate` this way [observed — Expo Go 57.0.9, 2026-08-22].
+ * Whether the app answered that it does not implement the method that was called, so the call did
+ * nothing. A JavaScript engine with no debugger answers this way, and so does an app between two
+ * JavaScript runtimes (llp/0005 §A reloading runtime answers like one with no debugger).
  */
 export function isMethodNotFoundError(error: unknown): boolean {
   return error instanceof CdpRequestError && error.rpcCode === RPC_METHOD_NOT_FOUND;
@@ -618,6 +617,11 @@ async function evaluateOverSessionAsync(
     result = await runtimeEvaluateAsync(session, buildPromisePollExpression(nonce), {
       returnByValue: true,
       timeoutMs: pollTimeoutMs,
+    }).catch((error: unknown) => {
+      // This runtime gave a value before, so it has a debugger, and the refusal is a reload.
+      throw isMethodNotFoundError(error)
+        ? new CdpPromisePendingError(Date.now() - startedAt, true)
+        : error;
     });
     const slot = parseSettledPromiseSlot(result.value);
     const waitedMs = Date.now() - startedAt;

@@ -1,7 +1,7 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
 // A link that the device took is not a screen. Each command that opens a route asks the app.
 import { deviceAppAsync } from '../deviceAppFixture';
-import { NO_ANSWER, NO_METHOD } from '../stubDevServer';
+import { NO_ANSWER, METHOD_NOT_FOUND } from '../stubDevServer';
 import {
   devToolsHook,
   logBoxRoot,
@@ -39,7 +39,7 @@ const NAVIGATE = [...COMMANDS.navigate, '--attach-timeout', '8s'];
 /** What the app answers some time after the first question. Null is an app that can answer. */
 const busy = (ms: number) => (ms < 5_000 ? NO_ANSWER : null);
 // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
-const reloads = (ms: number) => busy(ms) ?? (ms < 8_000 ? NO_METHOD : null);
+const reloads = (ms: number) => busy(ms) ?? (ms < 8_000 ? METHOD_NOT_FOUND : null);
 
 // A link that comes while the bundle runs is lost, and a short question near the end of a wait fails.
 it.concurrent.each([

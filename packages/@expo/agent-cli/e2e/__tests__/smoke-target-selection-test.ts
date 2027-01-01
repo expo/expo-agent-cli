@@ -201,7 +201,7 @@ describe.concurrent("smoke beside the other platform's app", () => {
     expect(result.exitCode, result.all).toBe(22);
     expect(broadcasts).toBe(1);
     expect(reload.reachedOtherPlatforms).toEqual(['ios']);
-    expect(result.stderr).toContain('This runtime carries no debugger');
+    expect(result.stderr).toContain('the engine has no debugger');
     expect(result.stderr).not.toContain('runtime:stop');
   });
 });

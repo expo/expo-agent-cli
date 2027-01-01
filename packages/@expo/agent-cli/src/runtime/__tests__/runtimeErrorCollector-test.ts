@@ -233,45 +233,127 @@ describe('CdpRuntimeErrorCollector.collectAsync', () => {
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early
-  // The reply at the open and at the end of the window.
+  // What the app does from each time on. The window ends after 2000 ms, and the wait for its last reply
+  // ends 2000 ms later. A `busy` app replies when its next state starts, and a `silent` one never.
   it.each([
-    ['answers both times', 'ran', 'ran', 'duration', false, true],
-    ['runs its bundle in the window', 'empty', 'ran', 'duration', false, true],
-    ['runs no bundle', 'empty', 'empty', 'duration', false, false],
-    ['was reloading at the open', 'refusal', 'ran', 'duration', false, true],
-    ['has no debugger', 'refusal', 'refusal', 'duration', true, null],
-    ['is reloading at the end', 'ran', 'refusal', 'no-answer', false, true],
-    ['went, and the socket stayed open', 'ran', 'none', 'no-answer', false, true],
-    ['never answers', 'none', 'none', 'no-answer', null, null],
-  ] as const)(
-    'reads a runtime that %s',
-    async (_name, atOpen, atEnd, endedBy, blind, appLoaded) => {
+    ['ran its bundle', [[0, 'ran']], 'duration', 'ran'],
+    [
+      'runs its bundle in the window',
+      [
+        [0, 'none'],
+        [1700, 'ran'],
+      ],
+      'duration',
+      'ran',
+    ],
+    [
+      'reloads at the open',
+      [
+        [0, 'refused'],
+        [500, 'none'],
+        [1700, 'ran'],
+      ],
+      'duration',
+      'ran',
+    ],
+    ['runs no bundle', [[0, 'none']], 'duration', 'none'],
+    [
+      'runs its bundle after the window',
+      [
+        [0, 'refused'],
+        [2050, 'ran'],
+      ],
+      'duration',
+      'refused',
+    ],
+    [
+      'starts its bundle in the window and ends it later',
+      [
+        [0, 'refused'],
+        [1900, 'busy'],
+        [3600, 'ran'],
+      ],
+      'duration',
+      'refused',
+    ],
+    ['has no debugger', [[0, 'refused']], 'duration', 'refused'],
+    [
+      'is busy for the whole window',
+      [
+        [0, 'busy'],
+        [3600, 'ran'],
+      ],
+      'duration',
+      'ran',
+    ],
+    [
+      'ends a reload after the window',
+      [
+        [0, 'ran'],
+        [1900, 'refused'],
+        [2300, 'none'],
+        [3600, 'ran'],
+      ],
+      'duration',
+      'ran',
+    ],
+    [
+      'is still reloading at the limit',
+      [
+        [0, 'ran'],
+        [1900, 'refused'],
+      ],
+      'no-answer',
+      'ran',
+    ],
+    [
+      'went, and the socket stayed open',
+      [
+        [0, 'ran'],
+        [1900, 'silent'],
+      ],
+      'no-answer',
+      'ran',
+    ],
+    ['never answers', [[0, 'silent']], 'no-answer', null],
+  ] as const)('reads a runtime that %s', async (_name, states, endedBy, answer) => {
+    vi.useFakeTimers();
+    try {
+      const value = (text: string) => ({ result: { result: { type: 'string', value: text } } });
       const replies = {
-        ran: { result: { result: { type: 'string', value: 'bundle:ran' } } },
-        empty: { result: { result: { type: 'string', value: 'bundle:none' } } },
-        refusal: { error: { code: -32601, message: "Unsupported method 'Runtime.evaluate'" } },
-        none: null,
+        ran: value('bundle:ran'),
+        none: value('bundle:none'),
+        refused: { error: { code: -32601, message: "Unsupported method 'Runtime.evaluate'" } },
       };
-      const answers = [atOpen, atEnd];
+      const openedAt = Date.now();
       const collector = new CdpRuntimeErrorCollector({
         ...EVERY_TARGET_CLIENT,
         metroUrl: 'http://localhost:8081',
         targetSelector: async () => TARGET,
-        durationMs: 20,
-        timeoutMs: 20,
         createWebSocket: (url) =>
           new MockWebSocket(url, ({ id, method }, socket) => {
-            const reply = method === 'Runtime.evaluate' ? replies[answers.shift()!] : null;
-            if (reply) socket.emit('message', JSON.stringify({ id, ...reply }));
+            if (method !== 'Runtime.evaluate') return;
+            const ms = Date.now() - openedAt;
+            const at = states.findLastIndex(([from]) => from <= ms);
+            const next = states[at + 1];
+            const isBusy = states[at]![1] === 'busy' && next != null;
+            const state = isBusy ? next[1] : states[at]![1];
+            if (state === 'silent' || state === 'busy') return;
+            const reply = JSON.stringify({ id, ...replies[state] });
+            setTimeout(() => socket.emit('message', reply), isBusy ? next[0] - ms : 1);
           }) as unknown as WebSocketImpl,
       });
 
-      const window = await collector.collectAsync();
+      const collecting = collector.collectAsync();
+      await vi.runAllTimersAsync();
+      const window = await collecting;
 
-      expect(window).toMatchObject({ endedBy, capability: { blind }, appLoaded });
+      expect(window).toMatchObject({ endedBy, answer });
       expect(window.endEvidence == null).toBe(endedBy === 'duration');
+    } finally {
+      vi.useRealTimers();
     }
-  );
+  });
 
   it(`should reject when the app cannot be reached`, async () => {
     globalThis.fetch = (async () => ({

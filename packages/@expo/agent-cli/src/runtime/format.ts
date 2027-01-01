@@ -3,7 +3,11 @@
 // output (llp/0008-guardrails.rfc.md §Untrusted-content marking), so an agent reading the terminal can tell app data
 // from command output.
 import type { NativeCrashCheck } from './nativeCrashes';
-import type { CdpEvaluatedPromise, CdpEvaluateResult } from './cdpClient';
+import {
+  RPC_METHOD_NOT_FOUND,
+  type CdpEvaluatedPromise,
+  type CdpEvaluateResult,
+} from './cdpClient';
 import { stringifyCdpValue } from './cdpFormat';
 import type { RuntimeErrorRecord, RuntimeErrorWindow } from './runtimeErrorCollector';
 import { wrapUntrustedAppOutput } from './untrusted';
@@ -52,16 +56,17 @@ export interface RuntimeErrorsJson {
   /**
    * Whether the connected runtime can report anything over the debugger protocol.
    *
-   * `false` is a runtime with no debugger, and the reason this field exists: there, an empty window
-   * is silence rather than health, and a caller that read `count: 0` as "the app is fine" was
-   * reading a runtime that cannot speak [friction run 6, F52]. Null when nothing established it.
+   * `false` is an app that answered only "method not found", and the reason this field exists: there,
+   * an empty window is silence rather than health, and a caller that read `count: 0` as "the app is
+   * fine" was reading a runtime that cannot speak [friction run 6, F52]. Null when nothing
+   * established it.
    */
   runtimeReadable: boolean | null;
   /** What established {@link runtimeReadable}, in one clause. Null when nothing did. */
   runtimeEvidence: string | null;
   /** Whether the app said inside the window that it ran a bundle. Null when it did not say. */
   appLoaded: boolean | null;
-  /** What the dev server's own log was asked, when the runtime could not answer. */
+  /** What the dev server's own log was asked, when the debugger window was no proof. */
   devServerLog: RuntimeErrorsLogJson;
   /** Evidence from the worktree's local device, when one could be checked. */
   nativeCrashCheck: NativeCrashCheck | null;
@@ -241,28 +246,39 @@ export function evaluateResultToJson(
   };
 }
 
+/** The window of a run. `endedBy` is null when no window opened. */
+export type ErrorWindowReport = Omit<RuntimeErrorWindow, 'endedBy'> &
+  Pick<RuntimeErrorsJson, 'endedBy'>;
+
+const ANSWERED = 'the runtime answered Runtime.evaluate, so it does carry a debugger';
+const RUNTIME_EVIDENCE = {
+  ran: ANSWERED,
+  none: ANSWERED,
+  refused: `the runtime answered Runtime.evaluate with "method not found" (${RPC_METHOD_NOT_FOUND})`,
+};
+
 /** Machine-readable collection of runtime errors. */
 export function runtimeErrorsToJson(
   devServerUrl: string,
-  durationMs: number,
-  errors: RuntimeErrorRecord[],
-  observability: Pick<
-    RuntimeErrorsJson,
-    'endedBy' | 'endEvidence' | 'runtimeReadable' | 'runtimeEvidence' | 'appLoaded' | 'devServerLog'
-  > & { nativeCrashCheck?: NativeCrashCheck | null }
+  { errors, observedMs, endedBy, endEvidence, answer }: ErrorWindowReport,
+  devServerLog: RuntimeErrorsLogJson,
+  nativeCrashCheck: NativeCrashCheck | null
 ): RuntimeErrorsJson {
   return {
     devServerUrl,
-    durationMs,
-    endedBy: observability.endedBy,
-    endEvidence: observability.endEvidence,
+    durationMs: observedMs,
+    endedBy,
+    endEvidence,
     count: errors.length,
     errors,
-    runtimeReadable: observability.runtimeReadable,
-    runtimeEvidence: observability.runtimeEvidence,
-    appLoaded: observability.appLoaded,
-    devServerLog: observability.devServerLog,
-    nativeCrashCheck: observability.nativeCrashCheck ?? null,
+    runtimeReadable: answer && answer !== 'refused',
+    runtimeEvidence:
+      endedBy == null
+        ? 'the JavaScript runtime could not be read'
+        : answer && RUNTIME_EVIDENCE[answer],
+    appLoaded: answer === 'ran' ? true : answer === 'none' ? false : null,
+    devServerLog,
+    nativeCrashCheck,
     untrusted: ['errors'],
   };
 }
@@ -273,7 +289,7 @@ export const NO_DEV_SERVER_LOG: RuntimeErrorsLogJson = {
   logFile: null,
   count: 0,
   older: 0,
-  reason: 'the runtime answered the debugger, so the dev server log was not needed',
+  reason: 'the debugger window was sufficient, so the dev server log was not read',
   otherPlatformsConnected: [],
 };
 

@@ -2,13 +2,9 @@ import { routePendingReason } from './app';
 import { stopWithPicture } from './capture';
 import { routeRow } from './screen';
 import type { SmokeErrorsResult, SmokeEvaluateResult } from '../contract';
+import { RELOAD_REFUSAL_MS } from '../../runtime/appLoaded';
 import { isFailingRecord, noReload } from '../results';
-import {
-  RELOAD_TIMEOUT_MS,
-  RUNTIME_READY_POLL_MS,
-  RUNTIME_READY_TIMEOUT_MS,
-  RUNTIME_UNSUPPORTED_GRACE_MS,
-} from '../timeouts';
+import { RELOAD_TIMEOUT_MS, RUNTIME_READY_POLL_MS, RUNTIME_READY_TIMEOUT_MS } from '../timeouts';
 import type { PhaseWalk, Step } from './walk';
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk
@@ -125,8 +121,8 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
 }
 
 /**
- * @ref ../timeouts §RUNTIME_READY_TIMEOUT_MS. Polls only an app this run moved; asks the
- * runtime whether a bundle ran, since stable target ids do not prove it (llp/0005 §A loaded app).
+ * Ask until a bundle ran (llp/0005 §A loaded app). An app this run moved gets the time of a load
+ * (@ref ../timeouts §RUNTIME_READY_TIMEOUT_MS), and each other app the time of a reload.
  */
 async function evaluateUntilReadableAsync(
   walk: PhaseWalk,
@@ -134,15 +130,14 @@ async function evaluateUntilReadableAsync(
 ): Promise<SmokeEvaluateResult> {
   const { deps } = walk;
   const { devServerUrl } = walk.report;
-  const limitMs = walk.app.movedByThisRun ? RUNTIME_READY_TIMEOUT_MS : 0;
+  const limitMs = walk.app.movedByThisRun ? RUNTIME_READY_TIMEOUT_MS : RELOAD_REFUSAL_MS;
   const deadline = deps.now() + Math.min(limitMs, budgetMs);
-  let unsupportedSince: number | null = null;
+  let refusedSince: number | null = null;
   for (;;) {
     const result = await deps.evaluate(devServerUrl);
     const now = deps.now();
-    // A reloading runtime answers like one with no debugger (llp/0005 §Android) until it is back.
-    const unsupportedFor = result.unsupported ? now - (unsupportedSince ??= now) : 0;
-    if (result.ok || now >= deadline || unsupportedFor >= RUNTIME_UNSUPPORTED_GRACE_MS) {
+    const refusedMs = result.unsupported ? now - (refusedSince ??= now) : 0;
+    if (result.ok || now >= deadline || refusedMs >= RELOAD_REFUSAL_MS) {
       return result;
     }
     await new Promise((resolve) => setTimeout(resolve, RUNTIME_READY_POLL_MS));
@@ -165,9 +160,7 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
     }
     return {
       status: 'inconclusive' as const,
-      reason: result.unsupported
-        ? 'this runtime has no debugger, so an error window from it would be empty whatever the app is doing'
-        : (result.reason ?? 'the runtime did not answer'),
+      reason: result.reason ?? 'the runtime did not answer',
       value: result,
     };
   });
@@ -186,12 +179,10 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
           value: result,
         };
       }
-      if (!runtime.ok || !result.ok) {
+      if (!result.ok) {
         return {
           status: 'inconclusive' as const,
-          reason:
-            result.reason ??
-            'the window was empty, and this runtime reports nothing whatever the app does',
+          reason: result.reason,
           value: result,
         };
       }

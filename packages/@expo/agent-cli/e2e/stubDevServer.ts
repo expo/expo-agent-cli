@@ -7,8 +7,12 @@ import { WebSocketServer, type WebSocket } from 'ws';
 
 /** An `inspectorEvaluate` answer that sends no reply, as an app whose answer is lost. */
 export const NO_ANSWER = Symbol('no answer');
-/** An answer of a runtime with no debugger. An Android app that reloads gives it for a moment too. */
-export const NO_METHOD = Symbol('method not found');
+
+/**
+ * An `inspectorEvaluate` answer that refuses with `-32601`, as an app between two JavaScript runtimes
+ * does. A `no-debugger` socket is the app that refuses each method, always.
+ */
+export const METHOD_NOT_FOUND = Symbol('method not found');
 
 /**
  * An `inspectorEvaluate` answer that throws in the app, as CDP reports an uncaught exception: an
@@ -119,7 +123,7 @@ export type StubDevServerOptions = {
    * so a responder recognises the call it cares about by a marker in the source. Returning
    * `undefined` answers `{type: "undefined"}`, which is what an expression whose value is nothing
    * comes back as — and is what the target selector's own probe expects. Returning
-   * {@link NO_ANSWER} sends no reply at all.
+   * {@link NO_ANSWER} sends no reply at all, and {@link METHOD_NOT_FOUND} refuses the call.
    */
   inspectorEvaluate?: (expression: string, device: string) => unknown;
   /** Error messages replayed on Runtime.enable, keyed by inspector device. */
@@ -568,7 +572,7 @@ export async function startStubDevServerAsync({
         if (value === NO_ANSWER) {
           return;
         }
-        if (value === NO_METHOD) {
+        if (value === METHOD_NOT_FOUND) {
           const error = { code: -32601, message: "Unsupported method 'Runtime.evaluate'" };
           socket.send(JSON.stringify({ id: message.id, error }));
           return;

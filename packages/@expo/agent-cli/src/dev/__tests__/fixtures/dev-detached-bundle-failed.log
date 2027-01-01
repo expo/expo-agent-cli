@@ -1,0 +1,56 @@
+Starting project at /project/apps/eas-example
+Using src/app as the root directory for Expo Router.
+Expo Autolinking module resolution enabled
+Metro is running in CI mode, reloads are disabled. Remove CI=true to enable watch mode.
+Starting Metro Bundler
+
+Waiting on http://localhost:8479
+
+3 packages may need updating. Run npx expo install --check for details.
+Logs for your project will appear below.
+Android Bundling failed 191ms apps/eas-example/src/gate-missing.ts (1 module)
+Unable to resolve "./missing-module" from "apps/eas-example/src/gate-missing.ts"
+> 1 | import { missing } from './missing-module';
+    |                          ^
+  2 | missing();
+  3 |
+
+Import stack:
+
+ apps/eas-example/src/gate-missing.ts
+ | import "./missing-module"
+
+
+ | import "./apps/eas-example/src/gate-missing"
+
+Android Bundling failed 20ms apps/eas-example/src/gate-syntax.ts (1 module)
+ ERROR  SyntaxError: /project/apps/eas-example/src/gate-syntax.ts: Unexpected keyword 'const'. (2:6)
+
+  1 | export const a = 1;
+> 2 | const const = 2;
+    |       ^
+  3 |
+    at constructor (/project/node_modules/.bun/@babel+parser@7.29.8/node_modules/@babel/parser/lib/index.js:369:19)
+    at TypeScriptParserMixin.raise (/project/node_modules/.bun/@babel+parser@7.29.8/node_modules/@babel/parser/lib/index.js:6620:19)
+iOS Bundling failed 6ms apps/eas-example/src/gate-missing.ts (1 module)
+Unable to resolve "./missing-module" from "apps/eas-example/src/gate-missing.ts"
+> 1 | import { missing } from './missing-module';
+    |                          ^
+  2 | missing();
+  3 |
+
+Import stack:
+
+ apps/eas-example/src/gate-missing.ts
+ | import "./missing-module"
+
+
+ | import "./apps/eas-example/src/gate-missing"
+
+iOS Bundling failed 4ms apps/eas-example/src/gate-syntax.ts (1 module)
+ ERROR  SyntaxError: /project/apps/eas-example/src/gate-syntax.ts: Unexpected keyword 'const'. (2:6)
+
+  1 | export const a = 1;
+> 2 | const const = 2;
+    |       ^
+  3 |

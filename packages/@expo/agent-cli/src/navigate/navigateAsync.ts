@@ -231,8 +231,11 @@ export async function navigateAsync(
       ? buildNavigateFollowUps({
           backend: opened.deviceBackend,
           platform: opened.platform,
+          route,
+          routeCheck: options.routeCheck,
           deviceId: opened.deviceId,
           adbPath: opened.adbPath ?? undefined,
+          loaded: opened.attach.loaded,
         })
       : [];
 

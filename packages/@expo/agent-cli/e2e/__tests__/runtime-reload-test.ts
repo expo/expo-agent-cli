@@ -992,7 +992,7 @@ describe.concurrent('runtime:reload --method runtime', () => {
     expect(report.attempts).toEqual([
       expect.objectContaining({ method: 'runtime', ok: false, delivered: false }),
     ]);
-    expect(report.attempts[0]!.reason).toContain('"method not found" to Runtime.evaluate');
+    expect(report.attempts[0]!.reason).toContain('Runtime.evaluate with "method not found"');
   });
 
   it('tells a person to relaunch, not to broadcast, when the app has no expo global', async () => {

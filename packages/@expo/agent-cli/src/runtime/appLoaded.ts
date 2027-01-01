@@ -38,26 +38,26 @@ async function probeAppLoadedAsync(targets: readonly CdpTarget[], deadline: numb
 
 /**
  * Evaluate in the target that a read command reads. `answer` is undefined when none comes.
- * `hasDebugger` is false for the answer "method not found".
+ * `refused` is true for the answer "method not found".
  */
 export async function evaluateInAppAsync(
   targets: readonly CdpTarget[],
   expression: string,
   deadline?: number
-): Promise<{ target: CdpTarget | null; answer: unknown; hasDebugger: boolean }> {
+): Promise<{ target: CdpTarget | null; answer: unknown; refused: boolean }> {
   let target: CdpTarget | null = null;
   try {
     target = await createDefaultTargetSelector()([...targets]);
-    if (target == null) return { target, answer: undefined, hasDebugger: true };
+    if (target == null) return { target, answer: undefined, refused: false };
     const left = deadline == null ? Infinity : deadline - Date.now();
     const answer = await evaluateJsFromCdpAsync(
       target.webSocketDebuggerUrl,
       expression,
       Math.min(APP_PROBE_MS, Math.max(APP_PROBE_FLOOR_MS, left))
     );
-    return { target, answer, hasDebugger: true };
+    return { target, answer, refused: false };
   } catch (error: unknown) {
-    return { target, answer: undefined, hasDebugger: !isMethodNotFoundError(error) };
+    return { target, answer: undefined, refused: isMethodNotFoundError(error) };
   }
 }
 
@@ -73,12 +73,13 @@ export const STALE_TARGET_SETTLE_MS = 10_000;
 
 /** How long a wait asks a runtime that gives no answer: a runtime that loads a bundle answers late. */
 const UNREADABLE_SETTLE_MS = 15_000;
-
 /**
- * How long a moved app can answer "method not found" before it is an app with no debugger.
  * @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
+ * How long an app may answer "method not found" before a command stops to ask.
  */
-export const UNSUPPORTED_SETTLE_MS = 5_000;
+export const RELOAD_REFUSAL_MS = 5_000;
+/** The least time that the new runtime gets to answer and to run its bundle after the last refusal. */
+const BUNDLE_AFTER_REFUSAL_MS = 3_000;
 
 /** How often the debugger target list is read again while a wait for a loaded app runs. */
 const LOADED_APP_POLL_MS = 500;
@@ -145,6 +146,7 @@ export async function waitForLoadedAppAsync(
     stillWanted = () => true,
     staleTargetIds = [],
     settleUnreadable = false,
+    waitOutReload = false,
     firstTargets,
     earlier,
   }: {
@@ -152,9 +154,11 @@ export async function waitForLoadedAppAsync(
     staleTargetIds?: readonly string[];
     /**
      * This run moved the app, so ask a runtime that cannot answer again, for
-     * {@link UNREADABLE_SETTLE_MS} or {@link UNSUPPORTED_SETTLE_MS}.
+     * {@link UNREADABLE_SETTLE_MS} or {@link RELOAD_REFUSAL_MS}.
      */
     settleUnreadable?: boolean;
+    /** Ask an app that answers "method not found" again, for {@link RELOAD_REFUSAL_MS}. */
+    waitOutReload?: boolean;
     /** The target list that the caller read a moment ago. The first question uses it. */
     firstTargets?: CdpTarget[];
     /** The last wait for the same app. This wait goes on from its "no bundle ran". */
@@ -163,13 +167,24 @@ export async function waitForLoadedAppAsync(
 ): Promise<LoadedAppWait> {
   const stale = new Set(staleTargetIds);
   const staleUntil = Date.now() + STALE_TARGET_SETTLE_MS;
+  const refusalsEndAt = waitOutReload ? Date.now() + RELOAD_REFUSAL_MS : 0;
   // An app that a poll saw stays the answer when the list is empty for the last read: a short gap
   // in the list must not start a recovery that stops a loading app.
   let seen: Extract<LoadedAppWait, { kind: 'loaded' | 'not-loaded' }> | null =
     earlier?.kind === 'not-loaded' ? earlier : null;
   let reached = false;
+  let reloads = false;
   let given = firstTargets;
   let settleUntil = Infinity;
+  /** Whether a runtime that did not say that a bundle ran ends the wait. */
+  const endsWait = (refused: boolean): boolean => {
+    // An app that reloads answers soon, so no answer from it does not end the wait.
+    if (!settleUnreadable) return !reloads || refused;
+    // Each time counts from the first answer of its kind.
+    const now = Date.now();
+    settleUntil = Math.min(settleUntil, now + (refused ? RELOAD_REFUSAL_MS : UNREADABLE_SETTLE_MS));
+    return now >= settleUntil;
+  };
   for (;;) {
     const probe = given
       ? { reachable: true, targets: given }
@@ -180,23 +195,21 @@ export async function waitForLoadedAppAsync(
     const read =
       Date.now() < staleUntil ? scoped.filter((target) => !stale.has(target.id)) : scoped;
     if (read.length > 0) {
-      const { loaded, target, hasDebugger } = await probeAppLoadedAsync(read, deadline);
-      // No answer does not take back an earlier "no bundle ran" (ENG-30853).
-      if (loaded === false || (loaded == null && seen?.kind === 'not-loaded')) {
+      const { loaded, target, refused } = await probeAppLoadedAsync(read, deadline);
+      if (refused && Date.now() < refusalsEndAt) {
+        reloads = true;
+        deadline = Math.max(deadline, Date.now() + BUNDLE_AFTER_REFUSAL_MS);
+        // No answer does not take back an earlier "no bundle ran" (ENG-30853).
+      } else if (loaded === false || (loaded == null && seen?.kind === 'not-loaded')) {
         seen = { kind: 'not-loaded', targets: read.length, listed: true };
         settleUntil = Infinity;
       } else {
         seen = { kind: 'loaded', targets: read.length, loaded, target };
-        if (loaded || !settleUnreadable) return seen;
-        // Each time counts from the first answer of its kind.
-        const now = Date.now();
-        const settleMs = hasDebugger ? UNREADABLE_SETTLE_MS : UNSUPPORTED_SETTLE_MS;
-        settleUntil = Math.min(settleUntil, now + settleMs);
-        if (now >= settleUntil) return seen;
+        if (loaded || endsWait(refused)) return seen;
       }
     } else {
       settleUntil = Infinity;
-      if (seen?.kind === 'not-loaded') {
+      if (probe.reachable && seen?.kind === 'not-loaded') {
         seen = { kind: 'not-loaded', targets: seen.targets, listed: false };
       }
     }

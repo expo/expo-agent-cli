@@ -3,14 +3,10 @@
 // The outcome table of `runSmokePhasesAsync`: starting, booting and opening the app.
 
 import type { SmokeDeps, SmokeEvaluateResult } from '../contract';
+import { RELOAD_REFUSAL_MS } from '../../runtime/appLoaded';
 import { runSmokePhasesAsync } from '../phases';
 import type { SmokeOptions } from '../resolveOptions';
-import {
-  APP_ATTACH_TIMEOUT_MS,
-  APP_SETTLE_MS,
-  FIRST_BUNDLE_TIMEOUT_MS,
-  RUNTIME_UNSUPPORTED_GRACE_MS,
-} from '../timeouts';
+import { APP_ATTACH_TIMEOUT_MS, APP_SETTLE_MS, FIRST_BUNDLE_TIMEOUT_MS } from '../timeouts';
 import {
   options,
   bundle,
@@ -206,21 +202,20 @@ describe(runSmokePhasesAsync, () => {
       expect(run.outcome).toBe('passed');
     });
 
-    // @ref llp/0005-runtime-loop-tools.rfc.md §Android. A moved app is asked for the grace after
-    // its first "method not found", and an app that nothing moved is asked once.
+    // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
     it.each([
-      ['with no debugger in an app this run reloaded', methodNotFound, options(), false],
+      ['"method not found"', methodNotFound, options(), RELOAD_REFUSAL_MS + 1_000, false],
       [
-        'with no debugger in an app nothing moved',
-        methodNotFound,
+        'nothing, when this run did not move it',
+        noTarget,
         options({ reload: false }),
-        false,
+        RELOAD_REFUSAL_MS,
+        null,
       ],
-      ['with no target in an app nothing moved', noTarget, options({ reload: false }), null],
-    ])(`asks a runtime %s for as long as it owes`, async (_app, answer, runOptions, supported) => {
+    ])(`stops to ask an app that answers %s`, async (_app, answer, runOptions, ms, supported) => {
       const { run, tries } = await runAnsweringBy(() => answer, runOptions);
 
-      expect(tries).toBe(runOptions.reload ? RUNTIME_UNSUPPORTED_GRACE_MS / 1_000 + 1 : 1);
+      expect(tries).toBe(ms / 1_000);
       expect(statusOf(run, 'runtime')).toBe('inconclusive');
       expect(run.runtimeSupported).toBe(supported);
     });

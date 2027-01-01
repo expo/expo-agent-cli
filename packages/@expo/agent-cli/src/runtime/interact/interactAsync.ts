@@ -9,8 +9,8 @@
 //
 // Two refusals it must keep apart, because their recoveries are opposite:
 //
-//  - **`RUNTIME_EVALUATE_UNSUPPORTED`** — the runtime has no CDP debugger at all, which is what
-//    Expo Go for Android ships. Nothing can be evaluated in it, ever.
+//  - **`RUNTIME_EVALUATE_UNSUPPORTED`** — no JavaScript runtime with a debugger answered, also after
+//    the time that a reload takes.
 //  - **`RUNTIME_TREE_UNSUPPORTED`** — the runtime answered, and has no React DevTools hook. That is
 //    a release bundle, or a React that stopped installing one. A partial tree is never returned in
 //    its place: an agent cannot tell "no button on this screen" from "I could not look".
@@ -148,7 +148,12 @@ async function openAppAsync(
 ): Promise<OpenApp> {
   const { devServerUrl, targetSelection, deviceInventory, classifiedTargets } =
     await preflightRuntimeAsync(
-      { need: 'debugger-target', devServerUrl: options.devServerUrl, platform: options.platform },
+      {
+        need: 'debugger-target',
+        devServerUrl: options.devServerUrl,
+        platform: options.platform,
+        waitOutReload: true,
+      },
       context
     );
   const wantBundleCheck = options.bundleCheck !== false;
@@ -230,7 +235,7 @@ async function askAppAsync(
     });
   } catch (error: unknown) {
     if (isMethodNotFoundError(error)) {
-      throw evaluateUnsupportedError(devServerUrl);
+      throw evaluateUnsupportedError(devServerUrl, client);
     }
     if (error instanceof CommandError) {
       throw error;
