@@ -3,10 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { runtimeTarget } from '../runtimeTargetFixtures';
+import { appOnDevice, runtimeTarget } from '../runtimeTargetFixtures';
 import { cloudBindingFile, writeCloudBindingAsync } from '../stubEas';
 import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
-import { startStubDevServerAsync } from '../stubDevServer';
+import { METHOD_NOT_FOUND, NO_ANSWER, startStubDevServerAsync } from '../stubDevServer';
 import {
   bindingFixture,
   BOOTED_SIMULATOR,
@@ -25,6 +25,14 @@ const apps = {
   android: runtimeTarget('android', {
     deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
     appId: 'host.exp.exponent',
+  }),
+  androidTwin: runtimeTarget('androidTwin', {
+    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    appId: 'host.exp.exponent',
+  }),
+  androidOther: runtimeTarget('androidOther', {
+    deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    appId: 'com.example.other',
   }),
   // An EAS Android session runs an x86_64 image; the local emulator on Apple Silicon is arm64.
   androidSession: runtimeTarget('androidSession', {
@@ -96,12 +104,9 @@ async function setupBoundAsync(
   return { root, bindingFile, env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' } };
 }
 
-/** A second emulator of the bound one's model; `reversing` lists the serials that forward `port`. */
-async function attachTwinAsync(root: string, reversing: string[], port: number) {
+/** Attach a second emulator of the bound one's model. */
+async function attachTwinAsync(root: string) {
   await fs.promises.writeFile(stubEmulatorStatePath(root), `${TWIN}\n`);
-  return {
-    STUB_ADB_REVERSE: JSON.stringify(Object.fromEntries(reversing.map((serial) => [serial, port]))),
-  };
 }
 const TWIN = 'emulator-5556';
 
@@ -267,34 +272,42 @@ const refusalCases: {
   text?: string;
   /** A sentence of the Why line. */
   why?: string;
-  /** Attach a twin of the bound emulator; the serials that reverse the dev server's port. */
-  twin?: string[];
-  /** `adb reverse --list` fails on every device. */
-  reverseFails?: boolean;
+  /** Attach a twin of the bound emulator, and say what `pidof` answers on the bound one. */
+  twin?: 'app-not-running' | 'pidof-broken' | 'app-running';
+  /** The app does not answer the debugger. By default it answers that it has none. */
+  appSilent?: boolean;
   /** The bound emulator is not among the devices adb lists. */
   emulatorGone?: boolean;
 }[] = [
   {
-    name: 'two emulators of one model that both reverse the port',
+    name: 'two emulators of one model, and the bound one does not run the app',
     binding: 'emulator',
     targets: ['android'],
-    twin: [EMULATOR_SERIAL, TWIN],
-    text: `How: remove a forward the other device keeps with "adb -s ${TWIN} reverse --remove tcp:`,
+    twin: 'app-not-running',
+    device: `the Android device ${EMULATOR_SERIAL}`,
+    text: '"sdk_gphone64_arm64 - 15 - API 35" is not the device this run reads.',
   },
   {
-    name: 'two emulators of one model that neither reverses the port',
+    name: 'two emulators of one model that both have the app open on this dev server',
     binding: 'emulator',
-    targets: ['android'],
-    twin: [],
-    text: `How: detach "${TWIN}", or reverse the port on ${EMULATOR_SERIAL} with "adb -s ${EMULATOR_SERIAL} reverse tcp:`,
+    targets: ['android', 'androidTwin'],
+    twin: 'app-running',
+    text: `How: close the app on the other device with "adb -s ${TWIN} shell am force-stop `,
   },
   {
-    name: 'two emulators of one model whose reverse list cannot be read',
+    name: 'two emulators of one model, and the bound one does not say what it runs',
     binding: 'emulator',
     targets: ['android'],
-    twin: [],
-    reverseFails: true,
-    text: 'How: run this command again once "adb reverse --list" works on each of them.',
+    twin: 'pidof-broken',
+    text: 'How: run this command again once "adb -s emulator-5554 logcat -d" and "adb -s emulator-5554 shell pidof host.exp.exponent" work, or detach',
+  },
+  {
+    name: 'two emulators of one model, and the app does not say on which one it is',
+    binding: 'emulator',
+    targets: ['androidTwin'],
+    twin: 'app-running',
+    appSilent: true,
+    text: `How: run this command again when the app has loaded, or detach "${TWIN}".`,
   },
   {
     name: 'a bound emulator that is not attached',
@@ -357,8 +370,9 @@ for (const row of refusalCases) {
       const server = await startStubDevServerAsync({
         projectRoot: root,
         targets: row.targets.map((id) => apps[id]),
+        inspectorSocket: row.appSilent ? 'live' : 'no-debugger',
       });
-      const twinEnv = row.twin ? await attachTwinAsync(root, row.twin, server.port) : {};
+      if (row.twin) await attachTwinAsync(root);
       try {
         const result = await executeAgentCliAsync(
           root,
@@ -374,8 +388,8 @@ for (const row of refusalCases) {
             reject: false,
             env: {
               ...env,
-              ...twinEnv,
-              ...(row.reverseFails ? { STUB_ADB_REVERSE_FAIL: '1' } : {}),
+              ...(row.twin === 'pidof-broken' ? { STUB_ADB_PIDOF_BROKEN: '1' } : {}),
+              ...(row.twin === 'app-running' ? { STUB_ADB_PIDOF: '4242' } : {}),
             },
           }
         );
@@ -400,34 +414,165 @@ for (const row of refusalCases) {
   );
 }
 
-it('eval reads the bound emulator beside a twin when only the bound one reverses the port', async () => {
+// The bound emulator runs the app in each row, so its process list does not say which target is its.
+// `apps` has each listed app, with the device whose log it writes to, or what it does instead.
+it.each<{
+  name: string;
+  apps: Partial<Record<AppId, string>>;
+  /** Each app writes its mark after it was asked again, and does not answer. */
+  late?: boolean;
+  /** Each app is asked first while it loads its bundle. */
+  loads?: boolean;
+  read: string | null;
+  /** Whether the run says that it skipped an app of the other device. */
+  skips?: boolean;
+}>([
+  {
+    name: 'an app that cannot write to the device log',
+    apps: { android: 'cannot log' },
+    read: 'cannot log',
+  },
+  {
+    name: 'its own app, when the app writes its mark late and does not answer',
+    apps: { android: EMULATOR_SERIAL },
+    late: true,
+    read: EMULATOR_SERIAL,
+  },
+  {
+    name: 'its own app, when the app of the twin does not answer',
+    apps: { androidTwin: 'silent', android: EMULATOR_SERIAL },
+    read: EMULATOR_SERIAL,
+    skips: true,
+  },
+  {
+    name: 'its own app, and asks another app of the same device only once',
+    apps: { androidOther: 'silent', android: EMULATOR_SERIAL },
+    read: EMULATOR_SERIAL,
+  },
+  {
+    name: 'its own app, when both emulators have the app open on this dev server',
+    apps: { androidTwin: TWIN, android: EMULATOR_SERIAL },
+    read: EMULATOR_SERIAL,
+    skips: true,
+  },
+  {
+    name: 'no app, when only the app of the twin is open on this dev server',
+    apps: { androidTwin: TWIN },
+    read: null,
+    skips: true,
+  },
+  {
+    name: 'no app, when only a development build of the twin is there, and it loads its bundle',
+    apps: { androidOther: TWIN },
+    loads: true,
+    read: null,
+    skips: true,
+  },
+  {
+    name: 'no app, when neither app can write to a device log and its own is busy at first',
+    apps: { androidTwin: 'cannot log', android: 'busy, cannot log' },
+    read: null,
+  },
+])(
+  'eval beside a twin of the bound emulator reads $name',
+  async ({ apps: open, late, loads, read, skips = false }) => {
+    const { root, env } = await setupBoundAsync('emulator');
+    const askedForMark: string[] = [];
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: (Object.keys(open) as AppId[]).map((id) => apps[id]),
+      inspectorEvaluate: (expression, device) => {
+        const at = open[device as AppId]!;
+        const isMark = expression.includes('nativeLoggingHook');
+        if (isMark) askedForMark.push(device);
+        if (at === 'silent') return NO_ANSWER;
+        const isFirstAsk = askedForMark.filter((id) => id === device).length < 2;
+        if (loads && isFirstAsk) return METHOD_NOT_FOUND;
+        if (at.startsWith('busy') && isFirstAsk) return NO_ANSWER;
+        if (expression.includes('selected-app-sentinel')) return at;
+        if (at.includes('cannot log')) return undefined;
+        const evaluate = () => appOnDevice(root, at).evaluate(expression);
+        if (!late || !isMark) return evaluate();
+        if (askedForMark.length === 1) setTimeout(evaluate, 2500);
+        return NO_ANSWER;
+      },
+    });
+    await attachTwinAsync(root);
+    try {
+      const result = await executeAgentCliAsync(
+        root,
+        ['runtime:eval', '"selected-app-sentinel"', '--dev-server-url', server.url, '--json'],
+        { reject: false, env: { ...env, STUB_ADB_PIDOF: '4242' } }
+      );
+      const { value, error } = JSON.parse(result.stdout);
+      if (read != null) {
+        expect(value, result.all).toBe(read);
+      } else {
+        expect(error.code, result.all).toBe('NO_APP_CONNECTED');
+      }
+      expect(result.all.includes('is not the device this run reads.')).toBe(skips);
+      if (read != null && !late) expect(askedForMark.sort()).toEqual(Object.keys(open).sort());
+    } finally {
+      await server.close();
+    }
+  }
+);
+
+it('eval beside a twin that does not run the app finds a development build that always refuses', async () => {
   const { root, env } = await setupBoundAsync('emulator');
-  const evaluated: string[] = [];
   const server = await startStubDevServerAsync({
     projectRoot: root,
-    targets: [apps.android],
-    inspectorEvaluate: (expression, device) => {
-      if (!expression.includes('selected-app-sentinel')) return undefined;
-      evaluated.push(device);
-      return device;
-    },
+    targets: [apps.androidOther],
+    inspectorEvaluate: () => METHOD_NOT_FOUND,
   });
-  const twinEnv = await attachTwinAsync(root, [EMULATOR_SERIAL], server.port);
+  await attachTwinAsync(root);
   try {
     const result = await executeAgentCliAsync(
       root,
-      ['runtime:eval', '"selected-app-sentinel"', '--dev-server-url', server.url, '--json'],
-      {
-        reject: false,
-        env: { ...env, ...twinEnv },
-      }
+      ['runtime:eval', '1', '--dev-server-url', server.url, '--json'],
+      { reject: false, env: { ...env, STUB_ADB_PIDOF: '4242', STUB_ADB_PIDOF_ON: EMULATOR_SERIAL } }
     );
-    expect(result.exitCode, result.all).toBe(0);
-    expect(evaluated).toEqual(['android']);
+    expect(JSON.parse(result.stdout).error.code, result.all).toBe('RUNTIME_EVALUATE_UNSUPPORTED');
   } finally {
     await server.close();
   }
 });
+
+// Each is a command that a person runs on an app that hangs, so the app's silence must not stop it.
+it.each([
+  { command: 'runtime:reload', hangs: 'before it' },
+  { command: 'runtime:reload', hangs: 'after it', appId: 'host.exp.exponent' },
+  { command: 'runtime:stop', hangs: 'before it' },
+])(
+  '$command beside a twin of the bound emulator works on an app that hangs $hangs',
+  async ({ command, hangs, appId = 'com.example.demo' }) => {
+    const { root, env } = await setupBoundAsync('emulator');
+    const app = appOnDevice(root, EMULATOR_SERIAL);
+    const server = await startStubDevServerAsync({
+      projectRoot: root,
+      targets: [runtimeTarget('android', { ...apps.android, appId })],
+      inspectorEvaluate: (expression) => {
+        if (server.broadcasts() > 0 === (hangs === 'after it')) return NO_ANSWER;
+        return appId === 'com.example.demo' ? app.evaluate(expression) : undefined;
+      },
+    });
+    await attachTwinAsync(root);
+    try {
+      const timeout = command === 'runtime:reload' ? ['--timeout', '10s'] : [];
+      const result = await executeAgentCliAsync(
+        root,
+        [command, ...timeout, '--dev-server-url', server.url, '--json'],
+        { reject: false, env: { ...env, STUB_ADB_PIDOF: '4242' } }
+      );
+      expect(result.exitCode, result.all).toBe(0);
+      if (command === 'runtime:stop') {
+        expect(JSON.parse(result.stdout).bundleId).toBe(appId);
+      }
+    } finally {
+      await server.close();
+    }
+  }
+);
 
 it.skipIf(process.platform !== 'darwin')(
   'eval refuses with NO_BOUND_DEVICE when its own binding file cannot be read',

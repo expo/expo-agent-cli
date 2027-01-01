@@ -78,7 +78,8 @@ export interface NextTargetFacts {
   bindings: BindingSummary[];
   devServer: DevServerStatus | null;
   state: ProjectState;
-  acceptsConnectionAsync(port: number): Promise<boolean>;
+  /** Whether something listens on the port, or the `dev` run of another worktree has it. */
+  isPortHeldAsync(port: number): Promise<boolean>;
 }
 
 /** The platform `next` is for, and the local port a re-run of `dev` keeps. */
@@ -90,7 +91,7 @@ export async function resolveNextTargetAsync({
   bindings,
   devServer,
   state,
-  acceptsConnectionAsync,
+  isPortHeldAsync,
 }: NextTargetFacts): Promise<{ platform: PlanPlatform; recoveryPort: number | null }> {
   const ownServer = servingLock(ownLock);
   const boundPlatforms = [...new Set(bindings.map((entry) => entry.platform))];
@@ -110,7 +111,7 @@ export async function resolveNextTargetAsync({
     (devServer?.running &&
       devServer.projectRootMatched !== false &&
       localPortOf(devServer.url) === requestedPort);
-  const keepsPort = isOwnPort || !(await acceptsConnectionAsync(requestedPort));
+  const keepsPort = isOwnPort || !(await isPortHeldAsync(requestedPort));
   return { platform, recoveryPort: keepsPort ? requestedPort : null };
 }
 

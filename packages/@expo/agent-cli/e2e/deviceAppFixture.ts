@@ -9,11 +9,13 @@ import {
 } from '../src/navigate/connectUrl';
 import {
   BOOTED_SIMULATOR,
+  EMULATOR_SERIAL,
   installStubAdbAsync,
   installStubXcrunAsync,
+  stubEmulatorStatePath,
 } from './__tests__/installedAppStubs';
 import { DETACHED_LOG_PATH } from './detachUtils';
-import { appRuntime, runtimeTarget } from './runtimeTargetFixtures';
+import { appRuntime, deviceLogGlobals, runtimeTarget } from './runtimeTargetFixtures';
 import { NO_ANSWER, METHOD_NOT_FOUND, startStubDevServerAsync } from './stubDevServer';
 import {
   installStubEasAsync,
@@ -40,6 +42,7 @@ const FLAGS: Record<Backend, string[]> = {
  * @param loadMs how long the app loads before it is on the target list.
  * @param attaches false for an app that runs the bundle and never gets on the target list.
  * @param attached the app is loaded from this dev server when the command starts.
+ * @param twin a second emulator of the same model is attached, and the app is not on it.
  * @param globals the globals of the app now, from the route links that the running app got, or the
  * symbol of an app that cannot answer now.
  */
@@ -51,6 +54,7 @@ export async function deviceAppAsync(
     loadMs = 0,
     attaches = true,
     attached = false,
+    twin = false,
     globals = () => ({ __r() {} }),
   }: {
     expoGo?: boolean;
@@ -58,6 +62,7 @@ export async function deviceAppAsync(
     loadMs?: number;
     attaches?: boolean;
     attached?: boolean;
+    twin?: boolean;
     globals?: (app: {
       links: string[];
       bundleStart: number;
@@ -84,6 +89,7 @@ export async function deviceAppAsync(
     simulators: backend === 'local-ios' ? [BOOTED_SIMULATOR] : [],
   });
   const adb = await installStubAdbAsync(root, APP_ID, { attached: backend === 'local-android' });
+  if (twin) await fs.promises.writeFile(stubEmulatorStatePath(root), 'emulator-5556\n');
   if (backend === 'cloud') {
     await installStubEasAsync(root);
     await writeCloudSessionFileAsync(root, 'sess-e2e');
@@ -146,7 +152,9 @@ export async function deviceAppAsync(
       const { stops, links } = running();
       const routes = links.filter((link) => link !== loadLink);
       const now = globals({ links: routes, bundleStart: stops });
-      return typeof now === 'symbol' ? now : appRuntime(now).evaluate(expression);
+      if (typeof now === 'symbol') return now;
+      const deviceLog = twin ? deviceLogGlobals(root, EMULATOR_SERIAL) : {};
+      return appRuntime({ ...now, ...deviceLog }).evaluate(expression);
     },
     manifestOrigin: tunnel ? `https://${TUNNEL_HOST}` : undefined,
   });

@@ -280,7 +280,7 @@ export async function preflightRuntimeAsync(
       flags: { platform, eas: cloud },
       targets,
       deviceInventory: knownDeviceInventory,
-      devServerUrl: url,
+      needsApp: need === 'debugger-target',
     }
   );
   const base: RuntimeConnection = {

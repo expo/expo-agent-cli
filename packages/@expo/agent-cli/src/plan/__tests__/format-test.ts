@@ -102,6 +102,10 @@ describe(formatStartPlan, () => {
   it.each<[NonNullable<StartPlan['devServerPort']>, string]>([
     [{ port: 8081, movedFrom: null, state: 'picked' }, 'Dev server: port 8081.'],
     [
+      { port: 8082, movedFrom: 8081, state: 'picked', keptFor: '/wt/a' },
+      'Dev server: port 8082, because 8081 is kept for /wt/a, which has a dev run or a device.',
+    ],
+    [
       { port: 8082, movedFrom: 8081, state: 'picked' },
       'Dev server: port 8082, because 8081 is taken.',
     ],

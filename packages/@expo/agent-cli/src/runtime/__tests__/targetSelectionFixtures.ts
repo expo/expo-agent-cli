@@ -10,7 +10,7 @@ export function makeDeviceInventory(overrides: Partial<DeviceInventory> = {}): D
     booted: [],
     bootedStatus: 'observed',
     androidDevices: [],
-    androidReverse: null,
+    androidPlacements: {},
     iosBindings: [],
     ...overrides,
   };

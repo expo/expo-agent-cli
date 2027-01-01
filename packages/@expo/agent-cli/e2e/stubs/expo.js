@@ -393,7 +393,8 @@ if (args[0] === 'start') {
   // `metro:instantiate` event, so a stub that reported the env var instead would describe a
   // dev server on a port it was never asked for — which is exactly the fact the caller under
   // test reads back out of the lock (F48-4).
-  const askedPort = args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : null;
+  // The last one wins, also after `--` [observed - `@expo/cli` 58.1.27].
+  const askedPort = args.includes('--port') ? Number(args[args.lastIndexOf('--port') + 1]) : null;
   const listeningPort = Number.isInteger(askedPort) ? askedPort : devServerPort;
   if (listeningPort != null && !process.env.STUB_EXPO_NO_PORT_REPORT) {
     reportPort(listeningPort);

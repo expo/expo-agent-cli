@@ -427,7 +427,7 @@ describe('@expo/agent-cli dev --detach', () => {
 
       expect(result.exitCode).toBe(0);
       const report = JSON.parse(result.stdout);
-      expect(report.portMoved).toEqual({ from: 8180, to: report.port });
+      expect(report.portMoved).toEqual({ from: 8180, to: report.port, keptFor: null });
       expect(report.port).not.toBe(8180);
       expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
       await cleanUpDetachedAsync(projectRoot);
@@ -540,7 +540,7 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(result.exitCode, result.all).toBe(0);
         const report = JSON.parse(result.stdout);
         expect(report.port).not.toBe(8081);
-        expect(report.portMoved).toEqual({ from: 8081, to: report.port });
+        expect(report.portMoved).toEqual({ from: 8081, to: report.port, keptFor: null });
         expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
         expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
           ['run:ios', '--port', String(report.port)],
@@ -576,7 +576,7 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(result.exitCode, result.all).toBe(0);
         const report = JSON.parse(result.stdout);
         expect(report.port).toBeGreaterThan(8482);
-        expect(report.portMoved).toEqual({ from: 8481, to: report.port });
+        expect(report.portMoved).toEqual({ from: 8481, to: report.port, keptFor: null });
         const starts = readStubExpoInvocations(projectRoot).filter(
           ({ args }) => args[0] === 'start'
         );
@@ -609,7 +609,7 @@ describe('@expo/agent-cli dev --detach', () => {
         expect(result.exitCode, result.all).toBe(0);
         const report = JSON.parse(result.stdout);
         expect(report.port).not.toBe(8471);
-        expect(report.portMoved).toEqual({ from: 8471, to: report.port });
+        expect(report.portMoved).toEqual({ from: 8471, to: report.port, keptFor: null });
         expect(await readDevLockAsync(projectRoot)).toMatchObject({ port: report.port });
         expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
           ['run:ios', '--port', '8471'],

@@ -11,7 +11,6 @@ import {
   findFreePortAsync,
   formatPortMove,
   isPortBindableAsync,
-  resolvePlannedPortAsync,
 } from '../portCollision';
 
 /** Hold a port on the unspecified address, the way another project's Metro does. */
@@ -157,6 +156,10 @@ describe(formatPortMove, () => {
   it.each([
     [{ busy: 8081, to: 8082, when: 'plan' }, 'Port 8081 is busy; the dev server uses 8082.'],
     [
+      { busy: 8081, to: 8082, when: 'plan', keptFor: '/wt/a' },
+      `Port 8081 is kept for /wt/a, which has a dev run or a device; the dev server uses 8082. When nobody uses that worktree, "npx @expo/agent-cli dev:stop --release" there frees the port.`,
+    ],
+    [
       { busy: 8082, to: 8083, when: 'retry' },
       'Port 8082 was taken before the dev server bound it; the dev server uses 8083.',
     ],
@@ -167,48 +170,6 @@ describe(formatPortMove, () => {
     ],
   ] as const)(`says %j as a sentence`, (move, sentence) => {
     expect(formatPortMove(move)).toBe(sentence);
-  });
-});
-
-// @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-describe(resolvePlannedPortAsync, () => {
-  it(`keeps the preferred port when it is free`, async () => {
-    const preferred = (await findFreePortAsync(49600))!;
-
-    expect(await resolvePlannedPortAsync(null, { preferred })).toEqual({
-      port: preferred,
-      movedFrom: null,
-      bindable: true,
-    });
-  });
-
-  it(`moves off a preferred port another project's Metro holds on the unspecified address`, async () => {
-    const server = await listenDualStackAsync();
-    const busy = portOf(server);
-    try {
-      const planned = await resolvePlannedPortAsync(null, { preferred: busy });
-
-      expect(planned.movedFrom).toBe(busy);
-      expect(planned.port).toBeGreaterThan(busy);
-      expect(planned.bindable).toBe(true);
-    } finally {
-      await closeAsync(server);
-    }
-  });
-
-  // A named port is a requirement: it is never moved, and the caller learns whether it is free.
-  it(`keeps a named port, and says when it is taken`, async () => {
-    const server = await listenDualStackAsync();
-    const busy = portOf(server);
-    try {
-      expect(await resolvePlannedPortAsync(busy)).toEqual({
-        port: busy,
-        movedFrom: null,
-        bindable: false,
-      });
-    } finally {
-      await closeAsync(server);
-    }
   });
 });
 

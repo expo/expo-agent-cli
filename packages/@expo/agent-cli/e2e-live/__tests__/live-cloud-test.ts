@@ -64,10 +64,13 @@
 // `AGENT_CLI_LIVE_CLOUD=1` — one session started in `beforeAll`, reused by every test, and stopped in
 // `afterAll` whatever happened.
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { cloudExecArgs } from '../../src/device/cloudSimulator';
+import { logMarkExpression } from '../../src/runtime/androidTwins';
 import {
   connectMessageSocketAsync,
   peersChanged,
@@ -159,6 +162,9 @@ const PROXY_ORIGIN = (process.env.AGENT_CLI_LIVE_PUBLIC_ORIGIN ?? '').replace(/\
 const CLOUD_BUILD_ID = process.env.AGENT_CLI_LIVE_CLOUD_BUILD_ID ?? '';
 /** The dev-build app's URL scheme, declared in `apps/eas-example/app.json`. */
 const EAS_EXAMPLE_SCHEME = 'easexample';
+/** The Android app id, declared in the same file. */
+const EAS_EXAMPLE_PACKAGE = 'dev.expo.easexample';
+const onAndroidDevBuild = CLOUD_MODE === 'dev-build' && CLOUD_PLATFORM === 'android' ? it : it.skip;
 const onDevBuild = CLOUD_MODE === 'expo-go' ? it.skip : it;
 
 /** A route that the app does not start on: the lab screen of the scaffold, or one of the example. */
@@ -901,6 +907,63 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
         expect(followup.command).not.toMatch(otherFlag);
       }
     }
+  });
+
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Readers
+  // Beside a second emulator of one model, a run finds its own app by a mark in the device log. One
+  // session cannot show two emulators. It shows the part that a stub cannot: the mark gets there.
+  onAndroidDevBuild('an Android app writes a mark to the log of its device', async () => {
+    const controllerAsync = (label: string, args: string[]) =>
+      easAsync(label, cloudExecArgs([...args, '--json']));
+    // The controller reads the log of the app it opened.
+    const opened = await controllerAsync('log-open', [
+      'open',
+      EAS_EXAMPLE_PACKAGE,
+      '--platform',
+      'android',
+    ]);
+    const started = await controllerAsync('log-start', ['logs', 'clear', '--restart']);
+
+    const mark = `live ${randomUUID()}`;
+    let evaluated = '';
+    const written = await waitForAsync(
+      async () => {
+        const result = await runLiveEasAsync(
+          run,
+          projectRoot,
+          ['runtime:eval', logMarkExpression(mark), '--json'],
+          { label: 'eval-mark', env: suiteEnv() }
+        );
+        evaluated = result.all;
+        return result.exitCode === 0 && parseJson(result).value === 'written';
+      },
+      60_000,
+      2_000
+    );
+    expect(written, evaluated).toBe(true);
+
+    // One read gives the oldest lines after its cursor, at most 500.
+    let cursor: string[] = [];
+    let line: { source?: string; nativeLevel?: string } | undefined;
+    let lastRead = '';
+    await waitForAsync(
+      async () => {
+        const read = await controllerAsync('log-read', ['logs', 'read', '500', ...cursor]);
+        lastRead = `${read.stdout}\n${read.stderr}`.slice(-2000);
+        if (read.exitCode !== 0) return false;
+        const { entries, endCursor } = JSON.parse(read.stdout).data;
+        cursor = [endCursor];
+        line = entries.find(({ raw }: { raw: string }) => raw.includes(mark));
+        return line != null;
+      },
+      120_000,
+      1_000
+    );
+    // The tag and the level that the run filters the device log by.
+    expect(line, [opened.stderr, started.stdout, lastRead].join('\n')).toMatchObject({
+      source: 'ReactNativeJS',
+      nativeLevel: 'I',
+    });
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger

@@ -13,6 +13,26 @@ import type { NavigateDevice, NavigatePlatform } from '../navigate/device';
 import type { CdpTarget } from './cdpClient';
 import { onAndroidModel, platformOfTarget } from './targetPlatform';
 
+/**
+ * Where an Android app runs, beside another device of the bound device's model. `either`: two devices
+ * have it open on this dev server, and it cannot say which one it is on. A silent one is not known
+ * yet: the app or `adb` gave no answer.
+ */
+export type AndroidPlacement = 'bound' | 'other' | 'either' | 'app-silent' | 'adb-silent';
+
+/** One app on one device. A reload keeps it: the app gets a new target id, not a new device id. */
+export function androidAppKey({
+  id,
+  appId,
+  reactNative,
+}: Pick<CdpTarget, 'id' | 'appId' | 'reactNative'>): string {
+  return `${appId} ${reactNative?.logicalDeviceId ?? id}`;
+}
+
+/** How long a read that decides alone asks a silent Android app again: it can load its bundle. */
+const BUSY_APP_MS = 10_000;
+const BUSY_APP_POLL_MS = 250;
+
 /** What this machine's device tools report. Facts only: no decision of this run is in here. */
 export interface DeviceInventory {
   /** Booted simulators of every runtime, as `xcrun simctl` reports them. */
@@ -25,10 +45,10 @@ export interface DeviceInventory {
    */
   androidDevices: { serial: string; model: string | null }[] | null;
   /**
-   * The devices of one model that reverse this dev server's port, asked only when two attached
-   * devices share the bound device's model; null when not asked or `adb` failed.
+   * By {@link androidAppKey}. Read only when another attached device has the bound Android device's
+   * model.
    */
-  androidReverse: { port: number; serials: string[] } | null;
+  androidPlacements: Readonly<Record<string, AndroidPlacement>>;
   /**
    * Every worktree's live local iOS binding, read only for a run in a project. A run with no
    * project root (a `navigate` wait) has no "this worktree", so it reads none.
@@ -41,7 +61,7 @@ export const EMPTY_DEVICE_INVENTORY: DeviceInventory = {
   booted: [],
   bootedStatus: 'unknown',
   androidDevices: null,
-  androidReverse: null,
+  androidPlacements: {},
   iosBindings: [],
 };
 
@@ -221,6 +241,14 @@ export function silentTool(
   return null;
 }
 
+/**
+ * Whether an Android app is not placed yet, so a wait asks again. Not a {@link silentTool}: the
+ * places of the other apps are good.
+ */
+export function hasSilentApp({ androidPlacements }: DeviceInventory): boolean {
+  return Object.values(androidPlacements).some((at) => at === 'app-silent' || at === 'adb-silent');
+}
+
 /** Whether a local device tool names this target's device: a booted simulator or an attached model. */
 function claimedLocally(
   target: Pick<CdpTarget, 'appId' | 'deviceName'>,
@@ -255,7 +283,7 @@ function unprovenOffMachine(
 }
 
 function classifyTarget(
-  target: Pick<CdpTarget, 'appId' | 'deviceName'>,
+  target: CdpTarget,
   targetSelection: TargetSelection,
   deviceInventory: DeviceInventory
 ): TargetClassification {
@@ -294,11 +322,10 @@ function classifyTarget(
 
 /**
  * A React Native Android target names its device `<model> - <release> - API <n>`, so the model is
- * all it says. It is on the bound device when no other attached device has that model, or when
- * the bound device is the only one of that model that reverses this dev server's port.
+ * all it says. Beside another attached device of that model, {@link AndroidPlacement} decides.
  */
 function placeOnAndroidDevice(
-  target: Pick<CdpTarget, 'deviceName'>,
+  target: CdpTarget,
   serial: string,
   deviceInventory: DeviceInventory
 ): TargetClassification {
@@ -310,24 +337,28 @@ function placeOnAndroidDevice(
   const { model } = bound;
   if (!onAndroidModel(target.deviceName, model)) return { group: 'other-device' };
   if (devices.filter((device) => device.model === model).length === 1) return { group: 'read' };
-  const reverse = deviceInventory.androidReverse?.serials;
-  return reverse?.length === 1 && reverse[0] === serial
-    ? { group: 'read' }
-    : { group: 'undetermined' };
+  switch (deviceInventory.androidPlacements[androidAppKey(target)]) {
+    case 'bound':
+      return { group: 'read' };
+    case 'other':
+      return { group: 'other-device' };
+    default:
+      return { group: 'undetermined' };
+  }
 }
 
-/** The attached devices that share the bound device's model, when there are two or more. */
+/** The other attached devices of the bound device's model, when there are any. */
 export function androidModelTwins(
   targetSelection: TargetSelection,
   deviceInventory: DeviceInventory
-): { serial: string; model: string; twins: string[] } | null {
+): { serial: string; model: string; others: string[] } | null {
   if (targetSelection.device?.backend !== 'local-android') return null;
   const { serial } = targetSelection.device;
   const model = deviceInventory.androidDevices?.find((device) => device.serial === serial)?.model;
-  const twins = (deviceInventory.androidDevices ?? [])
-    .filter((device) => model != null && device.model === model)
+  const others = (deviceInventory.androidDevices ?? [])
+    .filter((device) => device.model === model && device.serial !== serial)
     .map((device) => device.serial);
-  return model != null && twins.length > 1 ? { serial, model, twins } : null;
+  return model != null && others.length > 0 ? { serial, model, others } : null;
 }
 
 /**
@@ -419,35 +450,31 @@ function toolsCanPlace(
   );
 }
 
-/**
- * Ask the device tools again for a new list, when their answer can change where it falls. Twins of
- * the bound Android model are asked what they reverse of the dev server's port, as the first read
- * does: a twin that attached since then decides whether the own app is placed.
- */
+/** Ask the device tools again for a new list, when their answer can change where it falls. */
 export async function refreshDeviceInventoryAsync(
-  targets: readonly Pick<CdpTarget, 'appId' | 'deviceName'>[],
+  targets: readonly CdpTarget[],
   targetSelection: TargetSelection,
   previous: DeviceInventory,
-  devServerUrl: string | null,
-  timeoutMs?: number
+  timeoutMs: number = SIMCTL_TIMEOUT_MS
 ): Promise<DeviceInventory> {
   if (!toolsCanPlace(targets, targetSelection, previous)) {
     return previous;
   }
-  const deadline = timeoutMs == null ? null : Date.now() + timeoutMs;
-  const tools = await readDeviceInventoryAsync(timeoutMs);
+  const deadline = Date.now() + timeoutMs;
   const inventory = {
-    ...previous,
-    booted: tools.booted,
-    bootedStatus: tools.bootedStatus,
-    androidDevices: tools.androidDevices,
+    ...(await readDeviceInventoryAsync(timeoutMs)),
+    iosBindings: previous.iosBindings,
   };
-  return await withAndroidReverseAsync(
-    targetSelection,
-    inventory,
-    devServerUrl,
-    deadline == null ? undefined : Math.max(1, deadline - Date.now())
+  const twins = androidModelTwins(targetSelection, inventory);
+  if (!twins) return inventory;
+  const { placeAndroidAppsAsync } = require('./androidTwins') as typeof import('./androidTwins');
+  const androidPlacements = await placeAndroidAppsAsync(
+    targets.filter(({ appId, deviceName }) => appId && onAndroidModel(deviceName, twins.model)),
+    twins.serial,
+    twins.others,
+    Math.max(1, deadline - Date.now())
   );
+  return { ...inventory, androidPlacements };
 }
 
 /**
@@ -463,80 +490,47 @@ export function deviceFactsLost(
   const silent = silentTool(targetSelection, after);
   return (
     toolsCanPlace(targets, targetSelection, after) &&
-    ((silent != null && silent !== silentTool(targetSelection, before)) ||
-      (after.androidReverse == null &&
-        before.androidReverse != null &&
-        androidModelTwins(targetSelection, after) != null))
-  );
-}
-
-/** Read bindings and ask the tools only when their answer can change placement. */
-export async function deviceInventoryForSelectionAsync(
-  targets: readonly Pick<CdpTarget, 'appId' | 'deviceName'>[],
-  targetSelection: TargetSelection,
-  projectRoot: string | null,
-  devServerUrl: string | null = null,
-  timeoutMs: number = SIMCTL_TIMEOUT_MS
-): Promise<DeviceInventory> {
-  const iosBindings = projectRoot == null ? [] : liveIosBindings(projectRoot);
-  return await refreshDeviceInventoryAsync(
-    targets,
-    targetSelection,
-    { ...EMPTY_DEVICE_INVENTORY, iosBindings },
-    devServerUrl,
-    timeoutMs
+    silent != null &&
+    silent !== silentTool(targetSelection, before)
   );
 }
 
 /**
- * Ask which of the bound device's model twins reverse this dev server's port. A run that reverses
- * the port itself asks again after it.
+ * Read bindings and ask the tools only when their answer can change placement.
+ *
+ * @param options.needsApp ask a silent app again. Not for a caller that waits itself or that can act
+ * without the app.
  */
-export async function withAndroidReverseAsync(
+export async function deviceInventoryForSelectionAsync(
+  targets: readonly CdpTarget[],
   targetSelection: TargetSelection,
-  deviceInventory: DeviceInventory,
-  devServerUrl?: string | null,
-  timeoutMs?: number
+  projectRoot: string | null,
+  { timeoutMs, needsApp = false }: { timeoutMs?: number; needsApp?: boolean } = {}
 ): Promise<DeviceInventory> {
-  const twins = androidModelTwins(targetSelection, deviceInventory);
-  const port = devServerUrl == null ? null : devServerPort(devServerUrl);
-  const androidReverse =
-    twins && port != null ? await readAndroidReverseAsync(twins.twins, port, timeoutMs) : null;
-  return { ...deviceInventory, androidReverse };
-}
-
-function devServerPort(devServerUrl: string): number | null {
-  try {
-    const url = new URL(devServerUrl);
-    return url.port ? Number(url.port) : null;
-  } catch {
-    return null;
+  const iosBindings = projectRoot == null ? [] : liveIosBindings(projectRoot);
+  const start = { ...EMPTY_DEVICE_INVENTORY, iosBindings };
+  const giveUpAt = Date.now() + (needsApp ? BUSY_APP_MS : 0);
+  for (;;) {
+    const read = await refreshDeviceInventoryAsync(targets, targetSelection, start, timeoutMs);
+    const placed = Object.values(read.androidPlacements);
+    const isBusy = !placed.includes('bound') && placed.includes('app-silent');
+    if (!isBusy || Date.now() >= giveUpAt) return read;
+    await new Promise((resolve) => setTimeout(resolve, BUSY_APP_POLL_MS));
   }
 }
 
 /**
- * Which of `serials` reverse `port` to the host: `adb -s <serial> reverse --list` on
- * each. Null when one of them could not be asked, because a missing answer cannot rule a device out.
+ * The ids of the listed apps that have a process on the bound device, for an action by app id. An
+ * Android app that did not say on which of two devices it is counts: that device runs its id too.
  */
-async function readAndroidReverseAsync(
-  serials: string[],
-  port: number,
-  timeoutMs?: number
-): Promise<DeviceInventory['androidReverse']> {
-  const { parseReverseList, runAdbAsync } =
-    require('../device/adb') as typeof import('../device/adb');
-  const answers = await Promise.all(
-    serials.map((serial) =>
-      runAdbAsync(['-s', serial, 'reverse', '--list'], { timeoutMs }).catch(() => null)
-    )
+export function appIdsOnDevice(
+  { read, undetermined }: ClassifiedTargets,
+  { androidPlacements }: DeviceInventory
+): string[] {
+  const unsure = undetermined.filter((target) =>
+    ['either', 'app-silent'].includes(androidPlacements[androidAppKey(target)] ?? '')
   );
-  if (answers.some((answer) => answer?.exitCode !== 0)) return null;
-  return {
-    port,
-    serials: serials.filter((_, index) =>
-      parseReverseList(answers[index]!.stdout).some((entry) => entry.host === `tcp:${port}`)
-    ),
-  };
+  return (read.length > 0 ? read : unsure).map(({ appId }) => appId).filter(Boolean);
 }
 
 /**

@@ -24,8 +24,8 @@ export interface ResolveTargetSelectionOptions {
   device?: NavigateDevice | null;
   targets: CdpTarget[];
   deviceInventory?: DeviceInventory;
-  /** The dev server the targets came from; its port tells two Android devices of one model apart. */
-  devServerUrl?: string | null;
+  /** See {@link deviceInventoryForSelectionAsync}. */
+  needsApp?: boolean;
 }
 export interface ResolvedTargetSelection {
   targetSelection: TargetSelection;
@@ -83,12 +83,9 @@ export async function resolveTargetSelectionAsync(
   const targetSelection = await resolveScopeAsync(options);
   const deviceInventory =
     options.deviceInventory ??
-    (await deviceInventoryForSelectionAsync(
-      options.targets,
-      targetSelection,
-      options.projectRoot,
-      options.devServerUrl
-    ));
+    (await deviceInventoryForSelectionAsync(options.targets, targetSelection, options.projectRoot, {
+      needsApp: options.needsApp,
+    }));
   return {
     targetSelection,
     deviceInventory,

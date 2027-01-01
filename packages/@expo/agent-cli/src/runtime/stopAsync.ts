@@ -21,6 +21,7 @@ import { stopAppOnDeviceAsync } from './appProcess';
 import { debugEvent, event } from './events';
 import { preflightRuntimeAsync } from './preflight';
 import type { RuntimeStopOptions } from './resolveStopOptions';
+import { appIdsOnDevice } from './targetSelection';
 import { cloudSessionListCommand } from '../device/cloudSimulator';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -129,9 +130,7 @@ export async function runtimeStopAsync(
     },
     { projectRoot }
   );
-  const connectedAppIds = devServer.classifiedTargets.read
-    .map((target) => target.appId)
-    .filter(Boolean);
+  const connectedAppIds = appIdsOnDevice(devServer.classifiedTargets, devServer.deviceInventory);
   const resolved = resolveAppId({
     platform: device.platform,
     appIdOverride: options.appId,

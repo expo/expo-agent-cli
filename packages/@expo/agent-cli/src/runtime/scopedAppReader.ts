@@ -6,7 +6,6 @@ import { probeDevServerAsync } from './devServer';
 import {
   classifyTargets,
   deviceInventoryForSelectionAsync,
-  withAndroidReverseAsync,
   type TargetSelection,
 } from './targetSelection';
 import { scopedListClassifier } from './waitReady';
@@ -16,6 +15,8 @@ const EVALUATE_MS = 2_000;
 
 /** The app of one scope, while a run opens it. */
 export interface ScopedApp {
+  /** The targets of the app when the reader was made. */
+  decisionTargets: CdpTarget[];
   /** Wait for a loaded app until `deadline`. @see waitForLoadedAppAsync */
   waitAsync(
     deadline: number,
@@ -30,8 +31,6 @@ export interface ScopedApp {
  * `navigate` and `dev --wait-ready` both read through it.
  *
  * The device tools are asked again for a changed list, within the budget of the wait that polls.
- * `adb reverse` is read after an own reverse, which can be what places an app beside a twin of the
- * same model.
  *
  * @param appId the app that `--app-id` names. Another app on the same device is then not the app
  * that this run opens, so it does not count as attached.
@@ -41,50 +40,31 @@ export async function scopedAppReaderAsync(
   targetSelection: TargetSelection,
   projectRoot: string | null,
   appId: string | null = null
-): Promise<{
-  decisionTargets: CdpTarget[];
-  app: (readReverse: boolean) => ScopedApp;
-}> {
+): Promise<ScopedApp> {
   const ofApp = (targets: CdpTarget[]) =>
     appId == null ? targets : targets.filter((target) => isSameApp(target.appId, appId));
   const first = await probeDevServerAsync(devServerUrl);
   const inventory = await deviceInventoryForSelectionAsync(
-    first.targets,
+    ofApp(first.targets),
     targetSelection,
     projectRoot,
-    devServerUrl
+    { needsApp: true }
   );
+  const place = scopedListClassifier(targetSelection, inventory, first.targets);
+  const classify = async (targets: CdpTarget[], deadline: number) => ({
+    read: ofApp((await place(targets, deadline)).read),
+  });
   return {
     decisionTargets: first.reachable
       ? ofApp(classifyTargets(first.targets, targetSelection, inventory).read)
       : [],
-    app: (readReverse) => {
-      type Classify = Parameters<typeof waitForLoadedAppAsync>[1];
-      // Read once, on the first question: a run that asks nothing asks no device tool.
-      let classifier: Promise<Classify> | null = null;
-      const classifierAsync = async (): Promise<Classify> => {
-        const facts = readReverse
-          ? await withAndroidReverseAsync(targetSelection, inventory, devServerUrl)
-          : inventory;
-        const place = scopedListClassifier(targetSelection, facts, first.targets, devServerUrl);
-        return async (...args) => ({ read: ofApp((await place(...args)).read) });
-      };
-      return {
-        waitAsync: async (deadline, options) =>
-          await waitForLoadedAppAsync(
-            devServerUrl,
-            await (classifier ??= classifierAsync()),
-            deadline,
-            options
-          ),
-        evaluateAsync: async (expression) => {
-          const classify = await (classifier ??= classifierAsync());
-          const { reachable, targets } = await probeDevServerAsync(devServerUrl);
-          if (!reachable) return undefined;
-          const { read } = await classify(targets, Date.now() + EVALUATE_MS);
-          return (await evaluateInAppAsync(read, expression)).answer;
-        },
-      };
+    waitAsync: async (deadline, options) =>
+      await waitForLoadedAppAsync(devServerUrl, classify, deadline, options),
+    evaluateAsync: async (expression) => {
+      const { reachable, targets } = await probeDevServerAsync(devServerUrl);
+      if (!reachable) return undefined;
+      const { read } = await classify(targets, Date.now() + EVALUATE_MS);
+      return (await evaluateInAppAsync(read, expression)).answer;
     },
   };
 }

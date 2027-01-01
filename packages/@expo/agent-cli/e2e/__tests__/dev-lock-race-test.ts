@@ -236,7 +236,7 @@ describe('a dev run that starts while another dev run plans', () => {
 
       const served = JSON.parse((await first).stdout);
       expect((await second.exit).exitCode).toBe(20);
-      expect(served.portMoved).toEqual({ from: 8081, to: served.port });
+      expect(served.portMoved).toEqual({ from: 8081, to: served.port, keptFor: null });
       const log = readProjectFile(projectRoot, DETACHED_LOG_PATH) ?? '';
       expect(log.split('\n')[0]).toBe(`Detached dev run, pid ${served.pid}.`);
       expect(log).not.toContain('This run waits');

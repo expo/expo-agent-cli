@@ -107,7 +107,7 @@ export async function stopAppOnDeviceAsync(params: StopAppParams): Promise<StopA
   // Asked before the stop, because after it the answer is the same either way (F102).
   const running =
     params.platform === 'android'
-      ? await probeAndroidProcessAsync(adb?.bin ?? 'adb', params.deviceId, params.appId)
+      ? await runsOnAndroidDeviceAsync(params.deviceId, params.appId, { adb })
       : null;
   const { bin, args, display } = buildStopAppCommand({ ...params, adb });
   const { stderr, stdout, exitCode, spawnError } = await spawnCaptureAsync(bin, args);
@@ -159,18 +159,16 @@ export async function stopAppOnDeviceAsync(params: StopAppParams): Promise<StopA
  * those establishes nothing, and a stop whose report says nothing about `wasRunning` is honest where
  * one that guesses `true` is not.
  */
-async function probeAndroidProcessAsync(
-  bin: string,
+export async function runsOnAndroidDeviceAsync(
   deviceId: string,
-  appId: string
+  appId: string,
+  { adb = resolveAdb(), timeoutMs }: { adb?: AdbResolution; timeoutMs?: number } = {}
 ): Promise<boolean | null> {
-  const { stdout, stderr, exitCode, spawnError } = await spawnCaptureAsync(bin, [
-    '-s',
-    deviceId,
-    'shell',
-    'pidof',
-    quoteForDeviceShell(appId),
-  ]);
+  const { stdout, stderr, exitCode, spawnError } = await spawnCaptureAsync(
+    adb.bin,
+    ['-s', deviceId, 'shell', 'pidof', quoteForDeviceShell(appId)],
+    { timeoutMs }
+  );
   if (spawnError) {
     return null;
   }

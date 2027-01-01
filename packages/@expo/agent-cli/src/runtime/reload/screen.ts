@@ -12,7 +12,7 @@ import type { CdpTarget } from '../cdpClient';
 import { probeDevServerAsync } from '../devServer';
 import type { RuntimeConnection } from '../preflight';
 import { readShownScreenAsync, type ShownScreen } from '../shownScreen';
-import { classifyTargets } from '../targetSelection';
+import { scopedListClassifier } from '../waitReady';
 import { openOptionsOf } from './deviceReload';
 import type { ReloadOptions } from './resolveOptions';
 
@@ -99,19 +99,22 @@ const UNANSWERED_BEFORE_MS = 3_000;
 
 /** The screen that the reloaded app chose by itself. */
 export async function screenAfterReloadAsync(
-  { devServerUrl, targetSelection, deviceInventory }: RuntimeConnection,
+  { devServerUrl, targets: known, targetSelection, deviceInventory }: RuntimeConnection,
   before: ShownScreen | null
 ): Promise<RouteShown> {
+  const answerMs = before == null ? UNANSWERED_BEFORE_MS : ANSWER_MS;
+  const deadline = Date.now() + answerMs;
+  // The device facts are of before the reload, and the app can be new on the target list.
+  const classify = scopedListClassifier(targetSelection, deviceInventory, known);
   const readAsync = async () => {
     const { targets } = await probeDevServerAsync(devServerUrl);
-    const { read } = classifyTargets(targets, targetSelection, deviceInventory);
+    const { read } = await classify(targets, deadline);
     const screen = await readScreenOfAsync(read);
     // The old runtime can answer for a moment, with the screen of before the reload.
     return screen?.bundleStart != null && screen.bundleStart === before?.bundleStart
       ? null
       : screen;
   };
-  const answerMs = before == null ? UNANSWERED_BEFORE_MS : ANSWER_MS;
   return shownOn(await readFirstViewAsync(readAsync, answerMs), null);
 }
 

@@ -1,6 +1,7 @@
 // @ref llp/0010-agent-conventions.rfc.md §Needs-human protocol
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
 
+import { PROGRAM_PREFIX } from '../programName';
 import { freePortAsync, testPortAsync } from '../utils/freeport';
 
 export interface PortCollision {
@@ -58,49 +59,35 @@ function toPort(value: string | undefined): number | null {
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
 }
 
-/** `busy` is null when the Expo CLI did not name the port it wanted. */
+/** Why `dev` leaves a port that the worktree `root` has. */
+export function keptForText(root: string): string {
+  return `kept for ${root}, which has a dev run or a device`;
+}
+
+/**
+ * `busy` is null when the Expo CLI did not name the port it wanted. `keptFor` is the other worktree
+ * that has the port.
+ */
 export function formatPortMove({
   busy,
   to,
   when,
+  keptFor,
 }: {
   busy: number | null;
   to: number;
   when: 'plan' | 'retry';
+  keptFor?: string;
 }): string {
   if (busy == null) {
     return `The port the dev server wanted is busy; it uses ${to}.`;
   }
+  if (keptFor != null) {
+    return `Port ${busy} is ${keptForText(keptFor)}; the dev server uses ${to}. When nobody uses that worktree, "${PROGRAM_PREFIX} dev:stop --release" there frees the port.`;
+  }
   return when === 'plan'
     ? `Port ${busy} is busy; the dev server uses ${to}.`
     : `Port ${busy} was taken before the dev server bound it; the dev server uses ${to}.`;
-}
-
-/**
- * Picked before any step runs and passed as `--port`, so `expo run:*` never asks the port question:
- * it would skip its dev server and exit 0 with the busy port baked into the app.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
- * @param requested the `--port` the caller passed, used as is whether or not it is free.
- */
-export async function resolvePlannedPortAsync(
-  requested: number | null,
-  { preferred = defaultMetroPort() }: { preferred?: number } = {}
-): Promise<{
-  port: number;
-  /** The busy port that was wanted, or null when `port` is that port. */
-  movedFrom: number | null;
-  /** False for a taken `--port`, or a full scan. */
-  bindable: boolean;
-}> {
-  if (requested != null) {
-    return { port: requested, movedFrom: null, bindable: await isPortBindableAsync(requested) };
-  }
-  const free = await findFreePortAsync(preferred);
-  if (free == null) {
-    return { port: preferred, movedFrom: null, bindable: false };
-  }
-  return { port: free, movedFrom: free === preferred ? null : preferred, bindable: true };
 }
 
 /**

@@ -7,10 +7,11 @@ import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
 import { rerunDevCommand } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
-import type { StartPlan } from '../project/types';
+import type { DevServerPort, StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
 import { isDevServerStep, withDevServerPort, withPortArg } from './forwardedArgs';
-import { findFreePortAsync, formatPortMove, resolvePlannedPortAsync } from './portCollision';
+import { findOpenPortAsync, otherOwnerAsync, takeOpenPortAsync, takePortAsync } from './devPorts';
+import { defaultMetroPort, formatPortMove, isPortBindableAsync } from './portCollision';
 import { findPortListenerAsync } from './portListener';
 import type { DevOptions } from './resolveOptions';
 import { DEFAULT_DEV_STOP_SIGNAL, DEFAULT_DEV_STOP_TIMEOUT_MS } from './resolveStopOptions';
@@ -76,15 +77,25 @@ export async function planDevServerPortAsync(
       },
     };
   } else if (serving) {
-    const planned =
-      claim.claimedPort != null
-        ? { port: claim.claimedPort, movedFrom: null, bindable: true }
-        : await resolvePlannedPortAsync(options.port);
-    if (!planned.bindable && options.port != null && options.mode !== 'plan') {
-      throw await portDemandedError(options.port, options);
+    const record = options.mode !== 'plan';
+    const port = claim.claimedPort ?? options.port;
+    let devServerPort: DevServerPort;
+    if (port == null) {
+      devServerPort = await pickPortAsync(projectRoot, record);
+    } else {
+      const claimed = claim.claimedPort != null;
+      const taken = !claimed && (await isPortTakenAsync(projectRoot, port));
+      if (record && (taken || !(await takePortAsync(projectRoot, port))) && !claimed) {
+        throw await portDemandedError(projectRoot, port, options);
+      }
+      devServerPort = {
+        port,
+        movedFrom: null,
+        ...(options.port != null ? { state: 'named', taken } : { state: 'picked' }),
+      };
     }
     plan = {
-      ...withDevServerPort(forwardedPlan, planned.port),
+      ...withDevServerPort(forwardedPlan, devServerPort.port),
       // A probed port was free only when the plan was printed. A named `--port` is not picked.
       reasons: [
         ...forwardedPlan.reasons,
@@ -93,13 +104,23 @@ export async function planDevServerPortAsync(
           ? ['The dev server port is picked again when the plan runs.']
           : []),
       ],
-      devServerPort:
-        options.port != null
-          ? { port: planned.port, movedFrom: null, state: 'named', taken: !planned.bindable }
-          : { port: planned.port, movedFrom: planned.movedFrom, state: 'picked' },
+      devServerPort,
     };
   }
   return plan;
+}
+
+/**
+ * Picked before any step runs and passed as `--port`, so `expo run:*` never asks the port question:
+ * it would skip its dev server and exit 0 with the busy port baked into the app.
+ */
+async function pickPortAsync(projectRoot: string, record: boolean): Promise<DevServerPort> {
+  const wanted = defaultMetroPort();
+  const port =
+    (await (record ? takeOpenPortAsync : findOpenPortAsync)(projectRoot, wanted)) ?? wanted;
+  if (port === wanted) return { port, movedFrom: null, state: 'picked' };
+  const keptFor = (await otherOwnerAsync(projectRoot, wanted)) ?? undefined;
+  return { port, movedFrom: wanted, state: 'picked', keptFor };
 }
 
 /** The dev server a killed run of this project left, as a run finds it before the probe. */
@@ -225,18 +246,31 @@ async function stopForRunAsync(
   throw error;
 }
 
+/** Whether a named port cannot be had: it does not bind, or the run of another worktree has it. */
+export async function isPortTakenAsync(projectRoot: string, port: number): Promise<boolean> {
+  return (
+    !(await isPortBindableAsync(port)) ||
+    (await otherOwnerAsync(projectRoot, port, { runOnly: true })) != null
+  );
+}
+
 /** The failure for a named `--port` that is taken. An outcome (llp/0010 §Exit codes). */
 export async function portDemandedError(
+  projectRoot: string,
   port: number,
   { platform, callerArgv }: Pick<DevOptions, 'platform' | 'callerArgv'>
 ): Promise<CommandError> {
-  const [listener, free] = await Promise.all([
+  const [listener, free, otherRun] = await Promise.all([
     findPortListenerAsync(port),
-    findFreePortAsync(port + 1),
+    findOpenPortAsync(projectRoot, port + 1),
+    otherOwnerAsync(projectRoot, port, { runOnly: true }),
   ]);
   const holder = listener
     ? `pid ${listener.pid}${listener.command ? ` (${listener.command})` : ''}`
     : 'a process this machine would not name';
+  const why = otherRun
+    ? `the "dev" run of the worktree ${otherRun} has it`
+    : `${holder} is listening on it`;
 
   const retry =
     free == null
@@ -247,14 +281,25 @@ export async function portDemandedError(
     'PORT_IN_USE',
     [
       `Port ${port} is taken, so no dev server was started on it.`,
-      `Why: ${holder} is listening on it, and --port ${port} is a requirement rather than a preference — moving the dev server to another port would leave every URL and every command that names ${port} pointing at nothing.`,
-      `How: free the port with "${stop}", which stops it only when it answers as an Expo dev server${listener ? ` and pid ${listener.pid} looks like one` : ''}${retry == null ? '' : `, or start on a free port instead with "${retry}"`}. Leaving --port out lets this command pick a free port on its own.`,
+      `Why: ${why}, and --port ${port} is a requirement rather than a preference — moving the dev server to another port would leave every URL and every command that names ${port} pointing at nothing.`,
+      `How: ${
+        otherRun
+          ? `stop that run with "${PROGRAM_PREFIX} dev:stop" in ${otherRun}`
+          : `free the port with "${stop}", which stops it only when it answers as an Expo dev server${listener ? ` and pid ${listener.pid} looks like one` : ''}`
+      }${retry == null ? '' : `, or start on a free port instead with "${retry}"`}. Leaving --port out lets this command pick a free port on its own.`,
     ].join('\n')
   );
   // Never the command that just failed: it would stop in exactly the same place.
   error.suggestedCommand = retry ?? stop;
   error.exitCode = EXIT_OUTCOME_FAILED;
   return error;
+}
+
+/** {@link warnPortMove} for the port of a plan, before its first step runs. */
+export function warnPlannedPortMove(planned: DevServerPort | undefined): void {
+  if (planned?.state !== 'picked' || planned.movedFrom == null) return;
+  const { movedFrom: busy, port: to, keptFor } = planned;
+  warnPortMove({ busy, to, when: 'plan', keptFor }, busy);
 }
 
 /**
@@ -271,7 +316,7 @@ export function warnPortMove(
     `${formatPortMove(move)} ${
       expected == null
         ? 'Pass --port to name one yourself.'
-        : `Pass --port ${expected} to require that port instead of moving, which fails when it is taken.`
+        : `Pass --port ${expected} to require that port instead of moving, which fails while the port is in use.`
     }`
   );
 }

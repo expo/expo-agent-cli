@@ -359,23 +359,25 @@ function planAsRun(plan: StartPlan, serving: ServingStep | null): StartPlan {
   if (!serving || !plan.devServerPort) {
     return plan;
   }
+  const planned = plan.devServerPort;
   const reported = serving.result.port;
   const port =
     reported && (reported.source === 'reported' || reported.source === 'arg')
       ? reported.port
-      : plan.devServerPort.port;
+      : planned.port;
   return {
     ...plan,
     steps: plan.steps.map((step, index) =>
       index === serving.index ? { ...step, argv: [step.argv[0]!, ...serving.args] } : step
     ),
     devServerPort:
-      port === plan.devServerPort.port
-        ? plan.devServerPort
+      port === planned.port
+        ? planned
         : {
             port,
-            movedFrom: plan.devServerPort.movedFrom ?? plan.devServerPort.port,
+            movedFrom: planned.movedFrom ?? planned.port,
             state: 'picked',
+            keptFor: planned.state === 'picked' ? planned.keptFor : undefined,
           },
   };
 }

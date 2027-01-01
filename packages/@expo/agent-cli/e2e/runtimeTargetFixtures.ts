@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import type { CdpTarget } from '../src/runtime/cdpClient';
 import { makeTarget } from '../src/runtime/__tests__/targetSelectionFixtures';
 import { APP_LOADED_EXPRESSION } from '../src/runtime/appLoaded';
-import { BOOTED_SIMULATOR, bindingFixture } from './__tests__/installedAppStubs';
+import { BOOTED_SIMULATOR, bindingFixture, stubDeviceLogPath } from './__tests__/installedAppStubs';
 import { METHOD_NOT_FOUND, NO_ANSWER } from './stubDevServer';
 import { expoHomeOf } from './utils';
 
@@ -95,6 +95,19 @@ export function reloadingRuntime(runtime: ReturnType<typeof appRuntime>, refusal
       return asked === refusals + 2 ? empty.evaluate(expression) : runtime.evaluate(expression);
     },
   };
+}
+
+/** The global function that an app logs to one stub device with, as React Native does. */
+export function deviceLogGlobals(root: string, serial: string) {
+  return {
+    nativeLoggingHook: (message: string) =>
+      fs.appendFileSync(stubDeviceLogPath(root, serial), `I ReactNativeJS: ${message}\n`),
+  };
+}
+
+/** An app that ran its bundle on one stub device. */
+export function appOnDevice(root: string, serial: string) {
+  return appRuntime({ __r() {}, ...deviceLogGlobals(root, serial) });
 }
 
 /** Another existing worktree's binding in this fixture's machine-wide registry. */

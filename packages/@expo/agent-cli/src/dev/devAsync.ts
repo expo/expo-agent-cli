@@ -42,10 +42,11 @@ import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
 import {
   findUntrackedDevServerAsync,
+  isPortTakenAsync,
   planDevServerPortAsync,
   portDemandedError,
   replaceUntrackedDevServerAsync,
-  warnPortMove,
+  warnPlannedPortMove,
 } from './devServerPort';
 import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync';
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
@@ -53,7 +54,6 @@ import { recordLastDevRequest } from './lastRequest';
 import { claimDetachedLog } from './logFile';
 import { mayHaveOtherPlatformSession } from './openAppEas';
 import { devPlanRequest } from './planRequest';
-import { resolvePlannedPortAsync } from './portCollision';
 import { easOpenRefusalAsync } from './reopenEas';
 import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
@@ -187,12 +187,7 @@ async function planOrRunAsync(
     plan = withDevice(plan, deviceIdOf(acquired.device));
   }
 
-  if (plan.devServerPort?.movedFrom != null) {
-    warnPortMove(
-      { busy: plan.devServerPort.movedFrom, to: plan.devServerPort.port, when: 'plan' },
-      plan.devServerPort.movedFrom
-    );
-  }
+  warnPlannedPortMove(plan.devServerPort);
 
   // The shared-build lookup can change the plan while this run waits for its fingerprint.
   return await executeDevPlanAsync(
@@ -402,9 +397,8 @@ function deviceCallbackFor(
         : null;
     }
     if (options.port != null && options.port !== claimedPort && draft.steps.some(isDevServerStep)) {
-      const planned = await resolvePlannedPortAsync(options.port);
-      if (!planned.bindable) {
-        throw await portDemandedError(options.port, options);
+      if (await isPortTakenAsync(projectRoot, options.port)) {
+        throw await portDemandedError(projectRoot, options.port, options);
       }
     }
     const acquired = await acquireDeviceAsync(projectRoot, platform, {

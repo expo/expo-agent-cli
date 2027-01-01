@@ -379,14 +379,13 @@ export async function openRouteAsync(
     // The load link of a development build holds the server in a parameter, so name the server.
     loads && open.loadUrl !== resolved.url ? resolved.devServerUrl : resolved.url
   );
-  const app = reads.app(reverse?.ok === true);
   const { load, last, attach, shown } =
     budgetMs > 0
       ? await openAndWaitAsync(open, {
           ...options,
           loads,
           budgetMs,
-          app,
+          app: reads,
           prepareLateLoadAsync: async () => {
             refuseUnreachableServer(open, open.loadUrl);
             reverse = await reverseForAsync(device, resolved.devServerUrl);

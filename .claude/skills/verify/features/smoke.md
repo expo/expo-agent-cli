@@ -37,7 +37,7 @@ Preconditions:
 
 - On the Android emulator under load, `smoke` gave `outcome: "inconclusive"`, exit `22`, when its reload was not proven inside the 10-second `reload` phase. A second `smoke` on the settled app passed. On an idle emulator `smoke` passed in 7 seconds. Report the first result too; do not hide it behind the retry.
 - `reload.disposition` is `reloaded` when smoke reloaded the app, and `not-needed` when the app was launched after the last edit. Both are a pass.
-- `smoke` without `--no-start` starts a dev server when none is up, on 8081 or the next free port, and stops it after the run.
+- `smoke` without `--no-start` starts a dev server when none is up, on 8081 or the next port that is free and that no other worktree has, and stops it after the run.
 - `--no-reload` reads the app where it is, and then a pass says nothing about the code on disk.
 - The screenshot goes into `APP/.expo/agent-cli/`, which is git-ignored. `node $V cleanup` copies it to the evidence directory.
 - Exit `22` is not a failure and not a pass. Report it as no conclusion.

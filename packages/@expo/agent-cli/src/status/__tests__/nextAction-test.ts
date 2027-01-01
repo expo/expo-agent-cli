@@ -101,7 +101,7 @@ const staleBesideOwnServer = (platform: 'ios' | 'android'): Partial<Facts> => ({
 
 type Facts = Omit<
   NextTargetFacts & NextActionFacts,
-  'host' | 'bindings' | 'recoveryPort' | 'acceptsConnectionAsync'
+  'host' | 'bindings' | 'recoveryPort' | 'isPortHeldAsync'
 > & {
   bindings: BindingSummary[] | null;
 };
@@ -618,7 +618,7 @@ describe(chooseNextAction, () => {
       const { platform, recoveryPort } = await resolveNextTargetAsync({
         ...input,
         // A running server holds its port, whoever it belongs to.
-        acceptsConnectionAsync: async (port) =>
+        isPortHeldAsync: async (port) =>
           port === busyPort ||
           (input.devServer?.running === true && input.devServer.url.endsWith(`:${port}`)),
         bindings: input.bindings ?? [],

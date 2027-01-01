@@ -8,6 +8,7 @@ import chalk from 'chalk';
 import type { DevServerPort, StartPlan, TimeClass } from '../project/types';
 import { EAS_REQUIREMENT, EAS_WHERE, LOCAL_WHERE, RUNS_ON_LABELS } from '../toolchain/runsOn';
 import type { PlanBuildLocation } from '../toolchain/types';
+import { keptForText } from '../dev/portCollision';
 import { RUN_PHASE } from '../dev/runPhase';
 
 const TIME_CLASS_LABELS: Record<TimeClass, string> = {
@@ -120,12 +121,14 @@ export function formatBuildLocation(location: PlanBuildLocation): string {
 /**
  * The state of the plan's dev-server port, in words after `port <n>`.
  *
- * `, because <n> is taken` is read back by a `--detach` parent (`parseDetachedChildPort`).
+ * `, because <n> is …` is read back by a `--detach` parent (`parseDetachedChildPort`).
  */
 function devServerPortState(devServerPort: DevServerPort): string {
   switch (devServerPort.state) {
     case 'picked':
-      return devServerPort.movedFrom == null ? '' : `, because ${devServerPort.movedFrom} is taken`;
+      return devServerPort.movedFrom == null
+        ? ''
+        : `, because ${devServerPort.movedFrom} is ${devServerPort.keptFor == null ? 'taken' : keptForText(devServerPort.keptFor)}`;
     case 'named':
       return devServerPort.taken ? ', as named, which is taken' : ', as named';
     case 'running':
