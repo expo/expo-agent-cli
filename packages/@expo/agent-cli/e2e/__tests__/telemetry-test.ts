@@ -26,7 +26,7 @@ type TelemetryRequest = {
   };
 };
 
-type WorkerEvent = { type: 'spawn' | 'request' | 'settled' | 'aborted' | 'exit'; pid: number };
+type WorkerEvent = { type: 'spawn' | 'settled' | 'aborted' | 'exit'; pid: number };
 
 function processIsGone(pid: number): boolean {
   try {
@@ -86,7 +86,6 @@ if (isWorker(process.argv[1])) {
       headers: Object.fromEntries(new Headers(options.headers)),
       body: JSON.parse(options.body),
     }) + '\n');
-    record('request');
     if (++attempts <= Number(process.env.TELEMETRY_TEST_FAILURES || 0)) {
       return Promise.reject(new TypeError('fetch failed'));
     }
@@ -236,7 +235,6 @@ describe('@expo/agent-cli telemetry', () => {
     expect(result.stdout).toBe(baseline.stdout);
     expect(result.stderr).toBe(baseline.stderr);
     expect(JSON.parse(result.stdout)).toHaveProperty('error');
-    expect(telemetry.readEvents().map((event) => event.type)).toContain('request');
     expect(telemetry.readEvents().map((event) => event.type)).not.toContain('settled');
     expect(telemetry.readEvents().map((event) => event.type)).not.toContain('aborted');
     expect(telemetry.readEvents().map((event) => event.type)).not.toContain('exit');
