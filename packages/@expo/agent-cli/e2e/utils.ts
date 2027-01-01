@@ -613,6 +613,8 @@ export type DevLockInfo = {
   phase?: 'building' | 'serving' | 'finishing';
   /** The platform of the local device the run opens its app on; a `--wait-ready` follows only it. */
   localOpenPlatform?: 'ios' | 'android';
+  /** Set while the build waits for the same build in another worktree. */
+  sharedBuildWaiting?: true;
 };
 
 /**

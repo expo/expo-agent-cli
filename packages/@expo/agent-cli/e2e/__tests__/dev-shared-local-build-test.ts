@@ -8,6 +8,7 @@ import {
   executeAgentCliAsync,
   expoHomeOf,
   freePortAsync,
+  readDevLockAsync,
   readLastBuildFile,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -294,10 +295,12 @@ it('reports normal build preparation after a detached waiter acquires the shared
     'local-builds-v1',
     `android-${HASH}`
   );
-  const args = ['dev', '--android', '--local', '--no-open', '--json'];
-  const build = executeAgentCliAsync(owner.root, args, {
-    env: { ...owner.env, STUB_EXPO_BUILD_GATE: gate, STUB_EXPO_BUILD_ARTIFACT: asset },
-  });
+  const args = ['dev', '--android', '--local', '--detach', '--json'];
+  const build = executeAgentCliAsync(
+    owner.root,
+    ['dev', '--android', '--local', '--no-open', '--json'],
+    { env: { ...owner.env, STUB_EXPO_BUILD_GATE: gate, STUB_EXPO_BUILD_ARTIFACT: asset } }
+  );
   try {
     expect(
       await waitForAsync(
@@ -305,33 +308,36 @@ it('reports normal build preparation after a detached waiter acquires the shared
         15000
       )
     ).toBe(true);
-  } catch (error) {
+    // The fingerprint holds the waiter in its preparation once the build of the owner is there.
+    const waiter = await executeAgentCliAsync(peer.root, args, {
+      env: { ...peer.env, STUB_FP_DELAY_IF_EXISTS: published, STUB_FP_DELAY_MS: '30000' },
+    });
+    expect(JSON.parse(waiter.stdout).phase).toBe('building');
+    expect(
+      await waitForAsync(
+        async () => (await readDevLockAsync(peer.root))?.sharedBuildWaiting === true,
+        15000
+      )
+    ).toBe(true);
+
     await fs.writeFile(gate, '');
     await build;
-    throw error;
-  }
-  const child = spawnAgentCli(peer.root, [...args, '--detach', '--wait-ready'], {
-    env: {
-      ...peer.env,
-      AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '4000',
-      STUB_FP_DELAY_IF_EXISTS: published,
-      STUB_FP_DELAY_MS: '8000',
-    },
-  });
-  const output = collectOutput(child);
-  const ended = waitForExitAsync(child, output);
-  try {
     expect(
-      await waitForAsync(() => output.stderr.includes('Waiting for another worktree'), 15000)
+      await waitForAsync(async () => {
+        const lock = await readDevLockAsync(peer.root);
+        return lock?.phase === 'building' && !lock.sharedBuildWaiting;
+      }, 15000)
     ).toBe(true);
-    await fs.writeFile(gate, '');
-    const result = await ended;
-    expect(result.exitCode).toBe(22);
+    // The build budget starts only now, so the time that the owner took cannot use it up.
+    const result = await executeAgentCliAsync(peer.root, [...args, '--wait-ready'], {
+      env: { ...peer.env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '500' },
+      reject: false,
+    });
+    expect(result.exitCode, result.all).toBe(22);
     expect(JSON.parse(result.stdout).error.code).toBe('DEV_DETACH_STILL_BUILDING');
   } finally {
     await fs.writeFile(gate, '');
-    await build;
     await executeAgentCliAsync(peer.root, ['dev:stop', '--json'], { env: peer.env, reject: false });
-    await ended;
+    await build;
   }
 });
