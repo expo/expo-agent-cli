@@ -1,6 +1,6 @@
 {
   "defaultSdk": "57",
-  "alsoCompatible": ["expo-splash-screen", "expo-status-bar"],
+  "alsoCompatible": ["expo-splash-screen", "expo-status-bar", "react-native-get-random-values"],
   "bySdk": {
     "57": {
       "captured": "2026-09-04",

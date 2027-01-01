@@ -1,12 +1,13 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md
 // Detecting native code from files on disk, for both the Expo Go check and the post-install
 // impact classifier. Autolinking would give a more precise answer, but it runs project code and
-// needs the packages to be linkable; these signals only need a directory listing.
+// needs the packages to be linkable; these signals only need the files of the package.
 import fs from 'fs';
 import path from 'path';
 
-import { directoryExistsAsync } from '../utils/dir';
+import { directoryExistsAsync, fileExistsAsync } from '../utils/dir';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
+import { readJsonFileAsync } from './nodeModules';
 
 /** What a package's own files say about the native surface it adds. */
 export interface PackageNativeSignals {
@@ -14,7 +15,7 @@ export interface PackageNativeSignals {
   ios: boolean;
   /** An `android/` directory. */
   android: boolean;
-  /** An `expo-module.config.json`, so autolinking picks the package up as an Expo module. */
+  /** An `expo-module.config.json` for a native platform, so autolinking links an Expo module. */
   expoModuleConfig: boolean;
   /** A `*.podspec`, how a React Native library ships iOS code without an `ios/` directory. */
   podspec: boolean;
@@ -45,12 +46,22 @@ export async function inspectPackageAsync(packageRoot: string): Promise<PackageN
       if (entry.name === 'ios') signals.ios = true;
       if (entry.name === 'android') signals.android = true;
     } else {
-      if (entry.name === 'expo-module.config.json') signals.expoModuleConfig = true;
+      if (entry.name === 'expo-module.config.json') {
+        signals.expoModuleConfig = await namesNativePlatformAsync(
+          path.join(packageRoot, entry.name)
+        );
+      }
       if (entry.name === 'app.plugin.js') signals.appPlugin = true;
       if (entry.name.endsWith('.podspec')) signals.podspec = true;
     }
   }
   return signals;
+}
+
+/** A config that names no platform at all is taken as native. */
+async function namesNativePlatformAsync(configPath: string): Promise<boolean> {
+  const config = await readJsonFileAsync<{ platforms?: string[] }>(configPath);
+  return config?.platforms?.some((name) => name !== 'web' && name !== 'devtools') ?? true;
 }
 
 /** Whether the package adds native code that a prebuilt runtime cannot contain. */
@@ -94,11 +105,27 @@ export async function readProjectNativeDirsAsync(
   return { ios, android };
 }
 
-/** Packages under `./modules`, which autolinking links ahead of `node_modules`. */
+/**
+ * The project's local modules, which autolinking links ahead of `node_modules`: the packages in the
+ * directory that `nativeModulesDir` names, or in `./modules` when that directory does not exist. The
+ * directory itself is the module when it is a package. `create-expo-module --local` writes no
+ * `package.json`, so the directory name is the module name.
+ */
 export async function listLocalModulePackagesAsync(
   projectRoot: string
 ): Promise<{ name: string; root: string }[]> {
-  const modulesRoot = path.join(projectRoot, LOCAL_MODULES_DIR);
+  const project = await readJsonFileAsync<{
+    expo?: { autolinking?: { nativeModulesDir?: string } };
+  }>(path.join(projectRoot, 'package.json'));
+  const named = project?.expo?.autolinking?.nativeModulesDir;
+  const modulesRoot =
+    named && (await directoryExistsAsync(path.resolve(projectRoot, named)))
+      ? path.resolve(projectRoot, named)
+      : path.join(projectRoot, LOCAL_MODULES_DIR);
+  const ownName = await readPackageNameAsync(modulesRoot);
+  if (ownName) {
+    return [{ name: ownName, root: modulesRoot }];
+  }
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(modulesRoot, { withFileTypes: true });
@@ -112,13 +139,21 @@ export async function listLocalModulePackagesAsync(
       continue;
     }
     const root = path.join(modulesRoot, entry.name);
-    const packageJson = await readJsonName(path.join(root, 'package.json'));
-    if (packageJson == null) {
-      continue;
+    const name =
+      (await readPackageNameAsync(root)) ??
+      ((await fileExistsAsync(path.join(root, 'expo-module.config.json')))
+        ? entry.name.toLowerCase()
+        : null);
+    if (name) {
+      packages.push({ name, root });
     }
-    packages.push({ name: packageJson, root });
   }
   return packages;
+}
+
+async function readPackageNameAsync(root: string): Promise<string | null> {
+  const manifest = await readJsonFileAsync<{ name?: string }>(path.join(root, 'package.json'));
+  return manifest?.name || null;
 }
 
 /**
@@ -212,14 +247,5 @@ async function gitCheckIgnoreAsync(
     return 'unknown';
   } catch {
     return 'unknown';
-  }
-}
-
-async function readJsonName(filePath: string): Promise<string | null> {
-  try {
-    const parsed = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as { name?: string };
-    return typeof parsed.name === 'string' && parsed.name ? parsed.name : null;
-  } catch {
-    return null;
   }
 }

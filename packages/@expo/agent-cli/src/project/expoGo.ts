@@ -5,30 +5,32 @@
 // needs is already inside that runtime (the vendored autolink dump, falling back to
 // `expo/bundledNativeModules.json` for an SDK this CLI has not recaptured), no config plugin
 // changes the native projects, and no native project is checked in.
-import { requireAutolinking } from '../utils/autolinking';
+import fs from 'fs';
+import path from 'path';
+
 import { readAppConfigPlugins } from './appConfig';
-import { dumpCoversSdk, isExpoGoNativeModule } from './expoGoModules';
+import { dumpCoversSdk, isExpoGoConfigPlugin, isExpoGoNativeModule } from './expoGoModules';
 import {
   describeNativeCode,
   hasNativeCode,
   inspectPackageAsync,
   listLocalModulePackagesAsync,
   readProjectNativeDirsAsync,
+  type PackageNativeSignals,
 } from './nativeCode';
 import {
-  listDependencyNames,
   loadBundledNativeModulesAsync,
-  readProjectPackageJsonAsync,
+  readJsonFileAsync,
   readSdkVersionAsync,
   resolvePackageRootAsync,
   type ProjectPackageJson,
 } from './nodeModules';
 import type { ExpoGoCompatibility, ExpoGoIncompatibility } from './types';
 
-/** One installed package the native-module scan will inspect. */
-interface InstalledPackage {
-  name: string;
-  root: string;
+/** The dependency fields of a manifest that autolinking follows. */
+interface DependencyManifest extends ProjectPackageJson {
+  peerDependencies?: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 }
 
 /**
@@ -40,10 +42,9 @@ interface InstalledPackage {
 export async function checkExpoGoCompatibilityAsync(
   projectRoot: string
 ): Promise<ExpoGoCompatibility> {
-  const [sdkVersion, bundledNativeModules, packageJson, appConfig, nativeDirs] = await Promise.all([
+  const [sdkVersion, bundledNativeModules, appConfig, nativeDirs] = await Promise.all([
     readSdkVersionAsync(projectRoot),
     loadBundledNativeModulesAsync(projectRoot),
-    readProjectPackageJsonAsync(projectRoot),
     readAppConfigPlugins(projectRoot),
     readProjectNativeDirsAsync(projectRoot),
   ]);
@@ -68,19 +69,14 @@ export async function checkExpoGoCompatibilityAsync(
     });
   }
 
-  const allowlist = { sdkVersion, bundledNativeModules };
-  for (const installed of await listInstalledPackagesAsync(projectRoot, packageJson)) {
-    if (isExpoGoNativeModule(installed.name, allowlist)) {
-      continue;
-    }
-    const signals = await inspectPackageAsync(installed.root);
-    if (!hasNativeCode(signals)) {
-      continue;
-    }
+  const unbundled = await listUnbundledPackagesAsync(projectRoot, (name) =>
+    isExpoGoNativeModule(name, { sdkVersion, bundledNativeModules })
+  );
+  for (const [name, signals] of unbundled) {
     reasons.push({
       kind: 'unbundled-native-module',
-      packageName: installed.name,
-      detail: `${installed.name} contains native code (${describeNativeCode(signals).join(', ')}) and is not bundled in the Expo Go runtime${sdkVersion ? ` of SDK ${sdkVersion}` : ''}.`,
+      packageName: name,
+      detail: `${name} contains native code (${describeNativeCode(signals).join(', ')}) and is not bundled in the Expo Go runtime${sdkVersion ? ` of SDK ${sdkVersion}` : ''}.`,
     });
   }
 
@@ -91,10 +87,10 @@ export async function checkExpoGoCompatibilityAsync(
     });
   }
   for (const plugin of appConfig.plugins) {
-    // A plugin of a bundled module is accepted: its module is inside the Expo Go runtime. This
-    // is deliberately optimistic — a plugin like `expo-build-properties` still changes the
-    // native projects, and those changes are absent from Expo Go.
-    if (plugin.packageName && bundledNativeModules?.[plugin.packageName]) {
+    if (
+      plugin.packageName &&
+      isExpoGoConfigPlugin(plugin.packageName, { sdkVersion, bundledNativeModules })
+    ) {
       continue;
     }
     reasons.push({
@@ -110,67 +106,54 @@ export async function checkExpoGoCompatibilityAsync(
 }
 
 /**
- * Installed packages to inspect for native code.
+ * The native packages of the project that Expo Go does not have, in the order of their names.
  *
- * Prefer the autolinking graph (transitive). Fall back to declared dependencies when the
- * linker cannot load — the ordinary state of a unit test against a virtual filesystem, and of
- * a project whose `expo` package ships no autolinking exports.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Sub-features
  *
- * Always include `./modules`, which autolinking links first and which the npm graph does not
- * contain unless the package is also a `file:` dependency.
+ * Follows the dependencies that autolinking follows, and goes below JavaScript packages only. A
+ * native package answers for the packages below it: Expo Go links them with it, or the package
+ * itself is the reason. A package that the project reaches by another way still gets its own check.
+ *
+ * Includes the local modules, which no manifest names. Autolinking does not follow their
+ * dependencies.
  */
-async function listInstalledPackagesAsync(
+async function listUnbundledPackagesAsync(
   projectRoot: string,
-  packageJson: ProjectPackageJson | null
-): Promise<InstalledPackage[]> {
-  const fromGraph = await scanAutolinkingGraphAsync(projectRoot);
-  const installed = fromGraph.length
-    ? fromGraph
-    : await listDeclaredPackagesAsync(projectRoot, packageJson);
-  const local = await listLocalModulePackagesAsync(projectRoot);
-  if (!local.length) {
-    return installed;
-  }
+  isInExpoGo: (packageName: string) => boolean
+): Promise<[name: string, signals: PackageNativeSignals][]> {
+  const unbundled = new Map<string, PackageNativeSignals>();
+  const visited = new Set<string>();
 
-  const seen = new Set(installed.map((pkg) => pkg.name));
-  for (const pkg of local) {
-    if (!seen.has(pkg.name)) {
-      installed.push(pkg);
-      seen.add(pkg.name);
-    }
-  }
-  return installed;
-}
+  const visitAsync = async (name: string, link: string | null): Promise<void> => {
+    if (!link || isInExpoGo(name)) return;
+    // pnpm links a package next to its own dependencies, so the walk goes on from the target.
+    const root = await fs.promises.realpath(link);
+    if (visited.has(root)) return;
+    visited.add(root);
+    const signals = await inspectPackageAsync(root);
+    if (hasNativeCode(signals)) unbundled.set(name, signals);
+    else await visitDependenciesAsync(root);
+  };
+  const visitDependenciesAsync = async (root: string): Promise<void> => {
+    const manifest = await readJsonFileAsync<DependencyManifest>(path.join(root, 'package.json'));
+    const names = [
+      ...Object.keys(manifest?.dependencies ?? {}),
+      ...Object.keys((root === projectRoot && manifest?.devDependencies) || {}),
+      ...Object.keys(manifest?.peerDependencies ?? {}).filter(
+        (name) => !manifest?.peerDependenciesMeta?.[name]?.optional
+      ),
+    ];
+    await Promise.all(
+      names.map(async (name) => visitAsync(name, await resolvePackageRootAsync(root, name)))
+    );
+  };
 
-async function listDeclaredPackagesAsync(
-  projectRoot: string,
-  packageJson: ProjectPackageJson | null
-): Promise<InstalledPackage[]> {
-  const installed: InstalledPackage[] = [];
-  for (const name of listDependencyNames(packageJson)) {
-    const root = await resolvePackageRootAsync(projectRoot, name);
-    if (root) {
-      installed.push({ name, root });
-    }
+  await visitDependenciesAsync(projectRoot);
+  for (const { name, root } of await listLocalModulePackagesAsync(projectRoot)) {
+    const signals = await inspectPackageAsync(root);
+    if (hasNativeCode(signals) && !isInExpoGo(name)) unbundled.set(name, signals);
   }
-  return installed;
-}
-
-async function scanAutolinkingGraphAsync(projectRoot: string): Promise<InstalledPackage[]> {
-  try {
-    const autolinking = requireAutolinking(projectRoot);
-    const linker = autolinking.makeCachedDependenciesLinker({ projectRoot });
-    const resolutions = await linker.scanDependenciesRecursively();
-    const installed: InstalledPackage[] = [];
-    for (const resolution of Object.values(resolutions)) {
-      if (resolution?.name && resolution.path) {
-        installed.push({ name: resolution.name, root: resolution.path });
-      }
-    }
-    return installed;
-  } catch {
-    return [];
-  }
+  return [...unbundled].sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
 /**

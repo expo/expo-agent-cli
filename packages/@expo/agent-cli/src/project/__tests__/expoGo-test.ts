@@ -1,14 +1,7 @@
 import { vol } from 'memfs';
 
-import { requireAutolinking } from '../../utils/autolinking';
 import { checkExpoGoCompatibilityAsync, decidesAgainstExpoGo } from '../expoGo';
 import { EXPO_GO_MODULES_DUMP } from '../expoGoModules';
-
-vi.mock('../../utils/autolinking', () => ({
-  requireAutolinking: vi.fn(() => {
-    throw new Error('no autolinking in unit tests');
-  }),
-}));
 
 const projectRoot = '/project';
 
@@ -42,6 +35,19 @@ function projectPackage(
       dependencies,
       devDependencies,
     }),
+  };
+}
+
+/** Files of an installed package that ships native code, below `parent` when it is nested. */
+function nativePackage(
+  name: string,
+  dependencies: Record<string, string> = {},
+  parent = projectRoot
+): Record<string, string> {
+  const root = `${parent}/node_modules/${name}`;
+  return {
+    [`${root}/package.json`]: JSON.stringify({ name, dependencies }),
+    [`${root}/expo-module.config.json`]: '{}',
   };
 }
 
@@ -314,12 +320,51 @@ describe(checkExpoGoCompatibilityAsync, () => {
     });
   });
 
-  it(`should report a local module under modules/ as unbundled`, async () => {
+  it.each<[string, string | null, Record<string, string>]>([
+    [
+      'modules/ with a package.json',
+      null,
+      {
+        [`${projectRoot}/modules/local/package.json`]: '{"name":"local-native"}',
+        [`${projectRoot}/modules/local/ios/Module.swift`]: '',
+      },
+    ],
+    [
+      'modules/ with no package.json, as create-expo-module --local writes it',
+      null,
+      {
+        [`${projectRoot}/modules/Local-Native/expo-module.config.json`]: '{}',
+        [`${projectRoot}/modules/feature/index.ts`]: '',
+      },
+    ],
+    [
+      'the directory that nativeModulesDir names',
+      '../shared',
+      { '/shared/local-native/expo-module.config.json': '{}' },
+    ],
+    [
+      'modules/ when nativeModulesDir names a missing directory, as autolinking does',
+      './missing',
+      { [`${projectRoot}/modules/local-native/expo-module.config.json`]: '{}' },
+    ],
+    [
+      'the package that nativeModulesDir names, as in the example app of a module',
+      '../library',
+      {
+        '/library/package.json': '{"name":"local-native"}',
+        '/library/expo-module.config.json': '{}',
+        '/library/example/package.json': '{"name":"example"}',
+        '/library/example/ios/Podfile': '',
+      },
+    ],
+  ])(`should report a local module in %s`, async (_name, nativeModulesDir, files) => {
     vol.fromJSON({
-      ...projectPackage({ expo: '54.0.0' }),
       ...expoPackage({}),
-      [`${projectRoot}/modules/local-native/package.json`]: '{"name":"local-native"}',
-      [`${projectRoot}/modules/local-native/ios/Module.swift`]: '',
+      [`${projectRoot}/package.json`]: JSON.stringify({
+        dependencies: { expo: '54.0.0' },
+        ...(nativeModulesDir ? { expo: { autolinking: { nativeModulesDir } } } : {}),
+      }),
+      ...files,
     });
 
     const result = await checkExpoGoCompatibilityAsync(projectRoot);
@@ -327,6 +372,19 @@ describe(checkExpoGoCompatibilityAsync, () => {
     expect(result.reasons).toEqual([
       expect.objectContaining({ kind: 'unbundled-native-module', packageName: 'local-native' }),
     ]);
+  });
+
+  it(`should not report a local module for the web only`, async () => {
+    vol.fromJSON({
+      ...projectPackage({ expo: '54.0.0' }),
+      ...expoPackage({}),
+      [`${projectRoot}/modules/web-share/expo-module.config.json`]: '{"platforms":["web"]}',
+    });
+
+    await expect(checkExpoGoCompatibilityAsync(projectRoot)).resolves.toEqual({
+      compatible: true,
+      reasons: [],
+    });
   });
 
   it(`should report an unknown SDK when expo is not installed`, async () => {
@@ -364,22 +422,6 @@ describe(checkExpoGoCompatibilityAsync, () => {
     });
   });
 
-  it(`should use the dump rather than the catalog when this CLI captured that SDK`, async () => {
-    const sdk = `${EXPO_GO_MODULES_DUMP.defaultSdk}.0.0`;
-    vol.fromJSON({
-      ...projectPackage({ expo: sdk, 'expo-dev-client': '~57.0.0' }),
-      ...expoPackage({ 'expo-dev-client': '~57.0.0' }, sdk),
-      [`${projectRoot}/node_modules/expo-dev-client/package.json`]: '{"name":"expo-dev-client"}',
-      [`${projectRoot}/node_modules/expo-dev-client/ios/DevClient.swift`]: '',
-    });
-
-    const result = await checkExpoGoCompatibilityAsync(projectRoot);
-
-    expect(result.reasons).toEqual([
-      expect.objectContaining({ kind: 'unbundled-native-module', packageName: 'expo-dev-client' }),
-    ]);
-  });
-
   it(`should accept expo-splash-screen even though Go does not autolink it`, async () => {
     const sdk = `${EXPO_GO_MODULES_DUMP.defaultSdk}.0.0`;
     vol.fromJSON({
@@ -396,102 +438,239 @@ describe(checkExpoGoCompatibilityAsync, () => {
     });
   });
 
-  it(`should inspect a transitive native module from the autolinking graph`, async () => {
-    vol.fromJSON({
-      ...projectPackage({ expo: '54.0.0', 'js-sdk': '1.0.0' }),
-      ...expoPackage({}),
-      [`${projectRoot}/node_modules/js-sdk/package.json`]: '{"name":"js-sdk"}',
-      [`${projectRoot}/node_modules/js-sdk/index.js`]: '',
-      [`${projectRoot}/node_modules/react-native-mmkv/package.json`]:
-        '{"name":"react-native-mmkv"}',
-      [`${projectRoot}/node_modules/react-native-mmkv/android/build.gradle`]: '',
-    });
-    vi.mocked(requireAutolinking).mockReturnValueOnce({
-      makeCachedDependenciesLinker: () => ({
-        scanDependenciesRecursively: async () => ({
-          expo: {
+  const DUMP_SDK = `${EXPO_GO_MODULES_DUMP.defaultSdk}.0.0`;
+  const CATALOG = {
+    'expo-dev-client': '*',
+    'expo-manifests': '*',
+    'expo-observe': '*',
+    'expo-updates': '*',
+  };
+  /** The trees of `expo-dev-client` and `expo-updates` in SDK 58, which the catalog does not list. */
+  const DEV_CLIENT_TREE = {
+    ...nativePackage('expo-dev-client', { 'expo-dev-launcher': '*', 'expo-manifests': '*' }),
+    ...nativePackage('expo-dev-launcher', { 'expo-dev-menu': '*' }),
+    ...nativePackage('expo-dev-menu', { 'expo-dev-menu-interface': '*' }),
+    ...nativePackage('expo-dev-menu-interface'),
+    ...nativePackage('expo-manifests', { 'expo-json-utils': '*' }),
+    ...nativePackage('expo-json-utils'),
+  };
+  const UPDATES_TREE = {
+    ...nativePackage('expo-updates', { 'expo-structured-headers': '*' }),
+    ...nativePackage('expo-structured-headers'),
+  };
+  const JS_SDK = (parent = projectRoot) => ({
+    [`${parent}/node_modules/js-sdk/package.json`]: JSON.stringify({
+      name: 'js-sdk',
+      dependencies: { 'react-native-mmkv': '*' },
+    }),
+  });
+
+  // A native package answers for the packages below it: Expo Go links them with it, or the project
+  // cannot run there because of the package itself.
+  it.each<[string, { sdk: string; declares: string[]; files: Record<string, string> }, string[]]>([
+    [
+      'accepts the packages below expo-dev-client and expo-updates',
+      {
+        sdk: '58.0.0',
+        declares: ['expo-dev-client', 'expo-updates'],
+        files: { ...DEV_CLIENT_TREE, ...UPDATES_TREE },
+      },
+      [],
+    ],
+    [
+      'accepts expo-dev-client on an SDK with a dump, which does not list it',
+      { sdk: DUMP_SDK, declares: ['expo-dev-client'], files: DEV_CLIENT_TREE },
+      [],
+    ],
+    [
+      'accepts the packages below expo',
+      {
+        sdk: '55.0.0',
+        declares: [],
+        files: {
+          ...nativePackage('@expo/dom-webview'),
+          [`${projectRoot}/node_modules/expo/package.json`]: JSON.stringify({
             name: 'expo',
-            version: '54.0.0',
-            path: `${projectRoot}/node_modules/expo`,
-          },
-          'js-sdk': {
+            version: '55.0.0',
+            dependencies: { '@expo/dom-webview': '*' },
+          }),
+        },
+      },
+      [],
+    ],
+    [
+      'accepts expo-dev-launcher that the project also declares, and its config plugin',
+      {
+        sdk: '58.0.0',
+        declares: ['expo-dev-client', 'expo-dev-launcher'],
+        files: {
+          ...DEV_CLIENT_TREE,
+          [`${projectRoot}/app.json`]: JSON.stringify({
+            expo: { plugins: [['expo-dev-launcher', { launchMode: 'most-recent' }]] },
+          }),
+        },
+      },
+      [],
+    ],
+    [
+      'accepts the config plugin of expo-dev-menu',
+      {
+        sdk: '58.0.0',
+        declares: ['expo-dev-client'],
+        files: {
+          ...DEV_CLIENT_TREE,
+          [`${projectRoot}/app.json`]: JSON.stringify({ expo: { plugins: ['expo-dev-menu'] } }),
+        },
+      },
+      [],
+    ],
+    [
+      'accepts jest-expo, which autolinking skips, on an SDK with a dump',
+      {
+        sdk: DUMP_SDK,
+        declares: ['jest-expo'],
+        files: {
+          [`${projectRoot}/node_modules/jest-expo/package.json`]: '{"name":"jest-expo"}',
+          [`${projectRoot}/node_modules/jest-expo/ios/jest-preset.js`]: '',
+        },
+      },
+      [],
+    ],
+    [
+      'accepts react-native-get-random-values, which calls expo-crypto in Expo Go',
+      {
+        sdk: DUMP_SDK,
+        declares: ['react-native-get-random-values'],
+        files: nativePackage('react-native-get-random-values'),
+      },
+      [],
+    ],
+    [
+      'accepts a JavaScript package in ./modules, whose dependencies autolinking does not follow',
+      {
+        sdk: '58.0.0',
+        declares: [],
+        files: {
+          [`${projectRoot}/modules/shared/package.json`]: JSON.stringify({
+            name: 'shared',
+            dependencies: { 'react-native-mmkv': '*' },
+          }),
+          ...nativePackage('react-native-mmkv'),
+        },
+      },
+      [],
+    ],
+    [
+      'accepts the development dependencies of a package',
+      {
+        sdk: '58.0.0',
+        declares: ['js-sdk'],
+        files: {
+          [`${projectRoot}/node_modules/js-sdk/package.json`]: JSON.stringify({
             name: 'js-sdk',
-            version: '1.0.0',
-            path: `${projectRoot}/node_modules/js-sdk`,
-          },
-          'react-native-mmkv': {
-            name: 'react-native-mmkv',
-            version: '1.0.0',
-            path: `${projectRoot}/node_modules/react-native-mmkv`,
-          },
-        }),
-      }),
+            devDependencies: { 'react-native-mmkv': '*' },
+          }),
+          ...nativePackage('react-native-mmkv'),
+        },
+      },
+      [],
+    ],
+    [
+      'reports a package that the project also declares',
+      {
+        sdk: '58.0.0',
+        declares: ['expo-observe', 'react-native-mmkv'],
+        files: {
+          ...nativePackage('expo-observe', { 'react-native-mmkv': '*' }),
+          ...nativePackage('react-native-mmkv'),
+        },
+      },
+      ['expo-observe', 'react-native-mmkv'],
+    ],
+    [
+      'reports a package below a JavaScript package',
+      {
+        sdk: '58.0.0',
+        declares: ['js-sdk'],
+        files: { ...JS_SDK(), ...nativePackage('react-native-mmkv') },
+      },
+      ['react-native-mmkv'],
+    ],
+    [
+      'reports a package that only a nested second version of a JavaScript package has',
+      {
+        sdk: '58.0.0',
+        declares: ['feature', 'js-sdk'],
+        files: {
+          [`${projectRoot}/node_modules/js-sdk/package.json`]: '{"name":"js-sdk"}',
+          [`${projectRoot}/node_modules/feature/package.json`]: JSON.stringify({
+            name: 'feature',
+            dependencies: { 'js-sdk': '*' },
+          }),
+          ...JS_SDK(`${projectRoot}/node_modules/feature`),
+          ...nativePackage('react-native-mmkv', {}, `${projectRoot}/node_modules/feature`),
+        },
+      },
+      ['react-native-mmkv'],
+    ],
+    [
+      'reports a catalog package that Expo Go leaves out, and not the packages below it',
+      {
+        sdk: '58.0.0',
+        declares: ['expo-observe'],
+        files: {
+          ...nativePackage('expo-observe', { 'expo-updates-interface': '*' }),
+          ...nativePackage('expo-updates-interface'),
+        },
+      },
+      ['expo-observe'],
+    ],
+  ])(`%s`, async (_name, { sdk, declares, files }, reported) => {
+    vol.fromJSON({
+      ...projectPackage(Object.fromEntries(['expo', ...declares].map((name) => [name, '*']))),
+      ...expoPackage(CATALOG, sdk),
+      ...files,
     });
 
     const result = await checkExpoGoCompatibilityAsync(projectRoot);
 
-    expect(result.reasons).toEqual([
-      expect.objectContaining({
-        kind: 'unbundled-native-module',
-        packageName: 'react-native-mmkv',
-      }),
-    ]);
+    expect(result.reasons.map(({ kind, packageName }) => [kind, packageName])).toEqual(
+      reported.map((name) => ['unbundled-native-module', name])
+    );
   });
 
-  // SDK 58.0.0-preview.2: expo -> @expo/log-box and expo-modules-core -> expo-modules-jsi.
-  // Both ship native files but neither is in expo/bundledNativeModules.json.
-  it.each([false, true])(
-    `should classify the SDK 58 runtime while rejecting an unsupported transitive module (present: %s)`,
-    async (withUnsupportedModule) => {
-      const sdkVersion = '58.0.0-preview.2';
-      const versions: Record<string, string> = {
-        expo: sdkVersion,
-        '@expo/log-box': '58.0.2',
-        'expo-modules-core': '58.0.2',
-        'expo-modules-jsi': '58.0.2',
-        ...(withUnsupportedModule ? { 'react-native-mmkv': '3.0.0' } : {}),
-      };
-      vol.fromJSON({
-        ...projectPackage({ expo: sdkVersion }),
-        ...expoPackage({ 'expo-modules-core': '~58.0.2' }, sdkVersion),
-        [`${projectRoot}/node_modules/@expo/log-box/ios/LogBox.swift`]: '',
-        [`${projectRoot}/node_modules/@expo/log-box/android/build.gradle`]: '',
-        [`${projectRoot}/node_modules/@expo/log-box/ExpoLogBox.podspec`]: '',
-        ...Object.fromEntries(
-          Object.entries(versions).flatMap(([name, version]) => [
-            [`${projectRoot}/node_modules/${name}/package.json`, JSON.stringify({ name, version })],
-            [
-              `${projectRoot}/node_modules/${name}/${name === 'react-native-mmkv' ? 'ios/Mmkv.mm' : 'expo-module.config.json'}`,
-              '{}',
-            ],
-          ])
-        ),
-      });
-      vi.mocked(requireAutolinking).mockReturnValueOnce({
-        makeCachedDependenciesLinker: () => ({
-          scanDependenciesRecursively: async () =>
-            Object.fromEntries(
-              Object.entries(versions).map(([name, version]) => [
-                name,
-                { name, version, path: `${projectRoot}/node_modules/${name}` },
-              ])
-            ),
-        }),
-      });
+  it(`should follow the required peer dependencies of a package, and not the optional ones`, async () => {
+    vol.fromJSON({
+      ...projectPackage({ expo: '58.0.0', 'js-sdk': '1.0.0' }),
+      ...expoPackage(CATALOG, '58.0.0'),
+      [`${projectRoot}/node_modules/js-sdk/package.json`]: JSON.stringify({
+        name: 'js-sdk',
+        peerDependencies: { 'react-native-required': '*', 'react-native-optional': '*' },
+        peerDependenciesMeta: { 'react-native-optional': { optional: true } },
+      }),
+      ...nativePackage('react-native-required'),
+      ...nativePackage('react-native-optional'),
+    });
 
-      await expect(checkExpoGoCompatibilityAsync(projectRoot)).resolves.toEqual({
-        compatible: !withUnsupportedModule,
-        reasons: withUnsupportedModule
-          ? [
-              expect.objectContaining({
-                kind: 'unbundled-native-module',
-                packageName: 'react-native-mmkv',
-              }),
-            ]
-          : [],
-      });
-    }
-  );
+    const result = await checkExpoGoCompatibilityAsync(projectRoot);
+
+    expect(result.reasons.map((reason) => reason.packageName)).toEqual(['react-native-required']);
+  });
+
+  it(`should find a dependency next to the real directory of a linked package, as pnpm puts it`, async () => {
+    const store = `${projectRoot}/node_modules/.pnpm/js-sdk@1.0.0`;
+    vol.fromJSON({
+      ...projectPackage({ expo: '58.0.0', 'js-sdk': '1.0.0' }),
+      ...expoPackage(CATALOG, '58.0.0'),
+      ...JS_SDK(store),
+      ...nativePackage('react-native-mmkv', {}, store),
+    });
+    vol.symlinkSync(`${store}/node_modules/js-sdk`, `${projectRoot}/node_modules/js-sdk`);
+
+    const result = await checkExpoGoCompatibilityAsync(projectRoot);
+
+    expect(result.reasons.map((reason) => reason.packageName)).toEqual(['react-native-mmkv']);
+  });
 
   it(`should report every reason it finds`, async () => {
     vol.fromJSON({
