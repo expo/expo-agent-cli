@@ -43,8 +43,11 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   if (missing.length && plan.expoArgs.length > 0) {
     throw dependenciesNotInstalledError(missing, 'nothing was installed or checked');
   }
-  // Only a person can answer the prompt of `--check`, and then it installs.
-  const installs = !plan.check || (!plan.json && isInteractive());
+  // `--check` installs a named version of `expo`, and what a person accepts in its prompt.
+  const installs =
+    !plan.check ||
+    plan.packages.some((spec) => spec.startsWith('expo@')) ||
+    (!plan.json && isInteractive());
   const before = installs && !missing.length ? readNpmStateSync(projectRoot, plan.expoArgs) : null;
   const { exitCode, method, checkPayload, checkOutput } = missing.length
     ? {
@@ -55,7 +58,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     : await runInstallAsync(projectRoot, plan);
   // @ref llp/0010-agent-conventions.rfc.md §A failed install leaves package.json as it was
   const undone = before
-    ? undoUninstalledEntriesSync(projectRoot, before, { packages: plan.packages, exitCode })
+    ? undoUninstalledEntriesSync(projectRoot, before, { ...plan, exitCode })
     : [];
   if (undone.length) {
     Log.error(
@@ -63,7 +66,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     );
   }
   if (exitCode !== 0 || undone.length) {
-    // Nothing was installed, so there is nothing to classify and nothing to link — but a caller
+    // The install did not finish, so there is nothing to classify and nothing to link — but a caller
     // that asked for JSON still gets one object, the way a successful run does.
     await reportAsync(projectRoot, plan, {
       ok: false,

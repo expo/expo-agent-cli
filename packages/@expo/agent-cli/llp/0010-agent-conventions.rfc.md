@@ -77,14 +77,17 @@ With npm, `expo install` writes the new ranges to `package.json` and then runs n
 
 So `install` undoes each change to `package.json` that npm did not install. npm writes `node_modules/.package-lock.json` at the end of each install that it completes. When that file did not change, npm installed nothing, and the old `package.json` is right. When it did change, the lockfile is right: it has a copy of the `package.json` that npm installed. The exit code cannot show this, because a signal also gives `0`.
 
+npm selects the folder of these files: the project, or a workspace above it. So the files that npm wrote show the folder, and no second rule selects it here. If another npm run in a folder above completes at the same time, a failed install looks complete, and its range stays.
+
 | The run                                                        | `package.json` after it                                                |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | npm fails                                                      | as before the command                                                  |
 | npm installs `expo`, then fails in its next run                | keeps the new `expo`, and no other change                              |
 | npm installs, then a later step fails, such as a `postinstall` | keeps the new entries: the packages are there                          |
 | a signal stops the first npm run (exit `0`, §Forwarded codes)  | as before the command, and `installed: false` when that undid a change |
-| another `install` changes the file at the same time            | keeps the new packages of that `install`                               |
-| `--check` with no prompt                                       | no change                                                              |
+| npm installs a part with `package-lock=false`, then fails      | keeps each change: npm wrote no copy of the file to go back to         |
+| another `install` changes the file at the same time            | keeps the changes of that `install`, except with `--fix` or `--check`  |
+| `--check` with no prompt, and no `expo@<version>`              | no change                                                              |
 | bun, pnpm or yarn does the install                             | what that manager left. It writes last                                 |
 
 The right place for the fix is `@expo/package-manager`, which can give the versions to npm in place of the edit. A project runs the version of its own SDK, so this rule stays until the oldest supported SDK has that change.

@@ -11,17 +11,21 @@ const write = (file: string, json: object) =>
 function completeInstall(time: number, dependencies: Ranges) {
   write('package-lock.json', { packages: { '': { dependencies } } });
   write('node_modules/.package-lock.json', {});
-  vol.utimesSync('/project/node_modules/.package-lock.json', time, time);
+  for (const file of ['package-lock.json', 'node_modules/.package-lock.json']) {
+    vol.utimesSync(`/project/${file}`, time, time);
+  }
 }
 
 describe(undoUninstalledEntriesSync, () => {
-  it.each<[string, { packages: string[]; installs?: Ranges; manifest: Ranges; expected: Ranges }]>([
+  const old: Ranges = { mine: '1.0.0', other: '1.0.0' };
+
+  it.each<[string, { packages: string[]; installs?: Ranges; changes: Ranges; expected: Ranges }]>([
     [
-      'keeps the package of another install that runs at the same time',
+      'keeps what another install changes at the same time',
       {
         packages: ['mine@9.0.0'],
-        manifest: { mine: '9.0.0', other: '1.0.0' },
-        expected: { mine: '1.0.0', other: '1.0.0' },
+        changes: { mine: '9.0.0', other: '1.0.1', added: '1.0.0' },
+        expected: { mine: '1.0.0', other: '1.0.1', added: '1.0.0' },
       },
     ],
     // `install expo@<version> --fix` does this when the SDK wants a newer `expo`.
@@ -30,33 +34,29 @@ describe(undoUninstalledEntriesSync, () => {
       {
         packages: ['mine@1.0.1'],
         installs: { mine: '1.0.1' },
-        manifest: { mine: '~1.0.9' },
+        changes: { mine: '~1.0.9' },
         expected: { mine: '1.0.1' },
       },
     ],
     [
       'undoes the entry of a file, which has no name in the command',
-      {
-        packages: ['../a.tgz'],
-        manifest: { mine: '1.0.0', undefined: '../a.tgz' },
-        expected: { mine: '1.0.0' },
-      },
+      { packages: ['../a.tgz'], changes: { undefined: '../a.tgz' }, expected: {} },
     ],
-  ])('%s', (_, { packages, installs, manifest, expected }) => {
+  ])('%s', (_, { packages, installs, changes, expected }) => {
     vol.reset();
-    write('package.json', { dependencies: { mine: '1.0.0' } });
-    completeInstall(1, { mine: '1.0.0' });
+    write('package.json', { dependencies: old });
+    completeInstall(1, old);
     const before = readNpmStateSync('/project', [])!;
-    write('package.json', { dependencies: manifest });
+    write('package.json', { dependencies: { ...old, ...changes } });
     if (installs) {
-      completeInstall(2, installs);
+      completeInstall(2, { ...old, ...installs });
     }
 
-    undoUninstalledEntriesSync('/project', before, { packages, exitCode: 1 });
+    undoUninstalledEntriesSync('/project', before, { packages, expoArgs: packages, exitCode: 1 });
 
     const { dependencies } = JSON.parse(
       vol.readFileSync('/project/package.json', 'utf8') as string
     );
-    expect(dependencies).toEqual(expected);
+    expect(dependencies).toEqual({ ...old, ...expected });
   });
 });

@@ -77,20 +77,27 @@ process.exit(Number(process.env.STUB_POSTINSTALL_CODE || 0));
 
 async function setupProjectAsync({
   lockfile = 'package-lock.json',
-  workspace = false,
-}: { lockfile?: string | null; workspace?: boolean } = {}) {
+  workspace,
+}: { lockfile?: string | null; workspace?: string } = {}) {
   const projectRoot = await setupFixtureAsync('go-app');
   const parent = path.dirname(projectRoot);
   const root = workspace ? parent : projectRoot;
   const manifest = path.join(projectRoot, 'package.json');
   if (workspace) {
-    fs.writeFileSync(path.join(parent, 'package.json'), '{"workspaces":["go-app"]}');
+    fs.writeFileSync(
+      path.join(parent, 'package.json'),
+      JSON.stringify({ workspaces: [workspace] })
+    );
   }
-  const { dependencies } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  // The package manager writes two spaces, so the tabs show that the old text came back.
+  fs.writeFileSync(manifest, JSON.stringify(pkg, null, '\t'));
   if (lockfile) {
     fs.writeFileSync(
       path.join(root, lockfile),
-      JSON.stringify({ packages: { [path.relative(root, projectRoot)]: { dependencies } } })
+      JSON.stringify({
+        packages: { [path.relative(root, projectRoot)]: { dependencies: pkg.dependencies } },
+      })
     );
   }
 
@@ -123,7 +130,7 @@ describe('@expo/agent-cli install that fails in npm', () => {
   it.each<[string, Parameters<typeof setupProjectAsync>[0], string[], Record<string, string>?]>([
     ['an npm project', {}, ['new-lib@9.0.0']],
     ['an npm project, for a dev dependency', {}, ['new-lib@9.0.0', '--dev']],
-    ['an npm workspace', { workspace: true }, ['new-lib@9.0.0']],
+    ['an npm workspace', { workspace: 'go-app' }, ['new-lib@9.0.0']],
     [
       'a pnpm project that installs with --npm',
       { lockfile: 'pnpm-lock.yaml' },
@@ -131,7 +138,8 @@ describe('@expo/agent-cli install that fails in npm', () => {
     ],
     // The Expo CLI exits 0 when a signal stops it.
     ['an interrupted install', {}, ['new-lib@9.0.0'], { STUB_INTERRUPTED: '1' }],
-    ['an interrupted upgrade', {}, ['fake-js-lib@9.0.0'], { STUB_INTERRUPTED: '1' }],
+    // The Expo CLI installs this version before it checks.
+    ['a check of a named version of expo', {}, ['expo@9.0.0', '--check']],
   ])('leaves package.json as it was in %s', async (_, project, [spec, ...flags], env) => {
     const { readManifest, installAsync } = await setupProjectAsync(project);
     const before = readManifest();
@@ -167,19 +175,34 @@ describe('@expo/agent-cli install that fails in npm', () => {
     expect(readRanges()).toEqual({ ...before, expo: '1.0.0' });
   });
 
-  // The package is in node_modules, so package.json has to declare it.
-  it.each(['package-lock.json', 'pnpm-lock.yaml', null])(
-    'keeps a package that is installed when a later step fails, with lockfile %s',
-    async (lockfile) => {
+  // With package-lock=false, npm writes no lockfile, so the old one does not show what it installed.
+  it.each([
+    ['package-lock.json', 'true'],
+    ['package-lock.json', 'false'],
+    ['pnpm-lock.yaml', 'true'],
+    [null, 'false'],
+  ])(
+    'keeps a package that is installed when a later step fails, with %s and package-lock=%s',
+    async (lockfile, npm_config_package_lock) => {
       const { readRanges, installAsync } = await setupProjectAsync({ lockfile });
 
       const result = await installAsync(['new-lib@1.0.0'], {
         STUB_POSTINSTALL_CODE: '3',
-        npm_config_package_lock: String(lockfile !== null),
+        npm_config_package_lock,
       });
 
       expect(result.exitCode).toBe(1);
       expect(readRanges()).toHaveProperty('new-lib', '1.0.0');
     }
   );
+
+  // npm accepts the slash, and the Expo package manager does not find this workspace.
+  it('keeps a good install in a workspace that only npm finds', async () => {
+    const { readRanges, installAsync } = await setupProjectAsync({ workspace: 'go-app/' });
+
+    const { stdout } = await installAsync(['new-lib@1.0.0', '--json']);
+
+    expect(JSON.parse(stdout)).toMatchObject({ installed: true });
+    expect(readRanges()).toHaveProperty('new-lib', '1.0.0');
+  });
 });
