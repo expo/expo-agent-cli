@@ -5,7 +5,7 @@ import { Log } from '../log';
 import { writeFileAtomicAsync } from '../utils/atomicWrite';
 import { directoryExistsAsync, ensureDirectoryAsync, maybeRealpathSync } from '../utils/dir';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
-import { getAllAgents } from './agents';
+import { getAllAgents, uniqueSkillsDirs } from './agents';
 import {
   copySkillAsync,
   type EntryOwner,
@@ -142,7 +142,7 @@ export async function cleanSkillLinksAsync(
  * @ref llp/0003-knowledge-tools-and-skills.rfc.md §Links and git
  */
 async function ignoreManagedLinksAsync(projectRoot: string): Promise<void> {
-  for (const agentDir of new Set(getAllAgents().map((agent) => agent.skillsDir))) {
+  for (const agentDir of uniqueSkillsDirs(getAllAgents())) {
     const filePath = path.join(projectRoot, agentDir, '.gitignore');
     const contents = await fs.promises.readFile(filePath, 'utf8').catch(() => null);
     const linkNames = (await listManagedLinksAsync(path.join(projectRoot, agentDir))).sort();

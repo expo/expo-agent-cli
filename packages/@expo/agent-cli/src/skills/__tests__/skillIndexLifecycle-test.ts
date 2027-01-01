@@ -11,14 +11,6 @@ import type { DiscoveredSkill } from '../types';
 
 vi.mock('../../log');
 vi.mock('../discovery', () => ({ discoverSkillsAsync: vi.fn() }));
-vi.mock('../agents', () => ({
-  getAllAgents: () => [{ id: 'codex', displayName: 'Codex', skillsDir: '.agents/skills' }],
-  getPersistedAgentIdsAsync: async () => ['codex'],
-  resolveAgentsAsync: async () => ({
-    agents: [{ id: 'codex', displayName: 'Codex', skillsDir: '.agents/skills' }],
-    source: 'cache',
-  }),
-}));
 
 const skills: DiscoveredSkill[] = ['one', 'two'].map((name) => ({
   name,
@@ -31,6 +23,7 @@ const skills: DiscoveredSkill[] = ['one', 'two'].map((name) => ({
 beforeEach(() => {
   vol.reset();
   vol.fromJSON({
+    '/app/.expo/agent-skill-links.json': JSON.stringify({ agents: ['codex'] }),
     '/app/AGENTS.md': applyManagedBlock(null, 'Project facts\n' + renderSkillIndex([])),
     ...Object.fromEntries(skills.map((skill) => [skill.path + '/SKILL.md', '# Guidance'])),
   });

@@ -16,9 +16,11 @@ import { CommandError } from '../utils/errors';
 import {
   detectInstalledAgentsAsync,
   getAllAgents,
+  getConfiguredAgentsAsync,
   getPersistedAgentIdsAsync,
   persistAgentSelectionAsync,
   resolveAgentsAsync,
+  uniqueSkillsDirs,
 } from './agents';
 import { discoverSkillsAsync } from './discovery';
 import { debugEvent } from './events';
@@ -30,20 +32,8 @@ import type {
   SkillsCleanJson,
   SkillsOptions,
   SkillsSyncJson,
+  SkippedSkillLink,
 } from './types';
-
-function uniqueSkillsDirs(agents: SkillsAgent[]): string[] {
-  return [...new Set(agents.map((agent) => agent.skillsDir))];
-}
-
-/** Agents to target without prompting: the cached selection, or the detected ones. */
-async function getConfiguredAgentsAsync(projectRoot: string): Promise<SkillsAgent[]> {
-  const persistedIds = await getPersistedAgentIdsAsync(projectRoot);
-  if (persistedIds != null) {
-    return getAllAgents().filter((agent) => persistedIds.includes(agent.id));
-  }
-  return await detectInstalledAgentsAsync(projectRoot);
-}
 
 export async function syncSkillsAsync(projectRoot: string, options: SkillsOptions): Promise<void> {
   const skills = await discoverSkillsAsync(projectRoot);
@@ -129,23 +119,41 @@ export async function syncSkillsAsync(projectRoot: string, options: SkillsOption
       Log.log(`${prefix}${chalk.red('-')} ${link}`);
     }
   }
-  Log.log(
-    `${prefix}${skills.length} skill(s) from ${skillPackages.length} package(s) linked for: ${agents
-      .map((agent) => agent.displayName)
-      .join(', ')}`
-  );
-  // The line above counts what the project *ships* and says "linked", which is only true when
-  // nothing was skipped — so a run that skipped something corrects it here, in the words of the
-  // line it corrects (F131). The reason itself was already warned about; this is the tally.
-  if (skipped.length) {
-    Log.log(
-      `${prefix}${skipped.length} of those skill(s) is not linked: ${skipped
-        .map((entry) => `${entry.package}/${entry.skill} (${entry.reason})`)
-        .join(', ')}`
-    );
+  for (const line of describeSync(skills, agents, { pruned, skipped })) {
+    Log.log(`${prefix}${line}`);
   }
 
   reportFollowUps('skills:sync', followups);
+}
+
+/**
+ * The result of a sync in words. Each number counts skills, not links: one skill has a link in the
+ * directory of each agent. The first line counts the skills that the packages ship, so the second
+ * line corrects it for a skill that an agent directory does not get (F131).
+ */
+function describeSync(
+  skills: DiscoveredSkill[],
+  agents: SkillsAgent[],
+  { pruned, skipped }: { pruned: string[]; skipped: SkippedSkillLink[] }
+): string[] {
+  const packages = new Set(skills.map((skill) => skill.packageName));
+  const unlinked = new Set(
+    skipped.map((entry) => `${entry.package}/${entry.skill} (${entry.reason})`)
+  );
+  const removed = new Set(pruned.map((link) => path.basename(link)));
+
+  const lines = [
+    `${skills.length} skill(s) from ${packages.size} package(s) linked for: ${agents
+      .map((agent) => agent.displayName)
+      .join(', ')}`,
+  ];
+  if (unlinked.size) {
+    lines.push(`${unlinked.size} of those skill(s) is not linked: ${[...unlinked].join(', ')}`);
+  }
+  if (removed.size) {
+    lines.push(`${removed.size} skill(s) removed: ${[...removed].join(', ')}`);
+  }
+  return lines;
 }
 
 /** One skill as every JSON report of this group prints it. */
@@ -301,7 +309,7 @@ export async function autoSyncSkillsAsync(
       skills = skills.filter((skill) => packageNames.includes(skill.packageName));
     }
 
-    const { created, pruned } = await syncSkillLinksAsync(
+    const { created, pruned, skipped } = await syncSkillLinksAsync(
       projectRoot,
       skills,
       uniqueSkillsDirs(agents),
@@ -311,12 +319,9 @@ export async function autoSyncSkillsAsync(
     // The caller may own stdout, e.g. it prints one JSON object (`--json`), and a line about
     // linked skills in the middle of that object is what makes it unparseable.
     if ((created.length || pruned.length) && !options.silent) {
+      const summary = describeSync(skills, agents, { pruned, skipped }).join('. ');
       Log.log(
-        chalk.gray(
-          `Synced agent skills: ${created.length} linked, ${
-            pruned.length
-          } removed. Run ${chalk.bold(`${PROGRAM_PREFIX} skills:list`)} for details.`
-        )
+        chalk.gray(`${summary}. Run ${chalk.bold(`${PROGRAM_PREFIX} skills:list`)} for details.`)
       );
     }
   } catch (error: any) {

@@ -49,7 +49,7 @@ import type { DevServerDiscovery } from '../runtime/devServer';
 import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { probeTargetLivenessAsync } from '../runtime/targetLiveness';
 import { waitForBundlerReadyAsync } from '../runtime/waitReady';
-import { getAllAgents, getPersistedAgentIdsAsync } from '../skills/agents';
+import { getAllAgents, getPersistedAgentIdsAsync, uniqueSkillsDirs } from '../skills/agents';
 import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
 import { raceWithTimeoutAsync } from '../utils/raceWithTimeout';
@@ -816,13 +816,9 @@ async function readSkillsStatusAsync(projectRoot: string): Promise<SkillsStatus>
     discoverSkillsAsync(projectRoot),
   ]);
 
-  const skillsDirs = [
-    ...new Set(
-      getAllAgents()
-        .filter((agent) => agentIds?.includes(agent.id))
-        .map((agent) => agent.skillsDir)
-    ),
-  ];
+  const skillsDirs = uniqueSkillsDirs(
+    getAllAgents().filter((agent) => agentIds?.includes(agent.id))
+  );
 
   return {
     agentIds,

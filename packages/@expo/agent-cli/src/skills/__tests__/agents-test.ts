@@ -7,6 +7,7 @@ import { CommandError } from '../../utils/errors';
 import {
   detectInstalledAgentsAsync,
   getAllAgents,
+  getConfiguredAgentsAsync,
   getPersistedAgentIdsAsync,
   persistAgentSelectionAsync,
   resolveAgentsAsync,
@@ -135,6 +136,21 @@ describe('Reading persisted agents', () => {
 
     await expect(getPersistedAgentIdsAsync(projectRoot)).resolves.toEqual(['claude-code']);
     expect(Log.warn).toHaveBeenCalledWith(expect.stringContaining('not-an-agent'));
+  });
+});
+
+describe('Reading the configured agents', () => {
+  it.each([
+    { saved: ['codex'], expected: ['codex'] },
+    { saved: [], expected: [] },
+    { saved: undefined, expected: ['claude-code'] },
+  ])('should answer $expected for the saved selection $saved', async ({ saved, expected }) => {
+    createDirectories('/project/.claude');
+    if (saved) writeSkillsCache({ agents: saved });
+
+    const agents = await getConfiguredAgentsAsync(projectRoot);
+
+    expect(agents.map((agent) => agent.id)).toEqual(expected);
   });
 });
 

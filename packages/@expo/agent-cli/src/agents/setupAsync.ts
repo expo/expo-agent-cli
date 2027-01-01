@@ -7,12 +7,7 @@ import { docsSummary, syncDocsForProjectAsync } from '../docs/autoSync';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, type OutcomeExitCode } from '../exitCodes';
 import * as Log from '../log';
 import { PROGRAM_PREFIX } from '../programName';
-import {
-  detectInstalledAgentsAsync,
-  getAllAgents,
-  getPersistedAgentIdsAsync,
-  resolveAgentsAsync,
-} from '../skills/agents';
+import { getConfiguredAgentsAsync, resolveAgentsAsync, uniqueSkillsDirs } from '../skills/agents';
 import { discoverSkillsAsync } from '../skills/discovery';
 import { syncSkillsAsync } from '../skills/skillsAsync';
 import type { DiscoveredSkill, SkillsAgent } from '../skills/types';
@@ -128,10 +123,10 @@ async function setupProjectAsync(
           ? 'Expo autolinking is unavailable. Install the project dependencies and rerun setup.'
           : errorMessage(error);
       report.errors.push(`Package skills: ${detail}`);
-      agents = await readConfiguredAgentsAsync(projectRoot);
+      agents = await getConfiguredAgentsAsync(projectRoot);
     }
   } else {
-    agents = await readConfiguredAgentsAsync(projectRoot);
+    agents = await getConfiguredAgentsAsync(projectRoot);
   }
   if (options.plugins === false) report.agents = agents.map((agent) => agent.id);
 
@@ -158,24 +153,6 @@ async function setupProjectAsync(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The agents already configured for this project: the cached selection, or the detected ones.
- *
- * Read-only by contract — it never prompts and never fails — because it runs on the path where
- * nothing is linked and the answer only fills in one line of the generated block.
- */
-async function readConfiguredAgentsAsync(projectRoot: string): Promise<SkillsAgent[]> {
-  const persistedIds = await getPersistedAgentIdsAsync(projectRoot);
-  if (persistedIds != null) {
-    return getAllAgents().filter((agent) => persistedIds.includes(agent.id));
-  }
-  return await detectInstalledAgentsAsync(projectRoot);
-}
-
-function uniqueSkillsDirs(agents: SkillsAgent[]): string[] {
-  return [...new Set(agents.map((agent) => agent.skillsDir))];
 }
 
 function summaryLines(report: SetupReport): string[] {
