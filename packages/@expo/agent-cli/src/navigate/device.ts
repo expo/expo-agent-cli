@@ -21,7 +21,7 @@ import {
   readCloudSessionIdSync,
   type CloudSessionProbe,
 } from '../device/cloudSimulator';
-import { cloudSessionUnavailableError, cloudSessionUnknownError } from '../device/cloudErrors';
+import { cloudSessionUnavailableError, cloudSessionUnknownErrorAsync } from '../device/cloudErrors';
 import { findBoundDeviceAsync, type BoundDevice } from '../deviceBinding';
 import { lastDevSession } from '../dev/lastRequest';
 import { PROGRAM_PREFIX } from '../programName';
@@ -222,7 +222,7 @@ async function resolveCloudDeviceAsync(
     return rung.device;
   }
   if (rung.probe.state === 'unknown') {
-    throw cloudSessionUnknownError(rung.probe);
+    throw await cloudSessionUnknownErrorAsync(context.projectRoot, rung.probe);
   }
   throw cloudSessionUnavailableError(rung.probe, startPlatform);
 }

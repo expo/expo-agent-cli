@@ -15,6 +15,7 @@ import {
 import type { LocalBuildKey } from '../localBuilds/store';
 import { Log } from '../log';
 import { classifySubprocessFailure } from '../needsHuman/detect';
+import { easAnswered, findSignInBlockerAsync } from '../needsHuman/easBlocker';
 import { needsHumanErrorFrom } from '../needsHuman/error';
 import { lastNonEmptyLine } from '../needsHuman/promptShape';
 import { event as planEvent } from '../plan/events';
@@ -33,7 +34,6 @@ import { type DevServerRun } from '../start/startAsync';
 import { dropEasNoneEntry } from '../status/easBuilds';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
 import { easCommandPrefix } from '../utils/easCli';
-import { classifyEasFailure } from '../utils/easFailure';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { readConfiguredAppId } from '../runtime/appId';
 import { stopAppOnDeviceAsync } from '../runtime/appProcess';
@@ -271,11 +271,13 @@ async function runPlanStepsAsync(
     // A signal is the normal end of a dev server. It ends no other step well, and no build.
     if (!devServerStep || (platform && !ended.installed)) scope.steps.assertNotInterrupted();
     planEvent('start_plan_step_exit', { id: step.id, code: ended.result.exitCode });
-    const failure = settleStepFailure(
+    const failure = await settleStepFailureAsync(
+      projectRoot,
       step,
       { args, devServerStep, installed: ended.installed, ...ended.result },
       compiled,
-      options.platform
+      options.platform,
+      output
     );
     if (failure) return { status: 'failed', failure };
     if (step.id === 'install-stored-build') {
@@ -356,15 +358,17 @@ async function compiledFingerprintAsync(
 }
 
 /** The failure that ends the plan at this step, or null for a step that did its work. */
-function settleStepFailure(
+async function settleStepFailureAsync(
+  projectRoot: string,
   step: PlanStep,
   {
     installed,
     ...run
   }: StepResult & { args: string[]; devServerStep: boolean; installed: boolean },
   compiled: FingerprintResult | null,
-  platform: PlanPlatform
-): StepFailure | null {
+  platform: PlanPlatform,
+  output: SubprocessOutput
+): Promise<StepFailure | null> {
   const stoppedBeforeInstall =
     run.exitCode === 0 && resolveBuildPlatform(step) != null && !installed;
   if (run.exitCode === 0 && !stoppedBeforeInstall) return null;
@@ -383,7 +387,12 @@ function settleStepFailure(
     buildRecorded: installed && compiled?.hash != null,
     binPath: run.binPath ?? null,
   };
-  if (step.id !== 'install-stored-build') assertNotNeedsHuman(failure, platform);
+  if (step.id === 'install-stored-build') return failure;
+  // An inherited step has no captured output, and a person saw what EAS asked.
+  if (step.argv[0] === 'eas' && output !== 'inherit') {
+    await assertSignInHeldAsync(projectRoot, failure, output);
+  }
+  assertNotNeedsHuman(failure, platform);
   return failure;
 }
 
@@ -492,6 +501,35 @@ async function runEasStepAsync(
   };
 }
 
+/**
+ * Hand a failed `eas` step to a person when nobody is signed in. The project link is not asked for:
+ * `dev --eas` asserts it before the plan starts, and a build profile can set it.
+ */
+async function assertSignInHeldAsync(
+  projectRoot: string,
+  failure: StepFailure,
+  output: SubprocessOutput
+): Promise<void> {
+  const blocker = easAnswered(failure) ? await findSignInBlockerAsync(projectRoot) : null;
+  if (!blocker) return;
+  throw needsHumanErrorFrom(blocker.needsHuman, {
+    message: [
+      `The plan stopped at "${failure.step.id}": "${invocationOf(failure)}" exited ${failure.exitCode}.`,
+      `Why: a check after that failure found that ${blocker.why}`,
+      `How: ${blocker.how}`,
+      capturedTail(failure, output),
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  });
+}
+
+/** What a captured step printed. A streamed step printed it already. */
+function capturedTail(failure: StepFailure, output: SubprocessOutput): string {
+  const tail = output === 'capture' ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
+  return tail ? `\nWhat the tool printed:\n${tail}` : '';
+}
+
 function assertNotNeedsHuman(failure: StepFailure, platform: PlanPlatform): void {
   const invocation = invocationOf(failure);
   const needsHuman = classifySubprocessFailure({
@@ -533,18 +571,6 @@ function stopPromptFor(
       ]
         .filter(Boolean)
         .join('\n'),
-    };
-  }
-
-  // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
-  if (scenario === 'eas-project-unlinked') {
-    const cause = classifyEasFailure(`${failure.stdout}\n${failure.stderr}`);
-    return {
-      message: [
-        `The plan stopped at "${failure.step.id}": "${invocation}" refused, because this project is not linked to an EAS project.`,
-        `Why: ${cause?.why ?? 'the EAS CLI reported that this project is not linked to an EAS project, so there is nothing on EAS to act on.'}`,
-        `How: ${cause?.how ?? `link it once with "${easCommandPrefix()} init --account <account-name> --non-interactive", then run this command again.`}`,
-      ].join('\n'),
     };
   }
 
@@ -615,13 +641,7 @@ function planStepFailedError(
       stdout: failure.stdout,
       stderr: failure.stderr,
     });
-  const tail = output === 'capture' ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
   const explain = explainCommandFor(failure);
-  // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
-  const cause =
-    tool === 'eas' && output !== 'inherit'
-      ? classifyEasFailure(`${failure.stdout}\n${failure.stderr}`)
-      : null;
   const error = new CommandError(
     'PLAN_STEP_FAILED',
     [
@@ -633,22 +653,17 @@ function planStepFailedError(
       failure.buildRecorded
         ? `Note: the app it built is installed on the device, so that build is recorded — the next "${PROGRAM_PREFIX} dev --${platform}" starts a dev server for it instead of building again.`
         : '',
-      cause ? `The EAS CLI said: ${cause.why}` : '',
-      cause
-        ? `How: ${cause.how}`
-        : explain
-          ? `How: run "${explain}" to see what failed in the build.`
-          : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
+      explain
+        ? `How: run "${explain}" to see what failed in the build.`
+        : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
       wrapperCrash
         ? wrapperCrashDetail({ tool, exitCode: failure.exitCode }, failure.binPath!)
-        : tail
-          ? `\nWhat the tool printed:\n${tail}`
-          : '',
+        : capturedTail(failure, output),
     ]
       .filter(Boolean)
       .join('\n')
   );
-  error.suggestedCommand = cause?.command ?? explain ?? invocation;
+  error.suggestedCommand = explain ?? invocation;
   error.exitCode = exitCode;
   return error;
 }

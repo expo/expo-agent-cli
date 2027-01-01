@@ -22,6 +22,10 @@ import {
   stubExpoEnv,
 } from '../utils';
 
+/** What eas-cli says when the slug of the config is not the one of the linked project. */
+const SLUG_MISMATCH =
+  'Project config: Slug for project identified by "extra.eas.projectId" (other-app) does not match the "slug" field (go-app).';
+
 async function setupAsync(): Promise<string> {
   const projectRoot = fs.realpathSync(await setupFixtureAsync('go-app'));
   await installStubFingerprintAsync(projectRoot);
@@ -93,8 +97,12 @@ describe.concurrent('@expo/agent-cli dev --eas — a foreground open that ends',
       port: 8543,
       name: 'a session list that cannot be read',
       args: ['--ios'],
-      env: { STUB_SIM_GET_EXIT: '1', STUB_SIM_STDERR: 'Session not found' },
-      said: ['The app was not opened on an EAS Simulator session', 'Session not found'],
+      env: {
+        STUB_SIM_GET_EXIT: '1',
+        // EAS prints its upgrade notice before the error [observed — eas-cli 28.5.0].
+        STUB_SIM_STDERR: `★ eas-cli@28.5.1 is now available.\nTo upgrade, run:\nnpm install -g eas-cli\nProceeding with outdated version.\n\n${SLUG_MISMATCH}\n    Error: simulator:list command failed.`,
+      },
+      said: ['The app was not opened on an EAS Simulator session', SLUG_MISMATCH],
       started: false,
     },
     {

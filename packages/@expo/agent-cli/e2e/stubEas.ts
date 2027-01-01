@@ -20,6 +20,9 @@ export const STUB_EAS_LOG_NAME = 'stub-eas-invocations.jsonl';
 /** The shared stub script. Its environment knobs are documented at the top of the file. */
 export const STUB_EAS_SCRIPT = path.resolve(__dirname, 'stubs', 'eas.js');
 
+/** The `whoami` answer of every stub `eas`. A one-off script requires it by this path. */
+export const STUB_EAS_WHOAMI_SCRIPT = path.resolve(__dirname, 'stubs', 'easWhoami.js');
+
 /** One recorded invocation of the stub `eas`. */
 export interface StubEasInvocation {
   args: string[];
@@ -55,6 +58,7 @@ export async function installStubEasAsync(
   const scriptPath = path.join(binDir, 'eas-stub.js');
   if (script == null) {
     await fs.promises.copyFile(STUB_EAS_SCRIPT, scriptPath);
+    await fs.promises.copyFile(STUB_EAS_WHOAMI_SCRIPT, path.join(binDir, 'easWhoami.js'));
   } else {
     await fs.promises.writeFile(scriptPath, script);
   }

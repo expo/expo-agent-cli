@@ -1147,7 +1147,7 @@ describe('reloading an app on a cloud simulator session', () => {
         stderr: 'Error: simulator:exec command failed.',
         exitCode: 1,
       },
-      'not linked to an EAS project',
+      'EAS project not configured.',
     ],
     [
       { stdout: '', stderr: 'npm warn exec installing\nError: connection refused', exitCode: 1 },

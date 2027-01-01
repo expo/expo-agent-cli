@@ -198,9 +198,9 @@ function globalEasCli(version: string, { name = 'eas-cli', binDir = '/usr/local/
 }
 
 describe(findGlobalEasCli, () => {
-  it(`should take a global eas-cli at 25.0.0 or newer, and spawn it without a runner`, () => {
+  it(`should take a global eas-cli at 28.0.0 or newer, and spawn it without a runner`, () => {
     project({ name: 'app' });
-    globalEasCli('25.0.0');
+    globalEasCli('28.0.0');
 
     expect(
       resolveEasCliOrThrow(projectRoot, { env: { ...NPX_ENV, PATH: PATH_WITH_RUNNER } })
@@ -211,13 +211,12 @@ describe(findGlobalEasCli, () => {
       runner: 'npx',
       pinned: false,
       global: true,
-      supportsWhoamiJson: false,
     });
   });
 
-  it(`should pass over a global eas-cli older than 25.0.0 for the runner`, () => {
+  it(`should pass over a global eas-cli older than 28.0.0 for the runner`, () => {
     project({ name: 'app' });
-    globalEasCli('24.9.1');
+    globalEasCli('27.11.0');
 
     expect(findGlobalEasCli({ env: { PATH: PATH_WITH_RUNNER } })).toBeNull();
     expect(
@@ -235,7 +234,7 @@ describe(findGlobalEasCli, () => {
   it(`should read only the first eas on PATH, the one the reader's shell runs`, () => {
     project({ name: 'app' });
     globalEasCli('22.0.0', { binDir: '/opt/old/bin' });
-    globalEasCli('25.1.0');
+    globalEasCli('28.1.0');
 
     expect(
       findGlobalEasCli({ env: { PATH: `/opt/old/bin${path.delimiter}/usr/local/bin` } })
@@ -247,7 +246,7 @@ describe(findGlobalEasCli, () => {
 
   it(`should leave a project's pin to win over a global install`, () => {
     project({ name: 'app', devDependencies: { 'eas-cli': '22.4.0' } });
-    globalEasCli('25.1.0');
+    globalEasCli('28.1.0');
 
     expect(
       resolveEasCliOrThrow(projectRoot, { env: { ...NPX_ENV, PATH: PATH_WITH_RUNNER } })
@@ -261,7 +260,7 @@ describe(findGlobalEasCli, () => {
 
   it(`should never count a global install as a download`, () => {
     project({ name: 'app' });
-    globalEasCli('25.1.0');
+    globalEasCli('28.1.0');
 
     expect(
       mayDownloadEasCli(resolveEasCli(projectRoot, { env: { ...NPX_ENV, PATH: PATH_WITH_RUNNER } }))
@@ -272,7 +271,7 @@ describe(findGlobalEasCli, () => {
     // npm installs an `eas.cmd` shim there, and an extensionless `eas` is not something Windows can
     // spawn, so the runner answers whatever is on PATH.
     project({ name: 'app' });
-    globalEasCli('25.1.0');
+    globalEasCli('28.1.0');
     mockPlatform('win32');
 
     expect(findGlobalEasCli({ env: { PATH: PATH_WITH_RUNNER } })).toBeNull();
@@ -280,7 +279,7 @@ describe(findGlobalEasCli, () => {
 
   it(`should answer the global install even with no runner on PATH`, () => {
     vol.fromJSON({ [`${projectRoot}/package.json`]: '{}' });
-    globalEasCli('25.1.0');
+    globalEasCli('28.1.0');
 
     expect(
       resolveEasCli(projectRoot, { env: { ...NPX_ENV, PATH: PATH_WITH_RUNNER } })

@@ -1,10 +1,10 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
 // The failures of the cloud backend, one builder for each way a cloud simulator run can fail.
 
+import { findEasBlockerAsync } from '../needsHuman/easBlocker';
 import { needsHumanErrorFrom } from '../needsHuman/error';
 import { PROGRAM_PREFIX } from '../programName';
 import { EAS_RUNNER_RECOVERY } from '../utils/easCli';
-import { classifyEasFailure } from '../utils/easFailure';
 import { CommandError } from '../utils/errors';
 import {
   checkBinaryCommand,
@@ -15,7 +15,6 @@ import {
   CLOUD_SESSION_ENV_FILE,
   cloudSessionListCommand,
   cloudSessionStartCommand,
-  easNeedsHuman,
   readControllerError,
   type CloudPlatform,
   type CloudRunResult,
@@ -72,35 +71,29 @@ export function cloudSessionUnavailableError(
  * the same distinction `DeviceProbe.toolError` draws for `adb` (F49) — a tool that did not answer
  * has said nothing about the world.
  */
-export function cloudSessionUnknownError(
+export async function cloudSessionUnknownErrorAsync(
+  projectRoot: string,
   probe: Extract<CloudSessionProbe, { state: 'unknown' }>
-): CommandError {
-  // @ref llp/0027-everything-on-eas.rfc.md §What EAS said — when the listing failed on a sentence
-  // this CLI recognises, the `How:` is the fix rather than "run the listing yourself".
-  const cause = probe.failure
-    ? classifyEasFailure(`${probe.failure.stdout}\n${probe.failure.stderr}`)
-    : null;
+): Promise<CommandError> {
+  // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
+  const blocker = probe.failure && (await findEasBlockerAsync(projectRoot, probe.failure));
   const error = new CommandError(
     'CLOUD_SIMULATOR_SESSION_UNKNOWN',
     [
       'Whether this project has a running EAS Simulator session could not be established, so nothing was opened on one.',
-      `Why: ${probe.reason}. ${
+      `Why: ${probe.reason.replace(/\.$/, '')}. ${blocker ? `A check after that failure found that ${blocker.why} ` : ''}${
         probe.sessionId
           ? `${CLOUD_SESSION_ENV_FILE} names session ${probe.sessionId}, and whether that session is still up is exactly what could not be read — so this is not being reported as "no session", which would be an instruction to start a second billed one.`
           : 'What this project has running could not be listed, so "no session" would be a guess, and acting on it would start a second billed one next to any that is up.'
       }`,
-      cause
-        ? `How: ${cause.how}`
+      blocker
+        ? `How: ${blocker.how}`
         : `How: run "${cloudSessionListCommand()}" to see what the CLI says, and check that the "eas" being run is the EAS CLI. Then run this command again, or open the URL elsewhere with "${PROGRAM_PREFIX} navigate <route> --print-url".`,
     ].join('\n')
   );
-  error.suggestedCommand = cause?.command ?? cloudSessionListCommand();
-
-  // The same layer-3 hand-off a device verb does. A signed-out account stops the *question* about
-  // the session exactly as it stops the answer, and both are a login rather than a broken CLI.
-  const needsHuman = probe.failure && easNeedsHuman(probe.failure);
-  return needsHuman
-    ? needsHumanErrorFrom(needsHuman, { code: error.code, message: error.message })
+  error.suggestedCommand = cloudSessionListCommand();
+  return blocker
+    ? needsHumanErrorFrom(blocker.needsHuman, { code: error.code, message: error.message })
     : error;
 }
 
@@ -249,13 +242,13 @@ function heldDeviceHow(message: string): string {
 /**
  * The failure for a device verb that ran and did not work.
  *
- * Four things folded into one place, because all of them are about a subprocess this CLI cannot
+ * Three things folded into one place, because all of them are about a subprocess this CLI cannot
  * verify: a binary that was never the EAS CLI is named as such rather than quoted (`wrapperCrash`),
- * a signed-out account becomes the needs-human handoff and exit `7` rather than a plain failure,
  * **the controller refusing is separated from the syntax being wrong**, and anything else quotes
- * what the tool printed.
+ * what the tool printed. Who is signed in is not in question: the listing that named the session
+ * needed the account.
  *
- * That third one was a live finding. The first cut had one "Why" for every non-zero exit — "a verb
+ * The second one was a live finding. The first cut had one "Why" for every non-zero exit — "a verb
  * or a flag this CLI sends may not be the one the installed eas-cli has" — and the first real
  * session printed `Error (COMMAND_FAILED): Simulator device failed to open myapp://.` under it
  * [observed — 2026-08-26]. The argv was right, the bridge worked, and the **device** had refused a
@@ -303,7 +296,7 @@ export function cloudVerbFailedError(
     ? runnerCrashDetail({ tool: 'eas', exitCode: result.exitCode }, result.command)
     : `\nWhat the tool printed:\n${(result.stderr.trim() || result.stdout.trim() || 'nothing').trim()}`;
 
-  const error = new CommandError(
+  return new CommandError(
     'CLOUD_SIMULATOR_COMMAND_FAILED',
     [
       `"${result.command}" exited ${result.exitCode ?? 'on a signal'}, so ${what}`,
@@ -316,13 +309,6 @@ export function cloudVerbFailedError(
       detail,
     ].join('\n')
   );
-
-  // Layer 3 of the needs-human protocol: a signed-out account is a step only a person can complete,
-  // and it moves the run into exit 7 rather than reporting a broken command (llp/0010).
-  const needsHuman = easNeedsHuman(result);
-  return needsHuman
-    ? needsHumanErrorFrom(needsHuman, { code: error.code, message: error.message })
-    : error;
 }
 
 /**

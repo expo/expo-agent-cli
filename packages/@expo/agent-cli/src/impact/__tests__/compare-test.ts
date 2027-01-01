@@ -17,7 +17,9 @@ import { buildEasCompareArgs, compareWithEasBuildAsync, parseEasCompare } from '
 import realDiff from './fixtures/notesapp-ios-diff.json';
 
 vi.mock('../../utils/subprocess', () => ({ spawnSubprocessAsync: vi.fn() }));
-vi.mock('../../utils/pathLookup', () => ({ findExecutableOnPath: () => null }));
+vi.mock('../../utils/pathLookup', () => ({
+  findExecutableOnPath: (name: string) => (/^npx(\.cmd)?$/.test(name) ? `/bin/${name}` : null),
+}));
 vi.mock('../../project/fingerprint', async () => ({
   ...((await vi.importActual('../../project/fingerprint')) as object),
   diffFingerprintsAsync: vi.fn(),
@@ -98,26 +100,19 @@ describe(compareWithEasBuildAsync, () => {
     expect(result.error).toContain('eas-cli build:list');
   });
 
-  it.each([
-    [
-      'EAS project not configured.\nAccounts you can create projects in: alice',
-      'init --account alice --non-interactive',
-    ],
-    [
-      'Either log in with "eas login" or set the EXPO_TOKEN environment variable to authenticate.',
-      'npx @expo/agent-cli login',
-    ],
-  ])(
-    'uses the recognized comparison failure to choose recovery advice',
-    async (stdout, recovery) => {
-      mockSpawn({ exitCode: 1, stdout, stderr: 'Error: fingerprint:compare command failed.' });
-      const result = await compareWithEasBuildAsync(easCli, projectRoot, 'build-1');
-      const how = result.error?.split('\n').find((line) => line.startsWith('How:'));
-      expect(how).toContain(recovery);
-      expect(how).not.toContain('build:list');
-      expect(result.error).toContain('build-1');
-    }
-  );
+  it('names the step for a person when the account stops the comparison', async () => {
+    vi.mocked(spawnSubprocessAsync).mockImplementation(async (_command, args = []) => ({
+      exitCode: 1,
+      stdout: args.includes('whoami') ? '{"status":"signed-out"}' : '',
+      stderr: args.includes('whoami') ? '' : 'Error: fingerprint:compare command failed.',
+    }));
+
+    const { error } = await compareWithEasBuildAsync(easCli, projectRoot, 'build-1');
+
+    expect(error).toContain('exited with 1: Error: fingerprint:compare command failed.');
+    expect(error).toContain('no Expo account is signed in on this machine');
+    expect(error).toMatch(/^How: sign in with "npx @expo\/agent-cli login"/m);
+  });
 
   it('offers a runner retry without adding eas-cli to the project', async () => {
     mockSpawn({ exitCode: null, stderr: 'Resolving dependencies\n' });
@@ -421,10 +416,7 @@ describe(lookUpCachedBuildAsync, () => {
 
     const outcome = await lookUpCachedBuildAsync(easCli, projectRoot, 'ios', 'abc');
     expect(outcome).toMatchObject({ state: 'unknown' });
-    // @ref llp/0027-everything-on-eas.rfc.md §What EAS said — in this CLI's words, with the fix,
-    // rather than the first line of that explanation with the `eas init` forms cut off.
-    expect((outcome as { reason: string }).reason).toContain('not linked to an EAS project');
-    expect((outcome as { reason: string }).reason).toContain('npx --yes eas-cli init --account');
+    expect((outcome as { reason: string }).reason).toContain('EAS project not configured.');
   });
 
   // @ref src/utils/wrapperCrash.ts — the binary under the name `eas` may be a wrapper, a shim or a

@@ -7,16 +7,15 @@ import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
 const projectRoot = '/project';
 
-/**
- * What `eas whoami` printed on a real signed-in machine.
- *
- * Read off the real filesystem, because this suite mocks `fs` with memfs and the fixture is a
- * recording rather than a fake — see `src/__fixtures__/eas/README.md` for its provenance.
- */
-const recordedWhoami = (await vi.importActual<typeof import('fs')>('fs')).readFileSync(
-  path.join(__dirname, '../../__fixtures__/eas/whoami.txt'),
-  'utf8'
-);
+/** The `eas whoami --json` answer of a signed-in machine [observed — eas-cli 28.5.0 source]. */
+const signedIn = (displayName: string) => ({
+  exitCode: 0,
+  stdout: JSON.stringify({
+    status: 'signed-in',
+    actor: { id: 'u1', type: 'User', displayName },
+    accounts: [{ name: 'alice' }],
+  }),
+});
 
 /** Answer the one `eas whoami` run of a preflight. */
 function mockWhoami(result: Partial<subprocess.SubprocessResult>) {
@@ -43,7 +42,7 @@ const RUNNER_DIR = (process.env.PATH ?? '/usr/local/bin').split(path.delimiter)[
  */
 function withPinnedEasCli(files: Record<string, string> = {}) {
   vol.fromJSON({
-    [`${projectRoot}/package.json`]: JSON.stringify({ devDependencies: { 'eas-cli': '22.4.0' } }),
+    [`${projectRoot}/package.json`]: JSON.stringify({ devDependencies: { 'eas-cli': '28.5.0' } }),
     [path.join(RUNNER_DIR, 'npx')]: '#!/bin/sh',
     [path.join(RUNNER_DIR, 'npx.cmd')]: '#!/bin/sh',
     ...files,
@@ -60,8 +59,9 @@ beforeEach(() => {
 describe(readAuthPreflightAsync, () => {
   it('reports the account the EAS CLI named', async () => {
     withPinnedEasCli();
-    mockWhoami({ exitCode: 0, stdout: 'alice\n' });
+    mockWhoami(signedIn('alice'));
 
+    // `status --json` prints this object, so the accounts of the answer stay out of it.
     await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
       loggedIn: true,
       user: 'alice',
@@ -101,64 +101,11 @@ describe(readAuthPreflightAsync, () => {
     }
   );
 
-  it('skips a notice printed above the answer', async () => {
-    withPinnedEasCli();
-    mockWhoami({
-      exitCode: 0,
-      stdout: 'A new version of eas-cli is available\nalice@example.com\n',
-    });
-
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
-      user: 'alice@example.com',
-    });
-  });
-
-  // The case that made the parser wrong: on a machine belonging to more than a personal account,
-  // `eas whoami` prints an account list *below* the name, so the last line is a role and not a
-  // user. Recorded from the published CLI — see `src/__fixtures__/eas/README.md`.
-  it('reads the name above the account list of a multi-account actor', async () => {
-    withPinnedEasCli();
-    mockWhoami({ exitCode: 0, stdout: recordedWhoami });
-
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
-      loggedIn: true,
-      user: 'alice',
-      source: 'eas whoami',
-    });
-  });
-
-  // `eas-cli/build/commands/account/view.js` appends this when the session came from the variable
-  // [observed — 22.4.0]. The account is still the account; the suffix is a note about how.
-  it('reads the name out from under the EXPO_TOKEN note', async () => {
-    withPinnedEasCli();
-    mockWhoami({ exitCode: 0, stdout: 'ci-robot (authenticated using EXPO_TOKEN)\n' });
-
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
-      user: 'ci-robot',
-    });
-  });
-
-  // The coloured form is what eas-cli prints under FORCE_COLOR=1 [observed — global eas-cli,
-  // empty HOME].
-  it.each([
-    ['plain', 'Not logged in\n'],
-    ['coloured', '\u001b[33mNot logged in\u001b[39m\n'],
-  ])('reports a signed-out machine as signed out (%s)', async (_, stderr) => {
-    withPinnedEasCli();
-    mockWhoami({ exitCode: 1, stdout: '[INFO]', stderr });
-
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toEqual({
-      loggedIn: false,
-      user: null,
-      source: 'eas whoami',
-    });
-  });
-
   // A token the service rejected is what a bare "the variable is set" check would call a login.
   it('trusts the CLI over the variable when both could speak', async () => {
     withPinnedEasCli();
     process.env.EXPO_TOKEN = 'expired';
-    mockWhoami({ exitCode: 1, stderr: 'Not logged in\n' });
+    mockWhoami({ exitCode: 1, stdout: '{"status":"signed-out"}' });
 
     await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
       loggedIn: false,
@@ -249,21 +196,6 @@ describe(readAuthPreflightAsync, () => {
     });
   });
 
-  it('reports a rejected EXPO_TOKEN as signed out, and says the token was rejected', async () => {
-    withPinnedEasCli();
-    process.env.EXPO_TOKEN = 'bogus';
-    mockWhoami({
-      exitCode: 1,
-      stdout: '{"level":"info"}',
-      stderr: 'The bearer token is invalid.\n    Error: GraphQL request failed.\n',
-    });
-
-    await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
-      loggedIn: false,
-      tokenRejected: true,
-    });
-  });
-
   it('answers "unknown" when the CLI could not be started', async () => {
     withPinnedEasCli();
     mockWhoami({
@@ -350,11 +282,25 @@ describe(readAuthPreflightAsync, () => {
       });
     });
 
+    it('reports an EXPO_TOKEN that the service rejected, as the Expo CLI prints it', async () => {
+      process.env.EXPO_TOKEN = 'bogus';
+      mockBothAsync({
+        eas: UNREACHABLE,
+        expo: { exitCode: 1, stderr: 'ApiV2Error: The bearer token is invalid.\n' },
+      });
+
+      await expect(readAuthPreflightAsync(projectRoot)).resolves.toMatchObject({
+        loggedIn: false,
+        tokenRejected: true,
+        source: 'expo whoami',
+      });
+    });
+
     // The EAS CLI answered, so there is nothing left to ask: a second spawn would cost a status
     // report time for a fact it already has.
     it('is not asked when the EAS CLI answered', async () => {
       const spawned = mockBothAsync({
-        eas: { exitCode: 0, stdout: 'alice\n' },
+        eas: signedIn('alice'),
         expo: { exitCode: 0, stdout: 'somebody-else\n' },
       });
 
@@ -428,7 +374,7 @@ describe(readAuthPreflightAsync, () => {
       'npx',
       // The bare spec, because this project pins the CLI: `eas-cli@latest` would run a different
       // version and ask the registry to find out which (`src/utils/easCli.ts`).
-      ['--yes', 'eas-cli', 'whoami'],
+      ['--yes', 'eas-cli', 'whoami', '--json'],
       expect.objectContaining({ timeoutMs: 1234 })
     );
   });

@@ -269,50 +269,42 @@ describe('@expo/agent-cli dev — the EAS route', () => {
     });
 
     expect(result.exitCode).toBe(1);
-    expect(easInvocationArgs(projectRoot)).toEqual([['build:configure']]);
+    expect(easInvocationArgs(projectRoot)).toEqual([['build:configure'], ['whoami', '--json']]);
   });
 
   // @ref llp/0010-agent-conventions.rfc.md §Needs-human protocol
   // Each stop has its own code, so an agent that branches on the code can tell them apart.
-  const EAS_INIT = 'npx --yes eas-cli init --account e2e-user --non-interactive';
   it.each([
     {
       stop: 'the cloud build cannot sign in',
-      stderr:
-        'Either log in with "eas login" or set the EXPO_TOKEN environment variable to authenticate.',
+      // No sentence about a login: the answer comes from `eas whoami --json`.
+      stderr: 'An account is necessary for this.',
+      whoami: 'signed-out',
       code: 'EAS_LOGIN_REQUIRED',
       needsHuman: { scenario: 'eas-login', command: 'npx @expo/agent-cli login' },
-      said: ['EAS CLI'],
-      notSaid: ['the Expo CLI asks before'],
+      said: ['no Expo account is signed in', 'An account is necessary for this.'],
+      notSaid: [],
     },
     {
       stop: 'the cloud build asks a question',
       stderr: 'Input is required, but is in non-interactive mode.',
+      whoami: 'signed-in',
       code: 'EAS_NEEDS_INPUT',
       needsHuman: { scenario: 'eas-prompt' },
       said: ['EAS CLI'],
       notSaid: [],
     },
-    {
-      stop: 'the cloud build stops on a project EAS does not know',
-      stderr: [
-        'EAS project not configured. This command cannot configure it in non-interactive mode. Run one of the following, then re-run this command:',
-        '  eas init --account <account-name> --non-interactive',
-        'Accounts you can create projects in: e2e-user',
-      ].join('\n'),
-      code: 'EAS_PROJECT_NOT_LINKED',
-      needsHuman: { scenario: 'eas-project-unlinked', command: EAS_INIT },
-      said: ['not linked to an EAS project'],
-      notSaid: ['needed an answer'],
-      suggestedCommand: EAS_INIT,
-    },
   ])(
     'exits 7 with the handoff when $stop',
-    async ({ stderr, code, needsHuman, said, notSaid, suggestedCommand }) => {
+    async ({ stderr, whoami, code, needsHuman, said, notSaid }) => {
       const projectRoot = await setupAsync();
 
       const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--eas', '--json'], {
-        env: { STUB_EAS_BUILD_EXIT: '1', STUB_EAS_BUILD_STDERR: stderr },
+        env: {
+          STUB_EAS_BUILD_EXIT: '1',
+          STUB_EAS_BUILD_STDERR: stderr,
+          STUB_EAS_WHOAMI: whoami,
+        },
         reject: false,
       });
 
@@ -322,7 +314,6 @@ describe('@expo/agent-cli dev — the EAS route', () => {
       expect(error.needsHuman).toMatchObject(needsHuman);
       for (const text of said) expect(error.message).toContain(text);
       for (const text of notSaid) expect(error.message).not.toContain(text);
-      if (suggestedCommand) expect(error.suggestedCommand).toBe(suggestedCommand);
       expect(expoInvocationArgs(projectRoot)).toEqual([['config', '--json']]);
     }
   );

@@ -29,7 +29,7 @@ import { PROGRAM_PREFIX } from '../programName';
 
 import type { Command } from '../types';
 import { shellLine } from '../utils/shellLine';
-import { easCliInvocation } from '../utils/easCli';
+import { EAS_CLI_GLOBAL_MIN_VERSION, easCliInvocation } from '../utils/easCli';
 import { getExpoHomeDirectory } from '../utils/expoHome';
 import { type Invoker } from '../utils/invoker';
 import { resolvePackageRunner } from '../utils/packageRunner';
@@ -60,7 +60,6 @@ export type AuthCliSource = 'project-expo' | 'global-eas' | 'runner-eas' | 'runn
 /** The invocation one auth command resolves to. */
 export interface AuthCli {
   tool: AuthTool;
-  supportsWhoamiJson?: boolean;
   source: AuthCliSource;
   /** The executable to spawn. */
   command: string;
@@ -94,7 +93,7 @@ const EXPO_CLI_PACKAGE = 'expo';
  *
  * When the project has no `expo`, the EAS CLI answers, through the rungs `src/utils/easCli.ts` owns:
  * the project's pinned `eas-cli` through the runner, then a global `eas` spawned directly when it
- * resolves to the `eas-cli` package at 25.0.0 or newer, then `npx --yes eas-cli` or `bunx eas-cli`.
+ * resolves to an `eas-cli` package that is new enough, then `npx --yes eas-cli` or `bunx eas-cli`.
  * This module used to own a chain of its own, with an `eas` on `PATH` checked by a `--version`
  * probe because a binary under that name can be a wrapper. The global rung replaces the probe with
  * a read of the package's own `package.json`, so nothing is spawned to decide.
@@ -121,7 +120,6 @@ export async function resolveAuthCliAsync(
     return {
       tool: 'eas',
       source: 'global-eas',
-      supportsWhoamiJson: easCli.supportsWhoamiJson,
       command: easCli.command,
       prefixArgs: [],
     };
@@ -286,7 +284,7 @@ export function agentCliAuthPassthrough(command: string): Command {
       }
 
       // @ref llp/0006-agent-native-cli-surface.rfc.md §Output contract
-      // Both EAS output formats and Expo's human output map to this CLI's public envelope.
+      // The EAS JSON and the Expo text map to this CLI's public envelope.
       if (whoamiJson) {
         return await printWhoamiJsonAsync(projectRoot, cli, args);
       }
@@ -347,11 +345,13 @@ async function printWhoamiJsonAsync(
     require('../needsHuman/whoami') as typeof import('../needsHuman/whoami');
   const { CommandError } = require('../utils/errors') as typeof import('../utils/errors');
 
-  // Only this CLI's own `--json`, before any `--`: what follows the separator is the other CLI's.
+  // `expo whoami` has no `--json`. Only this CLI's own flag goes, before any `--`: what follows the
+  // separator is the other CLI's.
   const separator = args.indexOf('--');
-  const forwarded = cli.supportsWhoamiJson
-    ? args
-    : args.filter((arg, i) => arg !== '--json' || (separator >= 0 && i > separator));
+  const forwarded =
+    cli.tool === 'eas'
+      ? args
+      : args.filter((arg, i) => arg !== '--json' || (separator >= 0 && i > separator));
   const result = await spawnSubprocessAsync(
     cli.command,
     [...cli.prefixArgs, 'whoami', ...forwarded],
@@ -359,7 +359,7 @@ async function printWhoamiJsonAsync(
   );
 
   const source = `${cli.tool} whoami`;
-  const answer = readWhoamiAnswer(result, cli.supportsWhoamiJson ? 'eas-json' : cli.tool);
+  const answer = readWhoamiAnswer(result, cli.tool);
   const { outputTail } = require('../deploy/parseOutput') as typeof import('../deploy/parseOutput');
   const { wrapUntrustedAppOutput } =
     require('../runtime/untrusted') as typeof import('../runtime/untrusted');
@@ -376,7 +376,11 @@ async function printWhoamiJsonAsync(
       [
         `"${source}" did not say who is signed in on this machine.`,
         `Why: it ${howItEnded(result)}.`,
-        `How: fix what it names (often the network), then run this command again.`,
+        `How: fix what it names (often the network), then run this command again.${
+          cli.tool === 'eas'
+            ? ` It needs eas-cli ${EAS_CLI_GLOBAL_MIN_VERSION} or newer: if this project depends on an older eas-cli, update it.`
+            : ''
+        }`,
         ...printed,
       ].join('\n')
     );

@@ -19,6 +19,7 @@ import {
   setupFixtureAsync,
   installStubPackageAsync,
 } from '../utils';
+import { STUB_EAS_WHOAMI_SCRIPT } from '../stubEas';
 
 /** The shape `status --json` prints, per `src/status/types.ts`. */
 export type StatusReport = {
@@ -444,11 +445,12 @@ export async function installStubEasAsync(
   const binDir = path.join(projectRoot, '.stub-bin');
   await fs.promises.mkdir(binDir, { recursive: true });
   const stubScript = path.join(binDir, 'eas-stub.js');
+  const answer = user ? { STUB_EAS_USER: user } : { STUB_EAS_WHOAMI: 'signed-out' };
   await fs.promises.writeFile(
     stubScript,
-    user
-      ? `process.stdout.write(${JSON.stringify(`${user}\n`)});\n`
-      : `process.stderr.write('Not logged in\\n');\nprocess.exit(1);\n`
+    `Object.assign(process.env, ${JSON.stringify(answer)});
+require(${JSON.stringify(STUB_EAS_WHOAMI_SCRIPT)})(process.argv.slice(2));
+`
   );
   await installStubEasRunnerAsync(binDir, stubScript);
   await pinEasCliAsync(projectRoot);

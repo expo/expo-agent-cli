@@ -10,6 +10,7 @@ import { buildDeployFollowUps } from '../followups/deploy';
 import * as Log from '../log';
 import { assertSignedInAsync } from '../needsHuman/assertAuth';
 import { classifySubprocessFailure } from '../needsHuman/detect';
+import { findEasBlockerAsync, type EasBlocker } from '../needsHuman/easBlocker';
 import { needsHumanErrorFrom } from '../needsHuman/error';
 import type { NeedsHumanTool } from '../needsHuman/registry';
 import { PROGRAM_PREFIX } from '../programName';
@@ -40,7 +41,6 @@ import {
   wrapperCrashDetail,
   type WrapperCrashTool,
 } from '../utils/wrapperCrash';
-import { classifyEasFailure, type EasFailureCause } from '../utils/easFailure';
 import { debugEvent, event } from './events';
 import { launchProjectAsync } from './launchAsync';
 import { resolveCreateLaunchCli } from './launchCli';
@@ -109,7 +109,12 @@ export async function deployAsync(projectRoot: string, options: DeployOptions): 
   const web = easCli ? await deployWebAsync(projectRoot, easCli, output) : null;
   const native =
     launchCli && uploadPaths
-      ? await launchProjectAsync({ cli: launchCli, json: options.json, ...uploadPaths })
+      ? await launchProjectAsync({
+          cli: launchCli,
+          projectRoot,
+          json: options.json,
+          ...uploadPaths,
+        })
       : null;
 
   const followups = followUpsEnabled(options.followups)
@@ -277,15 +282,13 @@ async function deployWebAsync(
   }
   const outputText = `${deployed.stdout}${deployed.stderr}`;
   if (deployed.exitCode !== 0 || deployed.promptHang) {
-    // Read once and used twice: the diagnosis and the handoff are the same conclusion about the same
-    // output, and a handoff that names something else is F143.
-    const cause = classifyEasFailure(outputText);
+    const blocker = await findEasBlockerAsync(projectRoot, deployed);
     throw handoffOr(
-      easDeployFailed(upload, output, cause),
+      easDeployFailed(upload, output, blocker),
       deployed,
       'eas',
       deployCommand(),
-      cause
+      blocker
     );
   }
 
@@ -351,19 +354,18 @@ async function uploadToEasHostingAsync(
 /**
  * The error for an upload that did not happen.
  *
- * The `Why:` comes from the CLI's own sentence when it said something stable, and only falls back
- * to the old guess when it did not — labelled as a guess (`easFailure.ts`, S2). The `Try:` never
- * names a binary this run has already concluded is not the CLI (F67).
+ * The `Why:` names the state that stops an upload when one was found, and points at the output when
+ * none was. The `Try:` never names a binary this run has already concluded is not the CLI (F67).
  */
 function easDeployFailed(
   upload: EasUpload,
   output: CapturedOutput,
-  cause: EasFailureCause | null
+  blocker: EasBlocker | null
 ): CommandError {
   const { result } = upload;
   // The invocation that actually ran, which is what a reader has to reproduce. It is already
   // written the way they would type it (`easCliLabel`), so it needs no quoting.
-  const whoami = cause?.command ?? `${upload.label} whoami`;
+  const whoami = `${upload.label} whoami`;
   // The safety net. A package runner running the package named `eas-cli` cannot plausibly answer
   // like a wrapper that was never the CLI, so this should never be true — and it is kept rather than
   // deleted because "should never" is a claim about today's resolver, not about the process boundary
@@ -374,11 +376,11 @@ function easDeployFailed(
     'EAS_DEPLOY_FAILED',
     [
       `The export was built, but EAS Hosting did not accept it (${howItStopped('eas deploy', result)}).`,
-      cause
-        ? `Why: ${cause.why}`
-        : `Why: the upload ran non-interactively, so anything that needs an answer fails instead of prompting. The EAS CLI printed nothing this version recognises, so this is a guess — the output below is the answer.`,
-      cause
-        ? `How: ${cause.how}`
+      blocker
+        ? `Why: ${blocker.why}`
+        : `Why: the output of the EAS CLI says why. The upload ran non-interactively, so anything that needs an answer fails instead of prompting.`,
+      blocker
+        ? `How: ${blocker.how}`
         : notTheCli
           ? `How: ${runnerCrashReason({ tool: 'eas', exitCode: result.exitCode }, upload.label)}, so nothing about accounts applies to this run.`
           : `How: check who that CLI is acting as with "${whoami}"; for a headless machine, set EXPO_TOKEN to an access token from expo.dev instead of signing in.`,
@@ -389,7 +391,7 @@ function easDeployFailed(
   );
   // The invocation that ran, never a file this run has concluded is not the CLI (F67). With one rung
   // those are the same line, which is the point of having one rung.
-  error.suggestedCommand = cause?.command ?? whoami;
+  error.suggestedCommand = blocker?.needsHuman.command ?? whoami;
   return error;
 }
 
@@ -442,23 +444,15 @@ function handoffOr(
   result: { exitCode: number | null; stdout: string; stderr: string; promptHang?: string },
   tool: NeedsHumanTool,
   invocation: string,
-  cause: EasFailureCause | null = null
+  blocker: EasBlocker | null = null
 ): CommandError {
-  const needsHuman = classifySubprocessFailure({ tool, invocation, ...result });
+  const needsHuman =
+    blocker?.needsHuman ?? classifySubprocessFailure({ tool, invocation, ...result });
   if (!needsHuman) {
     return error;
   }
   const quoted = result.promptHang ? `\nWhat it was waiting for:\n${result.promptHang}` : '';
-  return needsHumanErrorFrom(
-    // @ref llp/0021-honest-reports.rfc.md §The rules — **F143.**
-    // A generic registry row names no command of its own, so the classifier fills in the invocation
-    // that stopped: right for a tool that went silent on a question, because running it in a
-    // terminal is what answers it. Wrong the moment the tool *said* what was missing — an unlinked
-    // project was handed `npx eas deploy`, the command that had just failed and would fail the same
-    // way again, while `eas init` sat two lines above it in this CLI's own `How:`.
-    cause?.command == null ? needsHuman : { ...needsHuman, command: cause.command },
-    { code: error.code, message: error.message + quoted }
-  );
+  return needsHumanErrorFrom(needsHuman, { code: error.code, message: error.message + quoted });
 }
 
 /**

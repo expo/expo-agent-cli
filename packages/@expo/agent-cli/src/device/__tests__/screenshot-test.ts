@@ -433,18 +433,8 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
   const BANNER =
     '★ eas-cli@25.3.0 is now available.\nTo upgrade, run npm install -g eas-cli.\nProceeding with outdated version.\n';
 
-  it.each([
-    [
-      "the controller's error and hint",
-      `${BANNER}Error (SESSION_NOT_FOUND): No active session. Run open first.\nHint: Run open first.\n`,
-      'Error (SESSION_NOT_FOUND): No active session. Run open first. Hint: Run open first.',
-    ],
-    [
-      'the first line after the eas-cli banner',
-      `${BANNER}Remote daemon is unavailable\n`,
-      'Remote daemon is unavailable',
-    ],
-  ])('gives %s as the reason, never the eas-cli banner', async (_name, stderr, expected) => {
+  it('gives all that EAS and the controller printed as the reason', async () => {
+    const stderr = `${BANNER}Error (SESSION_NOT_FOUND): No active session. Run open first.\nHint: Run open first.\n`;
     vi.mocked(spawn).mockImplementation((() => {
       const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
       process.nextTick(() => {
@@ -462,7 +452,8 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
       filePath: '/project/.expo/agent-cli/cloud.png',
     });
 
-    expect(result.reason).toContain(`: ${expected}`);
-    expect(result.reason).not.toContain('is now available');
+    expect(result.reason).toMatch(
+      /exited 1: ★ eas-cli.* \| Error \(SESSION_NOT_FOUND\): No active session\. Run open first\. \| Hint: Run open first\.$/
+    );
   });
 });

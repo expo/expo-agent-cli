@@ -91,7 +91,7 @@ There is no prebuild, because EAS Build generates the native project. The instal
 
 ### Running an `eas` step
 
-A plan that chose EAS cannot work without the EAS CLI, so a missing CLI fails the step. A failure names the CLI the step ran, and the needs-human classifier treats it as an EAS failure.
+A plan that chose EAS cannot work without the EAS CLI, so a missing CLI fails the step. A failure names the CLI the step ran, and a step that only a person can finish is an EAS one.
 
 ## Resolving the EAS CLI
 
@@ -100,7 +100,7 @@ A plan that chose EAS cannot work without the EAS CLI, so a missing CLI fails th
 | Rung | Condition                                        | Runs                   |
 | ---- | ------------------------------------------------ | ---------------------- |
 | 1    | The project declares `eas-cli` in `package.json` | the runner, on the pin |
-| 2    | The first `eas` on `PATH` is a recent `eas-cli`  | that `eas`             |
+| 2    | The first `eas` on `PATH` is `eas-cli` ≥ 28.0.0  | that `eas`             |
 | 3    | Otherwise                                        | the runner             |
 
 The runner is `bunx` for a bun project, else `npx --yes`.
@@ -108,6 +108,7 @@ The runner is `bunx` for a bun project, else `npx --yes`.
 - **What is printed is what is spawned** [Kudo, 2026-09-09]. Every EAS command line this CLI prints uses the invocation it would spawn. `npx eas` runs nothing, because no package is called `eas`; a lint fails on it.
 - **The package spec has no version.** A version defeats the project pin and makes `bunx` reinstall on every run.
 - **The pin is the declaration**, not an installed copy. A package that does not declare it is unpinned, even when a sibling workspace does.
+- **28.0.0 is the first version with `whoami --json`**, which is how this CLI learns who is signed in (e2e `eas-runner-test.ts`). A project pin below it stays in use, and then the project's `expo whoami` answers.
 - **The global rung never spawns to check.** It resolves the file to the `eas-cli` package and reads its version. A wrapper or shim that does not resolve falls to the runner. The rung is off on Windows, which cannot spawn npm's shim directly.
 - **A runner never prompts and never hangs.** npx gets `--yes`. Every runner spawn has a deadline, because npx asks the registry on each run. One spawn per package spec runs at a time, because the runner shares one scratch directory per spec ([[0021-honest-reports]] §The runner is not the service).
 - **A stop kills the whole process tree**, so no child of the runner keeps the pipes open.

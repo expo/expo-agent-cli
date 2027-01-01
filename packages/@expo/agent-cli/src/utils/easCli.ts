@@ -82,8 +82,6 @@ export interface EasCli {
    * Never set together with `pinned`: the project's pin wins over a global install.
    */
   global: boolean;
-  /** Whether the selected executable supports the EAS 28 whoami response. */
-  supportsWhoamiJson?: boolean;
 }
 
 /**
@@ -103,9 +101,10 @@ export const EAS_CLI_PACKAGE = 'eas-cli';
  * The oldest global `eas-cli` this CLI will spawn instead of the runner.
  *
  * An older global install is passed over for the runner rather than trusted to know every command
- * and flag this CLI drives [Kudo, 2026-10-16].
+ * and flag this CLI drives [Kudo, 2026-10-16]. 28.0.0 is the first with `whoami --json`, which is how
+ * this CLI learns who is signed in (`src/needsHuman/whoami.ts`).
  */
-export const EAS_CLI_GLOBAL_MIN_VERSION = '25.0.0';
+export const EAS_CLI_GLOBAL_MIN_VERSION = '28.0.0';
 
 /** What a global `eas-cli` is written as and spawned under: the bin name its package declares. */
 const EAS_CLI_BIN = 'eas';
@@ -229,10 +228,6 @@ function declaresEasCli(field: unknown): boolean {
  * costs the speed and never the command.
  */
 export function findGlobalEasCli({ env }: { env?: NodeJS.ProcessEnv } = {}): string | null {
-  return globalEasInstallation(env)?.command ?? null;
-}
-
-function globalEasInstallation(env?: NodeJS.ProcessEnv) {
   // Not supported on Windows: npm installs an `eas.cmd` shim there, not a symlink into the package.
   if (process.platform === 'win32') {
     return null;
@@ -242,24 +237,14 @@ function globalEasInstallation(env?: NodeJS.ProcessEnv) {
     return null;
   }
   try {
-    const file = fs.realpathSync(bin);
-    const root = nearestPackageRoot(file);
+    const root = nearestPackageRoot(fs.realpathSync(bin));
     if (!root) return null;
-    const manifest = readJsonFileSync<{
-      name?: unknown;
-      version?: unknown;
-      bin?: { eas?: unknown };
-    }>(path.join(root, 'package.json'));
+    const manifest = readJsonFileSync<{ name?: unknown; version?: unknown }>(
+      path.join(root, 'package.json')
+    );
     if (manifest?.name !== EAS_CLI_PACKAGE || typeof manifest.version !== 'string') return null;
     const version = semver.valid(manifest.version);
-    if (!version || semver.lt(version, EAS_CLI_GLOBAL_MIN_VERSION)) return null;
-    return {
-      command: bin,
-      supportsWhoamiJson:
-        semver.gte(version, '28.0.0') &&
-        typeof manifest.bin?.eas === 'string' &&
-        path.resolve(root, manifest.bin.eas) === path.resolve(file),
-    };
+    return version && semver.gte(version, EAS_CLI_GLOBAL_MIN_VERSION) ? bin : null;
   } catch {
     return null;
   }
@@ -302,10 +287,10 @@ export function easCliInvocation(
 ): EasCli {
   const runner = resolvePackageRunnerForProject(projectRoot, { env });
   const pinned = projectDeclaresEasCli(projectRoot);
-  const globalEas = pinned ? null : globalEasInstallation(env);
+  const globalEas = pinned ? null : findGlobalEasCli({ env });
   if (globalEas) {
     return {
-      ...globalEas,
+      command: globalEas,
       prefixArgs: [],
       source: EAS_CLI_BIN,
       runner: runner.runner,

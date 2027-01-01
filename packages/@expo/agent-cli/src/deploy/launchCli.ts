@@ -11,8 +11,10 @@
 // `--json` prints one `{ id, url, framework }` object on stdout, keeps human progress on stderr,
 // answers its own confirmation, and fails before uploading anything when nobody is signed in.
 
-import { needsHumanError } from '../needsHuman/error';
+import { findSignInBlockerAsync } from '../needsHuman/easBlocker';
+import { needsHumanErrorFrom } from '../needsHuman/error';
 import { PROGRAM_PREFIX } from '../programName';
+import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
 import { resolvePackageRunner } from '../utils/packageRunner';
 import { resolveProjectBin } from '../utils/projectBin';
@@ -76,6 +78,8 @@ export function buildCreateLaunchArgs({ projectPath }: { projectPath?: string })
 
 export interface RunCreateLaunchOptions {
   cli: CreateLaunchCli;
+  /** The app that is launched, for the question of who is signed in. */
+  projectRoot: string;
   /** Directory the CLI runs in, which is the directory it uploads. */
   uploadRoot: string;
   /** Path of the app inside that directory, for a monorepo. */
@@ -88,7 +92,7 @@ export interface RunCreateLaunchOptions {
  * Create a launch by running `create-launch`.
  *
  * @throws {CommandError} `CREATE_LAUNCH_UNAVAILABLE` when the CLI could not be started,
- * `LAUNCH_NOT_AUTHENTICATED` when it refused for lack of a login (a `NeedsHumanError`, so the
+ * `LAUNCH_NOT_AUTHENTICATED` when it failed and nobody is signed in (a `NeedsHumanError`, so the
  * process exits 7), `LAUNCH_FAILED` for anything else it reported, `LAUNCH_UNEXPECTED_OUTPUT` when
  * it succeeded without printing a launch.
  */
@@ -116,7 +120,7 @@ export async function runCreateLaunchAsync(options: RunCreateLaunchOptions): Pro
   }
 
   if (result.exitCode !== 0) {
-    throw failureError(result, options.json);
+    throw await failureErrorAsync(result, options);
   }
 
   const launch = parseLaunch(result.stdout);
@@ -164,31 +168,27 @@ function parseLaunch(stdout: string): LaunchResult | null {
 /**
  * Map a failed run onto an error that names the next action.
  *
- * The one thing scraped from the output is the missing-login case, because the CLI prints its error
- * code only under `EXPO_DEBUG` and a login is the one failure with an exact fix — and the fix
- * belongs to a person, so it becomes a handoff rather than an error. Everything else is passed
- * through as the CLI worded it: it knows why it stopped, and repeating its words beats guessing.
- * (An upstream `--json` error object would make this exact — llp/0006 §The process boundary: gaps
- * become upstream improvements.)
+ * `create-launch` prints its error code only under `EXPO_DEBUG`, so its words are passed through as
+ * they are. The sign-in is asked for again: `deploy` asks before it starts, and that question can
+ * have had no answer. The launch CLI reads the same session file and the same `EXPO_TOKEN`.
  */
-function failureError(
+async function failureErrorAsync(
   result: { exitCode: number | null; stdout: string; stderr: string },
-  json: boolean
-): CommandError {
+  { json, projectRoot }: RunCreateLaunchOptions
+): Promise<CommandError> {
   const said = outputTail(`${result.stderr}${result.stdout}`);
-
-  if (/authenticat/i.test(said)) {
-    // Nothing about the call was wrong and a retry will stop here again, so this is the
-    // needs-human band (llp/0010 §Needs-human protocol) rather than a tool error. The code is the
-    // one this site has always raised: reclassifying a failure must not rename it.
-    return needsHumanError('expo-login', {
+  const blocker = await findSignInBlockerAsync(projectRoot);
+  if (blocker) {
+    return needsHumanErrorFrom(blocker.needsHuman, {
       code: 'LAUNCH_NOT_AUTHENTICATED',
-      detectedBy: 'exit-signature',
       message: [
-        `Launch needs an Expo account, and this machine is not signed in to one.`,
-        `Why: the launch runs as you — the upload, the store account and the signing all belong to your Expo account — and the launch CLI found no session and no EXPO_TOKEN.`,
-        `How: run "${PROGRAM_PREFIX} login" once on this machine, or set EXPO_TOKEN to a personal access token from https://expo.dev/settings/access-tokens for a machine that cannot sign in interactively.`,
-      ].join('\n'),
+        `The launch was not created, because it needs an Expo account (create-launch exited with code ${result.exitCode}).`,
+        `Why: ${blocker.why} The upload, the store account and the signing all belong to that account.`,
+        `How: ${blocker.how}`,
+        said ? `\nWhat the launch CLI printed:\n${wrapUntrustedAppOutput(said)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
     });
   }
 

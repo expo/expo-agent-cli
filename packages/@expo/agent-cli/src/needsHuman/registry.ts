@@ -64,9 +64,8 @@ export const needsHumanScenarios: NeedsHumanScenario[] = [
     unattendedEnv: ['EXPO_TOKEN'],
     resumable: true,
     tools: ['eas'],
-    // The one stable auth error the EAS CLI prints when it cannot prompt
-    // [observed — eas-cli 22.2.0, `build/user/SessionManager.js`].
-    signatures: [/Either log in with[\s\S]{0,400}EXPO_TOKEN/],
+    // No signature: `easBlocker.ts` asks for this state.
+    signatures: [],
   },
   {
     id: 'expo-login',
@@ -76,7 +75,7 @@ export const needsHumanScenarios: NeedsHumanScenario[] = [
     url: ACCESS_TOKENS_URL,
     unattendedEnv: ['EXPO_TOKEN'],
     resumable: true,
-    tools: ['expo', 'create-launch'],
+    tools: ['expo'],
     signatures: [/\bnot logged in\b/i, /needs? to be (?:logged in|authenticated)/i],
   },
   {
@@ -88,8 +87,8 @@ export const needsHumanScenarios: NeedsHumanScenario[] = [
     url: ACCESS_TOKENS_URL,
     unattendedEnv: ['EXPO_TOKEN'],
     resumable: true,
-    tools: ['eas', 'expo'],
-    // What both CLIs print for a rejected token [observed — eas-cli 27.7.2, expo 58.1.4 whoami].
+    tools: ['expo'],
+    // What the Expo CLI prints for a rejected token [observed — expo 58.1.4 whoami].
     signatures: [/The bearer token is invalid\./],
   },
   {
@@ -251,10 +250,8 @@ export const needsHumanScenarios: NeedsHumanScenario[] = [
   {
     // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
     // An unlinked project. Which account it belongs to is a decision only a person makes, so the
-    // handoff is right (llp/0007 §deploy, F143) — and it is its own row because the EAS CLI's
-    // explanation contains "cannot configure it in non-interactive mode", which the generic prompt
-    // row below read as a question waiting in a terminal. The classifier fills the account in when
-    // the CLI listed exactly one (`src/utils/easFailure.ts`).
+    // handoff is right (llp/0007 §deploy, F143). `easBlocker.ts` asks for this state, and fills the
+    // account in when only one can be meant.
     id: 'eas-project-unlinked',
     code: 'EAS_PROJECT_NOT_LINKED',
     need: 'Link this project to an EAS project — which account it belongs to is yours to choose.',
@@ -266,7 +263,7 @@ export const needsHumanScenarios: NeedsHumanScenario[] = [
     unattendedEnv: [],
     resumable: true,
     tools: ['eas'],
-    signatures: [/EAS project not configured/i],
+    signatures: [],
   },
   {
     id: 'expo-prompt',
