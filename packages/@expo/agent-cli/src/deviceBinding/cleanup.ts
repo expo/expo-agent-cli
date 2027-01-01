@@ -25,8 +25,6 @@ export type Cleanup = {
    * A `delete` has none: its retired record stays until the simulator is gone.
    */
   removedFile?: string;
-  /** Where the record of an idle simulator goes back to when it was used in the meantime. */
-  idleSlot?: string;
 } & (
   | { action: 'forget' | 'shutdown' | 'delete' | 'kill' }
   /** `stopRoot`: where `eas simulator:stop` runs; a deleted worktree's session stops from the caller's. */
@@ -39,8 +37,8 @@ export type CleanupReport = ReleasedDevice & {
   devServerCleanup?: 'not-checked';
 };
 
-/** Why an action did nothing: the device is gone, or a person gave it another name. */
-type Gone = { reason: 'device-gone' | 'renamed'; detail: string | null };
+/** Why an action did nothing: the device is gone, or a person renamed or booted it. */
+type Gone = { reason: 'device-gone' | 'renamed' | 'booted'; detail: string | null };
 
 /** All actions run, even when one fails or acquisition refused after queuing them. */
 export async function runCleanupAsync(
@@ -60,7 +58,6 @@ export async function runCleanupAsync(
     let gone: Gone | null = null;
     try {
       const result = await actAsync(item, tools);
-      if (result.kept) continue;
       report.released = result.ok;
       report.shutDown = result.shutDown ?? (result.ok && item.action !== 'forget');
       if (!result.ok) report.error = result.reason ?? 'device cleanup failed';
@@ -176,7 +173,6 @@ async function actAsync(
   reason: string | null;
   shutDown?: boolean;
   gone?: Gone | null;
-  kept?: boolean;
 }> {
   const { device } = item.binding;
   const { action } = item;
@@ -184,9 +180,8 @@ async function actAsync(
   if (device.backend === 'cloud' && item.action === 'stop-cloud')
     return stopAndWriteBackAsync(item.stopRoot, device.id, tools);
   if (device.backend === 'local-ios' && action === 'delete') {
-    const end = await deleteRetiredAsync(item.binding, tools, item.idleSlot);
-    const { ok, deleted, reason, gone, kept } = end;
-    return { ok, reason, shutDown: deleted, gone: gone && { reason: gone, detail: reason }, kept };
+    const { ok, deleted, reason, gone } = await deleteRetiredAsync(item.binding, tools);
+    return { ok, reason, shutDown: deleted, gone: gone && { reason: gone, detail: reason } };
   }
   if (device.backend === 'local-ios' && action === 'shutdown')
     return shutdownSimulatorAsync(tools, device.udid);

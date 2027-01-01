@@ -55,7 +55,7 @@ export async function bindIosSectionAsync(
     own.device.origin === 'created' &&
     inventory.simulators.some((listed) => listed.udid === deviceIdOf(own.device))
   ) {
-    retireBinding(file, own, tools);
+    retireBinding(file, own, tools.now());
   }
   writeBindingFile(file, created);
   return { binding: created, wasBooted: false, action: 'created' };

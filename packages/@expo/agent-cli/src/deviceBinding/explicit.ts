@@ -166,7 +166,7 @@ export function bindExplicitSection(
   };
   // The reap of this section deletes it.
   const replaced = replacedByExplicit(own, choice);
-  if (replaced) retireBinding(file, replaced, tools);
+  if (replaced) retireBinding(file, replaced, tools.now());
   writeBindingFile(file, binding);
   for (const transferred of choice.transfer) removeBindingFile(transferred);
   return { binding, action: choice.reused ? ('reused' as const) : ('explicit' as const) };

@@ -2,6 +2,8 @@
 // Liveness is a 60 min lease, renewed by use. Nothing else.
 
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 import {
   bindingPathFor,
@@ -36,13 +38,34 @@ export function pastIdleLimit(lastUse: number, now: Date): boolean {
   return now.getTime() - lastUse > IDLE_LIMIT_DAYS * 86_400_000;
 }
 
-/** Only `dev` renews the lease. A boot is a use too, by `start` or by a person. */
+/** CoreSimulator keeps the state of a simulator in this file, so it writes the file at each stop. */
+export function deviceStatePath(udid: string): string {
+  const devices = path.join(os.homedir(), 'Library/Developer/CoreSimulator/Devices');
+  return path.join(devices, udid, 'device.plist');
+}
+
+function lastStateChange(udid: string): number {
+  try {
+    return fs.statSync(deviceStatePath(udid)).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Only `dev` renews the lease, so a run that `start` or a person began is a use too. `simctl` has
+ * the date when a run began, and no date when it ended.
+ */
 export function isIdle(
   binding: Binding,
   listed: { state: string; lastBootedAt: number },
   now: Date
 ): boolean {
-  const lastUse = Math.max(Date.parse(binding.expiresAt), listed.lastBootedAt);
+  const lastUse = Math.max(
+    Date.parse(binding.expiresAt),
+    listed.lastBootedAt,
+    lastStateChange(deviceIdOf(binding.device))
+  );
   return listed.state === 'Shutdown' && pastIdleLimit(lastUse, now);
 }
 

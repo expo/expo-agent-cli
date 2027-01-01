@@ -118,15 +118,14 @@ async function deleteOwnSimulatorAsync(
   const retired = await withRegistryLockAsync(
     async () => {
       const read = readBindingFile(file);
-      if (read.kind !== 'binding' || !sameBinding(read.binding, binding)) return false;
-      retireBinding(file, read.binding, tools);
-      return true;
+      if (read.kind !== 'binding' || !sameBinding(read.binding, binding)) return null;
+      return retireBinding(file, read.binding, tools.now());
     },
     { waitMs: WRITE_LOCK_WAIT_MS, tools }
   );
   clearInspectCache();
   if (!retired) return null;
-  const { ok, deleted, reason } = await deleteRetiredAsync(binding, tools);
+  const { ok, deleted, reason } = await deleteRetiredAsync(retired, tools);
   return {
     ...deviceReport(binding),
     released: ok,

@@ -6,15 +6,7 @@ import path from 'path';
 
 import { firstLine } from '../utils/text';
 import { listSimulatorAsync, shutdownSimulatorAsync } from './ios';
-import { isIdle } from './lease';
-import {
-  readBindingFile,
-  registryDirectory,
-  removeBindingFile,
-  withRegistryLockAsync,
-  WRITE_LOCK_WAIT_MS,
-  writeBindingFile,
-} from './registry';
+import { registryDirectory, removeBindingFile, writeBindingFile } from './registry';
 import { deviceIdOf, deviceNameOf, type Binding, type DeviceTools } from './types';
 
 /** Named by the udid, not by a worktree: every reap finds the record, and no worktree binds it. */
@@ -26,23 +18,17 @@ export function isRetired(file: string, binding: Binding): boolean {
   return file === retiredPathFor(binding);
 }
 
-/** Take a created simulator out of its worktree's slot. Only for a caller under the lock. */
-export function retireBinding(file: string, binding: Binding, tools: DeviceTools): void {
-  if (isRetired(file, binding)) return;
-  writeBindingFile(file, { ...binding, expiresAt: tools.now().toISOString() });
+/**
+ * Take a created simulator out of its worktree's slot. Only for a caller under the lock.
+ *
+ * @param unusedAt when the caller saw that the simulator can go. A later boot is a person's.
+ */
+export function retireBinding(file: string, binding: Binding, unusedAt: Date): Binding {
+  if (isRetired(file, binding)) return binding;
+  const retired = { ...binding, expiresAt: unusedAt.toISOString() };
+  writeBindingFile(file, retired);
   fs.renameSync(file, retiredPathFor(binding));
-}
-
-/** Undo {@link retireBinding}, unless the worktree has a new device in its slot now. */
-async function giveBackAsync(slot: string, binding: Binding, tools: DeviceTools): Promise<void> {
-  await withRegistryLockAsync(
-    async () => {
-      if (readBindingFile(slot).kind !== 'none') return;
-      writeBindingFile(slot, binding);
-      removeBindingFile(retiredPathFor(binding));
-    },
-    { waitMs: WRITE_LOCK_WAIT_MS, tools }
-  );
+  return retired;
 }
 
 /** A process tries each delete once, so a `simctl` that hangs costs one time limit. */
@@ -55,24 +41,20 @@ export function deleteTried(binding: Binding): boolean {
 export interface SimulatorEnd {
   ok: boolean;
   deleted: boolean;
-  /** The idle simulator was used in the meantime, so it went back to its worktree. */
-  kept?: boolean;
   /** Why `ok` is false, or why there was nothing to delete. */
   reason: string | null;
-  /** What `simctl` says of a simulator that was not there to delete. */
-  gone?: 'device-gone' | 'renamed';
+  /** What `simctl` says of a simulator that the CLI must not delete. */
+  gone?: 'device-gone' | 'renamed' | 'booted';
 }
 
 /**
  * Delete a retired simulator, then its record. `simctl` is asked again first: only the recorded
- * udid under the recorded name is deleted. Each failure keeps the record for the next reap.
- *
- * @param idleSlot set when the only reason is the idle limit: the slot that the record came from.
+ * udid under the recorded name is deleted, and only when nobody booted it since it was retired.
+ * Each failure keeps the record for the next reap.
  */
 export async function deleteRetiredAsync(
   binding: Binding,
-  tools: DeviceTools,
-  idleSlot?: string
+  tools: DeviceTools
 ): Promise<SimulatorEnd> {
   const udid = deviceIdOf(binding.device);
   tried.add(udid);
@@ -89,10 +71,8 @@ export async function deleteRetiredAsync(
   if (listing.kind === 'missing') return missing();
   if (listing.name !== deviceNameOf(binding.device))
     return letGo('renamed', `left in place, because its name is now "${listing.name}"`);
-  if (idleSlot && !isIdle(binding, listing, tools.now())) {
-    await giveBackAsync(idleSlot, binding, tools);
-    return { ok: true, deleted: false, reason: null, kept: true };
-  }
+  if (listing.lastBootedAt > Date.parse(binding.expiresAt))
+    return letGo('booted', 'left in place, because it was booted again');
 
   if (listing.state !== 'Shutdown') {
     const stopped = await shutdownSimulatorAsync(tools, udid);

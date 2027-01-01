@@ -2,8 +2,10 @@
 // `e2e/__tests__/device-lifecycle-test.ts` has the runs with no failure.
 import fs from 'fs';
 import { vol } from 'memfs';
+import path from 'path';
 
 import { acquireDeviceAsync, releaseWorktreeDevicesAsync } from '..';
+import { deviceStatePath } from '../lease';
 import { deleteUnusedSimulatorsAsync, reapDevicesAsync } from '../reap';
 import { bindingPathFor, listBindingFiles, readBindingFile } from '../registry';
 import { bindingFor, fakeTools, writeBinding, type FakeTools } from './fakeTools';
@@ -38,6 +40,19 @@ function failing(tools: FakeTools, command: string, result = {}) {
       ? { stdout: '', stderr: `${command} failed`, exitCode: 1, ...result }
       : simctl(args, options);
   return () => (tools.simctl = simctl);
+}
+
+/** What CoreSimulator writes when a simulator stops. */
+function stoppedAt(udid: string, date: Date) {
+  const file = deviceStatePath(udid);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '');
+  fs.utimesSync(file, date, date);
+}
+
+function bootByHand(tools: FakeTools) {
+  const lastBootedAt = new Date(tools.now().getTime() + 1000).toISOString();
+  Object.assign(tools.simulators[0]!, { state: 'Booted', lastBootedAt });
 }
 
 beforeEach(() => {
@@ -95,19 +110,21 @@ it.each([
 );
 
 it.each([
-  ['deletes one', 8, {}, {}, []],
-  ['deletes one whose runtime is gone', 8, { isAvailable: false }, {}, []],
-  ['keeps one that was used later', 6, {}, {}, ['OLD']],
-  ['keeps one that was booted later', 8, { lastBootedAt: '2026-10-07T10:00:00Z' }, {}, ['OLD']],
-  ['keeps one whose boot date is unclear', 8, { lastBootedAt: 'yesterday at noon' }, {}, ['OLD']],
-  ['only shuts down one that runs', 8, { state: 'Booted' }, {}, ['OLD']],
-  ['keeps one that the user named', 8, {}, { origin: 'explicit' as const }, ['OLD']],
+  ['deletes one', 8, 8, {}, {}, []],
+  ['deletes one whose runtime is gone', 8, 8, { isAvailable: false }, {}, []],
+  ['keeps one that was used later', 6, 8, {}, {}, ['OLD']],
+  ['keeps one that was booted later', 8, 8, { lastBootedAt: '2026-10-07T10:00:00Z' }, {}, ['OLD']],
+  ['keeps one that ran for 8 days and then stopped', 8, 0, {}, {}, ['OLD']],
+  ['keeps one whose boot date is unclear', 8, 8, { lastBootedAt: 'at noon' }, {}, ['OLD']],
+  ['only shuts down one that runs', 8, 8, { state: 'Booted' }, {}, ['OLD']],
+  ['keeps one that the user named', 8, 8, {}, { origin: 'explicit' as const }, ['OLD']],
 ])(
   "the 7 day limit of another worktree's idle simulator: %s",
-  async (_case, days, listed, binding, left) => {
+  async (_case, days, stoppedDays, listed, binding, left) => {
     const stderr = vi.spyOn(console, 'error');
     // A second idle simulator, because the CLI asks `simctl` only when one record is past the limit.
     const tools = fakeTools({ simulators: [sim(listed), sim({ udid: 'IDLE' })] });
+    stoppedAt('OLD', new Date(tools.now().getTime() - stoppedDays * DAY_MS));
     writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', { ...idle(tools, days), ...binding }));
     writeBinding(slot(THIRD), bindingFor(THIRD, 'IDLE', idle(tools, 8)));
 
@@ -126,25 +143,36 @@ it.each([
 
 it('keeps an idle simulator that a person boots while the CLI deletes another one', async () => {
   const tools = fakeTools({ simulators: [sim(), sim({ udid: 'IDLE' })] });
-  const slots = { OLD: slot(OTHER), IDLE: slot(THIRD) };
-  const bindings = {
-    OLD: bindingFor(OTHER, 'OLD', idle(tools, 8)),
-    IDLE: bindingFor(THIRD, 'IDLE', idle(tools, 8)),
-  };
-  for (const udid of ['OLD', 'IDLE'] as const) writeBinding(slots[udid], bindings[udid]);
+  writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', idle(tools, 8)));
+  writeBinding(slot(THIRD), bindingFor(THIRD, 'IDLE', idle(tools, 8)));
   const { simctl } = tools;
   tools.simctl = async (args, options) => {
     const result = await simctl(args, options);
-    if (args[0] === 'delete') tools.simulators[0]!.state = 'Booted';
+    if (args[0] === 'delete') bootByHand(tools);
     return result;
   };
 
   await deleteUnusedSimulatorsAsync(ROOT, { tools });
 
   expect(tools.simulators).toMatchObject([{ state: 'Booted' }]);
-  const left = tools.simulators[0]!.udid as 'OLD' | 'IDLE';
-  expect(listBindingFiles('ios', 'local-ios')).toEqual([slots[left]]);
-  expect(readBindingFile(slots[left])).toEqual({ kind: 'binding', binding: bindings[left] });
+  expect(listBindingFiles('ios', 'local-ios')).toEqual([]);
+});
+
+it('after a failed delete, a later reap keeps a simulator that a person booted since', async () => {
+  const tools = fakeTools({ simulators: [sim()] });
+  writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', idle(tools, 8)));
+  const restore = failing(tools, 'delete');
+  await deleteUnusedSimulatorsAsync(ROOT, { tools });
+  restore();
+  bootByHand(tools);
+
+  vi.resetModules();
+  const nextRun = await import('../reap');
+  const { reports } = await nextRun.reapDevicesAsync(ROOT, { tools });
+
+  expect(reports).toMatchObject([{ id: 'OLD', released: true, shutDown: false, reason: 'booted' }]);
+  expect(tools.simulators).toMatchObject([{ udid: 'OLD', state: 'Booted' }]);
+  expect(listBindingFiles('ios', 'local-ios')).toEqual([]);
 });
 
 it.each([

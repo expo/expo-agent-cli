@@ -1,9 +1,14 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Release
 // Two worktrees share one machine registry and simctl, through the published bin.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
+import { parseSimulators } from '../../src/device/simulators';
 import { createdSimulatorName } from '../../src/deviceBinding/choose';
+import { parseNewestIosRuntime } from '../../src/deviceBinding/ios';
+import { deviceStatePath } from '../../src/deviceBinding/lease';
 import { digestOf } from '../../src/devLock/address';
 import { canonicalizeExistingPath as canonicalRoot } from '../../src/utils/dir';
 import type { Binding } from '../../src/deviceBinding/types';
@@ -357,4 +362,90 @@ describe('device lifecycle across two worktrees', () => {
       ).toEqual([roots.busy, roots.idle].sort());
     }
   );
+
+  // @ref llp/0035-one-device-per-worktree.rfc.md §Retire
+  // No stub here: this proves what the real `simctl` does. It makes simulators and deletes them, so
+  // a developer's Mac runs it only with the variable.
+  const realSimctl =
+    process.platform === 'darwin' && !!(process.env.CI || process.env.AGENT_CLI_LIVE_SIMCTL);
+  describe.skipIf(!realSimctl)('with the real simctl', () => {
+    const made: string[] = [];
+    const simctl = (...args: string[]) =>
+      execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' }).trim();
+    const listed = (udid: string) =>
+      parseSimulators(simctl('list', 'devices', '-j'))!.find((each) => each.udid === udid);
+
+    afterEach(() => {
+      for (const udid of made.splice(0)) if (listed(udid)) simctl('delete', udid);
+    });
+
+    /** A real simulator that `dev` made for `root`, as its record says. */
+    function makeSimulator(name: string, root: string, expiresIn: number): string {
+      const { identifier, deviceType } = parseNewestIosRuntime(simctl('list', 'runtimes', '-j'))!;
+      const udid = simctl('create', name, deviceType, identifier);
+      made.push(udid);
+      fs.mkdirSync(root, { recursive: true });
+      writeCreatedBinding({ udid, name, root, expiresIn });
+      return udid;
+    }
+
+    const runAsync = (projectRoot: string, args: string[]) =>
+      executeAgentCliAsync(projectRoot, args, {
+        env: { __UNSAFE_EXPO_HOME_DIRECTORY: expoHome, AGENT_CLI_NO_DEVICE: '0' },
+        reject: false,
+      });
+
+    it('dev:stop --release deletes a booted simulator, and keeps one that a person renamed', async () => {
+      const root = canonicalRoot(await setupFixtureAsync('go-app'));
+      const releaseAsync = async () =>
+        JSON.parse((await runAsync(root, ['dev:stop', '--release', '--json'])).stdout).devices;
+
+      const booted = makeSimulator('agent-cli 00000001', root, 3_600_000);
+      simctl('boot', booted);
+      expect(await releaseAsync()).toMatchObject([{ released: true, shutDown: true }]);
+      expect(listed(booted)).toBeUndefined();
+
+      const renamed = makeSimulator('agent-cli 00000002', root, 3_600_000);
+      simctl('rename', renamed, 'My demo phone');
+      expect(await releaseAsync()).toMatchObject([{ released: true, shutDown: false }]);
+      expect(listed(renamed)).toMatchObject({ name: 'My demo phone' });
+    }, 300_000);
+
+    // @ref llp/0035-one-device-per-worktree.rfc.md §Idle limit
+    it('dev --ios deletes an idle simulator, and keeps one that stopped today', async () => {
+      const age = -8 * 24 * 3_600_000;
+      const date = new Date(Date.now() + age);
+      const [idle, used] = ['agent-cli 00000003', 'agent-cli 00000004'].map((name) => {
+        const udid = makeSimulator(name, path.join(canonicalRoot(machine), name), age);
+        fs.utimesSync(deviceStatePath(udid), date, date);
+        return udid;
+      }) as [string, string];
+      // The limit reads these two dates, and no Apple document names them.
+      const second = 1000;
+      const boot = Date.now() - second;
+      simctl('boot', used);
+      expect(listed(used)!.lastBootedAt).toBeGreaterThan(boot);
+      const stop = Date.now() - second;
+      simctl('shutdown', used);
+      expect(fs.statSync(deviceStatePath(used)).mtimeMs).toBeGreaterThan(stop);
+
+      // A taken port stops `dev` after the deletes, and before it makes a simulator of its own.
+      const server = net.createServer().listen(0);
+      await new Promise((resolve) => server.once('listening', resolve));
+      const { port } = server.address() as net.AddressInfo;
+      const { stderr } = await runAsync(await setupFixtureAsync('go-app'), [
+        'dev',
+        '--ios',
+        '--no-open',
+        '--port',
+        String(port),
+      ]);
+      server.close();
+
+      expect(stderr).toContain('Deleted simulator agent-cli 00000003: ');
+      expect(listed(idle)).toBeUndefined();
+      expect(listed(used)).toMatchObject({ state: 'Shutdown' });
+      expect(bindings()).toMatchObject([{ device: { udid: used } }]);
+    }, 300_000);
+  });
 });
