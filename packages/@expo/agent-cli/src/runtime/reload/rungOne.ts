@@ -396,8 +396,7 @@ export async function prepareRungOneAsync(
     probe.targets,
     targetSelection,
     projectRoot,
-    devServerUrl,
-    left()
+    { timeoutMs: left() }
   );
   if (
     preflight &&

@@ -155,7 +155,7 @@ describe('classifyTargets on the Android device bound to this worktree', () => {
 
   it.each([
     {
-      name: 'holds the target of a shared model when adb reverse was not read',
+      name: 'holds the target of a shared model when the bound device did not say what it runs',
       androidDevices: [bound, twin],
       undetermined: [android],
     },

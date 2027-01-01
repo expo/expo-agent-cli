@@ -12,6 +12,7 @@ import path from 'path';
 import { readDevServerLockAsync } from '../devLock';
 import { childStartsSessionSync } from '../dev/detachEasProgress';
 import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
+import { otherOwnerAsync } from '../dev/devPorts';
 import { acceptsConnectionAsync } from '../dev/portListener';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
 import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
@@ -476,7 +477,9 @@ export async function collectStatusReportAsync(
       bindings,
       devServer: report.devServer,
       state,
-      acceptsConnectionAsync,
+      isPortHeldAsync: async (port) =>
+        (await acceptsConnectionAsync(port)) ||
+        (await otherOwnerAsync(projectRoot, port, { runOnly: true })) != null,
     });
     // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend — where `dev` would put
     // the app, read once: the plan reports it, and a device on EAS needs no local binding.

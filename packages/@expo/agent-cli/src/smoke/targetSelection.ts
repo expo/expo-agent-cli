@@ -79,7 +79,6 @@ export function buildSmokeTargetSelection(
       const resolved = await resolveTargetSelectionAsync({
         ...(await scope()),
         targets,
-        devServerUrl,
       });
       observed = {
         targets,

@@ -196,7 +196,7 @@ export function parseDetachedChildPid(lines: readonly string[]): number | null {
 }
 
 /** The `Dev server:` row of the plan table: `port 8082, because 8081 is taken.` */
-const PLAN_PORT_ROW = /^\s*Dev server:\s+port (\d+)(?:, because (\d+) is taken)?/;
+const PLAN_PORT_ROW = /^\s*Dev server:\s+port (\d+)(?:, because (\d+) is )?/;
 
 /**
  * The port the child's plan gave its dev server, and the busy port the plan moved it from.

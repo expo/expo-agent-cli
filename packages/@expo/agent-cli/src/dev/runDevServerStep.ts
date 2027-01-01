@@ -20,12 +20,8 @@ import { buildsBeforeServing, resolveBuildPlatform, withPortArg } from './forwar
 import { recordLastDevRequest } from './lastRequest';
 import { prepareBuildLog } from './logFile';
 import { easRunLifecycle, type SessionBuild } from './openAppEas';
-import {
-  defaultMetroPort,
-  detectPortCollision,
-  findFreePortAsync,
-  type PortCollision,
-} from './portCollision';
+import { findOpenPortAsync, takeOpenPortAsync } from './devPorts';
+import { defaultMetroPort, detectPortCollision, type PortCollision } from './portCollision';
 import {
   easOpenPlatform,
   localOpenPlatform,
@@ -82,7 +78,7 @@ export class DevServerStepRunner {
 
     const { options } = this;
     if (options.port != null) {
-      throw await portDemandedError(options.port, options);
+      throw await portDemandedError(this.projectRoot, options.port, options);
     }
     const askedPort = readPortArg(args) ?? defaultMetroPort();
     scope.steps.assertNotInterrupted();
@@ -90,11 +86,18 @@ export class DevServerStepRunner {
     // Once opening starts, the run can release its lock when the open and server both end.
     const retry = this.openAttempted
       ? null
-      : await retryOnFreePortAsync(collision, args, this.plan.devServerPort, runAttempt);
+      : await retryOnFreePortAsync(
+          this.projectRoot,
+          collision,
+          args,
+          this.plan.devServerPort,
+          runAttempt
+        );
     const last = retry ?? first;
     if (portCollisionIn(this.projectRoot, last) != null) {
       planEvent('start_plan_step_exit', { id: step.id, code: last.result.exitCode });
       throw await portTakenAfterRetryError({
+        projectRoot: this.projectRoot,
         step,
         args: last.args,
         askedPort,
@@ -204,13 +207,14 @@ function portCollisionIn(
 }
 
 async function retryOnFreePortAsync(
+  projectRoot: string,
   collision: PortCollision,
   args: string[],
   planned: StartPlan['devServerPort'],
   runAttempt: (stepArgs: string[]) => Promise<DevServerAttempt>
 ): Promise<DevServerAttempt | null> {
   const asked = planned?.port ?? collision.requestedPort ?? defaultMetroPort();
-  const free = await findFreePortAsync(collision.offeredPort ?? asked + 1);
+  const free = await takeOpenPortAsync(projectRoot, collision.offeredPort ?? asked + 1);
   const busy = planned?.port ?? collision.requestedPort;
 
   devEvent('start_plan_port_retry', {
@@ -232,6 +236,7 @@ async function retryOnFreePortAsync(
 
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 async function portTakenAfterRetryError(stop: {
+  projectRoot: string;
   step: PlanStep;
   args: string[];
   askedPort: number;
@@ -247,7 +252,7 @@ async function portTakenAfterRetryError(stop: {
   const taken = movedTo ?? askedPort;
   const [listener, free, answersAsDevServer] = await Promise.all([
     findPortListenerAsync(taken),
-    findFreePortAsync(taken + 1),
+    findOpenPortAsync(stop.projectRoot, taken + 1),
     isExpoDevServerAsync(taken),
   ]);
   const holder = listener

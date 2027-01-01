@@ -184,3 +184,16 @@ describe.each(['local-ios', 'local-android'] as const)('an app on %s', (backend)
     expect(JSON.stringify(report.followups)).not.toContain('/gone');
   });
 });
+
+// @ref llp/0035-one-device-per-worktree.rfc.md §Readers. Nothing said before the reload where it runs.
+it.concurrent.each([0, 1_000])(
+  'runtime:reload does not pass an app with no view that attaches beside a twin after %i ms',
+  async (loadMs) => {
+    const globals = appWith(() => [logBoxRoot]);
+    await using app = await deviceAppAsync('local-android', { twin: true, loadMs, globals });
+    const result = await app.runAsync('runtime:reload', '--method', 'device');
+
+    expect(result.exitCode, result.all).toBe(22);
+    expect(JSON.parse(result.stdout)).toMatchObject({ routeShown: false, screen: null });
+  }
+);

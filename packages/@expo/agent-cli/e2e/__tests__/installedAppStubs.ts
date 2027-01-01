@@ -129,6 +129,11 @@ export async function androidBindingFixture(projectRoot: string, serial: string)
   return file;
 }
 
+/** What the apps on one stub Android device wrote to its log. */
+export function stubDeviceLogPath(root: string, serial: string): string {
+  return path.join(root, `.adb-log-${serial}`);
+}
+
 /** The serials the stub `emulator` instances of a fixture are up under, one per line. */
 export function stubEmulatorStatePath(root: string): string {
   return path.join(root, '.stub-emulators');
@@ -206,10 +211,8 @@ export async function killBoundEmulatorsAsync(home: string): Promise<void> {
  * archive, e.g. one whose `app.fingerprint` is not the JSON `expo-constants` writes. `STUB_ADB_NO_DD=1` fails `stat`, the way a device
  * without the tools does, and `pull` then copies the fixture to the path asked for.
  * `STUB_ADB_HANG_READ=<file>` makes `exec-out` write its pid there and never exit.
- * `shell pidof` answers that no app is running, or prints the pid in `STUB_ADB_PIDOF`, or with `STUB_ADB_PIDOF_BROKEN` writes to stderr and exits 127; `shell am force-stop` exits 0.
- * `STUB_ADB_REVERSE={"<serial>": <port>}` makes `-s <serial> reverse --list` list that port, in the
- * `<serial> tcp:<port> tcp:<port>` shape of eas-cli's androidLocalEgress test fixture. A
- * `reverse tcp:<port> tcp:<port>` the stub accepts is listed from then on, as on a device.
+ * `logcat -d -s ReactNativeJS:I` prints {@link stubDeviceLogPath}.
+ * `shell pidof` answers that no app is running, or prints the pid in `STUB_ADB_PIDOF` (`STUB_ADB_PIDOF_ON=<serial>`: on that device only), or with `STUB_ADB_PIDOF_BROKEN` writes to stderr and exits 127; `shell am force-stop` exits 0.
  *
  * A stub run that throws, its own record write included, exits 70 and leaves its args and stack
  * in `failures()`, so a call missing from `calls()` says why.
@@ -255,19 +258,15 @@ export async function installStubAdbAsync(
       `  process.stdout.write(process.env.STUB_ADB_CRASH_BUFFER);`,
       `  process.exit(0);`,
       `}`,
+      `if (args[2] === 'logcat' && args.slice(3).join(' ') === '-d -s ReactNativeJS:I') {`,
+      `  const log = ${JSON.stringify(stubDeviceLogPath(root, ''))} + args[1];`,
+      `  if (fs.existsSync(log)) process.stdout.write(fs.readFileSync(log));`,
+      `  process.exit(serials.includes(args[1]) ? 0 : 1);`,
+      `}`,
       `if (args[2] === 'get-state') {`,
       `  if (!serials.includes(args[1])) { process.stderr.write("error: device '" + args[1] + "' not found\\n"); process.exit(1); }`,
       `  if (process.env.STUB_ADB_OFFLINE === args[1]) { process.stderr.write('error: device offline\\n'); process.exit(1); }`,
       `  process.stdout.write('device\\n');`,
-      `  process.exit(0);`,
-      `}`,
-      `const reversed = ${JSON.stringify(path.join(root, '.adb-reversed.jsonl'))};`,
-      `if (args[2] === 'reverse' && args[3] === '--list') {`,
-      `  if (process.env.STUB_ADB_REVERSE_FAIL) process.exit(1);`,
-      `  const lines = fs.existsSync(reversed) ? fs.readFileSync(reversed, 'utf8').split('\\n') : [];`,
-      `  const ports = lines.filter(Boolean).map((line) => JSON.parse(line)).filter(([serial]) => serial === args[1]).map(([, port]) => port);`,
-      `  ports.push(JSON.parse(process.env.STUB_ADB_REVERSE || '{}')[args[1]]);`,
-      `  for (const port of new Set(ports.filter(Boolean))) process.stdout.write(args[1] + ' tcp:' + port + ' tcp:' + port + '\\n');`,
       `  process.exit(0);`,
       `}`,
       `if (args[2] === 'install' && args[3] === '-r') {`,
@@ -301,9 +300,7 @@ export async function installStubAdbAsync(
       `  process.exit(0);`,
       `}`,
       `if (args[2] === 'reverse' && /^tcp:[0-9]+$/.test(args[3]) && args[3] === args[4]) {`,
-      `  if (!serials.includes(args[1])) process.exit(1);`,
-      `  fs.appendFileSync(reversed, JSON.stringify([args[1], Number(args[3].slice(4))]) + '\\n');`,
-      `  process.exit(0);`,
+      `  process.exit(serials.includes(args[1]) ? 0 : 1);`,
       `}`,
       `if (args[2] === 'shell' && args[3] === 'am' && args[4] === 'start' && args.includes('-d')) {`,
       `  if (process.env.STUB_ADB_START_FAILS_AFTER_STOP && fs.readFileSync(${JSON.stringify(recordPath)}, 'utf8').includes('force-stop')) process.exit(1);`,
@@ -311,6 +308,7 @@ export async function installStubAdbAsync(
       `}`,
       `if (args[2] === 'shell' && args[3] === 'pidof') {`,
       `  if (process.env.STUB_ADB_PIDOF_BROKEN) { process.stderr.write('/system/bin/sh: pidof: inaccessible or not found\\n'); process.exit(127); }`,
+      `  if (process.env.STUB_ADB_PIDOF_ON && process.env.STUB_ADB_PIDOF_ON !== args[1]) process.exit(1);`,
       `  if (process.env.STUB_ADB_PIDOF) { process.stdout.write(process.env.STUB_ADB_PIDOF + '\\n'); process.exit(0); }`,
       `  process.exit(1);`,
       `}`,

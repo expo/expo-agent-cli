@@ -14,6 +14,8 @@ import {
   describeSkippedApps,
   describeSelectedDevice,
   androidModelTwins,
+  androidAppKey,
+  type AndroidPlacement,
   type DeviceInventory,
   type ClassifiedTargets,
   type TargetSelection,
@@ -191,12 +193,7 @@ export function emptyScopeError(
 ): CommandError {
   const twins = androidModelTwins(targetSelection, deviceInventory);
   if (twins && classifiedTargets.undetermined.length > 0) {
-    return androidTwinsError(
-      devServerUrl,
-      twins,
-      deviceInventory.androidReverse,
-      classifiedTargets
-    );
+    return androidTwinsError(devServerUrl, twins, classifiedTargets, deviceInventory);
   }
   const platform = targetSelection.platform?.value;
   const cloud = targetSelection.device?.backend === 'cloud';
@@ -302,56 +299,50 @@ function noAppOnPlatformError(
 }
 
 /**
- * Two attached Android devices share the bound device's model, and `adb reverse` does not show
- * that only the bound one forwards this dev server's port.
+ * Two attached Android devices share the bound device's model, and nothing shows which target is
+ * the bound one's: both have an app here that cannot say where it runs, or the app or `adb` gave no
+ * answer.
  *
  * @ref llp/0035-one-device-per-worktree.rfc.md §Readers
  */
 function androidTwinsError(
   devServerUrl: string,
-  { serial, model, twins }: NonNullable<ReturnType<typeof androidModelTwins>>,
-  reverse: DeviceInventory['androidReverse'],
-  classifiedTargets: ClassifiedTargets
+  { serial, model, others }: NonNullable<ReturnType<typeof androidModelTwins>>,
+  { undetermined, otherPlatform, skipped }: ClassifiedTargets,
+  { androidPlacements }: DeviceInventory
 ): CommandError {
-  const others = twins.filter((twin) => twin !== serial);
-  const port = reverse?.port ?? new URL(devServerUrl).port;
-  const forwarded =
-    reverse == null
-      ? '"adb reverse --list" could not be read on each of them'
-      : reverse.serials.length === 0
-        ? `none of them reverses tcp:${port}`
-        : `${reverse.serials.join(' and ')} reverse${reverse.serials.length === 1 ? 's' : ''} tcp:${port}`;
+  const placedAs = (placement: AndroidPlacement) =>
+    undetermined.find((target) => androidPlacements[androidAppKey(target)] === placement);
+  const shared = placedAs('either');
+  const silent = placedAs('app-silent');
+  const { appId } = shared ?? silent ?? undetermined[0]!;
+  const detach = `detach ${others.map((other) => `"${other}"`).join(' and ')}`;
+  const [why, how] = shared
+    ? [
+        `more than one of them has ${appId} open on this dev server`,
+        `close the app on the other device with ${others.map((other) => `"adb -s ${other} shell am force-stop ${appId}"`).join(' or ')}, then run this command again.`,
+      ]
+    : silent
+      ? [
+          `${appId} did not say which one it is on`,
+          `run this command again when the app has loaded, or ${detach}.`,
+        ]
+      : [
+          `"adb -s ${serial}" did not say whether ${serial} runs it`,
+          `run this command again once "adb -s ${serial} logcat -d" and "adb -s ${serial} shell pidof ${appId}" work, or ${detach}.`,
+        ];
   const error = new CommandError(
     'NO_APP_CONNECTED',
     [
       `No app connected to the Expo dev server at ${devServerUrl} could be shown to be on the Android device ${serial}, the device bound to this worktree.`,
-      `Why: an Android app names its device by model only, and ${twins.length} attached devices have the model ${model} (${twins.join(', ')}). Of these, ${forwarded}, so the port does not single out ${serial}.`,
-      twinsHow(serial, others, reverse, port),
+      `Why: an Android app names its device by model only, ${others.length + 1} attached devices have the model ${model} (${[serial, ...others].join(', ')}), and ${why}.`,
+      `How: ${how}`,
     ].join('\n')
   );
   return withData(error, {
     devServerUrl,
     devServerReachable: true,
-    debuggerTargets:
-      classifiedTargets.undetermined.length +
-      classifiedTargets.otherPlatform.length +
-      classifiedTargets.skipped.length,
+    debuggerTargets: undetermined.length + otherPlatform.length + skipped.length,
     platform: 'android',
   });
-}
-
-function twinsHow(
-  serial: string,
-  others: string[],
-  reverse: DeviceInventory['androidReverse'],
-  port: string | number
-): string {
-  if (reverse == null) {
-    return 'How: run this command again once "adb reverse --list" works on each of them.';
-  }
-  const forwarding = others.filter((other) => reverse.serials.includes(other));
-  if (forwarding.length === 0) {
-    return `How: detach ${others.map((other) => `"${other}"`).join(' or ')}, or reverse the port on ${serial} with "adb -s ${serial} reverse tcp:${port} tcp:${port}", then run this command again.`;
-  }
-  return `How: remove a forward the other device keeps with ${forwarding.map((other) => `"adb -s ${other} reverse --remove tcp:${port}"`).join(' or ')}, or detach that device, then run this command again.`;
 }

@@ -188,8 +188,10 @@ export interface StartPlan {
 /**
  * Where the plan's dev server listens.
  *
- * - `picked`: `dev` picked a free port; `movedFrom` is the busy port it moved off, or null.
- * - `named`: the caller named the port; `taken` is true when it could not be bound.
+ * - `picked`: `dev` picked the port; `movedFrom` is the port it wanted and could not have, or null.
+ *   `keptFor` names the other worktree that has that port, when one does.
+ * - `named`: the caller named the port; `taken` is true when it could not be bound, or when
+ *   the run of another worktree has it.
  * - `running`: this project's dev server already holds its lock on `port`, so the run stops before
  *   any step; `phase` is `building` or `finishing` when the lock says so, else `serving` when its `/status`
  *   answers for this project, else `starting`. `rebuild` says whether the plan must build beside a
@@ -199,7 +201,7 @@ export type DevServerPort = {
   port: number;
   movedFrom: number | null;
 } & (
-  | { state: 'picked' }
+  | { state: 'picked'; keptFor?: string }
   | { state: 'named'; taken: boolean }
   | { state: 'running'; phase: RunningDevServerPhase; rebuild: RebuildNeed }
 );

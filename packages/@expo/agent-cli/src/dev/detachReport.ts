@@ -10,6 +10,8 @@ import { smokeCommand } from '../smoke/suggest';
 import { parseDetachedChildPort } from './childVerdict';
 import type { DevAppReport } from './waitForDevApp';
 import { readDetachedLogSync, type DetachedLogRead } from './logFile';
+import { otherOwnerAsync } from './devPorts';
+import { keptForText } from './portCollision';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -19,6 +21,8 @@ export interface PortMove {
   from: number;
   /** The port the lock names. */
   to: number;
+  /** The other worktree that has the port `from`, or null. */
+  keptFor: string | null;
 }
 
 /**
@@ -85,7 +89,7 @@ export interface DetachedRun {
 /** The plan is printed before the build output, so a tail can miss it. */
 export const WHOLE_LOG = Number.MAX_SAFE_INTEGER;
 
-export function reportDetached(
+export async function reportDetachedAsync(
   projectRoot: string,
   options: DevOptions,
   {
@@ -118,7 +122,7 @@ export function reportDetached(
     /** Reuse the caller’s full log read to avoid reading compiler output twice. */
     log?: DetachedLogRead | null;
   }
-): DetachedRun {
+): Promise<DetachedRun> {
   const report: DevDetachResultJson = {
     url: lock.url,
     port: lock.port,
@@ -129,7 +133,7 @@ export function reportDetached(
     projectRootMatched,
     alreadyRunning,
     phase: lock.phase === 'building' ? 'building' : 'serving',
-    portMoved: alreadyRunning ? null : plannedPortMove(log, lock),
+    portMoved: alreadyRunning ? null : await plannedPortMoveAsync(projectRoot, log, lock),
     tunnelUrl,
     device,
     eas,
@@ -170,13 +174,18 @@ export function reportDetached(
  * The move between the port the caller expected and the port the lock names. A retry after the
  * plan moves the lock again, and the comparison still starts from what the caller expected.
  */
-function plannedPortMove(log: DetachedLogRead | null, lock: DevServerLockInfo): PortMove | null {
+async function plannedPortMoveAsync(
+  projectRoot: string,
+  log: DetachedLogRead | null,
+  lock: DevServerLockInfo
+): Promise<PortMove | null> {
   const planned = log == null ? null : parseDetachedChildPort(log.lines);
   if (planned == null) {
     return null;
   }
-  const expected = planned.movedFrom ?? planned.port;
-  return lock.port === expected ? null : { from: expected, to: lock.port };
+  const from = planned.movedFrom ?? planned.port;
+  if (lock.port === from) return null;
+  return { from, to: lock.port, keptFor: await otherOwnerAsync(projectRoot, from) };
 }
 
 function printHumanReport(report: DevDetachResultJson, platform: PlanPlatform): void {
@@ -190,8 +199,9 @@ function printHumanReport(report: DevDetachResultJson, platform: PlanPlatform): 
         : ' · detached';
   const lines = [`${label('Dev server')}${report.url}${where}`, `${label('Process')}${report.pid}`];
   if (report.portMoved) {
+    const { from, to, keptFor } = report.portMoved;
     lines.push(
-      `${label('Port')}moved · ${report.portMoved.from} was busy, so it took ${report.portMoved.to}`
+      `${label('Port')}moved · ${from} ${keptFor == null ? 'was busy' : `is ${keptForText(keptFor)}`}, so it took ${to}`
     );
   }
   if (report.logFile) {

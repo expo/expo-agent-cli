@@ -22,7 +22,7 @@ import {
 import { followsBuild, waitForDetachedStartupAsync } from './detachLockWait';
 import {
   detachEas,
-  reportDetached,
+  reportDetachedAsync,
   WHOLE_LOG,
   type DetachedRun,
   type DetachEas,
@@ -278,7 +278,7 @@ async function reportBuildingRunAsync(
   alreadyRunning: boolean
 ): Promise<DetachedRun> {
   const { projectRoot, options, startedAt, print } = context;
-  return reportDetached(projectRoot, options, {
+  return reportDetachedAsync(projectRoot, options, {
     lock,
     alreadyRunning,
     app: null,
@@ -355,7 +355,7 @@ async function reuseRunningAsync(
       return reuseGoneError(context, lock);
     },
   });
-  return reportDetached(projectRoot, options, {
+  return reportDetachedAsync(projectRoot, options, {
     lock,
     alreadyRunning: true,
     app,
@@ -639,7 +639,7 @@ async function reportNamedChildAsync(
     serverGoneAsync: async (gone) => childGoneErrorAsync(context, lock, child, eas, gone),
   });
 
-  return reportDetached(projectRoot, options, {
+  return reportDetachedAsync(projectRoot, options, {
     lock,
     alreadyRunning: false,
     app,

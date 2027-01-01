@@ -22,7 +22,7 @@ import { runDevServerAsync, type DevServerRun } from '../../start/startAsync';
 import { runExpoAsync, spawnExpoAsync } from '../../utils/expoCli';
 import { isInteractive } from '../../utils/interactive';
 import { devAsync } from '../devAsync';
-import { findFreePortAsync, resolvePlannedPortAsync } from '../portCollision';
+import { findFreePortAsync, isPortBindableAsync } from '../portCollision';
 import { readDevRunRecord, writeDevRunRecord } from '../../devLock/runRecord';
 import { reserveDevServerLockAsync } from '../../devLock/server';
 import { findPortListenerAsync, findPortListenersAsync } from '../portListener';
@@ -38,18 +38,11 @@ import { createProjectState } from '../../project/__tests__/projectStateFixture'
 
 vi.mock('../../log');
 // The machine running the tests may have its own Metro on 8081.
-vi.mock('../portCollision', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../portCollision')>();
-  return {
-    ...actual,
-    resolvePlannedPortAsync: vi.fn(async (requested: number | null) => ({
-      port: requested ?? 8081,
-      movedFrom: null,
-      bindable: true,
-    })),
-    findFreePortAsync: vi.fn(actual.findFreePortAsync),
-  };
-});
+vi.mock('../portCollision', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../portCollision')>()),
+  isPortBindableAsync: vi.fn(async () => true),
+  findFreePortAsync: vi.fn(async (from: number) => from),
+}));
 vi.mock('../../needsHuman/easProject', () => ({ assertEasProjectConfiguredAsync: vi.fn() }));
 vi.mock('../openAppEas', () => ({
   easRunLifecycle: vi.fn(),
@@ -404,11 +397,7 @@ describe(devAsync, () => {
         if (signal !== 0) live.delete(pid);
         return true;
       });
-      vi.mocked(resolvePlannedPortAsync).mockResolvedValueOnce({
-        port: 8081,
-        movedFrom: null,
-        bindable: false,
-      });
+      vi.mocked(isPortBindableAsync).mockResolvedValueOnce(false);
 
       const failure = await failureOf(['--ios', '--port', '8081']);
 
@@ -440,7 +429,7 @@ describe(devAsync, () => {
       await expect(devAsync(projectRoot, resolveDevOptions(argv))).rejects.toMatchObject(error);
 
       for (const fn of [
-        resolvePlannedPortAsync,
+        findFreePortAsync,
         acquireDeviceAsync,
         runExpoAsync,
         runDevServerAsync,
@@ -564,7 +553,12 @@ describe(devAsync, () => {
     /** No free port to move to, and `command` holds 8081. */
     function mockNoFreePortHeldBy(command: string) {
       mockProjectState();
-      vi.mocked(findFreePortAsync).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      // The plan, then the retry under the lock and without it, and the port that the error suggests.
+      vi.mocked(findFreePortAsync)
+        .mockResolvedValueOnce(8081)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
       vi.mocked(findPortListenerAsync).mockResolvedValueOnce({ pid: 4242, command });
       vi.mocked(runDevServerAsync).mockResolvedValue(portTakenOn(8081));
     }
@@ -814,11 +808,7 @@ describe('EAS session lifecycle of the dev-server step', () => {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a retry after the open
   // started would serve without the lock.
   it(`makes no busy-port retry after its EAS open started`, async () => {
-    vi.mocked(resolvePlannedPortAsync).mockResolvedValueOnce({
-      port: 8180,
-      movedFrom: null,
-      bindable: true,
-    });
+    vi.mocked(findFreePortAsync).mockResolvedValueOnce(8180);
     vi.mocked(runDevServerAsync).mockImplementationOnce(async (_root, _args, opts) => {
       opts?.onDevServer?.({ url: 'http://127.0.0.1:8180', port: 8180 });
       return portTakenOn(8180);

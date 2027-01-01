@@ -7,7 +7,7 @@ import path from 'node:path';
 import { devClientConnectUrl } from '../../src/navigate/connectUrl';
 import { makeTarget } from '../../src/runtime/__tests__/targetSelectionFixtures';
 import { EXPO_GO_APP_ID } from '../../src/runtime/appId';
-import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
+import { appOnDevice, appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import {
   installStubEasAsync,
   stubEasArgs,
@@ -15,17 +15,18 @@ import {
   writeCloudSessionFileAsync,
 } from '../stubEas';
 import { executeAgentCliAsync, expoHomeOf, holdDevLockAsync, setupFixtureAsync } from '../utils';
-import { startStubDevServerAsync } from '../stubDevServer';
+import { NO_ANSWER, startStubDevServerAsync } from '../stubDevServer';
 import {
   bindingFixture,
   BOOTED_SIMULATOR,
+  EMULATOR_SERIAL,
   installStubAdbAsync,
   installStubXcrunAsync,
-  EMULATOR_SERIAL,
   stubEmulatorStatePath,
 } from './installedAppStubs';
 
 const APP_ID = 'com.example.demo';
+const TWIN_SERIAL = 'emulator-5556';
 const ROUTE = 'demoapp://profile/42';
 const TUNNEL_HOST = 'stub-tunnel.example';
 
@@ -36,7 +37,7 @@ type Scenario = {
   /** Flags after the route, besides the ones every row passes. */
   flags?: string[];
   /** `expo-go` is an Expo Go on the device that this run opens. */
-  initial: 'own' | 'other' | 'expo-go' | 'empty';
+  initial: 'own' | 'other' | 'expo-go' | 'own-and-expo-go' | 'empty';
   neverAttaches?: boolean;
   /**
    * What `pidof` answers when the recovery asks: the app runs (the default), the app does not run,
@@ -49,13 +50,15 @@ type Scenario = {
   attachesAfterStop?: boolean;
   /** An Android app of another model is attached too, which this run must not stop or count. */
   otherModelApp?: boolean;
-  /**
-   * A second emulator of the bound model is attached; which of the two reverse the port before
-   * this run's own `adb reverse`.
-   */
-  twin?: 'both' | 'bound' | 'neither';
+  /** A second emulator of the bound model is attached. With `leftover`, its app is on this server. */
+  twin?: 'beside' | 'leftover';
   /** A second emulator of the bound model attaches with the app, while this run waits. */
   twinAttachesWhileWaiting?: boolean;
+  /**
+   * Both emulators open the app, and each app is silent when it is asked the first time. Another app
+   * of the bound emulator attaches too, and hangs.
+   */
+  loadsSlowly?: boolean;
 };
 const scenarios: Scenario[] = [
   {
@@ -147,26 +150,37 @@ const scenarios: Scenario[] = [
     initial: 'expo-go',
   },
   {
-    name: 'no flag, bound Android emulator beside a twin that reverses the port too',
+    name: 'no flag, bound Android emulator beside a twin, only the app of the twin attached',
     backend: 'local-android',
     platform: 'android',
     initial: 'own',
     neverAttaches: true,
-    twin: 'both',
+    pidof: 'none',
+    twin: 'leftover',
   },
   {
-    name: 'no flag, bound Android emulator beside a twin, only the bound one reverses the port',
+    name: 'no flag, bound Android emulator beside a twin, its app attached',
     backend: 'local-android',
     platform: 'android',
     initial: 'own',
-    twin: 'bound',
+    twin: 'beside',
   },
   {
-    name: 'no flag, bound Android emulator beside a twin, neither reverses the port before this run',
+    name: '--app-id names the build, bound Android emulator beside a twin, its busy app and Expo Go attached',
+    backend: 'local-android',
+    platform: 'android',
+    flags: ['--app-id', APP_ID],
+    initial: 'own-and-expo-go',
+    twin: 'beside',
+    loadsSlowly: true,
+  },
+  {
+    name: 'no flag, bound Android emulator beside a twin, both apps attach and load slowly',
     backend: 'local-android',
     platform: 'android',
     initial: 'empty',
-    twin: 'neither',
+    twin: 'beside',
+    loadsSlowly: true,
   },
   {
     name: 'no flag, bound Android emulator, the app is not running when the recovery asks',
@@ -346,18 +360,49 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
     id: 'expo-go',
     appId: EXPO_GO_APP_ID[scenario.platform],
     deviceName: own.deviceName,
+    webSocketDebuggerUrl: 'ws://x/?device=expo-go',
+  });
+  const hangs = makeTarget({
+    id: 'hangs',
+    appId: 'com.example.hangs',
+    deviceName: own.deviceName,
+    webSocketDebuggerUrl: 'ws://x/?device=hangs',
   });
   const initial = [
-    ...{ own: [own], other: [other], 'expo-go': [expoGo], empty: [] }[scenario.initial],
+    ...{
+      own: [own],
+      other: [other],
+      'expo-go': [expoGo],
+      'own-and-expo-go': [own, expoGo],
+      empty: [],
+    }[scenario.initial],
     ...(scenario.otherModelApp ? [otherModel] : []),
   ];
+  const twinApp = makeTarget({ ...own, id: 'twin', webSocketDebuggerUrl: 'ws://x/?device=twin' });
+  const runtimes = {
+    own: appOnDevice(root, scenario.twin === 'leftover' ? TWIN_SERIAL : EMULATOR_SERIAL),
+    twin: appOnDevice(root, TWIN_SERIAL),
+  };
+  const asked = new Set<string>();
   let launcher = '';
   const server = await startStubDevServerAsync({
     projectRoot: root,
+    ...(scenario.twin || scenario.twinAttachesWhileWaiting
+      ? {
+          inspectorEvaluate: (expression: string, device: string) => {
+            if (device === 'expo-go') return undefined;
+            const silent = device === 'hangs' || (scenario.loadsSlowly && !asked.has(device));
+            asked.add(device);
+            return silent
+              ? NO_ANSWER
+              : runtimes[device === 'twin' ? 'twin' : 'own'].evaluate(expression);
+          },
+        }
+      : {}),
     manifestOrigin: scenario.backend === 'cloud' ? `https://${TUNNEL_HOST}` : undefined,
     targets: () => {
       if (scenario.twinAttachesWhileWaiting && device.opens().includes(launcher)) {
-        fs.writeFileSync(stubEmulatorStatePath(root), 'emulator-5556\n');
+        fs.writeFileSync(stubEmulatorStatePath(root), `${TWIN_SERIAL}\n`);
       }
       return scenario.attachesAfterStop
         ? device.forceStops!().length > 0
@@ -368,7 +413,7 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
             ? scenario.initial === 'expo-go'
               ? initial
               : [other, ...(scenario.otherModelApp ? [otherModel] : [])]
-            : [...initial, own]
+            : [...initial, ...(scenario.loadsSlowly ? [twinApp, hangs] : []), own]
           : initial;
     },
   });
@@ -378,17 +423,9 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
     scenario.backend === 'cloud' ? 'tunnel' : null,
     true
   );
-  const twinEnv = scenario.twin
-    ? await (async () => {
-        await fs.promises.writeFile(stubEmulatorStatePath(root), 'emulator-5556\n');
-        return {
-          STUB_ADB_REVERSE: JSON.stringify({
-            ...(scenario.twin === 'neither' ? {} : { [EMULATOR_SERIAL]: server.port }),
-            ...(scenario.twin === 'both' ? { 'emulator-5556': server.port } : {}),
-          }),
-        };
-      })()
-    : {};
+  if (scenario.twin) {
+    await fs.promises.writeFile(stubEmulatorStatePath(root), `${TWIN_SERIAL}\n`);
+  }
   const releaseLock = await holdDevLockAsync(root, {
     url: server.url,
     port: server.port,
@@ -407,7 +444,7 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
         'demoapp',
         '--no-route-check',
         '--attach-timeout',
-        '2s',
+        scenario.loadsSlowly ? '10s' : '2s',
         '--json',
         '--no-followups',
       ],
@@ -415,7 +452,6 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
         reject: false,
         env: {
           ...device.env,
-          ...twinEnv,
           ...PIDOF_ENV[scenario.pidof ?? 'running'],
           ...(scenario.reopenFails
             ? { STUB_ADB_START_FAILS_AFTER_STOP: '1', STUB_SIM_OPEN_FAILS_AFTER_CLOSE: '1' }
@@ -431,8 +467,8 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
       url: ROUTE,
       attached: !scenario.neverAttaches,
     });
-    // An app that cannot be placed on this device neither counts as attached nor holds the launcher.
-    const ownAttached = scenario.initial === 'own' && scenario.twin !== 'both';
+    // An app on the other device neither counts as attached nor holds the launcher.
+    const ownAttached = scenario.initial.startsWith('own') && scenario.twin !== 'leftover';
     const stuck = !!(scenario.neverAttaches || scenario.attachesAfterStop);
     const recovers = stuck && scenario.platform === 'android' && scenario.backend !== 'local-ios';
     const stopSeen =
@@ -485,7 +521,7 @@ it.concurrent.each(scenarios)('$name', async (scenario) => {
         expect(launch).toContain(`-n '${APP_ID}/.MainActivity'`);
         expect(launch).not.toContain('android.intent.action.VIEW');
       }
-      if (scenario.twin === 'neither') {
+      if (scenario.twin === 'beside' && !ownAttached) {
         // The link would load against a port nothing on the device listens on, if it came first.
         expect(report.reversedPort).toBe(server.port);
         const reverse = calls.findIndex(
@@ -629,11 +665,11 @@ it('--print-url scopes to the bound EAS session like navigate, so an iOS Expo Go
   }
 });
 
-it('--print-url reads the bound emulator beside a twin as navigate does, through adb reverse', async () => {
+it('--print-url reads the bound emulator beside a twin as navigate does', async () => {
   const root = await fs.promises.realpath(await setupFixtureAsync('dev-client-app'));
   const scenario = scenarios.find((each) => each.backend === 'local-android')!;
   const device = await deviceFixture(root, scenario);
-  await fs.promises.writeFile(stubEmulatorStatePath(root), 'emulator-5556\n');
+  await fs.promises.writeFile(stubEmulatorStatePath(root), `${TWIN_SERIAL}\n`);
   const server = await startStubDevServerAsync({
     projectRoot: root,
     targets: [
@@ -643,6 +679,7 @@ it('--print-url reads the bound emulator beside a twin as navigate does, through
         deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
       }),
     ],
+    inspectorSocket: 'no-debugger',
   });
   const releaseLock = await holdDevLockAsync(root, {
     url: server.url,
@@ -660,16 +697,13 @@ it('--print-url reads the bound emulator beside a twin as navigate does, through
         env: {
           ...device.env,
           AGENT_CLI_NO_DEVICE: '0',
-          STUB_ADB_REVERSE: JSON.stringify({ [EMULATOR_SERIAL]: server.port }),
+          STUB_ADB_PIDOF: '4242',
         },
       }
     );
     expect(result.exitCode, result.all).toBe(0);
     // The Expo Go app on the bound emulator is the app; its link is the Expo Go one.
     expect(JSON.parse(result.stdout).url).toMatch(/^exp:\/\//);
-    expect(
-      device.calls!().some((args) => args.includes('reverse') && args.includes('--list'))
-    ).toBe(true);
   } finally {
     await releaseLock();
     await server.close();

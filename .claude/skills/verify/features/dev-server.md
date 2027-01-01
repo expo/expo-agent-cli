@@ -39,7 +39,7 @@ Preconditions:
 
 ## Gotchas
 
-- Do not pass `--port`. `dev` takes 8081, or the next free port when 8081 is busy. The object then has `portMoved` with `from` and `to`. Every later command finds the server through the project's lock.
+- Do not pass `--port`. `dev` takes 8081, or the next port that is free and that no other worktree has. The object then has `portMoved` with `from`, `to` and `keptFor`, the worktree that has the port. Every later command finds the server through the project's lock.
 - `dev --ios` without `--detach` holds the terminal until the server stops. Do not run it through `run`.
 - A second `dev --$PF --detach --wait-ready` during a build follows that build and exits `0` with `alreadyRunning: true` and the same `pid` when the server serves and the app loads. It spawns nothing if it sees the build lock upfront. If the two starts race, the follower may spawn a child that yields before acquiring a device. It follows only a build for the same platform that opens its app on a local device (no `--no-open`), and only on the same port when it names `--port`. Otherwise, and without `--wait-ready`, the second call exits `20` with `DEV_SERVER_RUNNING` and `phase: "building"`.
 - Times seen: a cache hit took 82 seconds on iOS, most of it `expo prebuild` with CocoaPods, and 12 seconds on Android. A full iOS build took 4 to 5 minutes. A full Android build took 3 minutes with a warm Gradle cache and 28 minutes with a cold one.

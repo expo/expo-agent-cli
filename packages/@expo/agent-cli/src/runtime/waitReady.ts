@@ -19,6 +19,7 @@ import { normalizeDevServerUrl, probeDevServerAsync } from './devServer';
 import { decodeProjectRoot, matchProjectRoot, PROJECT_ROOT_HEADER } from './projectRootHeader';
 import {
   classifyTargets,
+  hasSilentApp,
   silentTool,
   refreshDeviceInventoryAsync,
   skippedAppsOf,
@@ -309,16 +310,15 @@ function listKey(targets: readonly Pick<CdpTarget, 'id'>[]): string {
  * @ref llp/0005-runtime-loop-tools.rfc.md §Which app a run reads
  * An unchanged list keeps its facts, so a target nothing places costs one tool read, not one per
  * poll. A changed list, such as a first app after an empty one, is read again within the budget, and
- * so is a tool answer that is unknown, at most once every {@link INVENTORY_RETRY_MS}; the
- * caller's inventory counts as the first read. A read that loses a tool's answer keeps the facts
- * that placed the last list, and leaves the list to be read again. `deadline` is the end of the wait
- * that reads.
+ * so is an unknown answer of a tool or an Android app, at most once every
+ * {@link INVENTORY_RETRY_MS}; the caller's inventory counts as the first read. A read that loses a
+ * tool's answer keeps the facts that placed the last list, and leaves the list to be read again.
+ * `deadline` is the end of the wait that reads.
  */
 export function scopedListClassifier(
   targetSelection: TargetSelection,
   deviceInventory: DeviceInventory,
-  inventoryTargets: readonly Pick<CdpTarget, 'id'>[],
-  devServerUrl: string | null
+  inventoryTargets: readonly Pick<CdpTarget, 'id'>[]
 ): (targets: CdpTarget[], deadline: number) => Promise<ClassifiedTargets> {
   let inventoryListKey = listKey(inventoryTargets);
   let attemptedKey = inventoryListKey;
@@ -326,7 +326,8 @@ export function scopedListClassifier(
   return async (targets, deadline) => {
     const key = listKey(targets);
     const due = Date.now() - readAt >= INVENTORY_RETRY_MS;
-    const unknown = silentTool(targetSelection, deviceInventory) != null;
+    const unknown =
+      silentTool(targetSelection, deviceInventory) != null || hasSilentApp(deviceInventory);
     if (
       ((key !== inventoryListKey && (key !== attemptedKey || due)) || (unknown && due)) &&
       Date.now() < deadline
@@ -337,7 +338,6 @@ export function scopedListClassifier(
         targets,
         targetSelection,
         deviceInventory,
-        devServerUrl,
         Math.max(1, deadline - Date.now())
       );
       if (silentTool(targetSelection, fresh) == null || unknown) {
@@ -368,12 +368,7 @@ export async function waitForAppConnectionAsync(
 ): Promise<AppConnectionResult> {
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
-  const classify = scopedListClassifier(
-    targetSelection,
-    deviceInventory,
-    inventoryTargets,
-    devServerUrl
-  );
+  const classify = scopedListClassifier(targetSelection, deviceInventory, inventoryTargets);
   for (;;) {
     const probe = await probeDevServerAsync(devServerUrl);
     const classifiedTargets = await classify(probe.targets, deadline);
@@ -469,8 +464,7 @@ export async function waitForFreshAppConnectionAsync(
   const classify = scopedListClassifier(
     targetSelection,
     deviceInventory,
-    knownTargetIds.map((id) => ({ id })),
-    devServerUrl
+    knownTargetIds.map((id) => ({ id }))
   );
 
   for (;;) {
@@ -522,12 +516,19 @@ export async function countConnectedAppsAsync(
   {
     targetSelection,
     deviceInventory,
-  }: { targetSelection: TargetSelection; deviceInventory: DeviceInventory }
+    targets: known,
+  }: {
+    targetSelection: TargetSelection;
+    deviceInventory: DeviceInventory;
+    /** The target list that `deviceInventory` was read for. */
+    targets: readonly CdpTarget[];
+  }
 ): Promise<number> {
   const deadline = Date.now() + budgetMs;
+  const classify = scopedListClassifier(targetSelection, deviceInventory, known);
   for (;;) {
     const probe = await probeDevServerAsync(devServerUrl);
-    const count = classifyTargets(probe.targets, targetSelection, deviceInventory).read.length;
+    const count = (await classify(probe.targets, deadline)).read.length;
     if (count > 0 || Date.now() + APP_RECONNECT_POLL_MS >= deadline) {
       return count;
     }
