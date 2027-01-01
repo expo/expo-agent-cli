@@ -15,6 +15,8 @@ import { rebuildNeed } from '../plan/rebuildNeed';
 import { rerunDevCommand, savedRequestArgs } from '../plan/rerun';
 import type { DeviceBackend, NativePlatform, PlanPlatform, RebuildNeed } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
+import { INSTALL_DEPENDENCIES_COMMAND } from '../project/expoApp';
+import { describeVersionMismatches } from '../project/versionMismatches';
 import type { ProjectState, StartPlan } from '../project/types';
 import { buildNextActionStatus, resolveDefaultPlatform } from './sections';
 import type { DevServerStatus, LocalDeviceStatus, NextActionStatus } from './types';
@@ -247,7 +249,25 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
         (restart?.ends ?? ''),
     };
   }
-  return next;
+  return installFirst(state, next);
+}
+
+/**
+ * The bare install before `next`, while an installed version is not the declared one. The steps are
+ * left out: the install can change the plan.
+ */
+function installFirst(state: ProjectState, next: NextActionStatus): NextActionStatus {
+  const mismatch = describeVersionMismatches(state.versionMismatches);
+  if (!mismatch) return next;
+  return {
+    ...next,
+    // A URL opens on another device, so no command can go in front of it.
+    command: URL.canParse(next.command)
+      ? next.command
+      : `${INSTALL_DEPENDENCIES_COMMAND} && ${next.command}`,
+    steps: [],
+    why: [mismatch, next.why].filter(Boolean).join(' · '),
+  };
 }
 
 const MUST_STOP = 'The plan builds, and the running dev server must stop first.';

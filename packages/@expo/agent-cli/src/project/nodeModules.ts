@@ -13,6 +13,7 @@ export interface ProjectPackageJson {
   main?: string;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
 }
 
 /** SDK package version catalog shipped by `expo`; not a complete Expo Go runtime inventory. */
@@ -104,6 +105,27 @@ export function readJsonFileSync<T>(filePath: string): T | null {
   } catch {
     return null;
   }
+}
+
+/** A map of `pnpm-workspace.yaml`, such as `overrides`: one `key: value` line per entry. */
+export function readPnpmWorkspaceMapSync(root: string, key: string): Record<string, string> {
+  const file = path.join(root, 'pnpm-workspace.yaml');
+  if (!fs.existsSync(file)) {
+    return {};
+  }
+  const entries: Record<string, string> = {};
+  let inside = false;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (/^\S/.test(line)) {
+      inside = line.replace(/\s+#.*/, '').trimEnd() === `${key}:`;
+      continue;
+    }
+    const entry = inside && /^\s+(['"]?)(.+?)\1:\s*(['"]?)(.+?)\3\s*$/.exec(line);
+    if (entry) {
+      entries[entry[2]!] = entry[4]!;
+    }
+  }
+  return entries;
 }
 
 export async function readProjectPackageJsonAsync(

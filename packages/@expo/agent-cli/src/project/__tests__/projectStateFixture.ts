@@ -12,6 +12,7 @@ export function createProjectState(overrides: Partial<ProjectState> = {}): Proje
     nativeDirs: { ios: false, android: false },
     usesDevClient: false,
     hasWeb: true,
+    versionMismatches: [],
     expoGo: { compatible: true, reasons: [] },
     fingerprint: { hash: 'abc123def4567890' },
     ...overrides,

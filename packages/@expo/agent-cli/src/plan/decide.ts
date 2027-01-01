@@ -3,6 +3,7 @@
 // happens here, so every row is exhaustively unit-testable without a project or a device.
 
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
+import { describeVersionMismatches } from '../project/versionMismatches';
 import type { PlanStep, ProjectState, StartPlan } from '../project/types';
 import { easBuildLocation, localBuildLocation } from '../toolchain/planLocation';
 import {
@@ -54,7 +55,7 @@ export function decideStartPlan(
       'web',
       [step('start', ['expo', 'start', '--web'], 'seconds', 'Serves the app to a web browser.')],
       [
-        describeSdk(state),
+        ...describeInstall(state),
         'Target platform: web.',
         state.hasWeb
           ? 'react-native-web is a dependency.'
@@ -77,7 +78,7 @@ export function decideStartPlan(
   // what the plan then does with it: a plan that builds for iOS and a plan that serves a bundle and
   // opens nothing on iOS both "target ios", and only one of them acts on the phrase.
   const factsWhen = (actsOnPlatform: boolean) => [
-    describeSdk(state),
+    ...describeInstall(state),
     describeTargetPlatform(platform, options, actsOnPlatform),
     describeNativeDirs(state),
     describeDevClient(state),
@@ -563,8 +564,12 @@ function describeTargetPlatform(
     : `No platform was named; this host suggests ${platform}, and the plan opens nothing on it — pass --ios or --android, or run "${navigateCommand(options)}" once the dev server is up.`;
 }
 
-function describeSdk(state: ProjectState): string {
-  return state.sdkVersion ? `Expo SDK ${state.sdkVersion}.` : 'Expo SDK version is unknown.';
+function describeInstall(state: ProjectState): string[] {
+  const mismatch = describeVersionMismatches(state.versionMismatches);
+  return [
+    state.sdkVersion ? `Expo SDK ${state.sdkVersion}.` : 'Expo SDK version is unknown.',
+    ...(mismatch ? [mismatch] : []),
+  ];
 }
 
 function describeNativeDirs(state: ProjectState): string {

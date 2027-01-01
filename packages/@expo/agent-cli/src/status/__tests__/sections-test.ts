@@ -1162,6 +1162,7 @@ describe(applyOpenUrls, () => {
         usesDevClient,
         expoGo: null,
         fingerprint: null,
+        versionMismatches: null,
       };
 
       applyOpenUrls(devServer, missing, 'exp+sampleapp');

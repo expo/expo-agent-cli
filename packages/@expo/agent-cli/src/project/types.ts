@@ -49,6 +49,14 @@ interface ProjectFacts {
   nativeDirs: { ios: boolean; android: boolean };
 }
 
+/** A package whose installed version is not the one that package.json asks for. */
+export interface VersionMismatch {
+  name: string;
+  /** The range in package.json. */
+  range: string;
+  installed: string;
+}
+
 /** Everything the decision table needs, gathered by the probe. All fields are observable
  * without a device: device/simulator install state is intentionally out of scope for v1. */
 export interface ProjectState extends ProjectFacts {
@@ -58,6 +66,8 @@ export interface ProjectState extends ProjectFacts {
   usesDevClient: boolean;
   /** `react-native-web` is a dependency. */
   hasWeb: boolean;
+  /** Empty when `node_modules` matches package.json. A mismatch stops nothing. */
+  versionMismatches: VersionMismatch[];
   expoGo: ExpoGoCompatibility;
   /**
    * `@expo/fingerprint` hash of the native surface, via subprocess. Null + error when the
@@ -96,6 +106,7 @@ export interface NoAppProbe extends ProjectFacts {
    */
   usesDevClient: boolean | null;
   hasWeb: boolean | null;
+  versionMismatches: null;
   expoGo: null;
   fingerprint: null;
 }

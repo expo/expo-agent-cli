@@ -355,6 +355,33 @@ describe('@expo/agent-cli dev --detach', () => {
     }
   });
 
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
+  // The plan and its reasons go to the log of the child, which the caller does not read.
+  it('says on stderr that an installed version is not the declared one', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const manifestPath = path.join(projectRoot, 'package.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.dependencies['expo-camera'] = '~17.1.0';
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--ios', '--detach', '--json'],
+        {
+          env: detachEnv(projectRoot, await freePortAsync()),
+        }
+      );
+
+      expect(JSON.parse(result.stdout).phase).toBe('serving');
+      expect(result.stderr).toContain(
+        'package.json asks for expo-camera ~17.1.0, and node_modules has 17.0.0'
+      );
+    } finally {
+      await cleanUpDetachedAsync(projectRoot);
+    }
+  });
+
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   // The port is picked before the plan runs and passed as `--port` to every step that serves.
   describe('a port another project holds', () => {

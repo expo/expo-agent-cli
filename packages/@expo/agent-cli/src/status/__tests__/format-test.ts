@@ -1,7 +1,9 @@
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, vi } from 'vitest';
 
+import { PROGRAM_PREFIX } from '../../programName';
 import type { PlanBuildLocation } from '../../toolchain/types';
+import { resetInvokerCache } from '../../utils/invoker';
 import { formatStatusReport } from '../format';
 import type { FingerprintHashSource, FreshnessImpact, StatusReport } from '../types';
 /**
@@ -653,6 +655,20 @@ describe(formatStatusReport, () => {
     expect(rendered).toContain('npx @expo/agent-cli smoke');
     expect(rendered).toContain('a dev server is already running');
     expect(rendered).not.toContain('expo start --go');
+  });
+
+  it('spells this CLI one way in the command and in its reason', () => {
+    process.env.npm_config_user_agent = 'bun/1.3.14 npm/? node/v24.3.0 darwin arm64';
+    resetInvokerCache();
+    try {
+      const install = `${PROGRAM_PREFIX} install`;
+      const next = { ...mockReport().next!, command: install, why: `Run "${install}" first.` };
+
+      expect(line(mockReport({ next }), 'next')).not.toContain(PROGRAM_PREFIX);
+    } finally {
+      delete process.env.npm_config_user_agent;
+      resetInvokerCache();
+    }
   });
 
   it(`should count the steps that follow the first one`, () => {

@@ -36,6 +36,7 @@ import { SIMCTL_CALL_TIMEOUT_MS } from '../deviceBinding/ios';
 import { readBindingSummaryAsync, type BindingSummary } from '../deviceBinding/summary';
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
 import { PROGRAM_PREFIX } from '../programName';
+import { describeVersionMismatches, versionMismatchesSync } from '../project/versionMismatches';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import { SHARED_BUILD_TIMEOUT_CODE, SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
@@ -535,7 +536,12 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   const child = spawnDetachedChild(beforeLock);
   if (child.pid != null) beforeLock.onSpawn?.(child.pid);
   const { hasExited } = child;
-  if (printLogPath) printDetachedLogPath(projectRoot);
+  if (printLogPath) {
+    printDetachedLogPath(projectRoot);
+    // The plan says it too, and the plan goes to that log.
+    const mismatch = describeVersionMismatches(versionMismatchesSync(projectRoot));
+    if (mismatch) Log.warn(mismatch);
+  }
   const stopRelay = printLogPath ? relayChildWait(child.logFile) : () => {};
   const late = reportLateReturn(beforeLock);
   const wait = await waitForDetachedStartupAsync(projectRoot, options, {

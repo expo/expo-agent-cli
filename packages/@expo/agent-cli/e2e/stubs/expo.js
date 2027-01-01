@@ -157,6 +157,21 @@ if (args[0] === 'install' && args.includes('--check')) {
 
 emit({ type: 'stub_expo_start', command: args[0] ?? null, args });
 
+// A bare `expo install` runs the package manager, which moves each installed package to the
+// version that package.json asks for [observed - npm, SDK 58].
+if (args[0] === 'install' && args.length === 1 && exitCode === 0) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8'));
+  const ranges = { ...manifest.devDependencies, ...manifest.dependencies };
+  for (const [name, range] of Object.entries(ranges)) {
+    const file = path.join(cwd, 'node_modules', name, 'package.json');
+    if (/^[~^]?\d+\.\d+\.\d+$/.test(range) && fs.existsSync(file)) {
+      const installed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const version = range.replace(/^[~^]/, '');
+      fs.writeFileSync(file, JSON.stringify({ ...installed, version }));
+    }
+  }
+}
+
 // `expo config --json` answers on stdout and exits; nothing is started and nothing is written.
 if (args[0] === 'config') {
   const payloadPath = process.env.STUB_EXPO_CONFIG_JSON;
