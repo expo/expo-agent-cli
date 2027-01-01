@@ -157,6 +157,8 @@ const OTHER_PLATFORM = CLOUD_PLATFORM === 'ios' ? 'android' : 'ios';
  * platform.
  */
 const CLOUD_MODE = process.env.AGENT_CLI_LIVE_CLOUD_MODE === 'dev-build' ? 'dev-build' : 'expo-go';
+/** Each `dev` names its app: the Expo Go project depends on `expo-dev-client` too. */
+const APP_FLAG = CLOUD_MODE === 'dev-build' ? '--dev-client' : '--go';
 
 /**
  * A public origin the caller already has, which switches the suite to proxy mode (fact 1's hatch).
@@ -453,7 +455,7 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     const devArgs = [
       'dev',
       `--${CLOUD_PLATFORM}`,
-      CLOUD_MODE === 'dev-build' ? '--dev-client' : '--go',
+      APP_FLAG,
       ...(PROXY_ORIGIN ? [] : ['--tunnel']),
       '--no-open',
       '--detach',
@@ -1277,7 +1279,7 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
       const result = await runLiveEasAsync(
         run,
         projectRoot,
-        ['dev', `--${CLOUD_PLATFORM}`, '--eas', '--detach', '--wait-ready', '--json'],
+        ['dev', `--${CLOUD_PLATFORM}`, APP_FLAG, '--eas', '--detach', '--wait-ready', '--json'],
         { label: 'dev-eas-reopen', env: suiteEnv() }
       );
       const report = parseJson(result);
