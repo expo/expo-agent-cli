@@ -13,7 +13,6 @@ import {
   readBindingFile,
   removeBindingFile,
   withRegistryLockAsync,
-  WRITE_LOCK_WAIT_MS,
   writeBindingFile,
 } from './registry';
 import { deleteRetiredAsync, retireBinding } from './retire';
@@ -25,6 +24,9 @@ import {
   type DeviceTools,
   type ReleasedDevice,
 } from './types';
+
+/** The waits of `acquire` and release; read verbs wait less (`./inspect.ts`). */
+export const WRITE_LOCK_WAIT_MS = 30_000;
 
 /**
  * Let go of this worktree's local bindings, or only `platform`'s. Never reaps.
@@ -125,7 +127,8 @@ async function deleteOwnSimulatorAsync(
   );
   clearInspectCache();
   if (!retired) return null;
-  const { ok, deleted, reason } = await deleteRetiredAsync(retired, tools);
+  const { ok, gone, reason } = await deleteRetiredAsync(retired, tools);
+  const deleted = ok && !gone;
   return {
     ...deviceReport(binding),
     released: ok,

@@ -12,9 +12,9 @@ import {
   readBindingFile,
   removeBindingFile,
   withRegistryLockAsync,
-  WRITE_LOCK_WAIT_MS,
   writeBindingFile,
 } from './registry';
+import { WRITE_LOCK_WAIT_MS } from './release';
 import { deleteTried, isRetired, retireBinding } from './retire';
 import { defaultTools } from './tools';
 import type { CloudBinding } from './cloud';
@@ -88,7 +88,7 @@ export function reapSection(
     const deleted = rootDeleted(binding.projectRoot);
     const retired = isRetired(file, binding);
     if (retired && deleteTried(binding)) continue;
-    if (!deleted && !retired && !isExpired(binding, tools.now())) continue;
+    if (!deleted && !isExpired(binding, tools.now())) continue;
     const cleanup = chooseCleanup(binding, { deleted, retired }, projectRoot, tools, options);
     if (!cleanup) continue;
     if (cleanup.action === 'shutdown') {
@@ -130,7 +130,8 @@ function chooseCleanup(
     if ((deleted || retired) && process.platform === 'darwin')
       return result('delete', deleted ? reason : 'retired');
     if (listed && listed.state !== 'Shutdown') return result('shutdown');
-    if (idleAt && listed && isIdle(binding, listed, idleAt)) return result('delete', 'idle');
+    if (idleAt && listed && isIdle(binding, listed.lastBootedAt, idleAt))
+      return result('delete', 'idle');
   }
   if (device.backend === 'local-android') {
     if (device.origin.kind === 'spawned')
@@ -154,10 +155,10 @@ function chooseCleanup(
 }
 
 /**
- * Delete the simulators that no worktree needs, also those past the idle limit. For the start of a
- * `dev`: the user reads each line, and no time limit of a detached run counts.
+ * The reap that also deletes the simulators past the idle limit. For the start of a `dev`: the user
+ * reads each line, and no time limit of a detached run counts.
  */
-export async function deleteUnusedSimulatorsAsync(
+export async function reapWithIdleLimitAsync(
   projectRoot: string,
   { tools = defaultTools() }: { tools?: DeviceTools } = {}
 ): Promise<void> {

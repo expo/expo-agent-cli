@@ -12,7 +12,7 @@ import {
 } from '../deviceBinding';
 import { isExplicitChoiceRefusal } from '../deviceBinding/errors';
 import { previewExplicitDeviceAsync } from '../deviceBinding/preview';
-import { deleteUnusedSimulatorsAsync } from '../deviceBinding/reap';
+import { reapWithIdleLimitAsync } from '../deviceBinding/reap';
 import { withRunLockAsync, type RunLock } from '../devLock';
 import { readDevServerLockAsync } from '../devLock/client';
 import type { DevServerLockInfo } from '../devLock/types';
@@ -86,7 +86,7 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
     options.device === undefined &&
     boundPlatform(options) === 'ios'
   ) {
-    await deleteUnusedSimulatorsAsync(projectRoot);
+    await reapWithIdleLimitAsync(projectRoot);
   }
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — before the probe, which the
@@ -460,7 +460,7 @@ function deviceNotBindableError(options: DevOptions): CommandError {
 }
 
 function boundDevice(answer: DeviceAnswer): AcquireResult | null {
-  return answer === 'new-device' ? null : answer;
+  return answer?.device ? answer : null;
 }
 
 /** `--plan`'s read of the own binding: the device as `reused` when it is up or down. */
@@ -473,7 +473,7 @@ async function inspectOwnDeviceAsync(
     platform,
     localBackendOf(platform)
   );
-  if (state === 'none' || cause === 'device-gone') return 'new-device';
+  if (state === 'none' || cause === 'device-gone') return { device: null, action: 'created' };
   return binding && (state === 'up' || state === 'not-up')
     ? { device: binding.device, justBooted: false, action: 'reused' }
     : null;

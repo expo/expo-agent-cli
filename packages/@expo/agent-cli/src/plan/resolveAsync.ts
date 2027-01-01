@@ -31,8 +31,8 @@ export interface ResolvedStartPlan {
   acquired: AcquireResult | null;
 }
 
-/** `new-device`: a `--plan` binds nothing, and its run makes a device, which never has the app. */
-export type DeviceAnswer = AcquireResult | 'new-device' | null;
+/** With no `device`: a `--plan` binds nothing, and its run makes one. */
+export type DeviceAnswer = AcquireResult | { device: null; action: 'created' } | null;
 
 export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
   /** Where a flag on this command line asked the build to run, or null when none did. */
@@ -218,20 +218,17 @@ async function resolveServingDraftAsync(
     return { plan: draft, acquired: null };
   }
   const answer = (await acquireDevice?.(draft)) ?? null;
-  const acquired = answer === 'new-device' ? null : answer;
+  const acquired = answer?.device ? answer : null;
   if (draft.target === 'expo-go' || planOptions.open === false) {
     return { plan: draft, acquired };
   }
   if ((requestedBackend ?? settingsBuildBackend(settings, requested)) === 'eas') {
     return { plan: draft, acquired };
   }
-  const { presence } =
-    answer === 'new-device'
-      ? { presence: 'missing' as const }
-      : await probeAppPresence(projectRoot, requested, {
-          device: acquired?.device ?? null,
-          action: acquired?.action ?? null,
-        });
+  const { presence } = await probeAppPresence(projectRoot, requested, {
+    device: answer?.device ?? null,
+    action: answer?.action ?? null,
+  });
   if (presence === 'missing') {
     // The install needs the local toolchain even when nothing compiles — `expo run:ios` runs
     // through Xcode either way — so a machine without it keeps the serve-only plan rather than

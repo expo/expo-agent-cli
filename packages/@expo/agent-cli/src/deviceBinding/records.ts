@@ -35,13 +35,15 @@ export function deviceReport(binding: Binding): ReleasedDevice {
   };
 }
 
-export function keptDevices(projectRoot: string): ReleasedDevice[] {
-  return ownBindingFiles(projectRoot).flatMap(({ file }) => {
-    const read = readBindingFile(file);
-    return read.kind === 'binding'
-      ? [{ ...deviceReport(read.binding), released: null, reason: keptReason(read.binding) }]
-      : [];
-  });
+export function keptDevices(projectRoot: string, platform?: DevicePlatform): ReleasedDevice[] {
+  return ownBindingFiles(projectRoot)
+    .filter((entry) => !platform || entry.platform === platform)
+    .flatMap(({ file }) => {
+      const read = readBindingFile(file);
+      return read.kind === 'binding'
+        ? [{ ...deviceReport(read.binding), released: null, reason: keptReason(read.binding) }]
+        : [];
+    });
 }
 
 export function unreadableBindingFiles(projectRoot: string, platform?: DevicePlatform) {

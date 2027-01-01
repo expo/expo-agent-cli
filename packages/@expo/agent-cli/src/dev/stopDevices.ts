@@ -35,7 +35,9 @@ export async function stopDevicesAsync(
     report.devices.push(...cloud.devices);
     report.deviceError ??= cloud.deviceError;
   } else if (!devicesDisabled()) {
-    report.devices.push(...keptDevices(projectRoot).filter((device) => device.backend === 'cloud'));
+    report.devices.push(
+      ...keptDevices(projectRoot, options.platform).filter((device) => device.backend === 'cloud')
+    );
   }
   return report;
 }
@@ -49,13 +51,9 @@ async function stopLocalDevicesAsync(
   if (devicesDisabled()) return report;
   // A release that did not happen says why in `deviceError`, so its kept rows name no command.
   const kept = () =>
-    keptDevices(projectRoot)
+    keptDevices(projectRoot, options.platform)
       .filter((device) => device.backend !== 'cloud')
-      .map((device) =>
-        options.release && (options.platform ?? device.platform) === device.platform
-          ? { ...device, reason: null }
-          : device
-      );
+      .map((device) => (options.release ? { ...device, reason: null } : device));
   const again = releaseCommand(options.platform);
   report.devices = kept();
   try {

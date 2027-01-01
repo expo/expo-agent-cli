@@ -10,6 +10,7 @@ import type { Binding } from '../../src/deviceBinding/types';
 import {
   executeAgentCliAsync,
   getTemporaryPath,
+  installStubFingerprintAsync,
   pathEnvVars,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -195,6 +196,18 @@ describe('device lifecycle across two worktrees', () => {
         ['delete', first.runDevice],
       ]);
       expect(bindings().map((binding) => binding.projectRoot)).toEqual([second.projectRoot]);
+
+      // The build is current. The plan still installs it, because its run makes a new simulator.
+      await installStubFingerprintAsync(projects[0]!);
+      const next = await executeAgentCliAsync(
+        projects[0]!,
+        ['dev', '--ios', '--local', '--plan', '--json'],
+        { env: envFor(projects[0]!) }
+      );
+      expect(JSON.parse(next.stdout).steps.map(({ id }: { id: string }) => id)).toEqual([
+        'install',
+        'start',
+      ]);
     }
   );
 

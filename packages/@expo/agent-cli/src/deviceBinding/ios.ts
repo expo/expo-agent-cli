@@ -2,7 +2,7 @@
 // The iOS half of the registry's device calls: the inventory, `simctl create`, the boot and the
 // shutdown, each one `simctl` subprocess.
 
-import { parseSimulators } from '../device/simulators';
+import { parseSimulators, type SimulatorEntry } from '../device/simulators';
 import { CommandError } from '../utils/errors';
 import type { SpawnCaptureResult } from '../utils/spawnCapture';
 import { firstLine } from '../utils/text';
@@ -158,8 +158,7 @@ export async function createSimulatorAsync(
 
 /** What one `simctl list devices -j` says about one simulator. */
 export type SimulatorListing =
-  /** `unavailable`: its runtime is gone, so nothing can boot it. */
-  | { kind: 'listed' | 'unavailable'; state: string; name: string; lastBootedAt: number }
+  | ({ kind: 'listed' } & SimulatorEntry)
   | { kind: 'missing' }
   | { kind: 'tool'; reason: string; error: CommandError }
   | { kind: 'timeout' };
@@ -191,11 +190,7 @@ export async function listSimulatorAsync(
     return failed(NO_DEVICE_LIST);
   }
   const entry = simulators.find((simulator) => simulator.udid === udid);
-  if (!entry) {
-    return { kind: 'missing' };
-  }
-  const { state, name, lastBootedAt, isAvailable } = entry;
-  return { kind: isAvailable ? 'listed' : 'unavailable', state, name, lastBootedAt };
+  return entry ? { kind: 'listed', ...entry } : { kind: 'missing' };
 }
 
 /**

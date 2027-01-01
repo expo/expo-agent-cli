@@ -64,8 +64,9 @@ describe(probeAppPresenceAsync, () => {
   });
 
   // created-device-missing-without-app-id
-  it.each([
+  it.each<[string, AppPresenceDevice]>([
     ['created', created],
+    ['planned', { device: null, action: 'created' }],
     ['spawned', spawned],
   ])(
     `should answer missing for a %s device without asking, even with no app id`,
@@ -74,7 +75,7 @@ describe(probeAppPresenceAsync, () => {
 
       const probe = await probeAppPresenceAsync(
         projectRoot,
-        bound.device!.platform,
+        'ios',
         bound,
         deps({ readAppId: () => null, hasAppOnDevice })
       );

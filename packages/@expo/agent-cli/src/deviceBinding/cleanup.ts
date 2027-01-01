@@ -7,7 +7,7 @@ import { killStep, withHow } from './manualStep';
 import { shutdownSimulatorAsync } from './ios';
 import { deviceReport } from './records';
 import { restoreBindingIfGoneAsync } from './release';
-import { deleteRetiredAsync } from './retire';
+import { deleteRetiredAsync, type DeviceEnd } from './retire';
 import {
   IDLE_LIMIT_DAYS,
   type Binding,
@@ -37,9 +37,6 @@ export type CleanupReport = ReleasedDevice & {
   devServerCleanup?: 'not-checked';
 };
 
-/** Why an action did nothing: the device is gone, or a person renamed or booted it. */
-type Gone = { reason: 'device-gone' | 'renamed' | 'booted'; detail: string | null };
-
 /** All actions run, even when one fails or acquisition refused after queuing them. */
 export async function runCleanupAsync(
   actions: Cleanup[],
@@ -55,21 +52,23 @@ export async function runCleanupAsync(
         ? { projectRoot: item.binding.projectRoot, devServerCleanup: 'not-checked' as const }
         : {}),
     };
-    let gone: Gone | null = null;
+    let gone: DeviceEnd['gone'];
+    let detail: string | null = null;
     try {
       const result = await actAsync(item, tools);
+      gone = result.gone;
       report.released = result.ok;
-      report.shutDown = result.shutDown ?? (result.ok && item.action !== 'forget');
+      report.shutDown = result.ok && !gone && item.action !== 'forget';
       if (!result.ok) report.error = result.reason ?? 'device cleanup failed';
-      gone = result.gone ?? null;
+      if (gone) detail = result.reason;
     } catch (error) {
       report.error = error instanceof Error ? error.message : String(error);
     }
     if (report.error && item.removedFile)
       report.error += await writeBackAsync(item.removedFile, item.binding, tools);
-    const reason = gone?.reason ?? item.reason;
+    const reason = gone ?? item.reason;
     report.reason = reason;
-    Log.error(progressLine(item, report, gone?.detail ?? null));
+    Log.error(progressLine(item, report, detail));
     // The How line rides on the error dev:stop prints, not on the progress line above.
     const step = report.error ? manualStep(item) : null;
     if (step && report.error) report.error = withHow(report.error, step);
@@ -165,31 +164,19 @@ function manualStep({ binding: { device }, action }: Cleanup): string | null {
   return null;
 }
 
-async function actAsync(
-  item: Cleanup,
-  tools: DeviceTools
-): Promise<{
-  ok: boolean;
-  reason: string | null;
-  shutDown?: boolean;
-  gone?: Gone | null;
-}> {
+async function actAsync(item: Cleanup, tools: DeviceTools): Promise<DeviceEnd> {
   const { device } = item.binding;
   const { action } = item;
   // runCleanupAsync writes back `removedFile` for every action, so no `removed` here.
   if (device.backend === 'cloud' && item.action === 'stop-cloud')
     return stopAndWriteBackAsync(item.stopRoot, device.id, tools);
-  if (device.backend === 'local-ios' && action === 'delete') {
-    const { ok, deleted, reason, gone } = await deleteRetiredAsync(item.binding, tools);
-    return { ok, reason, shutDown: deleted, gone: gone && { reason: gone, detail: reason } };
-  }
+  if (device.backend === 'local-ios' && action === 'delete')
+    return deleteRetiredAsync(item.binding, tools);
   if (device.backend === 'local-ios' && action === 'shutdown')
     return shutdownSimulatorAsync(tools, device.udid);
   if (device.backend === 'local-android' && device.origin.kind === 'spawned' && action === 'kill') {
-    const result = killEmulatorIfOurs(tools, device.origin);
-    if (result.failed) return { ok: false, reason: result.reason, shutDown: false };
-    const gone = result.reason ? { reason: 'device-gone' as const, detail: result.reason } : null;
-    return { ok: true, reason: null, shutDown: result.killed, gone };
+    const { failed, killed, reason } = killEmulatorIfOurs(tools, device.origin);
+    return { ok: !failed, reason, gone: failed || killed ? undefined : 'device-gone' };
   }
   return { ok: true, reason: null };
 }

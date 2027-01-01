@@ -96,11 +96,14 @@ export async function probeAppPresenceAsync(
   bound: AppPresenceDevice,
   options: ProbeAppPresenceOptions = {}
 ): Promise<AppPresenceProbe> {
-  if (devicesDisabled() || bound.device == null) {
+  if (devicesDisabled()) {
     return UNPROBED;
   }
   if (bound.action === 'created' || bound.action === 'spawned') {
     return { presence: 'missing' };
+  }
+  if (bound.device == null) {
+    return UNPROBED;
   }
   const budgetMs = options.budgetMs ?? APP_PRESENCE_BUDGET_MS;
 

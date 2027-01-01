@@ -56,17 +56,10 @@ function lastStateChange(udid: string): number {
  * Nothing renews a lease that ended, so a run that `start` or a person began is a use too. `simctl`
  * has the date when a run began, and no date when it ended.
  */
-export function isIdle(
-  binding: Binding,
-  listed: { state: string; lastBootedAt: number },
-  now: Date
-): boolean {
-  const lastUse = Math.max(
-    Date.parse(binding.expiresAt),
-    listed.lastBootedAt,
-    lastStateChange(deviceIdOf(binding.device))
-  );
-  return listed.state === 'Shutdown' && pastIdleLimit(lastUse, now);
+export function isIdle(binding: Binding, lastBootedAt: number, now: Date): boolean {
+  const leaseEnd = Date.parse(binding.expiresAt);
+  const lastChange = lastStateChange(deviceIdOf(binding.device));
+  return pastIdleLimit(Math.max(leaseEnd, lastBootedAt, lastChange), now);
 }
 
 /** Expired, or the root is deleted (RFC Decision 6). */

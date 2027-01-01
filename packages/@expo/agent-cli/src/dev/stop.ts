@@ -71,8 +71,8 @@ export const devStopHelp: CommandHelp = {
   notes: [
     `Devices stay bound by default. --release deletes the simulator that dev made for this worktree,`,
     `with its app data, and ends the emulator. It never deletes a device that dev did not make.`,
-    `dev also deletes a simulator that its worktree did not use for ${IDLE_LIMIT_DAYS} days. For one that no worktree`,
-    `binds, --release on macOS prints the "xcrun simctl delete" command and deletes nothing.`,
+    `dev --ios also deletes a simulator that its worktree did not use for ${IDLE_LIMIT_DAYS} days. For one that no`,
+    `worktree binds, --release on macOS prints the "xcrun simctl delete" command and deletes nothing.`,
     `${PROGRAM_PREFIX} stop is this same command. It stops the DEV SERVER; stopping the app`,
     `on the device is "${PROGRAM_PREFIX} runtime:stop", which is a different thing to stop.`,
     `It signals the process named by this project's dev-server lock, so there is no port to`,

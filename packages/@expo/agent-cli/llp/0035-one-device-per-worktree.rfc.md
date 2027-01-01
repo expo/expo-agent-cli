@@ -105,21 +105,21 @@ One file per worktree, platform and backend, named `<digest>-<platform>-<backend
 
 Let go, one rule per binding, first match. The file action runs under the lock, the device action after it. "Reap needs" is the inventory a reap must hold to act on the row; `dev:stop` and the cloud bind hold none.
 
-| Binding                                                                                      | Let go                                                            | Reap needs                                   |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
-| local, device not listed; `explicit` simulator unavailable; `spawned` whose instance is gone | remove the file                                                   | iOS inventory for iOS; nothing for `spawned` |
-| `created`, root deleted                                                                      | retire                                                            | nothing                                      |
-| `created`, retired before                                                                    | retire again                                                      | nothing                                      |
-| `created`, by `dev:stop --release`                                                           | retire                                                            | —                                            |
-| `created`, still running                                                                     | park, then `simctl shutdown`                                      | iOS inventory                                |
-| `created`, shut down, past the idle limit, at the start of `dev --ios`                       | retire                                                            | iOS inventory                                |
-| `created`, by `smoke` or a failed boot                                                       | park, then `simctl shutdown`                                      | —                                            |
-| `spawned`                                                                                    | remove the file, then kill the pid while the instance check holds | nothing                                      |
-| `explicit`, root deleted                                                                     | remove the file                                                   | nothing                                      |
-| `explicit`                                                                                   | park; a reap leaves it                                            | —                                            |
-| `cloud` `started`, `boundAt` past the session cap                                            | remove the file                                                   | nothing                                      |
-| `cloud` `started`                                                                            | remove the file, then stop the session                            | nothing                                      |
-| `cloud` `dotenv`                                                                             | remove the file; the reap never stops it                          | nothing                                      |
+| Binding                                                                                                 | Let go                                                            | Reap needs                                   |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
+| local, device not listed; in a reap, `explicit` simulator unavailable; `spawned` whose instance is gone | remove the file                                                   | iOS inventory for iOS; nothing for `spawned` |
+| `created`, root deleted                                                                                 | retire                                                            | nothing                                      |
+| `created`, retired before                                                                               | retire again                                                      | nothing                                      |
+| `created`, by `dev:stop --release`                                                                      | retire                                                            | —                                            |
+| `created`, still running                                                                                | park, then `simctl shutdown`                                      | iOS inventory                                |
+| `created`, shut down, past the idle limit, at the start of `dev --ios`                                  | retire                                                            | iOS inventory                                |
+| `created`, by `smoke` or a failed boot                                                                  | park, then `simctl shutdown`                                      | —                                            |
+| `spawned`                                                                                               | remove the file, then kill the pid while the instance check holds | nothing                                      |
+| `explicit`, root deleted                                                                                | remove the file                                                   | nothing                                      |
+| `explicit`                                                                                              | park; a reap leaves it                                            | —                                            |
+| `cloud` `started`, `boundAt` past the session cap                                                       | remove the file                                                   | nothing                                      |
+| `cloud` `started`                                                                                       | remove the file, then stop the session                            | nothing                                      |
+| `cloud` `dotenv`                                                                                        | remove the file; the reap never stops it                          | nothing                                      |
 
 - **Instance check.** The pid is alive and, where `ps` exists, its arguments name `-avd <avd>` and `-ports <port>,<port+1>`. Never the binary name: the `emulator` launcher execs `qemu-system-<arch>`, so the pid stays and the name does not. A failed check means the instance already exited; nothing is signalled.
 - **Explicit Android.** Release does not ask `adb` about an `explicit` serial, because `adb` does not list a phone that is off.
@@ -132,7 +132,7 @@ Let go, one rule per binding, first match. The file action runs under the lock, 
 The CLI deletes a simulator in one way. The record is the only proof that this CLI made the simulator, so the record goes last.
 
 1. Under the lock, the record moves out of the worktree's slot to `<udid>-ios-local-ios.json`, expired. The worktree can bind a new device at once.
-2. After the section, `simctl` lists the devices again. A simulator that is not listed has nothing to delete. A simulator with another name than the record belongs to a person now: the CLI leaves it in place. So does a simulator that was booted after step 1, because only a person can boot it then. In both cases the record is removed, and the report of `dev:stop --release` shows the simulator as `unbound`. A list that fails, does not answer or does not parse proves nothing.
+2. After the section, `simctl` lists the devices again. A simulator that is not listed has nothing to delete. A simulator with another name than the record belongs to a person now: the CLI leaves it in place. So does a simulator that was booted after step 1, because only a person can boot it then. In both cases the record is removed, and the report of `dev:stop --release` shows the simulator as `unbound` while its name is still `agent-cli …`. A list that fails, does not answer or does not parse proves nothing.
 3. A simulator that is not `Shutdown` is shut down. Then it is deleted. Two runs can do this at the same time, so a shutdown that fails is no failure: the delete decides.
 4. The record is removed.
 
@@ -241,7 +241,7 @@ A listed simulator gets a verdict when its name is a created name. A binding mat
 
 ## Output and errors
 
-- `dev:stop` JSON always has `devices`: what `--release` let go of, or, on a plain stop, the kept bindings with `released: null`. `false` is a release that failed. The `reason` of a kept device names the command that lets go of it: `dev:stop --release` with the platform of the device, so that it never deletes a simulator to free an emulator, or `dev:stop --eas` for a session. A release of one platform also lists what it kept of the other. After a refused release the `reason` is `null`, because `deviceError` says why.
+- `dev:stop` JSON always has `devices`: what `--release` let go of, or, on a plain stop, the kept bindings with `released: null`. `false` is a release that failed. The `reason` of a kept device names the command that lets go of it: `dev:stop --release` with the platform of the device, so that it never deletes a simulator to free an emulator, or `dev:stop --eas` for a session. A release of one platform lists only the devices of that platform. After a refused release the `reason` is `null`, because `deviceError` says why.
 - `dev:stop --json` always has `simulators`: `{ verdicts, unreadableFiles, error }` for a `--release` on macOS, else `null` (§Simulator report).
 - `status --json` has `binding`, one entry per readable file of the worktree (an unreadable file has none) (`platform`, `backend`, `id`, `name`, `origin`, `state`, `expiresAt`), cloud bindings unprobed.
 - A `DEVICE_UNAVAILABLE`, `DEVICE_REGISTRY_LOCKED` or `NO_BOUND_DEVICE` error from the detached child reaches the agent unchanged: code, exit, data and How line.

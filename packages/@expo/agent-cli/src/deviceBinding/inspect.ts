@@ -59,7 +59,7 @@ export async function inspectBindingAsync(
   }
   if (
     listing.kind === 'missing' ||
-    listing.kind === 'unavailable' ||
+    ('isAvailable' in listing && !listing.isAvailable) ||
     instanceDead(binding, tools)
   ) {
     return { binding, path, state: 'gone', cause: 'device-gone' };

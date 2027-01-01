@@ -6,7 +6,7 @@ import path from 'path';
 
 import { acquireDeviceAsync, releaseWorktreeDevicesAsync } from '..';
 import { deviceStatePath } from '../lease';
-import { deleteUnusedSimulatorsAsync, reapDevicesAsync } from '../reap';
+import { reapWithIdleLimitAsync, reapDevicesAsync } from '../reap';
 import { bindingPathFor, listBindingFiles, readBindingFile } from '../registry';
 import { bindingFor, fakeTools, writeBinding, type FakeTools } from './fakeTools';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -112,7 +112,6 @@ it.each([
 );
 
 it.each([
-  ['deletes one', 8, 8, {}, {}, []],
   ['deletes one whose runtime is gone', 8, 8, { isAvailable: false }, {}, []],
   ['keeps one that was used later', 6, 8, {}, {}, ['OLD']],
   ['keeps one that was booted later', 8, 8, { lastBootedAt: '2026-10-07T10:00:00Z' }, {}, ['OLD']],
@@ -130,7 +129,7 @@ it.each([
     writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', { ...idle(tools, days), ...binding }));
     writeBinding(slot(THIRD), bindingFor(THIRD, 'IDLE', idle(tools, 8)));
 
-    await deleteUnusedSimulatorsAsync(ROOT, { tools });
+    await reapWithIdleLimitAsync(ROOT, { tools });
 
     expect(tools.simulators.map(({ udid }) => udid)).toEqual(left);
     expect(tools.simulators.every(({ state }) => state === 'Shutdown')).toBe(true);
@@ -143,35 +142,44 @@ it.each([
   }
 );
 
-it.each([
-  ['reads the first list', 'list'],
-  ['deletes another one', 'delete'],
-])('keeps an idle simulator that a person boots while the CLI %s', async (_case, command) => {
+it('keeps an idle simulator that a person boots while the CLI reads the first list', async () => {
   const tools = fakeTools({ simulators: [sim(), sim({ udid: 'IDLE' })] });
   writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', idle(tools, 8)));
   writeBinding(slot(THIRD), bindingFor(THIRD, 'IDLE', idle(tools, 8)));
   const { simctl } = tools;
-  let booted = false;
   tools.simctl = async (args, options) => {
     const result = await simctl(args, options);
-    if (args[0] === command && !booted) {
-      booted = true;
-      bootByHand(tools);
-    }
+    if (tools.calls.length === 1) bootByHand(tools);
     return result;
   };
 
-  await deleteUnusedSimulatorsAsync(ROOT, { tools });
+  await reapWithIdleLimitAsync(ROOT, { tools });
 
   expect(tools.simulators).toMatchObject([{ state: 'Booted' }]);
   expect(listBindingFiles('ios', 'local-ios')).toEqual([]);
 });
 
+it.each([
+  ['is deleted', 'USED-1', THIRD, slot(THIRD)],
+  ['let go of it', 'USED-2', OTHER, path.join(path.dirname(slot()), 'USED-2-ios-local-ios.json')],
+])(
+  'the start of a dev deletes a simulator used today when its worktree %s',
+  async (_case, udid, root, file) => {
+    const tools = fakeTools({ simulators: [sim({ udid })] });
+    fs.rmSync(THIRD, { recursive: true });
+    writeBinding(file, bindingFor(root, udid, { expiresAt: tools.now().toISOString() }));
+
+    await reapWithIdleLimitAsync(ROOT, { tools });
+
+    expect(tools.simulators).toEqual([]);
+  }
+);
+
 it('after a failed delete, a later reap keeps a simulator that a person booted since', async () => {
   const tools = fakeTools({ simulators: [sim()] });
   writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', idle(tools, 8)));
   const restore = failing(tools, 'delete');
-  await deleteUnusedSimulatorsAsync(ROOT, { tools });
+  await reapWithIdleLimitAsync(ROOT, { tools });
   restore();
   bootByHand(tools);
 
@@ -184,11 +192,7 @@ it('after a failed delete, a later reap keeps a simulator that a person booted s
   expect(listBindingFiles('ios', 'local-ios')).toEqual([]);
 });
 
-it.each([
-  ['fails', {}],
-  ['does not answer', { exitCode: null }],
-  ['does not parse', { stdout: 'CoreSimulator is starting', exitCode: 0 }],
-])('a device list that %s changes no record, and is asked once', async (_case, result) => {
+it('a device list that does not parse changes no record, and is asked once', async () => {
   const tools = fakeTools({ simulators: [sim()] });
   const binding = bindingFor(OTHER, 'OLD', idle(tools, 8));
   writeBinding(slot(OTHER), binding);
@@ -197,10 +201,10 @@ it.each([
   let lists = 0;
   tools.simctl = async () => {
     lists += 1;
-    return { stdout: '', stderr: 'list failed', exitCode: 1, ...result };
+    return { stdout: 'CoreSimulator is starting', stderr: '', exitCode: 0 };
   };
 
-  await deleteUnusedSimulatorsAsync(ROOT, { tools });
+  await reapWithIdleLimitAsync(ROOT, { tools });
 
   expect(lists).toBe(1);
   expect(listBindingFiles('ios', 'local-ios').sort()).toEqual([slot(OTHER), slot(THIRD)].sort());

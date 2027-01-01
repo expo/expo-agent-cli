@@ -38,12 +38,11 @@ export function deleteTried(binding: Binding): boolean {
   return tried.has(deviceIdOf(binding.device));
 }
 
-export interface SimulatorEnd {
+export interface DeviceEnd {
   ok: boolean;
-  deleted: boolean;
-  /** Why `ok` is false, or why there was nothing to delete. */
+  /** Why `ok` is false, or `gone` in words. */
   reason: string | null;
-  /** What `simctl` says of a simulator that the CLI must not delete. */
+  /** Why the CLI left the device alone: it is gone, or a person renamed or booted it. */
   gone?: 'device-gone' | 'renamed' | 'booted';
 }
 
@@ -52,16 +51,13 @@ export interface SimulatorEnd {
  * udid under the recorded name is deleted, and only when nobody booted it since it was retired.
  * Each failure keeps the record for the next reap.
  */
-export async function deleteRetiredAsync(
-  binding: Binding,
-  tools: DeviceTools
-): Promise<SimulatorEnd> {
+export async function deleteRetiredAsync(binding: Binding, tools: DeviceTools): Promise<DeviceEnd> {
   const udid = deviceIdOf(binding.device);
   tried.add(udid);
-  const failed = (reason: string | null): SimulatorEnd => ({ ok: false, deleted: false, reason });
-  const letGo = (gone: SimulatorEnd['gone'], reason: string): SimulatorEnd => {
+  const failed = (reason: string | null): DeviceEnd => ({ ok: false, reason });
+  const letGo = (gone: DeviceEnd['gone'], reason: string): DeviceEnd => {
     removeBindingFile(retiredPathFor(binding));
-    return { ok: true, deleted: false, reason, gone };
+    return { ok: true, reason, gone };
   };
   const missing = () => letGo('device-gone', 'simctl does not list it any more');
 
@@ -83,5 +79,5 @@ export async function deleteRetiredAsync(
     return failed(`simctl delete ${udid} exited ${result.exitCode}: ${firstLine(result.stderr)}`);
   }
   removeBindingFile(retiredPathFor(binding));
-  return { ok: true, deleted: true, reason: null };
+  return { ok: true, reason: null };
 }

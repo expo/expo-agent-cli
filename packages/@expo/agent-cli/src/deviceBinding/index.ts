@@ -31,8 +31,7 @@ export {
   inspectBindingCachedAsync,
   useBoundDeviceAsync,
 } from './inspect';
-export { WRITE_LOCK_WAIT_MS } from './registry';
-export { releaseWorktreeDevicesAsync } from './release';
+export { releaseWorktreeDevicesAsync, WRITE_LOCK_WAIT_MS } from './release';
 export { findBoundDeviceAsync, type BoundDeviceSearch } from './rungs';
 export { defaultTools } from './tools';
 export { deviceIdOf, deviceNameOf, localBackendOf } from './types';

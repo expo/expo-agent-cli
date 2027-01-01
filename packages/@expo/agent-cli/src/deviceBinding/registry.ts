@@ -103,9 +103,6 @@ export function removeBindingFile(file: string): void {
   fs.rmSync(file, { force: true });
 }
 
-/** The waits of `acquire` and release; read verbs wait less (`./inspect.ts`). */
-export const WRITE_LOCK_WAIT_MS = 30_000;
-
 /**
  * Run `work` while this process holds the registry lock.
  *

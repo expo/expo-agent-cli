@@ -5,12 +5,8 @@ import { cloudStopCommand, stopAndWriteBackAsync } from './cleanup';
 import { readCloudBindings, type CloudBinding } from './cloud';
 import { debugEvent } from './events';
 import { clearInspectCache } from './inspect';
-import {
-  bindingPathFor,
-  removeBindingFile,
-  withRegistryLockAsync,
-  WRITE_LOCK_WAIT_MS,
-} from './registry';
+import { bindingPathFor, removeBindingFile, withRegistryLockAsync } from './registry';
+import { WRITE_LOCK_WAIT_MS } from './release';
 import { defaultTools } from './tools';
 import type { DeviceTools } from './types';
 
