@@ -5,7 +5,7 @@
 **Systems:** device binding (`src/deviceBinding/`); local device boot and selection (`src/device/`, `src/navigate/device.ts`, `src/installedApp/`); `dev` and `dev:stop` (`src/dev/`); `smoke`'s device phases (`src/smoke/`); the Metro runner (`src/start/startAsync.ts`); `status`; EAS session selection and the guard (`src/device/cloudSimulator.ts`, `src/device/cloudCommand.ts`), the EAS open (`src/dev/openAppEas.ts`, `src/dev/easSession.ts`); the dev-server lock (`src/devLock/`); the e2e stub `e2e/stubs/eas.js` and the `adb` and `emulator` stubs that `e2e/__tests__/installedAppStubs.ts` writes
 **Author:** Vojtech Novak (drafted with Claude)
 **Date:** 2026-10-08
-**Revised:** 2026-12-31
+**Revised:** 2027-01-01
 **Related:** [[0004-smart-start-and-project-state]], [[0005-runtime-loop-tools]], [[0010-agent-conventions]] (exit codes), [[0021-honest-reports]], [[0026-dev-owns-the-open]], [[0027-everything-on-eas]], [[0025-dev-requires-platform]], [[0022-live-tier]]
 
 ## Summary
