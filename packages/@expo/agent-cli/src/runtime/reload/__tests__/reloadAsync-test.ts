@@ -18,6 +18,7 @@ import { reloadAsync, type ReloadResultJson } from '../reloadAsync';
 import { explainReloadFailure } from '../report';
 import { reloadOverDevServerAsync } from '../rungOne';
 import type { ReloadOptions } from '../resolveOptions';
+import { controllerRefusal } from '../../../device/__tests__/controllerRefusal';
 import { unwrapGuardedExec } from '../../../device/cloudCommand';
 import { automationConnectUrl, expoGoConnectUrl } from '../../../navigate/connectUrl';
 import { lockInfo } from '../../../devLock/__tests__/fakeLock';
@@ -1155,11 +1156,14 @@ describe('reloading an app on a cloud simulator session', () => {
     ],
     [
       {
-        stdout: '',
-        stderr: 'npm warn exec installing\nError (COMMAND_FAILED): Device refused the link.',
-        exitCode: 1,
+        stderr: 'npm warn exec installing',
+        ...controllerRefusal({
+          code: 'COMMAND_FAILED',
+          message: 'Remote daemon is unavailable',
+          details: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+        }),
       },
-      "the session's controller answered COMMAND_FAILED",
+      'answered COMMAND_FAILED (remote_daemon_unavailable): "Remote daemon is unavailable", and it sent no command to the device',
     ],
   ])('keeps CLI and controller explanations during cloud reload', async (failure, explanation) => {
     writeCloudProject();
@@ -1282,7 +1286,10 @@ describe('reloading an app on a cloud simulator session', () => {
     mockSpawnQueue([
       { stdout: SESSION_LISTING },
       { stdout: '{"success":true}' },
-      { stderr: 'Error (COMMAND_FAILED): Simulator device failed to open exp://x.', exitCode: 1 },
+      controllerRefusal({
+        code: 'COMMAND_FAILED',
+        message: 'Simulator device failed to open exp://x.',
+      }),
     ]);
 
     await expect(reloadAsync(projectRoot, cloudOptions({ json: true }))).resolves.toBe(
@@ -1293,7 +1300,7 @@ describe('reloading an app on a cloud simulator session', () => {
     );
     expect(device).toMatchObject({ ok: false });
     expect(device.reason).toContain('the app was restarted');
-    expect(device.reason).toContain('refused the link');
+    expect(device.reason).toContain('the link that loads this project did not open');
   });
 
   // The URL a device opens is not the URL this machine talks to. Without `--dev-server-url` the
@@ -1433,10 +1440,11 @@ describe('reloading an app on a cloud simulator session', () => {
     mockSpawnQueueThen(
       [
         { stdout: SESSION_LISTING },
-        {
-          stderr: 'Error (DEVICE_IN_USE): Device is already in use by session "default".',
-          exitCode: 1,
-        },
+        controllerRefusal({
+          code: 'DEVICE_IN_USE',
+          message: 'Device is already in use.',
+          details: { session: 'default' },
+        }),
         { stdout: '{"success":true}' },
         { stdout: '{"success":true}' },
       ],
@@ -1461,7 +1469,10 @@ describe('reloading an app on a cloud simulator session', () => {
     mockConnect(fakeSocket([{}]).socket);
     mockSpawnQueue([
       { stdout: SESSION_LISTING },
-      { stderr: 'Error (COMMAND_FAILED): Simulator device failed to launch app.', exitCode: 1 },
+      controllerRefusal({
+        code: 'COMMAND_FAILED',
+        message: 'Simulator device failed to launch app.',
+      }),
     ]);
 
     await expect(reloadAsync(projectRoot, cloudOptions({ json: true }))).resolves.toBe(

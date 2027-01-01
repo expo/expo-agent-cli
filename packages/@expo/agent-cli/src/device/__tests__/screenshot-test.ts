@@ -26,6 +26,7 @@ import {
   defaultScreenshotPath,
 } from '../screenshot';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
+import { controllerRefusal } from './controllerRefusal';
 
 /** The eight bytes every PNG starts with, which is what a capture is checked against. */
 const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -112,6 +113,7 @@ describe(defaultScreenshotPath, () => {
 /** How the fake device tool behaves for one run. */
 type StubTool = {
   exitCode?: number;
+  stdout?: string;
   stderr?: string;
   /** Bytes it writes to the descriptor it was handed, i.e. `adb exec-out`. */
   toStdout?: Buffer;
@@ -121,6 +123,11 @@ type StubTool = {
   spawnError?: string;
 };
 
+/** The argv of the device tool, without the guard and the `--json` of a controller verb. */
+function toolArgs(args: string[]): string[] {
+  return (unwrapGuardedExec(args)?.args ?? args).filter((arg) => arg !== '--json');
+}
+
 /** The `stdio` array the module handed `spawn`, recorded so the redirect itself is testable. */
 let recordedStdio: unknown[] = [];
 
@@ -128,7 +135,10 @@ function mockTool(tool: StubTool): void {
   recordedStdio = [];
   vi.mocked(spawn).mockImplementation(((command: string, args: string[], options: any) => {
     recordedStdio = options.stdio;
-    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+    });
     process.nextTick(() => {
       if (tool.spawnError) {
         child.emit('error', new Error(tool.spawnError));
@@ -140,9 +150,9 @@ function mockTool(tool: StubTool): void {
         fs.writeSync(options.stdio[1], tool.toStdout, 0, tool.toStdout.length);
       }
       if (tool.toFile) {
-        const controllerArgs = unwrapGuardedExec(args)?.args ?? args;
-        fs.writeFileSync(controllerArgs.at(-1)!, tool.toFile);
+        fs.writeFileSync(toolArgs(args).at(-1)!, tool.toFile);
       }
+      if (tool.stdout) child.stdout.emit('data', tool.stdout);
       if (tool.stderr) {
         child.stderr.emit('data', tool.stderr);
       }
@@ -369,22 +379,26 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
     const FILE = '/project/.expo/agent-cli/cloud.png';
     const SHOT = ['agent-device@latest', 'screenshot', FILE];
     const OPEN = ['agent-device@latest', 'open', 'host.exp.Exponent', '--platform', 'ios'];
-    const NO_SESSION = {
-      exitCode: 1,
-      stderr: 'Error (SESSION_NOT_FOUND): No active session. Run open first.\n',
-    };
-    type Step = { exitCode: number; stderr?: string; toFile?: Buffer };
+    const NO_SESSION = controllerRefusal({
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session. Run open first.',
+    });
+    type Step = { exitCode: number; stdout?: string; stderr?: string; toFile?: Buffer };
 
     /** Answers each spawn from the next step, and records the controller argv. */
     function mockSequence(steps: Step[]): string[][] {
       const calls: string[][] = [];
       vi.mocked(spawn).mockImplementation(((_command: string, args: string[]) => {
-        const controllerArgs = unwrapGuardedExec(args)?.args ?? args;
+        const controllerArgs = toolArgs(args);
         calls.push(controllerArgs);
         const step = steps[calls.length - 1] ?? { exitCode: 1, stderr: 'unexpected extra call' };
-        const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+        });
         process.nextTick(() => {
           if (step.toFile) fs.writeFileSync(controllerArgs.at(-1)!, step.toFile);
+          if (step.stdout) child.stdout.emit('data', step.stdout);
           if (step.stderr) child.stderr.emit('data', step.stderr);
           child.emit('close', step.exitCode, null);
         });
@@ -409,7 +423,7 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
       ],
       [
         'opens nothing for another failure',
-        [{ exitCode: 1, stderr: 'Error (COMMAND_FAILED): boom\n' }],
+        [controllerRefusal({ code: 'COMMAND_FAILED', message: 'boom' })],
         false,
         [SHOT],
       ],
@@ -433,16 +447,27 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
   const BANNER =
     '★ eas-cli@25.3.0 is now available.\nTo upgrade, run npm install -g eas-cli.\nProceeding with outdated version.\n';
 
-  it('gives all that EAS and the controller printed as the reason', async () => {
-    const stderr = `${BANNER}Error (SESSION_NOT_FOUND): No active session. Run open first.\nHint: Run open first.\n`;
-    vi.mocked(spawn).mockImplementation((() => {
-      const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
-      process.nextTick(() => {
-        child.stderr.emit('data', stderr);
-        child.emit('close', 1, null);
-      });
-      return child as any;
-    }) as any);
+  it.each<[string, StubTool, RegExp]>([
+    [
+      'the answer of the controller, without the notice of EAS',
+      {
+        ...controllerRefusal({
+          code: 'COMMAND_FAILED',
+          message: 'Remote daemon is unavailable',
+          hint: 'Use a daemon that answers.',
+          details: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+        }),
+        stderr: BANNER,
+      },
+      /exited 1: COMMAND_FAILED \(remote_daemon_unavailable\): "Remote daemon is unavailable", and it sent no command to the device \(hint: "Use a daemon that answers\."\)$/,
+    ],
+    [
+      'all that EAS printed when no controller answered',
+      { exitCode: 1, stderr: `${BANNER}Error: simulator:exec command failed.\n` },
+      /exited 1: ★ eas-cli.* \| Error: simulator:exec command failed\.$/,
+    ],
+  ])('gives %s as the reason', async (_, tool, reason) => {
+    mockTool(tool);
 
     const result = await captureScreenshotAsync({
       backend: 'cloud',
@@ -452,8 +477,6 @@ describe(`${captureScreenshotAsync.name} on a cloud simulator`, () => {
       filePath: '/project/.expo/agent-cli/cloud.png',
     });
 
-    expect(result.reason).toMatch(
-      /exited 1: ★ eas-cli.* \| Error \(SESSION_NOT_FOUND\): No active session\. Run open first\. \| Hint: Run open first\.$/
-    );
+    expect(result.reason).toMatch(reason);
   });
 });

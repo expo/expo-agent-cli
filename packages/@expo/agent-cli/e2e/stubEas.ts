@@ -90,7 +90,9 @@ export function stubEasArgs(projectRoot: string): string[][] {
     .filter(({ args }) => args[0] === '__controller' || !unwrapGuardedExec(args))
     .map(({ args }) => {
       if (args[0] === '__controller') {
-        return ['simulator:exec', 'npx', 'agent-device@latest', ...args.slice(1)];
+        // Each verb asks for JSON, and the stub answers JSON only then.
+        const verb = args.slice(1).filter((arg) => arg !== '--json');
+        return ['simulator:exec', 'npx', 'agent-device@latest', ...verb];
       }
       return args;
     });

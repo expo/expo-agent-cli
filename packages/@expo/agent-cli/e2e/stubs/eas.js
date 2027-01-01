@@ -103,11 +103,14 @@
 // - STUB_SIM_STOP_DELAY_MS: how long the stop takes before it does any of that
 //
 // `simulator:exec`
-// - STUB_SIM_EXEC_EXIT / STUB_SIM_STDERR: a verb the session refused
+// - STUB_SIM_EXEC_EXIT / STUB_SIM_STDERR: a verb that did not reach the controller
+// - STUB_SIM_CONTROLLER_ERROR: the JSON of the `error` that the controller answers, with exit 1
 // - STUB_SIM_OPEN_FAILS_AFTER_CLOSE: an `open` that comes after a `close` exits 1
 // - STUB_SIM_ALERT: the `data` of `alert get --json` for the alert on the device, as JSON. iOS and
-//   Android have different shapes: see `e2e/alertAnswers.ts`. Unset is no alert.
+//   Android have different shapes: see `e2e/alertAnswers.ts`. Unset is no alert: exit 0 and
+//   `status: "none"`.
 // - STUB_SIM_ELEMENTS: the `nodes` of `snapshot --raw --json`, as JSON. Unset is an empty screen.
+// - like the real controller, a verb answers with a JSON envelope only when its argv has `--json`
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -608,38 +611,38 @@ if (command === 'simulator:exec') {
       exitCode
     );
   }
+  if (process.env.STUB_SIM_CONTROLLER_ERROR) {
+    const error = JSON.parse(process.env.STUB_SIM_CONTROLLER_ERROR);
+    if (!has('--json')) exitWith(process.stderr, `Error (${error.code}): ${error.message}`, 1);
+    printJson({ success: false, error });
+    process.exit(1);
+  }
+  const answer = (data) => {
+    if (!has('--json')) exitWith(process.stdout, data.message, 0);
+    printJson({ success: true, data });
+    process.exit(0);
+  };
   // What the real controller answers a `close`, verbatim, whatever id it is given [observed — live
   // session 01a03d80, 2026-08-26]. It is the reason `wasRunning` is null on this backend, so the
   // stub has to say it rather than something more convenient.
   if (has('close')) {
     fs.writeFileSync(path.join(cwd, 'stub-expo-target-unlisted'), '');
-    printJson({ success: true, data: { session: 'default', message: 'Closed: default' } });
-    process.exit(0);
-  }
-  // The alert verbs, in the controller's `--json` envelope.
-  if (has('alert')) {
-    const none = { kind: 'alertStatus', action: 'get', alert: null, status: 'none' };
-    printJson({
-      success: true,
-      data: has('get')
-        ? process.env.STUB_SIM_ALERT
-          ? JSON.parse(process.env.STUB_SIM_ALERT)
-          : none
-        : { kind: 'alertHandled', action: 'accept', handled: true },
-    });
-    process.exit(0);
+    answer({ session: 'default', message: 'Closed: default' });
   }
   if (has('snapshot') && has('--raw')) {
-    const nodes = JSON.parse(process.env.STUB_SIM_ELEMENTS || '[]');
-    printJson({ success: true, data: { nodes, truncated: false } });
-    process.exit(0);
+    answer({ nodes: JSON.parse(process.env.STUB_SIM_ELEMENTS || '[]'), truncated: false });
   }
-  if (has('install-from-source') || has('install')) {
-    printJson({ success: true, data: { message: 'Installed' } });
-    process.exit(0);
+  if (has('alert') && has('get')) {
+    answer(
+      process.env.STUB_SIM_ALERT
+        ? JSON.parse(process.env.STUB_SIM_ALERT)
+        : { kind: 'alertStatus', alert: null, status: 'none', message: 'No alert visible' }
+    );
   }
+  if (has('alert')) answer({ message: 'Accepted' });
+  if (has('install-from-source') || has('install')) answer({ message: 'Installed' });
   if (has('open')) markAppOpened();
-  exitWith(process.stdout, 'opened', 0);
+  answer({ message: `Opened: ${args[args.indexOf('open') + 1]}` });
 }
 
 if (!deferred) exitWith(process.stderr, 'stub eas: unhandled command ' + args.join(' '), 1);

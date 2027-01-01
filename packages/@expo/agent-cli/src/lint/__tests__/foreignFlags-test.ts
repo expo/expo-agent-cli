@@ -198,8 +198,6 @@ describe('the flags this CLI writes onto a command line', () => {
           "--is-inside-work-tree  src/new/git.ts",
           "--json  src/config/introspectAsync.ts",
           "--json  src/deploy/launchCli.ts",
-          "--json  src/device/cloudAlert.ts",
-          "--json  src/device/cloudAlert.ts",
           "--json  src/device/expoGoVersion.ts",
           "--json  src/device/installExpoGo.ts",
           "--json  src/docs/autoSync.ts",

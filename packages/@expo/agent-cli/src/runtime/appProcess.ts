@@ -12,9 +12,13 @@ import { resolveAdb, type AdbResolution } from '../device/adb';
 import {
   buildCloudStopAppArgs,
   cloudExecCommand,
-  readControllerError,
   stopAppOnCloudSimulatorAsync,
 } from '../device/cloudSimulator';
+import {
+  controllerErrorOf,
+  describeControllerError,
+  type ControllerError,
+} from '../device/controllerAnswer';
 import { quoteForDeviceShell } from '../navigate/deepLink';
 import type { DeviceBackend, NavigatePlatform } from '../navigate/device';
 import { EAS_RUNNER_RECOVERY } from '../utils/easCli';
@@ -89,6 +93,8 @@ export interface StopAppResult {
   wasRunning: boolean | null;
   /** Why the app was not stopped, or null when it was. */
   reason: string | null;
+  /** The error that the controller of a cloud session answered, when it answered one. */
+  controller?: ControllerError | null;
 }
 
 /**
@@ -221,7 +227,7 @@ async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult
   let result = await close();
   // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — a close that ran out of time is
   // asked once more.
-  if (!result.spawnError && result.exitCode !== 0 && isCloseTimeout(result)) {
+  if (controllerErrorOf(result)?.reason === CLOSE_TIMEOUT_REASON) {
     result = await close();
   }
   if (result.spawnError) {
@@ -233,31 +239,22 @@ async function stopAppOnCloudAsync(params: StopAppParams): Promise<StopAppResult
     };
   }
   if (result.exitCode !== 0) {
-    // The controller's own wording, when it gave one, so the reason is what the device said rather
-    // than a guess about the argv.
-    const controller = readControllerError(`${result.stderr}\n${result.stdout}`);
+    const controller = controllerErrorOf(result);
     return {
       command: result.command,
       ok: false,
       wasRunning: null,
       reason: controller
-        ? `the session's controller answered ${controller.code}: ${controller.message}`
+        ? `the session's controller answered ${describeControllerError(controller)}`
         : result.stderr.trim() || result.stdout.trim() || `exit code ${result.exitCode}`,
+      controller,
     };
   }
   return { command: result.command, ok: true, wasRunning: null, reason: null };
 }
 
-/** Whether the controller's close only ran out of time waiting for the app to go. */
-function isCloseTimeout(result: { stdout: string; stderr: string }): boolean {
-  const controller = readControllerError(`${result.stderr}\n${result.stdout}`);
-  return (
-    controller?.code === 'COMMAND_FAILED' &&
-    /remained (?:running|foreground) after close|ran before close did not exit/.test(
-      controller.message
-    )
-  );
-}
+/** The controller's close stopped waiting for the app to go. */
+const CLOSE_TIMEOUT_REASON = 'android-app-close-timeout';
 
 /** Whether the device tool refused because the app was not running to begin with. */
 export function looksLikeNotRunning(output: string): boolean {

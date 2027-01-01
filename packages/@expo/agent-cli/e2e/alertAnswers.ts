@@ -4,11 +4,16 @@
 
 export function alertAnswer(
   platform: 'ios' | 'android',
-  { title, message, buttons }: { title: string; message?: string; buttons: string[] }
+  {
+    title,
+    message,
+    buttons,
+    isOpenPrompt,
+  }: { title: string; message?: string; buttons: string[]; isOpenPrompt?: true }
 ): string {
   return JSON.stringify(
     platform === 'ios'
-      ? { message: title, items: buttons }
+      ? { message: title, items: buttons, launchConfirmationPrompt: isOpenPrompt }
       : {
           kind: 'alertStatus',
           platform,

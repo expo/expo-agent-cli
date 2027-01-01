@@ -40,6 +40,7 @@ import {
   sessionPhase,
   type CloudSessionInfo,
 } from './cloudSessionList';
+import { readControllerAnswer, type ControllerAnswer } from './controllerAnswer';
 import path from 'path';
 
 import { PROGRAM_PREFIX } from '../programName';
@@ -284,25 +285,6 @@ export function buildCloudStopAppArgs({ appId }: { appId: string }): string[] {
 }
 
 /**
- * Whether the controller — rather than the EAS CLI — is what refused.
- *
- * `agent-device` prints its own failures as `Error (CODE): <sentence>` and exits non-zero, and
- * `simulator:exec` propagates that exit code as its own [observed — live, 2026-08-26:
- * `Error (COMMAND_FAILED): Simulator device failed to open myapp://.` for a scheme no app on the
- * simulator had registered, and `Error (SESSION_NOT_FOUND): No active session. Run open first.` for
- * a screenshot with nothing open].
- *
- * It matters because the two failures need opposite headlines. A non-zero exit from `eas` may be a
- * verb this CLI got wrong — but when the controller printed one of these, the argv was right, the
- * bridge worked, and the **device** is what said no. Blaming the syntax there sends a reader to
- * `--help` for a command that is already correct.
- */
-export function readControllerError(output: string): { code: string; message: string } | null {
-  const match = /^\s*Error \(([A-Z_]+)\):\s*(.+)$/m.exec(output);
-  return match ? { code: match[1]!, message: match[2]!.trim() } : null;
-}
-
-/**
  * What this project has, or has not, on EAS Simulator right now.
  *
  * - `active`: the selected session is up and can be driven.
@@ -420,6 +402,12 @@ export interface CloudRunResult {
   spawnError: string | null;
   /** The binary that ran, so a failure names the file rather than the package. */
   binPath: string | null;
+}
+
+/** What one device verb amounted to. */
+export interface CloudVerbResult extends CloudRunResult {
+  /** What the controller answered, or null when the run did not reach it. */
+  controller: ControllerAnswer | null;
 }
 
 /**
@@ -639,7 +627,7 @@ export function openUrlOnCloudSimulatorAsync({
   appId?: string;
   relaunch?: boolean;
   session?: string;
-}): Promise<CloudRunResult> {
+}): Promise<CloudVerbResult> {
   return runCloudVerbAsync(
     buildCloudOpenUrlArgs({ url, platform, appId, relaunch, session }),
     options
@@ -654,7 +642,7 @@ export function openAppOnCloudSimulatorAsync({
   appId,
   platform,
   ...options
-}: CloudVerbOptions & { appId: string; platform: CloudPlatform }): Promise<CloudRunResult> {
+}: CloudVerbOptions & { appId: string; platform: CloudPlatform }): Promise<CloudVerbResult> {
   return runCloudVerbAsync(['open', appId, '--platform', platform], options);
 }
 
@@ -668,7 +656,7 @@ export function openAppOnCloudSimulatorAsync({
 export function stopAppOnCloudSimulatorAsync({
   appId,
   ...options
-}: CloudVerbOptions & { appId: string }): Promise<CloudRunResult> {
+}: CloudVerbOptions & { appId: string }): Promise<CloudVerbResult> {
   return runCloudVerbAsync(buildCloudStopAppArgs({ appId }), options);
 }
 
@@ -676,27 +664,28 @@ export function stopAppOnCloudSimulatorAsync({
 export function captureCloudScreenshotAsync({
   filePath,
   ...options
-}: CloudVerbOptions & { filePath: string }): Promise<CloudRunResult> {
+}: CloudVerbOptions & { filePath: string }): Promise<CloudVerbResult> {
   return runCloudVerbAsync(buildCloudScreenshotArgs({ filePath }), options);
 }
 
+/** Every verb asks for `--json`. The reported `command` has the form without it, for a person. */
 export async function runCloudVerbAsync(
   controllerArgv: string[],
   { projectRoot, easCli, sessionId, timeoutMs = CLOUD_VERB_TIMEOUT_MS }: CloudVerbOptions
-): Promise<CloudRunResult> {
+): Promise<CloudVerbResult> {
   const cli = easCli ?? resolveEasCli(projectRoot);
   if (!cli) {
     throw easCliMissingError();
   }
-  const args = cloudExecArgs(controllerArgv);
+  const args = cloudExecArgs([...controllerArgv, '--json']);
   const result = await runEasAsync(cli, guardedCloudArgs(args, sessionId), {
     projectRoot,
     timeoutMs,
-    display: args,
+    display: cloudExecArgs(controllerArgv),
   });
   const refusal = guardRefusal(result);
   if (refusal) throw cloudSessionMismatchError(sessionId, refusal.loadedId);
-  return result;
+  return { ...result, controller: readControllerAnswer(result.stdout) };
 }
 
 async function runEasAsync(

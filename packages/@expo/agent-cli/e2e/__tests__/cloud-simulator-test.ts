@@ -39,18 +39,26 @@ import { BOOTED_SIMULATOR, bindingFixture, installStubXcrunAsync } from './insta
 /** The link that loads the project in Expo Go on a session, through the stub tunnel. */
 const EXPO_GO_LOAD_LINK = automationConnectUrl(expoGoConnectUrl('stub-tunnel.example'), true);
 
-/** The dialog that iOS raises for a link to an app. */
-const OPEN_DIALOG = alertAnswer('ios', {
-  title: 'Open in “Expo Go”?',
-  buttons: ['Cancel', 'Open'],
-});
-
 /** A debugger target that looks like Expo Go, which its app id alone places on iOS. */
 const EXPO_GO_TARGET = {
   id: '1',
   appId: 'host.exp.Exponent',
   webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=1&page=1',
 };
+
+/** [observed: `agent-device@0.22.21 … --json` with a daemon URL that no daemon answers] */
+const DAEMON_UNAVAILABLE = {
+  code: 'COMMAND_FAILED',
+  message: 'Remote daemon is unavailable. Not dispatched.',
+  details: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+};
+
+/** The system's prompt for a link, as the controller reports it on a device in German. */
+const OPEN_PROMPT = alertAnswer('ios', {
+  title: 'In „Expo Go“ öffnen?',
+  buttons: ['Abbrechen', 'Öffnen'],
+  isOpenPrompt: true,
+});
 
 /**
  * Copy a fixture and put the shared stub `eas` on its `PATH`, behind a stub package runner.
@@ -216,6 +224,23 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     expect(JSON.parse(result.stdout).reversedPort).toBeNull();
   });
 
+  it(`prints the sentence of the controller in text mode, not its JSON`, async () => {
+    const projectRoot = await setupAsync('go-app');
+    await writeSessionFileAsync(projectRoot, 'sess-e2e');
+
+    const result = await executeAgentCliAsync(projectRoot, [
+      'navigate',
+      '/notes',
+      '--eas',
+      '--scheme',
+      'myapp',
+      '--no-wait-attach',
+    ]);
+
+    expect(result.stdout).toContain('Opened: myapp://notes');
+    expect(result.stdout).not.toContain('"success"');
+  });
+
   it(`says how to start a session when this project has none`, async () => {
     const projectRoot = await setupAsync('go-app');
 
@@ -325,7 +350,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     expect(result.stderr).toContain('@expo/agent-cli dev --ios --eas');
   });
 
-  it(`explains a verb the session refused, and how to check the session`, async () => {
+  it(`explains a verb that did not reach the controller, and how to check the session`, async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
 
@@ -336,23 +361,54 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     expect(result.stderr).toContain('npx --yes eas-cli simulator:list --status in-progress');
   });
 
-  // @ref llp/0005 §Cloud simulator. The controller's own
-  // refusal, in the exact shape the first live run produced. Blaming the syntax here sends a reader
-  // to check a command that was already correct.
-  it(`says the device refused, not that the command was wrong, when the controller answered`, async () => {
-    const projectRoot = await setupAsync('go-app');
-    await writeSessionFileAsync(projectRoot, 'sess-e2e');
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — When a verb fails.
+  it.each([
+    {
+      name: 'navigate, and no daemon answers',
+      args: ['navigate', '/notes', '--scheme', 'myapp', '--no-wait-attach'],
+      controllerError: DAEMON_UNAVAILABLE,
+      code: 'CLOUD_SIMULATOR_COMMAND_FAILED',
+      controller: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+    },
+    {
+      name: 'navigate, and no app has the scheme',
+      args: ['navigate', '/notes', '--scheme', 'myapp', '--no-wait-attach'],
+      controllerError: { code: 'COMMAND_FAILED', message: 'Device failed to open myapp://notes.' },
+      code: 'CLOUD_SIMULATOR_COMMAND_FAILED',
+      controller: { reason: null, dispatched: null },
+    },
+    {
+      name: 'runtime:stop, and no daemon answers',
+      args: ['runtime:stop', '--app-id', 'host.exp.Exponent'],
+      controllerError: DAEMON_UNAVAILABLE,
+      code: 'DEVICE_STOP_REFUSED',
+      controller: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+    },
+  ])(
+    `reports the error of the controller: $name`,
+    async ({ args, controllerError, code, controller }) => {
+      const projectRoot = await setupAsync('go-app');
+      await writeSessionFileAsync(projectRoot, 'sess-e2e');
 
-    const result = await navigateCloud(projectRoot, [], {
-      STUB_SIM_EXEC_EXIT: '1',
-      STUB_SIM_STDERR: 'Error (COMMAND_FAILED): Simulator device failed to open myapp://notes.',
-    });
+      const result = await executeAgentCliAsync(projectRoot, [...args, '--eas', '--json'], {
+        reject: false,
+        env: { STUB_SIM_CONTROLLER_ERROR: JSON.stringify(controllerError) },
+      });
 
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain('The cloud simulator refused the command');
-    expect(result.stderr).toContain('COMMAND_FAILED');
-    expect(result.stderr).not.toContain('may not be the one the installed eas-cli has');
-  });
+      expect(result.exitCode, result.all).toBe(1);
+      const { error } = JSON.parse(result.stdout);
+      expect(error.code).toBe(code);
+      expect(error.data.controller).toMatchObject({
+        code: 'COMMAND_FAILED',
+        message: controllerError.message,
+        ...controller,
+      });
+      expect(error.message).toContain(controllerError.message);
+      expect(error.message.includes('it sent no command to the device')).toBe(
+        controller.dispatched === 'no'
+      );
+    }
+  );
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — S10.
   //
@@ -360,7 +416,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
   // device nothing answered it — so `attached` was false for a reason that had nothing to do with
   // the app [observed — live run, 2026-08-26; again live cloud, 2026-08-27, 60.9 s]. The dialog
   // is one this command's own open produced, so this command answers it, and only it: the alert is
-  // **read first**, and accepted only when it names the app the URL was for.
+  // **read first**, and accepted only when the controller marks it as that prompt.
   it(`answers the open-in-app dialog its own link raised, and then looks again`, async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
@@ -382,7 +438,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
         {
           reject: false,
-          env: { STUB_SIM_ALERT: OPEN_DIALOG },
+          env: { STUB_SIM_ALERT: OPEN_PROMPT },
         }
       );
 
@@ -390,8 +446,8 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         .filter((argv) => argv[0] === 'simulator:exec')
         .map((argv) => argv.slice(3));
       // Read before acted on: the order is the guarantee, not a nicety.
-      expect(verbs).toContainEqual(['alert', 'get', '--json']);
-      expect(verbs).toContainEqual(['alert', 'accept', '--json']);
+      expect(verbs).toContainEqual(['alert', 'get']);
+      expect(verbs).toContainEqual(['alert', 'accept']);
       expect(verbs.findIndex((v) => v[1] === 'get')).toBeLessThan(
         verbs.findIndex((v) => v[1] === 'accept')
       );
@@ -400,7 +456,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
       // Nothing ever attaches to this stub, so the outcome is still the honest 22 — what changed is
       // that the report now says the dialog was in the way and was answered.
       expect(report.attachAlert).toMatchObject({ found: true, accepted: true });
-      expect(result.stderr).toContain('dialog');
+      expect(result.stderr).toContain('In „Expo Go“ öffnen?');
     } finally {
       await releaseLock();
       await stub.close();
@@ -414,7 +470,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
     await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
     const accepted = () =>
-      easInvocations(projectRoot).some((argv) => argv.slice(3).join(' ') === 'alert accept --json');
+      easInvocations(projectRoot).some((argv) => argv.slice(3).join(' ') === 'alert accept');
     const stub = await startStubDevServerAsync({
       targets: () =>
         accepted() ? [{ id: '1', appId: 'host.exp.Exponent', deviceName: 'iPhone 17' }] : [],
@@ -434,7 +490,7 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
         {
           reject: false,
-          env: { STUB_SIM_ALERT: OPEN_DIALOG },
+          env: { STUB_SIM_ALERT: OPEN_PROMPT },
         }
       );
 
@@ -450,9 +506,22 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
   });
 
   // The other half, and the one that keeps this inside llp/0008: an alert this command did not
-  // cause is not this command's to answer. `alert get` finding nothing is the common case, and no
-  // `accept` may follow.
-  it(`accepts nothing when the device has no alert on it`, async () => {
+  // cause is not this command's to answer, also when its text has the app name and the word "open".
+  it.each([
+    ['the device has no alert', undefined, { found: false, accepted: false }],
+    [
+      'the alert is not the prompt of the system',
+      alertAnswer('ios', {
+        title: '“Expo Go” Would Like to Open Your Photos',
+        buttons: ['Don’t Allow', 'OK'],
+      }),
+      {
+        found: true,
+        accepted: false,
+        reason: expect.stringContaining('“Expo Go” Would Like to Open Your Photos'),
+      },
+    ],
+  ])(`accepts nothing when %s`, async (_, alert, attachAlert) => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
     const stub = await startStubDevServerAsync({
@@ -471,18 +540,15 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
       const result = await executeAgentCliAsync(
         projectRoot,
         ['navigate', '/', '--eas', '--attach-timeout', '2s', '--json', '--no-followups'],
-        { reject: false }
+        { reject: false, env: alert == null ? {} : { STUB_SIM_ALERT: alert } }
       );
 
       const verbs = easInvocations(projectRoot)
         .filter((argv) => argv[0] === 'simulator:exec')
         .map((argv) => argv.slice(3));
-      expect(verbs).toContainEqual(['alert', 'get', '--json']);
-      expect(verbs).not.toContainEqual(['alert', 'accept', '--json']);
-      expect(JSON.parse(result.stdout).attachAlert).toMatchObject({
-        found: false,
-        accepted: false,
-      });
+      expect(verbs).toContainEqual(['alert', 'get']);
+      expect(verbs).not.toContainEqual(['alert', 'accept']);
+      expect(JSON.parse(result.stdout).attachAlert).toMatchObject(attachAlert);
     } finally {
       await releaseLock();
       await stub.close();

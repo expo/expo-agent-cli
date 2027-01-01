@@ -36,11 +36,10 @@
 
 import {
   openUrlOnCloudSimulatorAsync,
-  readControllerError,
   type CloudPlatform,
-  type CloudRunResult,
+  type CloudVerbResult,
 } from '../../device/cloudSimulator';
-import { readHeldSessionName } from '../../device/cloudErrors';
+import { controllerErrorOf, describeControllerError } from '../../device/controllerAnswer';
 import { type NavigateDevice } from '../../navigate/device';
 import { prepareAppLoadAsync, type SentLink } from '../../navigate/openRoute';
 import { easFailureReason, readEasFailure } from '../../utils/easFailure';
@@ -92,7 +91,7 @@ export async function reloadOnCloudSimulatorAsync(
   // [observed — 2026-08-27, twice, session `01a04378-bf7f-74d3-b9c9-7603b2ff27d3`, SDK 57 Expo Go
   // on an iOS cloud simulator]. Restarting the shell first and *then* sending the link is the
   // sequence that loaded the project, and llp/0010 §Upstream asks records the Expo Go bug.
-  const relaunch = async (): Promise<CloudRunResult> =>
+  const relaunch = async (): Promise<CloudVerbResult> =>
     await openUrlOnCloudSimulatorAsync({
       projectRoot,
       sessionId: device.deviceId,
@@ -106,20 +105,15 @@ export async function reloadOnCloudSimulatorAsync(
   let restarted = await relaunch();
   debugEvent('cloud_relaunch', { exitCode: restarted.exitCode, url: load.url, appId });
 
-  // @ref llp/0005 §Cloud simulator — S14. The one controller refusal whose remedy is in its own
-  // message: it names the session holding the device, and binding this verb to that session is the
-  // fix. Once, and never a second session: another session bills another machine.
+  // @ref llp/0005 §Cloud simulator — S14. The controller names the session that holds the device, and
+  // binding this verb to that session is the fix. Once, and never a second session: another session
+  // bills another machine.
   const held = controllerErrorOf(restarted);
-  if (held?.code === 'DEVICE_IN_USE') {
+  if (held?.code === 'DEVICE_IN_USE' && held.session != null) {
     // Each later verb of this run needs the name too, so the device keeps it.
-    device.controllerSession = readHeldSessionName(held.message) ?? undefined;
-    if (device.controllerSession != null) {
-      restarted = await relaunch();
-      debugEvent('cloud_relaunch_bound', {
-        session: device.controllerSession,
-        exitCode: restarted.exitCode,
-      });
-    }
+    device.controllerSession = held.session;
+    restarted = await relaunch();
+    debugEvent('cloud_relaunch_bound', { session: held.session, exitCode: restarted.exitCode });
   }
 
   if (restarted.spawnError || restarted.exitCode !== 0) {
@@ -148,7 +142,7 @@ export async function reloadOnCloudSimulatorAsync(
       attempt: {
         method: 'device',
         ok: false,
-        reason: `the app was restarted and the device refused the link that loads this project, so ${appId} shows its own screen: ${said[1] ?? said[0]}`,
+        reason: `the app was restarted, and the link that loads this project did not open, so ${appId} shows its own screen: ${said[1] ?? said[0]}`,
         leftAppStopped: null,
       },
       device,
@@ -168,24 +162,19 @@ export async function reloadOnCloudSimulatorAsync(
   };
 }
 
-/** The controller's own refusal, when it is the controller that refused. */
-function controllerErrorOf(result: CloudRunResult): { code: string; message: string } | null {
-  return readControllerError(`${result.stderr}\n${result.stdout}`);
-}
-
 /**
  * Why the relaunch did not happen, in the words of whichever layer said no.
  *
  * The controller refusing and the bridge failing are different facts (llp/0005 §Cloud simulator), and a reason that flattened them would send a reader to
  * check a command that was already correct.
  */
-function refusalReason(result: CloudRunResult, what: string): string {
+function refusalReason(result: CloudVerbResult, what: string): string {
   if (result.spawnError) {
     return `${what}: "${result.command}" could not be run (${result.spawnError})`;
   }
   const controller = controllerErrorOf(result);
   if (controller) {
-    return `${what}: the session's controller answered ${controller.code} — "${controller.message}" — so the command reached the device and the device is what said no (${result.command})`;
+    return `${what}: the session's controller answered ${describeControllerError(controller)} (${result.command})`;
   }
   const said = readEasFailure(result);
   if (said.kind === 'runner-only') {

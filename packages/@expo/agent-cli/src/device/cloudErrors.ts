@@ -15,11 +15,11 @@ import {
   CLOUD_SESSION_ENV_FILE,
   cloudSessionListCommand,
   cloudSessionStartCommand,
-  readControllerError,
   type CloudPlatform,
-  type CloudRunResult,
   type CloudSessionProbe,
+  type CloudVerbResult,
 } from './cloudSimulator';
+import { controllerErrorOf, describeControllerError } from './controllerAnswer';
 
 /**
  * The failure for a project asked to use a cloud simulator that has no live session.
@@ -205,36 +205,16 @@ export function cloudNeedsTunnelError(
 }
 
 /**
- * The controller session named in a `DEVICE_IN_USE` message, or null when it named none.
+ * What to do about a device that another controller session holds.
  *
- * `Device is already in use by session "default".` [observed — live, 2026-08-26]. Exported because
- * two callers need it: the advice below, and the cloud reload — which binds its verb to that session
- * and retries, rather than telling a reader to do it (`src/runtime/reload/cloudReload.ts`).
+ * @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — live run S14. The general advice, "start
+ * a new one if the session has ended", bills a second machine here and leaves this one held.
  */
-export function readHeldSessionName(message: string): string | null {
-  return /session\s+["']([^"']+)["']/.exec(message)?.[1] ?? null;
-}
-
-/**
- * What to do about a device the controller says is already in use.
- *
- * @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — live run S14.
- *
- * `DEVICE_IN_USE` is the one controller refusal whose remedy is in its own message: it names the
- * session that holds the device. The general advice for a refused verb — "a session can end between
- * the moment it was listed and the moment a verb reaches it; start a new one if it has" — is the
- * opposite of the truth here, and acting on it bills a second machine and leaves this one held.
- *
- * The session name is read out of the controller's sentence rather than assumed: the observed one is
- * `Device is already in use by session "default".` [observed — live, 2026-08-26], and a message that
- * stops carrying a name falls back to advice that names none.
- */
-function heldDeviceHow(message: string): string {
-  const session = readHeldSessionName(message);
+function heldDeviceHow(session: string | null): string {
   return [
     session
       ? `The device is held by the session named ${JSON.stringify(session)}, so bind this verb to that session — the controller takes --session ${session} — or wait for whatever is holding it to let go.`
-      : `The device is held by another session, so bind this verb to the session that holds it (the controller takes --session <name>), or wait for it to let go.`,
+      : 'Another controller session holds the device, so wait for it to let go.',
     `Do not start a second session: that bills another machine and leaves this one held. "${cloudSessionListCommand()}" shows which sessions are up.`,
   ].join(' ');
 }
@@ -242,21 +222,14 @@ function heldDeviceHow(message: string): string {
 /**
  * The failure for a device verb that ran and did not work.
  *
- * Three things folded into one place, because all of them are about a subprocess this CLI cannot
- * verify: a binary that was never the EAS CLI is named as such rather than quoted (`wrapperCrash`),
- * **the controller refusing is separated from the syntax being wrong**, and anything else quotes
- * what the tool printed. Who is signed in is not in question: the listing that named the session
- * needed the account.
- *
- * The second one was a live finding. The first cut had one "Why" for every non-zero exit — "a verb
- * or a flag this CLI sends may not be the one the installed eas-cli has" — and the first real
- * session printed `Error (COMMAND_FAILED): Simulator device failed to open myapp://.` under it
- * [observed — 2026-08-26]. The argv was right, the bridge worked, and the **device** had refused a
- * scheme no app on it had registered; sending that reader to `--help` would have had them checking
- * a command that was already correct.
+ * The controller's answer is reported as its own code, reason and message, in `error.data.controller`
+ * too. It does not show where the failure was, except for `dispatched: "no"`: then the controller
+ * says that the device got no command. Without an answer, the run did not reach the controller, so
+ * the text of the run is quoted. Who is signed in is not in question: the listing that named the
+ * session needed the account.
  */
 export function cloudVerbFailedError(
-  result: CloudRunResult,
+  result: CloudVerbResult,
   { what, how }: { what: string; how: string }
 ): CommandError {
   if (result.spawnError) {
@@ -270,23 +243,18 @@ export function cloudVerbFailedError(
     );
   }
 
-  // The controller's own refusal, which is a fact about the **device** rather than about the argv.
-  const controller = readControllerError(`${result.stderr}\n${result.stdout}`);
+  const controller = controllerErrorOf(result);
   if (controller) {
-    // One controller code carries its own remedy, and the general `how` is the opposite of it.
-    const held = controller.code === 'DEVICE_IN_USE' ? heldDeviceHow(controller.message) : null;
     const error = new CommandError(
-      'CLOUD_SIMULATOR_DEVICE_REFUSED',
+      'CLOUD_SIMULATOR_COMMAND_FAILED',
       [
-        `The cloud simulator refused the command, so ${what}`,
-        `Why: the session's controller ran and answered ${controller.code} — "${controller.message}" — so the command reached the device and the device is what said no. This is not a syntax problem: "${result.command}" was accepted and executed.${
-          held ? ` The session did not end: the device is up and something else is holding it.` : ''
-        }`,
-        `How: ${held ?? how}`,
+        `"${result.command}" ${controller.dispatched === 'no' ? 'did not run on the cloud simulator' : 'failed'}, so ${what}`,
+        `Why: the session's controller answered ${describeControllerError(controller)}.`,
+        `How: ${controller.code === 'DEVICE_IN_USE' ? heldDeviceHow(controller.session) : how}`,
       ].join('\n')
     );
-    // The listing either way: for a session that may have ended it is how to find out, and for a
-    // held device it is how to see which session is holding it. Neither starts anything.
+    error.data = { controller };
+    // For a session that may have ended, and for a held device. The listing starts nothing.
     error.suggestedCommand = cloudSessionListCommand();
     return error;
   }

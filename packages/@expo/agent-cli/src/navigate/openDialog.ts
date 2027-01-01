@@ -1,5 +1,6 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The iOS open dialog
-import { acceptCloudAlertAsync, isOpenInAppAlert, readCloudAlertAsync } from '../device/cloudAlert';
+import { acceptCloudAlertAsync, readCloudAlertAsync } from '../device/cloudAlert';
+import { firstLine } from '../utils/text';
 import type { NavigatePlatform } from './device';
 
 /**
@@ -39,8 +40,9 @@ export interface AlertCheck {
  *  1. only on `--eas` — a dialog on the machine at somebody's desk has somebody at it;
  *  2. only after **this run's own** open exited 0;
  *  3. only when nothing attached after a first wait, so the happy path spends no verb;
- *  4. the alert is **read before it is answered**, and answered only when it names the app the URL
- *     was for. Anything else is reported and left on the screen.
+ *  4. the alert is **read before it is answered**, and answered only when the controller marks it as
+ *     the system's "Open in …?" prompt. It marks no other alert, and it knows the prompt in each
+ *     language of the device. Anything else is reported and left on the screen.
  *
  * Never throws: a controller that refuses the read is a fact about the device, and this is a
  * recovery inside a check that already has an honest answer without it.
@@ -49,13 +51,10 @@ export async function resolveOpenDialogAsync({
   sessionId,
   projectRoot,
   platform,
-  appLabels,
 }: {
   sessionId: string;
   projectRoot: string;
   platform: NavigatePlatform;
-  /** The names that the dialog can give the app: its display name, or its id. */
-  appLabels: string[];
 }): Promise<AlertCheck> {
   const { alert, command } = await readCloudAlertAsync({ projectRoot, sessionId });
   const base = { checked: true, command };
@@ -71,15 +70,15 @@ export async function resolveOpenDialogAsync({
           : `the alert on the device could not be read (${alert.reason})`,
     };
   }
-  const appLabel = appLabels.find((label) => isOpenInAppAlert(alert, label));
-  if (appLabel == null) {
+  const text = firstLine(alert.title ?? alert.message ?? 'it has no title');
+  if (!alert.isOpenPrompt) {
     return {
       ...base,
       found: true,
       accepted: false,
       // Named rather than answered, and named with what it said: an alert this run did not cause is
       // not this run's to dismiss, and a reader who can see its text can decide.
-      reason: `an alert was on the device and it does not name ${appLabels.join(' or ')}, so it is not the dialog this link raised and it was left alone: ${alert.title ?? alert.message ?? 'it has no title'}`,
+      reason: `an alert was on the device and it is not the system's prompt to open this link, so it was left alone: ${text}`,
     };
   }
 
@@ -89,13 +88,13 @@ export async function resolveOpenDialogAsync({
       ...base,
       found: true,
       accepted: false,
-      reason: `the "open in ${appLabel}" dialog was on the device and the controller refused to accept it (${refusal})`,
+      reason: `the system's prompt "${text}" was on the device and it was not accepted (${refusal})`,
     };
   }
   return {
     ...base,
     found: true,
     accepted: true,
-    reason: `the system asked whether to open the link in ${appLabel} — a dialog nothing on a ${platform} cloud simulator is there to answer — and this run accepted it`,
+    reason: `the system asked "${text}" — a prompt nothing on a ${platform} cloud simulator is there to answer — and this run accepted it`,
   };
 }

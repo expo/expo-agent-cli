@@ -11,11 +11,11 @@ import { readSessionTarget } from '../dev/sessionTarget';
 import { targetSelectionOf } from '../runtime/resolveTargetSelection';
 import { cloudSessionListCommand, openUrlOnCloudSimulatorAsync } from '../device/cloudSimulator';
 import { cloudNeedsTunnelError, cloudVerbFailedError } from '../device/cloudErrors';
+import { controllerMessageOf } from '../device/controllerAnswer';
 import { classifyDevServerHost } from '../dev/advertisedUrl';
 import { lastDevSession } from '../dev/lastRequest';
 import { deviceIdOf } from '../deviceBinding';
 import { event as cliEvent } from '../events';
-import { configOf } from '../project/appConfig';
 import { readConfiguredAppId, resolveAppId } from '../runtime/appId';
 import {
   loadedAppWaitLoaded,
@@ -239,8 +239,6 @@ interface ResolvedOpen {
   /** Whether the app of this device is attached to this dev server. */
   attached: boolean;
   usesDevClient: boolean;
-  /** The names that the "Open in …?" dialog of iOS can give this app. */
-  appLabels: string[];
 }
 
 /** Find the server, the device and both links. Nothing is sent. */
@@ -268,8 +266,6 @@ async function resolveOpenAsync(
     null,
     options.appId ?? null
   );
-  const appName =
-    configOf(facts.config.read)?.config.name ?? readConfiguredAppId(projectRoot, device.platform);
   /** The links have the form that `apps` open. */
   const openOf = (apps: CdpTarget[], attached: boolean): ResolvedOpen => {
     const resolved = finalizeRouteUrl(
@@ -286,9 +282,6 @@ async function resolveOpenAsync(
       loadUrl: loadUrlOf(resolved, device.platform),
       attached,
       usesDevClient: facts.usesDevClient,
-      appLabels: [options.appId, resolved.isExpoGo ? 'Expo Go' : appName].filter(
-        (label) => typeof label === 'string'
-      ),
     };
   };
   return {
@@ -611,7 +604,6 @@ async function openAndWaitAsync(
         sessionId: device.deviceId,
         projectRoot: open.projectRoot,
         platform: device.platform,
-        appLabels: open.appLabels,
       });
       debugEvent('attach_alert', { found: alert.found, accepted: alert.accepted });
     }
@@ -826,8 +818,8 @@ async function sendLinkAsync(
       how: `Check the session is still running with "${cloudSessionListCommand()}" — a session can end between the moment it was listed and the moment a verb reaches it. Start a new one if it has.`,
     });
   }
-  const { command, stdout, stderr, exitCode } = result;
-  return { url, command, stdout, stderr, exitCode };
+  const { command, stderr, exitCode } = result;
+  return { url, command, stdout: controllerMessageOf(result), stderr, exitCode };
 }
 
 /**
