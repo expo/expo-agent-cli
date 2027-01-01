@@ -122,14 +122,14 @@ A compiler that failed and printed nothing readable is `1`, not `20`: there is n
 
 A command that reports on the app does not fail because of what it reports: without a flag, `runtime:errors` exits `0` whatever it collects. A preflight refusal comes before the collection and keeps its own code. A flag makes a report a gate. Every `--assert` or `--fail-on-*` flag answers a measured failure with `20` and a state it cannot measure with `22`.
 
-| Command                    | Codes                                                                                                                             |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime:errors`           | `0`; with `--fail-on-error`, `20` on a non-empty window, `22` when the runtime cannot answer ([[0005-runtime-loop-tools]])        |
-| `runtime:reload`           | `0` observed, `20` did not happen, `22` ran and saw nothing, `1` not attempted ([[0005-runtime-loop-tools]] §Reloading the app)   |
-| `status --assert <class>`  | `20` when the real class is stronger, `22` when nothing classifies; `0` without the flag                                          |
-| `runtime:stop`, `dev:stop` | `0` when already stopped; other `20`s in [[0005-runtime-loop-tools]] §Stopping the app                                            |
-| `runtime:stop`             | `1`, `DEVICE_STOP_REFUSED`, when the device tool refused                                                                          |
-| `dev:stop`                 | `20` when the dev server or EAS session did not stop or a device tool failed; `22` with `--eas` while the EAS session is starting |
+| Command                    | Codes                                                                                                                                                          |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime:errors`           | `0`; with `--fail-on-error`, `20` on a non-empty window, `22` when the runtime cannot answer, or did not say that its bundle ran ([[0005-runtime-loop-tools]]) |
+| `runtime:reload`           | `0` observed, `20` did not happen, `22` ran and saw nothing, `1` not attempted ([[0005-runtime-loop-tools]] §Reloading the app)                                |
+| `status --assert <class>`  | `20` when the real class is stronger, `22` when nothing classifies; `0` without the flag                                                                       |
+| `runtime:stop`, `dev:stop` | `0` when already stopped; other `20`s in [[0005-runtime-loop-tools]] §Stopping the app                                                                         |
+| `runtime:stop`             | `1`, `DEVICE_STOP_REFUSED`, when the device tool refused                                                                                                       |
+| `dev:stop`                 | `20` when the dev server or EAS session did not stop or a device tool failed; `22` with `--eas` while the EAS session is starting                              |
 
 The entry-bundle check runs inside `smoke`, `runtime:reload`, `runtime:tree`, `runtime:tap` and `runtime:type`. A broken bundle is `20` in all five. A check that does not finish depends on the command:
 

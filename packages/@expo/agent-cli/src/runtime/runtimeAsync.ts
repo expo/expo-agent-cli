@@ -9,6 +9,7 @@ import { event } from '../events';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { buildRuntimeErrorsFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
+import type { NavigatePlatform } from '../navigate/device';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { resolveLaunchTargetAsync } from '../plan/launchTarget';
@@ -21,6 +22,8 @@ import {
   type CdpEvaluateResult,
   type RuntimeAppObservation,
 } from './cdpClient';
+import type { AppLoaded } from './appLoaded';
+import { deviceFlags, NO_BUNDLE_WHY, noBundleRemedy } from './appLoadedText';
 import { APP_RECONNECT_GRACE_MS } from './devServer';
 import {
   evaluateResultToJson,
@@ -223,7 +226,7 @@ export async function runtimeErrorsAsync(
 ): Promise<OutcomeExitCode> {
   const { durationMs, json, failOnError } = options;
 
-  const { devServerUrl, capability, log, errors, check } = await readErrorWindowAsync(
+  const { devServerUrl, capability, appLoaded, log, errors, check } = await readErrorWindowAsync(
     options,
     context
   );
@@ -250,6 +253,9 @@ export async function runtimeErrorsAsync(
 
   const caveat = [
     blind ? blindRuntimeCaveat(capability.evidence, log) : null,
+    !blind && !appLoaded && errors.length === 0
+      ? `CAVEAT: this command did not see that the app ran its JavaScript bundle, so an empty window means nothing about the app. Why: ${unseenBundleWhy(appLoaded)}`
+      : null,
     check ? formatNativeCrashCheck(check) : null,
   ]
     .filter(Boolean)
@@ -262,6 +268,7 @@ export async function runtimeErrorsAsync(
           ...runtimeErrorsToJson(devServerUrl, durationMs, errors, {
             runtimeReadable: capability.blind == null ? null : !blind,
             runtimeEvidence: capability.evidence,
+            appLoaded,
             devServerLog: log,
             nativeCrashCheck: check,
           }),
@@ -290,6 +297,10 @@ export async function runtimeErrorsAsync(
   // runtime that cannot answer had been seen (llp/0005-runtime-loop-tools.rfc.md §Android records the change).
   if (failOnError && blind && !log.read) {
     Log.error(inconclusiveWindowError(devServerUrl, capability.evidence, log));
+    return EXIT_OUTCOME_TIMEOUT;
+  }
+  if (failOnError && !blind && !appLoaded) {
+    Log.error(unseenBundleError(devServerUrl, appLoaded, options.platform));
     return EXIT_OUTCOME_TIMEOUT;
   }
   return 0;
@@ -359,8 +370,9 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     'error' in runtime
       ? { ...NO_DEV_SERVER_LOG, reason: 'the JavaScript error window could not open' }
       : runtime.log;
+  const appLoaded = 'error' in runtime ? null : runtime.appLoaded;
   const errors = [...('error' in runtime ? [] : runtime.errors), ...native.records];
-  return { devServerUrl, capability, log, errors, check: native.check };
+  return { devServerUrl, capability, appLoaded, log, errors, check: native.check };
 }
 
 async function crashAppIdAsync(
@@ -463,6 +475,7 @@ async function readJavascriptErrorsAsync(
     devServerUrl,
     errors: [...errors, ...logRecordsOf(logRead.entries)],
     capability,
+    appLoaded: collector.appLoaded,
     log,
   };
 }
@@ -492,6 +505,26 @@ function inconclusiveWindowError(
     `--fail-on-error has nothing to judge: the runtime connected to ${devServerUrl} reports no errors, whatever the app does.`,
     `Why: ${evidence ?? 'the runtime answered no debugger call'}. Expo Go for Android ships a JavaScript engine with no Chrome DevTools Protocol debugger, so it acknowledges the calls that open this window and then sends nothing. Exiting 0 here would report health that nothing observed. ${log.reason ?? ''}`.trim(),
     `How: start the dev server detached ("${PROGRAM_PREFIX} dev --ios|--android --detach"), which captures its log — this command reads the app's errors out of it when the runtime cannot answer. Or open the app in a development build, or on iOS, either of which carries a debuggable engine.`,
+  ].join('\n');
+}
+
+/** Why an empty window says nothing about an app that was not seen to run its bundle. */
+function unseenBundleWhy(appLoaded: AppLoaded): string {
+  return appLoaded === false
+    ? `its runtime answered that no bundle ran in it. ${NO_BUNDLE_WHY}`
+    : 'its runtime did not say whether a bundle ran in it.';
+}
+
+function unseenBundleError(
+  devServerUrl: string,
+  appLoaded: AppLoaded,
+  platform: NavigatePlatform | undefined
+): string {
+  const flags = deviceFlags({ platform, cloud: false });
+  return [
+    `--fail-on-error has nothing to judge: this command did not see that the app connected to ${devServerUrl} ran its JavaScript bundle.`,
+    `Why: ${unseenBundleWhy(appLoaded)}`,
+    `How: run this command again when the bundle has loaded. "${PROGRAM_PREFIX} navigate /${flags}" waits for the bundle inside --attach-timeout. ${noBundleRemedy(flags)}`,
   ].join('\n');
 }
 

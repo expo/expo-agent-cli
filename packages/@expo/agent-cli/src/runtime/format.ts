@@ -51,6 +51,8 @@ export interface RuntimeErrorsJson {
   runtimeReadable: boolean | null;
   /** What established {@link runtimeReadable}, in one clause. Null when nothing did. */
   runtimeEvidence: string | null;
+  /** Whether the app said inside the window that it ran a bundle. Null when it did not say. */
+  appLoaded: boolean | null;
   /** What the dev server's own log was asked, when the runtime could not answer. */
   devServerLog: RuntimeErrorsLogJson;
   /** Evidence from the worktree's local device, when one could be checked. */
@@ -239,6 +241,7 @@ export function runtimeErrorsToJson(
   observability: {
     runtimeReadable: boolean | null;
     runtimeEvidence: string | null;
+    appLoaded?: boolean | null;
     devServerLog: RuntimeErrorsLogJson;
     nativeCrashCheck?: NativeCrashCheck | null;
   } = { runtimeReadable: null, runtimeEvidence: null, devServerLog: NO_DEV_SERVER_LOG }
@@ -250,6 +253,7 @@ export function runtimeErrorsToJson(
     errors,
     runtimeReadable: observability.runtimeReadable,
     runtimeEvidence: observability.runtimeEvidence,
+    appLoaded: observability.appLoaded ?? null,
     devServerLog: observability.devServerLog,
     nativeCrashCheck: observability.nativeCrashCheck ?? null,
     untrusted: ['errors'],

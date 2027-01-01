@@ -506,7 +506,7 @@ async function openAndWaitAsync(
     const startedAt = Date.now();
     const deadline = startedAt + Math.max(0, limitMs - waitedMs);
     const settleUnreadable = route != null && (reloading || load != null);
-    const next = await app.waitAsync(deadline, { settleUnreadable });
+    const next = await app.waitAsync(deadline, { settleUnreadable, earlier: wait });
     waitedMs += Date.now() - startedAt;
     // An app that did not answer before the deadline can be busy, so the next wait asks it again.
     isWaitOver = next.kind === 'loaded' && Date.now() < deadline;

@@ -31,7 +31,7 @@ export function appLoadedFromAnswer(value: unknown): AppLoaded {
  *
  * @param deadline caps the question at the time left, so a wait ends near its deadline.
  */
-export async function probeAppLoadedAsync(targets: readonly CdpTarget[], deadline?: number) {
+async function probeAppLoadedAsync(targets: readonly CdpTarget[], deadline: number) {
   const { answer, ...app } = await evaluateInAppAsync(targets, APP_LOADED_EXPRESSION, deadline);
   return { ...app, loaded: appLoadedFromAnswer(answer) };
 }
@@ -105,14 +105,15 @@ async function probeUntilAsync(devServerUrl: string, deadline: number, stillWant
  * How a wait for a loaded app ended.
  *
  * - `loaded`: the scope holds `targets`, and the runtime did not answer that no bundle ran. The selected debugger target is available when selection succeeded.
- * - `not-loaded`: the scope held `targets`, and the runtime answered that no bundle ran.
+ * - `not-loaded`: the scope held `targets`, and the runtime answered that no bundle ran. `listed` is
+ *   whether the scope still held a target at the last read.
  * - `not-attached`: the scope held no target at the deadline. `devServerAnswered` is whether any
  *   poll of the wait reached the dev server.
  * - `abandoned`: the caller's `stillWanted` said no first.
  */
 export type LoadedAppWait =
   | { kind: 'loaded'; targets: number; loaded: true | null; target: CdpTarget | null }
-  | { kind: 'not-loaded'; targets: number }
+  | { kind: 'not-loaded'; targets: number; listed: boolean }
   | { kind: 'not-attached'; devServerAnswered: boolean }
   | { kind: 'abandoned' };
 
@@ -129,8 +130,8 @@ export function loadedAppWaitLoaded(wait: LoadedAppWait): AppLoaded {
 
 /**
  * Wait until the scope holds a debugger target and its runtime does not answer that no bundle ran,
- * until the deadline, or until `stillWanted` says no. The one poll for a loaded app: `navigate`
- * and `dev --wait-ready` both wait with it.
+ * until the deadline, or until `stillWanted` says no. The one poll for a loaded app: `navigate`,
+ * `dev --wait-ready` and the preflight of the `runtime:*` commands wait with it.
  *
  * @param classify places a target list in the caller's scope.
  * @param staleTargetIds targets listed before an open that reloads the app: they are the app from
@@ -144,6 +145,8 @@ export async function waitForLoadedAppAsync(
     stillWanted = () => true,
     staleTargetIds = [],
     settleUnreadable = false,
+    firstTargets,
+    earlier,
   }: {
     stillWanted?: () => boolean;
     staleTargetIds?: readonly string[];
@@ -152,27 +155,35 @@ export async function waitForLoadedAppAsync(
      * {@link UNREADABLE_SETTLE_MS} or {@link UNSUPPORTED_SETTLE_MS}.
      */
     settleUnreadable?: boolean;
+    /** The target list that the caller read a moment ago. The first question uses it. */
+    firstTargets?: CdpTarget[];
+    /** The last wait for the same app. This wait goes on from its "no bundle ran". */
+    earlier?: LoadedAppWait;
   } = {}
 ): Promise<LoadedAppWait> {
   const stale = new Set(staleTargetIds);
   const staleUntil = Date.now() + STALE_TARGET_SETTLE_MS;
   // An app that a poll saw stays the answer when the list is empty for the last read: a short gap
   // in the list must not start a recovery that stops a loading app.
-  let seen: Extract<LoadedAppWait, { kind: 'loaded' | 'not-loaded' }> | null = null;
+  let seen: Extract<LoadedAppWait, { kind: 'loaded' | 'not-loaded' }> | null =
+    earlier?.kind === 'not-loaded' ? earlier : null;
   let reached = false;
+  let given = firstTargets;
   let settleUntil = Infinity;
   for (;;) {
-    const probe = await probeUntilAsync(devServerUrl, deadline, stillWanted);
+    const probe = given
+      ? { reachable: true, targets: given }
+      : await probeUntilAsync(devServerUrl, deadline, stillWanted);
+    given = undefined;
     reached ||= probe.reachable;
     const scoped = probe.reachable ? (await classify(probe.targets, deadline)).read : [];
     const read =
       Date.now() < staleUntil ? scoped.filter((target) => !stale.has(target.id)) : scoped;
-    if (read.length === 0) {
-      settleUntil = Infinity;
-    } else {
+    if (read.length > 0) {
       const { loaded, target, hasDebugger } = await probeAppLoadedAsync(read, deadline);
-      if (loaded === false) {
-        seen = { kind: 'not-loaded', targets: read.length };
+      // No answer does not take back an earlier "no bundle ran" (ENG-30853).
+      if (loaded === false || (loaded == null && seen?.kind === 'not-loaded')) {
+        seen = { kind: 'not-loaded', targets: read.length, listed: true };
         settleUntil = Infinity;
       } else {
         seen = { kind: 'loaded', targets: read.length, loaded, target };
@@ -182,6 +193,11 @@ export async function waitForLoadedAppAsync(
         const settleMs = hasDebugger ? UNREADABLE_SETTLE_MS : UNSUPPORTED_SETTLE_MS;
         settleUntil = Math.min(settleUntil, now + settleMs);
         if (now >= settleUntil) return seen;
+      }
+    } else {
+      settleUntil = Infinity;
+      if (seen?.kind === 'not-loaded') {
+        seen = { kind: 'not-loaded', targets: seen.targets, listed: false };
       }
     }
     if (!stillWanted()) return { kind: 'abandoned' };

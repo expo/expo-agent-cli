@@ -40,7 +40,7 @@ import type { NavigatePlatform } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
 import { hostPlatform } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
-import { probeAppLoadedAsync } from './appLoaded';
+import { waitForLoadedAppAsync } from './appLoaded';
 import { emptyRuntimeWarning } from './appLoadedText';
 import type { CdpTarget } from './cdpClient';
 import {
@@ -59,6 +59,7 @@ import {
   withData,
 } from './scopeRefusal';
 import {
+  classifyTargets,
   skippedAppsOf,
   describeSkippedApps,
   describeSelectedDevice,
@@ -303,9 +304,7 @@ export async function preflightRuntimeAsync(
     );
   }
   if (need === 'debugger-target') {
-    const refusal = { devServerUrl: url, cloud, platform, debuggerTargets: targets.length };
-    const bundleDeadline = Date.now() + unspentMs;
-    await bundleStepAsync(classifiedTargets.read, bundleDeadline, readsEmptyRuntime, refusal);
+    await bundleStepAsync(base, unspentMs, readsEmptyRuntime, { cloud, platform });
   }
   reportScope(targetSelection, classifiedTargets);
   return base;
@@ -327,19 +326,30 @@ function noAppInScopeError(
 }
 
 /**
- * Wait for the bundle. With none at the deadline: refuse, or warn for a command that reads an empty
+ * Wait for the bundle. With none at the end: refuse, or warn for a command that reads an empty
  * runtime (llp/0005 §A loaded app).
  */
 async function bundleStepAsync(
-  read: readonly CdpTarget[],
-  deadline: number,
+  { devServerUrl, targets, targetSelection, deviceInventory }: RuntimeConnection,
+  waitMs: number,
   readsEmptyRuntime: boolean,
-  refusal: Omit<Parameters<typeof appNotLoadedError>[0], 'waitedMs'>
+  flags: Pick<RuntimePreflightOptions, 'cloud' | 'platform'>
 ): Promise<void> {
-  const waitedMs = await noBundleAtDeadlineAsync(read, deadline);
-  if (waitedMs == null) return;
-  if (!readsEmptyRuntime) throw appNotLoadedError({ ...refusal, waitedMs });
-  Log.warn(emptyRuntimeWarning(refusal.devServerUrl));
+  const startedAt = Date.now();
+  const wait = await waitForLoadedAppAsync(
+    devServerUrl,
+    async (listed) => classifyTargets(listed, targetSelection, deviceInventory),
+    startedAt + waitMs,
+    { firstTargets: targets }
+  );
+  // The command itself reports an app that went away.
+  if (wait.kind !== 'not-loaded' || !wait.listed) return;
+  if (!readsEmptyRuntime) {
+    const waitedMs = Date.now() - startedAt;
+    const debuggerTargets = targets.length;
+    throw appNotLoadedError({ ...flags, devServerUrl, waitedMs, debuggerTargets });
+  }
+  Log.warn(emptyRuntimeWarning(devServerUrl));
 }
 
 /**
@@ -382,27 +392,6 @@ function reportScope(targetSelection: TargetSelection, classifiedTargets: Classi
   if (skipped.length > 0) {
     Log.progress(describeSkippedApps(skipped));
   }
-}
-
-/**
- * Ask the runtime that a command reads whether a bundle ran, until the answer is not "no bundle
- * ran" or the deadline.
- *
- * @returns null when the wait ended on another answer; else the time since the first "no bundle
- * ran" answer, which is zero when the question was asked one time.
- */
-async function noBundleAtDeadlineAsync(
-  read: readonly CdpTarget[],
-  deadline: number
-): Promise<number | null> {
-  let firstNoBundleAt: number | null = null;
-  while ((await probeAppLoadedAsync(read, deadline)).loaded === false) {
-    const now = Date.now();
-    firstNoBundleAt ??= now;
-    if (now >= deadline) return now - firstNoBundleAt;
-    await new Promise((resolve) => setTimeout(resolve, APP_RECONNECT_POLL_MS));
-  }
-  return null;
 }
 
 /** A local binding outranks a live session of this worktree; only --eas reads the session. */

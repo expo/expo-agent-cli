@@ -2,6 +2,7 @@
 // A development build loads this project only from the link that names the dev server. Each command
 // that starts the app has to send that link first, and the route link only to the loaded app.
 import { deviceAppAsync } from '../deviceAppFixture';
+import { NO_ANSWER } from '../stubDevServer';
 
 describe.each(['local-ios', 'local-android', 'cloud'] as const)(
   'a development build that is not loaded, %s',
@@ -84,6 +85,22 @@ describe('an attached app that ran no bundle', () => {
     expect(app.reversedPorts(), result.all).toContain(`tcp:${app.port}`);
     expect(JSON.parse(result.stdout)).toMatchObject({ reversedPort: Number(app.port) });
     expect(result.exitCode, result.all).toBe(22);
+  });
+
+  // On an EAS session the first wait ends early, to look for a dialog. The second one goes on from it.
+  it.concurrent('gets no load link when its bundle runs in the second wait', async () => {
+    let askedAt: number | null = null;
+    const globals = () => {
+      askedAt ??= Date.now();
+      const ms = Date.now() - askedAt;
+      return ms < 3_000 ? {} : ms < 5_500 ? NO_ANSWER : { __r() {} };
+    };
+    await using app = await deviceAppAsync('cloud', { attached: true, globals });
+    const wait = ['--attach-timeout', '8s', '--no-route-check'];
+    const result = await app.runAsync('navigate', '/explore', ...wait);
+
+    expect(app.acts(), result.all).toEqual([app.exploreLink]);
+    expect(JSON.parse(result.stdout), result.all).toMatchObject({ appLoaded: true });
   });
 
   it.concurrent('gets no load link that its session cannot reach', async () => {
