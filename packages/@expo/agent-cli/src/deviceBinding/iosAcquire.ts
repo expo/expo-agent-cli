@@ -49,13 +49,13 @@ export async function bindIosSectionAsync(
     projectRoot: canonicalizeExistingPath(projectRoot),
     ...lease,
   };
-  // The own simulator is still on disk when only its runtime is gone. Nothing can boot it again.
+  // The own simulator is still on disk when only its runtime is gone. Nothing can boot it then.
   if (
     own?.device.backend === 'local-ios' &&
     own.device.origin === 'created' &&
     inventory.simulators.some((listed) => listed.udid === deviceIdOf(own.device))
   ) {
-    retireBinding(file, own, tools.now());
+    retireBinding(file, own, inventory.readAt);
   }
   writeBindingFile(file, created);
   return { binding: created, wasBooted: false, action: 'created' };

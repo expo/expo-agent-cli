@@ -61,20 +61,20 @@ export async function deleteRetiredAsync(binding: Binding, tools: DeviceTools): 
   };
   const missing = () => letGo('device-gone', 'simctl does not list it any more');
 
-  const listing = await listSimulatorAsync(tools, udid);
-  if (listing.kind === 'timeout') return failed('"xcrun simctl list devices" did not answer');
-  if (listing.kind === 'tool') return failed(listing.reason);
-  if (listing.kind === 'missing') return missing();
-  if (listing.name !== deviceNameOf(binding.device))
-    return letGo('renamed', `left in place, because its name is now "${listing.name}"`);
-  if (listing.lastBootedAt > Date.parse(binding.expiresAt))
-    return letGo('booted', 'left in place, because it was booted again');
-
-  // Two runs can delete one simulator, so a shutdown that fails proves nothing: the delete tells.
-  // After a long wait for no answer, the boot date above is too old to delete by.
-  if (listing.state !== 'Shutdown') {
-    const stopped = await shutdownSimulatorAsync(tools, udid);
-    if (stopped.timedOut) return failed(stopped.reason);
+  // A shutdown takes time, and a person can act in it. So a list is always the call before the delete.
+  for (let stopped = false; ; stopped = true) {
+    const listing = await listSimulatorAsync(tools, udid);
+    if (listing.kind === 'timeout') return failed('"xcrun simctl list devices" did not answer');
+    if (listing.kind === 'tool') return failed(listing.reason);
+    if (listing.kind === 'missing') return missing();
+    if (listing.name !== deviceNameOf(binding.device))
+      return letGo('renamed', `left in place, because its name is now "${listing.name}"`);
+    if (listing.lastBootedAt > Date.parse(binding.expiresAt))
+      return letGo('booted', 'left in place, because it was booted again');
+    if (stopped || listing.state === 'Shutdown') break;
+    // Two runs can delete one simulator, so a shutdown that fails proves nothing: the delete tells.
+    const { timedOut, reason } = await shutdownSimulatorAsync(tools, udid);
+    if (timedOut) return failed(reason);
   }
   const result = await tools.simctl(['delete', udid], { timeoutMs: 60_000 });
   if (result.spawnError) return failed(result.spawnError.message);

@@ -62,8 +62,8 @@ export function deletedWorktreeSessions(projectRoot: string, now: Date): CloudBi
 interface ReapOptions {
   /** The rows of llp/0035 §Records that need a device list are skipped without one. */
   inventory?: IosInventory;
-  /** When `inventory` was read, to delete the simulators that were past the idle limit then. */
-  idleAt?: Date;
+  /** Also delete the simulators that were past the idle limit when `inventory` was read. */
+  idleLimit?: boolean;
 }
 
 /** Called under the registry lock, after the caller's write. No device subprocesses here. */
@@ -95,7 +95,7 @@ export function reapSection(
       writeBindingFile(file, { ...binding, expiresAt: tools.now().toISOString() });
       actions.push(cleanup);
     } else if (cleanup.action === 'delete') {
-      const unusedAt = options.idleAt ?? tools.now();
+      const unusedAt = options.inventory?.readAt ?? tools.now();
       actions.push({ ...cleanup, binding: retireBinding(file, binding, unusedAt) });
     } else {
       removeBindingFile(file);
@@ -111,7 +111,7 @@ function chooseCleanup(
   { deleted, retired }: { deleted: boolean; retired: boolean },
   callerRoot: string,
   tools: DeviceTools,
-  { inventory, idleAt }: ReapOptions
+  { inventory, idleLimit }: ReapOptions
 ): Cleanup | null {
   const { device } = binding;
   const reason = deleted ? 'deleted-worktree' : 'expired';
@@ -130,7 +130,7 @@ function chooseCleanup(
     if ((deleted || retired) && process.platform === 'darwin')
       return result('delete', deleted ? reason : 'retired');
     if (listed && listed.state !== 'Shutdown') return result('shutdown');
-    if (idleAt && listed && isIdle(binding, listed.lastBootedAt, idleAt))
+    if (idleLimit && inventory && listed && isIdle(binding, listed.lastBootedAt, inventory.readAt))
       return result('delete', 'idle');
   }
   if (device.backend === 'local-android') {
@@ -175,9 +175,8 @@ export async function reapWithIdleLimitAsync(
   });
   if (!unused) return;
   // A list that fails stops nothing: this run asks `simctl` again when it binds its own device.
-  const idleAt = tools.now();
   const inventory = await readIosInventoryAsync(tools).catch(() => null);
-  if (inventory) await reapDevicesAsync(projectRoot, { tools, inventory, idleAt });
+  if (inventory) await reapDevicesAsync(projectRoot, { tools, inventory, idleLimit: true });
 }
 
 export async function reapDevicesAsync(

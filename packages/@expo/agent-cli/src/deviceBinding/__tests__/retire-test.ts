@@ -233,6 +233,23 @@ it('an acquire deletes nothing by age', async () => {
   expect(deletes(tools)).toEqual([]);
 });
 
+it.each([
+  ['boots it again', (tools: FakeTools) => bootByHand(tools)],
+  ['renames it', (tools: FakeTools) => (tools.simulators[0]!.name = 'My demo phone')],
+])('a release keeps a simulator when a person %s during the shutdown', async (_case, act) => {
+  const tools = fakeTools({ simulators: [sim({ state: 'Booted' })] });
+  writeBinding(slot(), bindingFor(ROOT, 'OLD'));
+  const { simctl } = tools;
+  tools.simctl = async (args, options) => {
+    const result = await simctl(args, options);
+    if (args[0] === 'shutdown') act(tools);
+    return result;
+  };
+
+  expect(await releaseAsync(tools)).toMatchObject([{ released: true, shutDown: false }]);
+  expect(tools.simulators).toHaveLength(1);
+});
+
 it('a simulator that another run deletes at the same time is gone, not failed', async () => {
   const tools = fakeTools({ simulators: [sim({ state: 'Booted' })] });
   writeBinding(slot(), bindingFor(ROOT, 'OLD'));
@@ -256,6 +273,23 @@ describe('an own simulator whose iOS runtime is gone', () => {
 
     expect(tools.simulators.map(({ udid }) => udid)).toEqual(['CREATED-1']);
     expect(listBindingFiles('ios', 'local-ios')).toEqual([slot()]);
+  });
+
+  it('stays when its runtime comes back and a person boots it during the create', async () => {
+    const tools = fakeTools({ simulators: [sim({ udid: 'RUNTIME-BACK', isAvailable: false })] });
+    writeBinding(slot(), bindingFor(ROOT, 'RUNTIME-BACK'));
+    const { simctl } = tools;
+    tools.simctl = async (args, options) => {
+      if (args[0] === 'create') {
+        tools.simulators[0]!.isAvailable = true;
+        bootByHand(tools);
+      }
+      return simctl(args, options);
+    };
+
+    await acquireDeviceAsync(ROOT, 'ios', { tools });
+
+    expect(tools.simulators.map(({ udid }) => udid)).toEqual(['RUNTIME-BACK', 'CREATED-1']);
   });
 
   it.each([

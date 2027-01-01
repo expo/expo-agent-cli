@@ -101,6 +101,7 @@ function compareVersions(left: number[], right: number[]): number {
  * answer in time.
  */
 export async function readIosInventoryAsync(tools: DeviceTools): Promise<IosInventory> {
+  const readAt = tools.now();
   const devices = await tools.simctl(['list', 'devices', '-j'], {
     timeoutMs: SIMCTL_CALL_TIMEOUT_MS,
   });
@@ -112,6 +113,7 @@ export async function readIosInventoryAsync(tools: DeviceTools): Promise<IosInve
   });
   assertAnswered(runtimes, 'list runtimes');
   return {
+    readAt,
     simulators,
     newestIosRuntime: parseNewestIosRuntime(runtimes.stdout),
   };
