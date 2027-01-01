@@ -83,6 +83,7 @@ it.each([
   ['the list fails', 'list', {}],
   ['the list does not answer', 'list', { exitCode: null }],
   ['the list does not parse', 'list', { stdout: 'CoreSimulator is starting', exitCode: 0 }],
+  ['the shutdown does not answer', 'shutdown', { exitCode: null }],
   ['the delete fails', 'delete', {}],
 ])(
   'when %s, the simulator and its record stay, and a later reap deletes both',

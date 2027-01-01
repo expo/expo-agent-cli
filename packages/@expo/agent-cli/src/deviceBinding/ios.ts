@@ -225,7 +225,7 @@ export async function bootSimulatorAsync(
 export async function shutdownSimulatorAsync(
   tools: DeviceTools,
   udid: string
-): Promise<{ ok: boolean; reason: string | null }> {
+): Promise<{ ok: boolean; reason: string | null; timedOut?: boolean }> {
   const result = await tools.simctl(['shutdown', udid], { timeoutMs: 60_000 });
   if (result.spawnError) {
     return { ok: false, reason: `could not run "xcrun simctl": ${result.spawnError.message}` };
@@ -234,6 +234,7 @@ export async function shutdownSimulatorAsync(
     return {
       ok: false,
       reason: `"xcrun simctl shutdown ${udid}" exited ${result.exitCode}: ${firstLine(result.stderr) || 'no output'}`,
+      timedOut: result.exitCode == null,
     };
   }
   return { ok: true, reason: null };

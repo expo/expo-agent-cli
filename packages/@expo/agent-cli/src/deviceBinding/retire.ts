@@ -31,7 +31,7 @@ export function retireBinding(file: string, binding: Binding, unusedAt: Date): B
   return retired;
 }
 
-/** A process tries each delete once, so a `simctl` that hangs delays it once. */
+/** A process tries each delete once, so a `simctl` that hangs costs one time limit. */
 const tried = new Set<string>();
 
 export function deleteTried(binding: Binding): boolean {
@@ -70,8 +70,12 @@ export async function deleteRetiredAsync(binding: Binding, tools: DeviceTools): 
   if (listing.lastBootedAt > Date.parse(binding.expiresAt))
     return letGo('booted', 'left in place, because it was booted again');
 
-  // Two runs can delete one simulator, so a shutdown that fails proves nothing. The delete tells.
-  if (listing.state !== 'Shutdown') await shutdownSimulatorAsync(tools, udid);
+  // Two runs can delete one simulator, so a shutdown that fails proves nothing: the delete tells.
+  // After a long wait for no answer, the boot date above is too old to delete by.
+  if (listing.state !== 'Shutdown') {
+    const stopped = await shutdownSimulatorAsync(tools, udid);
+    if (stopped.timedOut) return failed(stopped.reason);
+  }
   const result = await tools.simctl(['delete', udid], { timeoutMs: 60_000 });
   if (result.spawnError) return failed(result.spawnError.message);
   if (result.exitCode !== 0) {

@@ -20,6 +20,7 @@ const realSimctl =
 
 const DAY_MS = 24 * 3_600_000;
 
+/** `simctl list` can wait for a boot to end, longer than the CLI waits for the list: use `bootstatus`. */
 const simctl = (...args: string[]) =>
   execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' }).trim();
 const listed = (udid: string) =>
@@ -29,7 +30,7 @@ describe.skipIf(!realSimctl)('two worktrees, two simulators with the real simctl
   const made: string[] = [];
   afterEach(() => {
     for (const udid of made.splice(0)) if (listed(udid)) simctl('delete', udid);
-  });
+  }, 300_000);
 
   /** A simulator that `dev` made for `projectRoot` and that nobody used for 8 days. */
   async function makeIdleSimulatorAsync(projectRoot: string, name: string): Promise<string> {
@@ -61,7 +62,7 @@ describe.skipIf(!realSimctl)('two worktrees, two simulators with the real simctl
     const used = await makeIdleSimulatorAsync(usedRoot, 'agent-cli 00000002');
     // The 7 day limit reads these two dates, and no Apple document names them.
     const beforeBoot = Date.now() - 1000;
-    simctl('boot', used);
+    simctl('bootstatus', used, '-b');
     expect(listed(used)!.lastBootedAt).toBeGreaterThan(beforeBoot);
     const beforeShutdown = Date.now() - 1000;
     simctl('shutdown', used);
@@ -77,7 +78,7 @@ describe.skipIf(!realSimctl)('two worktrees, two simulators with the real simctl
     expect(listed(idle)).toBeUndefined();
     expect(listed(used)).toMatchObject({ state: 'Shutdown' });
 
-    simctl('boot', used);
+    simctl('bootstatus', used, '-b');
     expect(await releaseAsync()).toMatchObject([{ released: true, shutDown: true }]);
     expect(listed(used)).toBeUndefined();
 

@@ -133,10 +133,10 @@ The CLI deletes a simulator in one way. The record is the only proof that this C
 
 1. Under the lock, the record moves out of the worktree's slot to `<udid>-ios-local-ios.json`, expired. The worktree can bind a new device at once.
 2. After the section, `simctl` lists the devices again. A simulator that is not listed has nothing to delete. A simulator with another name than the record belongs to a person now: the CLI leaves it in place. So does a simulator that was booted after step 1, because only a person can boot it then. In both cases the record is removed, and the report of `dev:stop --release` shows the simulator as `unbound` while its name is still `agent-cli …`. A list that fails, does not answer or does not parse proves nothing.
-3. A simulator that is not `Shutdown` is shut down. Then it is deleted. Two runs can do this at the same time, so a shutdown that fails is no failure: the delete decides.
+3. A simulator that is not `Shutdown` is shut down. Then it is deleted. Two runs can do this at the same time, so a shutdown that fails is no failure: the delete decides. After a shutdown that does not answer, a person can have booted the simulator again, so it stays for the next run.
 4. The record is removed.
 
-A failure or a kill at any step keeps the record, and the reap of each later run starts again at step 2. One run tries each delete once, so a `simctl` that hangs delays it once. A `--device` that names a retired simulator finds no device. An older CLI on the same machine reads the moved record as an expired binding, so it keeps the simulator while the worktree exists.
+A failure or a kill at any step keeps the record, and the reap of each later run starts again at step 2. One run tries each delete once, so a `simctl` that hangs costs it one time limit. A `--device` that names a retired simulator finds no device. An older CLI on the same machine reads the moved record as an expired binding, so it keeps the simulator while the worktree exists.
 
 `dev` also retires its own simulator when `simctl` lists it as unavailable, because its iOS runtime is gone and nothing can boot it. This delete does not wait for the idle limit, so the app data is lost also when a later reboot or download brings the runtime back. It does so after the new simulator exists, so a refusal or a failed create loses nothing, and one worktree never has two simulators with one name. Tests: `retire-test.ts`, `e2e/__tests__/device-lifecycle-test.ts`, and `e2e/__tests__/simctl-stop-test.ts`, which deletes with the real `simctl` in the macOS job of CI.
 
