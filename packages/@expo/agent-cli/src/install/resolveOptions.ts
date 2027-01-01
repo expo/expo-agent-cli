@@ -78,6 +78,7 @@ export function resolveInstallPlan(argv: string[]): InstallPlan {
   const separatorIndex = argv.indexOf('--');
   // Everything after `--` belongs to the package manager, verbatim, and is not ours to judge.
   const own = separatorIndex >= 0 ? argv.slice(0, separatorIndex) : argv;
+  const forPackageManager = argv.slice(own.length);
   assertKnownFlags(own);
 
   const check = own.includes('--check');
@@ -95,10 +96,11 @@ export function resolveInstallPlan(argv: string[]): InstallPlan {
   // `--json` is this command's own flag now, so it is stripped from the forwarded arguments —
   // except in a `--check` run, where the answer *is* the Expo CLI's report and this command has
   // to be given it to embed.
-  const expoArgs = argv.filter((arg) => !AGENT_CLI_ONLY_FLAGS.includes(arg));
-  if (check && json) {
-    expoArgs.push('--json');
-  }
+  const expoArgs = [
+    ...own.filter((arg) => !AGENT_CLI_ONLY_FLAGS.includes(arg)),
+    ...(check && json ? ['--json'] : []),
+    ...forPackageManager,
+  ];
 
   const agentSkills = !own.includes('--no-agent-skills');
 

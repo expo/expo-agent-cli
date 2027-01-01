@@ -202,7 +202,6 @@ describe('the flags this CLI writes onto a command line', () => {
           "--json  src/docs/autoSync.ts",
           "--json  src/impact/runtimeVersion.ts",
           "--json  src/install/cloneWorktreeDependencies.ts",
-          "--json  src/install/resolveOptions.ts",
           "--json  src/needsHuman/preflight.ts",
           "--json  src/patch/backends.ts",
           "--json  src/patch/patchPackage.ts",

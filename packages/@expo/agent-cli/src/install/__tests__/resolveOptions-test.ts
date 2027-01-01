@@ -22,6 +22,21 @@ describe(resolveInstallPlan, () => {
     expect(plan.packages).toEqual(['expo-sqlite']);
   });
 
+  // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope
+  it.each([
+    [
+      ['expo-sqlite', '--no-impact', '--', '--no-impact', '--no-followups'],
+      ['expo-sqlite', '--', '--no-impact', '--no-followups'],
+    ],
+    // The Expo CLI reads its own `--json` only before the separator.
+    [
+      ['--check', '--json', '--', '--verbose'],
+      ['--check', '--json', '--', '--verbose'],
+    ],
+  ])(`should forward all after -- to the package manager: %j`, (argv, expoArgs) => {
+    expect(resolveInstallPlan(argv).expoArgs).toEqual(expoArgs);
+  });
+
   it(`should not treat arguments after -- as packages`, () => {
     expect(resolveInstallPlan(['expo-sqlite', '--', 'react']).packages).toEqual(['expo-sqlite']);
   });
