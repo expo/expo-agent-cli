@@ -37,6 +37,22 @@ describe('native crash evidence', () => {
     }
   });
 
+  // Apple writes a report with the bug type of a crash for a process that it did not end. The first
+  // row has the fields of ENG-30331, from an XPC fault in an iOS simulator.
+  it.each([
+    {
+      name: 'a simulated fault',
+      report: {
+        isSimulated: 1,
+        exception: { type: 'EXC_GUARD' },
+        termination: { namespace: 'LIBXPC', indicator: 'XPC_EXIT_REASON_FAULT' },
+      },
+    },
+    { name: 'a non-fatal condition', report: { isNonFatal: 1 } },
+  ])('does not call $name a crash', ({ report }) => {
+    expect(parseIosCrash(ips(report), { appId, udid, since })).toBeNull();
+  });
+
   it('keeps Java and native crash frames for the exact package after the cutoff', () => {
     const log = [
       '--------- beginning of crash',
