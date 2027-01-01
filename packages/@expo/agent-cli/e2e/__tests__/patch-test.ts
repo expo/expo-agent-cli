@@ -14,7 +14,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { executeAgentCliAsync, fixturesDir, getTemporaryPath, TEMP_DIR } from '../utils';
+import {
+  collectOutput,
+  executeAgentCliAsync,
+  fixturesDir,
+  getTemporaryPath,
+  spawnAgentCli,
+  TEMP_DIR,
+  waitForExitAsync,
+} from '../utils';
 
 const isWindows = process.platform === 'win32';
 
@@ -302,6 +310,40 @@ describe('@expo/agent-cli patch — bun', () => {
     expect(result.exitCode).toBe(1);
     expect(JSON.parse(result.stdout).error.code).toBe('PATCH_NO_EDITS');
     expect(fs.existsSync(path.join(projectRoot, 'patches'))).toBe(false);
+  });
+
+  it.skipIf(isWindows)(`keeps the edit when a signal stops it during the save`, async () => {
+    const projectRoot = await setupProjectAsync('bun');
+    edit(projectRoot, 'fake-js-lib/index.js', '// patched by e2e\n');
+    // The signal comes after `bun patch <package>` put a clean copy in the place of the edited one.
+    const bin = path.join(getTemporaryPath(), 'slow-bun');
+    const scratch = path.join(getTemporaryPath(), 'scratch');
+    const saving = path.join(bin, 'saving');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.mkdirSync(scratch, { recursive: true });
+    fs.writeFileSync(
+      path.join(bin, 'bun'),
+      `#!/bin/sh\n'${pathFor.bun}/bun' "$@" || exit\n: > '${saving}'\nexec sleep 30\n`,
+      { mode: 0o755 }
+    );
+    const env = envFor('bun');
+    const child = spawnAgentCli(projectRoot, ['patch', 'fake-js-lib', '--json'], {
+      env: { ...env, PATH: `${bin}${path.delimiter}${env.PATH}`, TMPDIR: scratch },
+    });
+    const ended = waitForExitAsync(child, collectOutput(child));
+    await vi.waitFor(() => expect(fs.existsSync(saving)).toBe(true), 20_000);
+
+    process.kill(child.pid!, 'SIGINT');
+
+    const { exitCode, all } = await ended;
+    expect(
+      fs.readFileSync(path.join(projectRoot, 'node_modules/fake-js-lib/index.js'), 'utf8')
+    ).toContain('// patched by e2e');
+    expect(fs.readdirSync(scratch).filter((name) => name.startsWith('agent-cli-patch-'))).toEqual(
+      []
+    );
+    expect(exitCode, all).toBe(130);
+    expect(all).toContain('"code": "INTERRUPTED"');
   });
 
   it.skipIf(isWindows)(`refuses files that are hard links into the store`, async () => {

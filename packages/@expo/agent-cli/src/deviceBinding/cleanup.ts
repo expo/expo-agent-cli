@@ -23,9 +23,8 @@ export type Cleanup = {
 );
 export type CleanupReport = ReleasedDevice & {
   error?: string;
-  /** Present for cross-worktree reaping; device cleanup does not inspect or stop Metro. */
+  /** Present for cross-worktree reaping. */
   projectRoot?: string;
-  devServerCleanup?: 'not-checked';
 };
 
 export async function deleteSimulatorAsync(tools: DeviceTools, udid: string) {
@@ -48,14 +47,11 @@ export async function runCleanupAsync(
   tools: DeviceTools
 ): Promise<CleanupReport[]> {
   const reports: CleanupReport[] = [];
-  const uncheckedRoots = new Set<string>();
   for (const item of actions) {
     const report: CleanupReport = {
       ...deviceReport(item.binding),
       reason: item.reason,
-      ...(item.reaped
-        ? { projectRoot: item.binding.projectRoot, devServerCleanup: 'not-checked' as const }
-        : {}),
+      ...(item.reaped ? { projectRoot: item.binding.projectRoot } : {}),
     };
     let gone: string | null = null;
     try {
@@ -75,13 +71,6 @@ export async function runCleanupAsync(
     // The How line rides on the error dev:stop prints, not on the progress line above.
     const step = report.error ? manualStep(item) : null;
     if (step && report.error) report.error = withHow(report.error, step);
-    const root = item.binding.projectRoot;
-    if (item.reaped && item.reason === 'deleted-worktree' && !uncheckedRoots.has(root)) {
-      uncheckedRoots.add(root);
-      Log.error(
-        `No check was made for a dev server of ${root}. A CLI or Metro process of that worktree can still run.`
-      );
-    }
     if (item.reaped) event('device_binding_reaped', { reason });
     reports.push(report);
   }

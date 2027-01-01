@@ -4,6 +4,7 @@ import { removeOlderLogSync } from '../dev/logFile';
 import * as Log from '../log';
 import { PROGRAM_NAME } from '../programName';
 import type { StartPlan } from '../project/types';
+import { rootDeleted } from '../utils/dir';
 import { lockAddressOrEmpty } from './address';
 import { debugEvent, event } from './events';
 import { namesServer, nextRunState, type RunEvent, type RunState } from './runState';
@@ -243,11 +244,32 @@ export async function withRunLockAsync<T>(
   intent: RunIntent = {}
 ): Promise<T> {
   const lock = new RunLock(projectRoot, intent);
+  const watch = stopWhenRootIsDeleted(projectRoot);
   try {
     return await run(lock);
   } finally {
+    clearInterval(watch);
     lock.apply({ type: 'run-ended' });
   }
+}
+
+const ROOT_CHECK_INTERVAL_MS = 5_000;
+
+/**
+ * The lock's socket goes with the project, so no command can find or stop this run any more. The
+ * signal ends it as `dev:stop` does, with its dev server.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+ */
+function stopWhenRootIsDeleted(projectRoot: string): NodeJS.Timeout {
+  const watch = setInterval(() => {
+    if (!rootDeleted(projectRoot)) return;
+    clearInterval(watch);
+    Log.error(`The project ${projectRoot} no longer exists, so its dev server stops.`);
+    process.kill(process.pid, 'SIGTERM');
+  }, ROOT_CHECK_INTERVAL_MS);
+  watch.unref();
+  return watch;
 }
 
 /** Take the lock's address to answer with `info`, and report how the take went. */

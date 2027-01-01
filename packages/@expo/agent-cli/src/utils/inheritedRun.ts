@@ -10,10 +10,8 @@
 import { spawn } from 'child_process';
 
 import { withRunnerLockAsync, runnerSpawnKey } from './runnerLock';
+import { isStopSignal, onStopSignal } from './stopSignals';
 import { resolveSpawnTarget } from './windowsShim';
-
-/** Signals the terminal delivers to the whole process group, so the child gets them too. */
-const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
 
 type InheritedRunOptions = {
   cwd: string;
@@ -28,7 +26,7 @@ type InheritedRunOptions = {
  *
  * The child inherits stdio, so what the tool prints is unchanged and what it asks can be answered.
  *
- * While the child runs, terminal signals are forwarded to it instead of ending this process. The
+ * While the child runs, stop signals are forwarded to it instead of ending this process. The
  * default action would kill the wrapper first, cutting off the child's shutdown output and losing
  * its exit code. Forwarding also makes `kill <@expo/agent-cli pid>` stop the child, which matters for
  * agents that drive the CLI programmatically. An interrupt then resolves as a clean exit, because
@@ -74,18 +72,7 @@ function runInheritedNowAsync(
       shell: target.shell,
     });
 
-    const listeners = TERMINAL_SIGNALS.map((signal) => {
-      const forward = () => {
-        child.kill(signal);
-      };
-      process.on(signal, forward);
-      return { signal, forward } as const;
-    });
-    const stopForwardingSignals = () => {
-      for (const { signal, forward } of listeners) {
-        process.off(signal, forward);
-      }
-    };
+    const stopForwardingSignals = onStopSignal((received) => child.kill(received));
 
     child.on('error', (error: NodeJS.ErrnoException) => {
       stopForwardingSignals();
@@ -95,7 +82,7 @@ function runInheritedNowAsync(
 
     child.on('close', (code, signal) => {
       stopForwardingSignals();
-      const exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
+      const exitCode = code ?? (isStopSignal(signal) ? 0 : 1);
       onExit?.(exitCode, signal);
       resolve(exitCode);
     });

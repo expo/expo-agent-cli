@@ -17,6 +17,16 @@ export function directoryExistsSync(file: string): boolean {
     ?.isDirectory();
 }
 
+/** False for a root that this process cannot read now, for example on a volume that is slow. */
+export function rootDeleted(root: string): boolean {
+  try {
+    fs.lstatSync(root);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
 export async function directoryExistsAsync(file: string): Promise<boolean> {
   return (await fs.promises.stat(file).catch(() => null))?.isDirectory() ?? false;
 }

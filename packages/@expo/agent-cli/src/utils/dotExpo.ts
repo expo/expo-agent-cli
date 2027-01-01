@@ -3,13 +3,16 @@ import path from 'path';
 
 import { PROGRAM_NAME } from '../programName';
 
-function getDotExpoProjectDirectory(projectRoot: string): string {
-  return path.join(projectRoot, '.expo');
+/** Makes a directory in `.expo`. Throws for a deleted project: a late write must not bring it back. */
+export function makeDotExpoDirectorySync(projectRoot: string, ...segments: string[]): string {
+  fs.statSync(projectRoot);
+  const directory = path.join(projectRoot, '.expo', ...segments);
+  fs.mkdirSync(directory, { recursive: true });
+  return directory;
 }
 
 export function ensureDotExpoProjectDirectoryInitialized(projectRoot: string): string {
-  const dirPath = getDotExpoProjectDirectory(projectRoot);
-  fs.mkdirSync(dirPath, { recursive: true });
+  const dirPath = makeDotExpoDirectorySync(projectRoot);
 
   const readmeFilePath = path.resolve(dirPath, 'README.md');
   if (!fs.existsSync(readmeFilePath)) {

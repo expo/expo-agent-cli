@@ -231,9 +231,14 @@ describe('@expo/agent-cli dev', () => {
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — a signal ends the step it
     // reaches, and the run starts no later step.
-    it.skipIf(process.platform === 'win32').each(['ios', 'android'] as const)(
-      'stops after the %s prebuild that SIGTERM ended, and starts no later step',
-      async (platform) => {
+    it.skipIf(process.platform === 'win32').each([
+      { platform: 'ios', signal: 'SIGTERM', exitCode: 143 },
+      { platform: 'android', signal: 'SIGTERM', exitCode: 143 },
+      { platform: 'ios', signal: 'SIGHUP', exitCode: 129 },
+      { platform: 'android', signal: 'SIGHUP', exitCode: 129 },
+    ] as const)(
+      'stops after the $platform prebuild that $signal ended, and starts no later step',
+      async ({ platform, signal, exitCode }) => {
         const projectRoot = await setupAsync('dev-client-app');
         const child = spawnAgentCli(projectRoot, ['dev', `--${platform}`, '--local'], {
           env: { STUB_EXPO_DELAY_MS: '30000' },
@@ -247,11 +252,11 @@ describe('@expo/agent-cli dev', () => {
               30_000
             )
           ).toBe(true);
-          child.kill('SIGTERM');
+          child.kill(signal);
           const result = await exited;
 
-          expect(result.exitCode, result.all).toBe(143);
-          expect(result.stderr).toContain('The dev run stopped on SIGTERM');
+          expect(result.exitCode, result.all).toBe(exitCode);
+          expect(result.stderr).toContain(`The dev run stopped on ${signal}`);
           expect(invocationArgs(projectRoot).map((args) => args[0])).toEqual(['prebuild']);
         } finally {
           await killAsync(child);

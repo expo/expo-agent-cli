@@ -7,6 +7,7 @@ import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { autoSyncSkillsAsync } from '../skills/skillsAsync';
 import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
+import { isStopSignal } from '../utils/stopSignals';
 import type { SubprocessOutput } from '../utils/subprocess';
 import { resolveStartFollowUpsAsync } from './followUps';
 import type { StartOptions } from './resolveOptions';
@@ -291,7 +292,8 @@ async function spawnDevServerAsync(
     );
   }
   return {
-    exitCode: result.exitCode ?? 1,
+    // A dev server runs until something stops it, so a stop signal is its clean end.
+    exitCode: isStopSignal(result.signal) ? 0 : (result.exitCode ?? 1),
     stdout: result.stdout,
     stderr: result.stderr,
     logFileWritten: result.logFileWritten,

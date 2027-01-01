@@ -1,11 +1,10 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 
-import os from 'node:os';
-
 import type { RunLock } from '../devLock';
 import { rerunDevCommand } from '../plan/rerun';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
+import { onStopSignal, signalExitCode } from '../utils/stopSignals';
 import type { DevOptions } from './resolveOptions';
 import { takeRunLockForPlanAsync } from './runningDevServer';
 
@@ -22,9 +21,9 @@ export interface RunSteps {
 }
 
 /**
- * Run the steps of `plan`, and stop them between steps on SIGINT or SIGTERM. The run's lock first
- * says what the plan needs of it ({@link takeRunLockForPlanAsync}). The lock ends with its own
- * scope, in `devAsync`.
+ * Run the steps of `plan`, and stop them between steps on a stop signal. The run's lock first says
+ * what the plan needs of it ({@link takeRunLockForPlanAsync}). The lock ends with its own scope, in
+ * `devAsync`.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
  */
@@ -52,7 +51,7 @@ async function withSignalsAsync<T>(
     abort.abort(interruptedError(signal, rerun));
     // A running step ends first, and the run stops after it. Between steps nothing runs to wait
     // for: end now, as Node does without a listener.
-    if (running === 0) process.exit(128 + os.constants.signals[received]);
+    if (running === 0) process.exit(signalExitCode(received));
   };
   const steps: RunSteps = {
     async stepAsync(work) {
@@ -70,13 +69,11 @@ async function withSignalsAsync<T>(
       if (signal) throw interruptedError(signal, rerun);
     },
   };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
+  const stopListening = onStopSignal(onSignal);
   try {
     return await run(steps);
   } finally {
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
+    stopListening();
   }
 }
 
@@ -92,6 +89,6 @@ function interruptedError(signal: NodeJS.Signals, rerun: string): CommandError {
     ].join('\n')
   );
   error.suggestedCommand = rerun;
-  error.exitCode = 128 + os.constants.signals[signal];
+  error.exitCode = signalExitCode(signal);
   return error;
 }

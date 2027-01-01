@@ -1,52 +1,66 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
-// A per-call timeout cannot bound a fallback chain, so one deadline scope is carried by
-// AsyncLocalStorage and every subprocess spawned under it registers here.
+// A per-call timeout cannot bound a fallback chain, so one scope is carried by AsyncLocalStorage,
+// and every subprocess spawned under it registers here.
 
 import { AsyncLocalStorage } from 'async_hooks';
 import type { ChildProcess } from 'child_process';
 
 import { killProcessTree } from './processGroup';
 
-type Deadline = {
-  expired: boolean;
+interface SubprocessScope {
+  signal: AbortSignal;
   children: Set<ChildProcess>;
-  error: Error;
-  timer?: ReturnType<typeof setTimeout>;
-  expire: () => void;
-};
+  /** Only the scope of a deadline has one. */
+  extend?: (ms: number) => void;
+}
 
-const deadlines = new AsyncLocalStorage<Deadline>();
+const scopes = new AsyncLocalStorage<SubprocessScope>();
 
 /**
- * Run `work` under a deadline. When it expires, every subprocess still running under it is killed,
- * no further one may start, and the returned promise rejects with `message`.
+ * Run `work` until `signal` aborts. Then every subprocess still running under it is killed, no
+ * further one may start, and the returned promise rejects with the reason of the signal.
  */
+export async function withSubprocessScopeAsync<T>(
+  signal: AbortSignal,
+  work: () => Promise<T>,
+  extend?: SubprocessScope['extend']
+): Promise<T> {
+  const scope: SubprocessScope = { signal, children: new Set(), extend };
+  let end = () => {};
+  const ended = new Promise<never>((_, reject) => {
+    end = () => {
+      for (const child of scope.children) {
+        killProcessTree(child, 'SIGKILL');
+      }
+      reject(signal.reason);
+    };
+  });
+  signal.addEventListener('abort', end);
+  try {
+    return await Promise.race([scopes.run(scope, work), ended]);
+  } finally {
+    signal.removeEventListener('abort', end);
+  }
+}
+
+/** {@link withSubprocessScopeAsync} that ends after `timeoutMs`, with `message`. */
 export async function withSubprocessDeadlineAsync<T>(
   timeoutMs: number,
   message: string,
   work: () => Promise<T>
 ): Promise<T> {
-  const scope: Deadline = {
-    expired: false,
-    children: new Set(),
-    error: new Error(message),
-    expire: () => {},
+  const deadline = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const extend = (ms: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => deadline.abort(new Error(message)), ms);
+    timer.unref?.();
   };
-  const timeout = new Promise<never>((_, reject) => {
-    scope.expire = () => {
-      scope.expired = true;
-      for (const child of scope.children) {
-        killProcessTree(child, 'SIGKILL');
-      }
-      reject(scope.error);
-    };
-    scope.timer = setTimeout(scope.expire, timeoutMs);
-    scope.timer.unref?.();
-  });
+  extend(timeoutMs);
   try {
-    return await Promise.race([deadlines.run(scope, work), timeout]);
+    return await withSubprocessScopeAsync(deadline.signal, work, extend);
   } finally {
-    clearTimeout(scope.timer);
+    clearTimeout(timer);
   }
 }
 
@@ -56,26 +70,18 @@ export async function withSubprocessDeadlineAsync<T>(
  * outside a deadline, or once it has expired.
  */
 export function extendSubprocessDeadline(ms: number): void {
-  const scope = deadlines.getStore();
-  if (!scope || scope.expired) {
-    return;
-  }
-  clearTimeout(scope.timer);
-  scope.timer = setTimeout(scope.expire, ms);
-  scope.timer.unref?.();
+  const scope = scopes.getStore();
+  if (!scope?.signal.aborted) scope?.extend?.(ms);
 }
 
-/** Called before a spawn: an expired read must not start its fallback. Throws when it has. */
+/** Called before a spawn: a scope that ended must not start its fallback. Throws when it has. */
 export function assertSubprocessDeadline(): void {
-  const scope = deadlines.getStore();
-  if (scope?.expired) {
-    throw scope.error;
-  }
+  scopes.getStore()?.signal.throwIfAborted();
 }
 
-/** Called after a spawn, so the enclosing deadline can stop the child when it expires. */
+/** Called after a spawn, so the enclosing scope can stop the child when it ends. */
 export function trackSubprocessDeadline(child: ChildProcess): void {
-  const scope = deadlines.getStore();
+  const scope = scopes.getStore();
   if (!scope) {
     return;
   }

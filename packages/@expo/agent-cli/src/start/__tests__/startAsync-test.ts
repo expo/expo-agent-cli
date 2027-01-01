@@ -79,6 +79,7 @@ function mockLongRunningStart(): (code: number) => void {
 beforeEach(() => {
   vi.useFakeTimers();
   vol.reset();
+  vol.mkdirSync(projectRoot);
   vi.mocked(autoSyncSkillsAsync).mockResolvedValue(undefined);
   vi.mocked(publishDevServerPortAsync).mockResolvedValue(undefined);
   vi.mocked(probeBundlerAsync).mockResolvedValue(silent);

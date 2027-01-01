@@ -11,6 +11,7 @@ import { isPromptShaped, lastNonEmptyLine } from '../needsHuman/promptShape';
 import { env } from './env';
 import { killProcessTree, USE_PROCESS_GROUP } from './processGroup';
 import { acquireRunnerLockAsync, runnerSpawnKey, tryAcquireRunnerLock } from './runnerLock';
+import { interruptedError, onStopSignal, signalExitCode } from './stopSignals';
 import { resolveSpawnTarget } from './windowsShim';
 
 /** What happens to the output of the subprocess. */
@@ -107,12 +108,13 @@ export interface SubprocessResult {
   promptHang?: string;
   /** Set when the child was killed for running past `timeoutMs`. */
   timedOut?: boolean;
-  /** The signal that ended the child, when one did. `exitCode` then holds a stand-in. */
+  /**
+   * The signal that stopped the child: one that ended it, or a stop signal that this process got and
+   * forwarded. `exitCode` is then the code of that signal, whatever the child exited with: the Expo
+   * CLI exits 0 on a signal, and a caller must not take a stopped child for one that finished.
+   */
   signal?: NodeJS.Signals;
 }
-
-/** Signals the terminal delivers to the whole process group, so the child gets them too. */
-const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
 
 /**
  * Run another CLI and wait for it to finish.
@@ -125,9 +127,10 @@ const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
  * §Non-interactive parity): a tool that decides to prompt gets EOF and fails fast, instead of
  * hanging a pipe an agent is waiting on.
  *
- * Terminal signals are forwarded while the child runs, the same way `runExpoAsync` does it, so
+ * Stop signals are forwarded while the child runs, the same way `runExpoAsync` does it, so
  * killing `@expo/agent-cli` stops the cloud build or the deploy it is waiting for rather than orphaning
- * it. An interrupt resolves as a clean exit, because the stop was asked for.
+ * it. The run then rejects with `INTERRUPTED`, so the caller cleans up and starts no later step. A
+ * command that listens to the signal itself gets the result.
  *
  * **A package runner waits its turn** (`./runnerLock.ts`, F93): two spawns of one package spec share
  * the runner's scratch directory, and the loser of that race exits 1 with the runner's own progress
@@ -199,7 +202,7 @@ function spawnNowAsync(
   }: SubprocessOptions = {}
 ): Promise<SubprocessResult> {
   if (signal?.aborted) return Promise.reject(signal.reason);
-  return new Promise<SubprocessResult>((resolve) => {
+  return new Promise<SubprocessResult>((resolve, reject) => {
     // Only when there is something to add: `undefined` is what makes the child inherit, and
     // spelling out `process.env` here would freeze a copy for no reason.
     const spawnEnv = childEnv ? { ...process.env, ...childEnv } : undefined;
@@ -269,13 +272,13 @@ function spawnNowAsync(
     const finishLog =
       logFile && output !== 'inherit' ? captureOutput(child, logFile, logCaptureUntil) : null;
 
-    const stopForwardingSignals = forwardTerminalSignals(child);
+    const forwarding = forwardStopSignals(child);
     const stopWatching = () => {
       guard?.stop();
       clearTimeout(deadline);
       toOut.flush();
       toErr.flush();
-      stopForwardingSignals();
+      forwarding.stop();
     };
 
     child.on('error', (spawnError: NodeJS.ErrnoException) => {
@@ -297,23 +300,31 @@ function spawnNowAsync(
         resolve({ exitCode: code, stdout, stderr, timedOut: true, ...log });
         return;
       }
-      const exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
-      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}) });
+      const { received } = forwarding;
+      if (received && process.listenerCount(received) === 0) {
+        return reject(interruptedError(received));
+      }
+      resolve({ stdout, stderr, ...log, ...exitOf(code, received ?? signal) });
     });
   });
 }
 
-function forwardTerminalSignals(child: ChildProcess): () => void {
-  const listeners = TERMINAL_SIGNALS.map((signal) => {
-    const forward = () => killProcessTree(child, signal);
-    process.on(signal, forward);
-    return { signal, forward };
-  });
-  return () => {
-    for (const { signal, forward } of listeners) {
-      process.off(signal, forward);
-    }
+function exitOf(
+  exitCode: number | null,
+  signal: NodeJS.Signals | null
+): Pick<SubprocessResult, 'exitCode' | 'signal'> {
+  return signal ? { exitCode: signalExitCode(signal), signal } : { exitCode };
+}
+
+/** Passes each stop signal to the tree of the child, and remembers the first one. */
+function forwardStopSignals(child: ChildProcess) {
+  const forwarding: { received?: NodeJS.Signals; stop: () => void } = {
+    stop: onStopSignal((signal) => {
+      forwarding.received ??= signal;
+      killProcessTree(child, signal);
+    }),
   };
+  return forwarding;
 }
 
 // A failed write still owns the temporary file until finish closes and discards it.

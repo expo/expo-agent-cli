@@ -27,8 +27,8 @@ export interface FakeAndroidOptions {
   stateTimesOut?: boolean;
   /** The spawned child has no pid. */
   spawnFails?: boolean;
-  /** The spawned child exits with this code at once. */
-  exitsWith?: number;
+  /** The spawned child exits at once. */
+  exits?: boolean;
   /** What the child's handle reports as its last output. */
   prints?: string;
   /** `sys.boot_completed` never answers 1. */
@@ -59,7 +59,7 @@ export function fakeAndroid(
     adbSpawnError = false,
     stateTimesOut = false,
     spawnFails = false,
-    exitsWith,
+    exits = false,
     prints,
     neverBoots = false,
     noPs = false,
@@ -124,12 +124,12 @@ export function fakeAndroid(
     spawned.push(args);
     const lastOutput = () => prints ?? 'it printed nothing';
     if (spawnFails) {
-      return { exited: Promise.resolve(null), kill: () => {}, lastOutput };
+      return { kill: () => {}, lastOutput };
     }
     const pid = (nextPid += 1);
     const port = Number(args[args.indexOf('-ports') + 1]!.split(',')[0]);
     const serial = `emulator-${port}`;
-    if (exitsWith == null) {
+    if (!exits) {
       alive.add(pid);
       state.push({
         serial,
@@ -140,7 +140,6 @@ export function fakeAndroid(
     }
     return {
       pid,
-      exited: exitsWith == null ? new Promise(() => {}) : Promise.resolve(exitsWith),
       kill: () => {
         killed.push(pid);
         alive.delete(pid);

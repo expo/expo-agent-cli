@@ -142,7 +142,7 @@ The choice is a pure function of the own binding, the other worktrees' bindings 
 
 - **Reuse.** The own binding, live or expired, whose device is present (iOS: listed and available; `spawned`: the instance check; `explicit` Android: serial listed). An own binding whose device is gone is removed in the section, and allocation goes on.
 - **iOS create.** The newest available iOS runtime that lists a mainstream iPhone, with its highest-numbered `iPhone <n> Pro`, else `iPhone <n>`, else `iPhone <n> Pro Max`. Only when no runtime has one does the newest runtime's first iPhone apply (Risk 14). None: `no-ios-runtime`.
-- **Android spawn.** The first AVD of `emulator -list-avds` (none: `no-avd`) on the first free even console port in 5554..5584. A port is busy when `adb` lists its `emulator-NNNN` serial in any state, a live Android binding holds it, or a binding's emulator pid is alive. None free: `no-free-port`, naming each serial and its worktree.
+- **Android spawn.** The first AVD of `emulator -list-avds` (none: `no-avd`) on the first free even console port in 5554..5584. A port is busy when `adb` lists its `emulator-NNNN` serial in any state, a live Android binding holds it, or a binding's emulator pid is alive. None free: `no-free-port`, naming each serial and its worktree. A short process starts the emulator and exits, so no run is a parent of its emulator. On Windows `dev:stop` ends the process tree of a run, and the emulator is not in it (`tools-test`, `dev-detach-outcome-test`).
 - **`--device`.** It matches a simulator by name or udid, and an Android device by serial or by the `model:` of `adb devices -l`, case-insensitive. `expo run:android` names a phone by that model. Instances of one AVD share a model, so a model that two devices list refuses and names their serials.
   - Two or more matches, or none: `explicit-not-found` with the matches. A simulator named `agent-cli …` that no binding names is not found, so a leaked create is never bound.
   - A serial that no other candidate matches and that `adb` lists in a state other than `device` (`offline`, `unauthorized`, `no permissions`): `explicit-not-ready`.
@@ -190,7 +190,7 @@ The choice is a pure function of the own binding, the other worktrees' bindings 
 
 Runs inside acquire, the cloud bind and `dev:stop`, on other worktrees' stale bindings, after the section's own write. Each caller takes only the rows of §Records its inventory can decide. Each reaped device is reported on stderr and in JSON with reason `expired`, `deleted-worktree`, `device-gone` or `session-cap`, and the event `cli:device_binding_reaped`. A failed device action's JSON `error` ends with the manual step: `xcrun simctl delete <udid>`, `xcrun simctl shutdown <udid>`, `kill <pid>` or `eas simulator:stop --id <id>`. `dev:stop` reports the first such error as `deviceError` and exits 20; acquire prints it and goes on.
 
-A reap reports device cleanup only (`devServerCleanup: 'not-checked'`). A deleted worktree's CLI or Metro processes may remain, and its output says so, once for each worktree; a device binding is no evidence about who owns a server. The stderr line of a deleted worktree's device names the device kind and the worktree: "Deleted simulator <name>: its worktree <path> no longer exists." A late last-build write does not recreate a deleted worktree.
+A reap stops devices, not servers: a device binding is no evidence about who owns a server. The dev run of a deleted worktree ends itself ([[0004-smart-start-and-project-state]] §Daemonization). The stderr line of a deleted worktree's device names the device kind and the worktree: "Deleted simulator <name>: its worktree <path> no longer exists." A late last-build write does not recreate a deleted worktree.
 
 ## Simulator report
 
@@ -363,7 +363,7 @@ Each accepted race costs one rerun of `dev`, never a lost build or a touched hum
 6. After a plain `dev:stop`, a cloud binding expires in 60 min unless a verb renews it; another worktree's reap then stops a `started` session. A session of another EAS account cannot be stopped from this machine.
 7. A different emulator that takes an `explicit` serial reads as `up`; Contract 7 keeps it unharmed. An instance answers `get-state` before `sys.boot_completed`, so a read verb can reach it seconds early.
 8. `dev:stop --release` during a build step of the same worktree finds no server and shuts down the simulator under the build. The next verb reports `gone` and the agent reruns `dev`.
-9. A simulator left `Booted` stays up until its lease expires and a reap with an iOS inventory parks it. After `git worktree move`, the next reap deletes the old path's simulator while its Metro may still run.
+9. A simulator left `Booted` stays up until its lease expires and a reap with an iOS inventory parks it. After `git worktree move`, the dev run of the old path ends, and the next reap deletes its simulator.
 10. Shutdowns run after the section, so a reap can shut down a simulator that a later section reused in the same seconds; that `dev` fails and is rerun.
 11. A sleep over 60 min with a server that `start` runs loses the device.
 12. Without a cap, each living worktree keeps one parked simulator with its build on disk until the worktree is removed.

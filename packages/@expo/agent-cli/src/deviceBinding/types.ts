@@ -50,11 +50,9 @@ export interface Binding {
   expiresAt: string;
 }
 
-/** A detached emulator this process spawned. `pid` is absent when the spawn itself failed. */
+/** An emulator this process started. `pid` is absent when the start itself failed. */
 export interface EmulatorHandle {
   pid?: number;
-  /** Resolves with the exit code once the process is gone; never while it runs. */
-  exited: Promise<number | null>;
   kill(): void;
   /** The spawn error, else the last line of output and the log's path, else `it printed nothing`. */
   lastOutput(): string;

@@ -9,15 +9,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  collectOutput,
   executeAgentCliAsync,
   getTemporaryPath,
   installStubBinAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
   readEvents,
   readJsonLines,
   installStubPackageAsync,
+  waitForExitAsync,
 } from '../utils';
 
 /** The shape `deploy --json` prints, per `src/deploy/types.ts`. */
@@ -446,6 +449,30 @@ describe('@expo/agent-cli deploy', () => {
       // The check names the invocation that actually ran, which with one rung is the only thing it
       // could name — and is a line the reader can paste.
       expect(result.stderr).toContain('Try: npx --yes eas-cli whoami');
+    });
+
+    // The Expo CLI exits 0 on a signal, and its export can then be incomplete.
+    it.skipIf(process.platform === 'win32').each([
+      { step: 'sign-in check', command: 'whoami', pinEasCli: false },
+      { step: 'export', command: 'export', pinEasCli: true },
+    ])(`should stop on a signal during its $step, and upload nothing`, async (row) => {
+      const projectRoot = await setupAsync('go-app', { pinEasCli: row.pinEasCli });
+      const child = spawnAgentCli(projectRoot, ['deploy', '--web'], {
+        env: { STUB_EXPO_DELAY_MS: '5000' },
+      });
+      const ended = waitForExitAsync(child, collectOutput(child));
+      const commands = () => readStubExpoInvocations(projectRoot).map(({ args }) => args[0]);
+      await vi.waitFor(() => expect(commands()).toEqual([row.command]), 10_000);
+
+      process.kill(child.pid!, 'SIGTERM');
+
+      const { exitCode, all } = await ended;
+      expect(exitCode, all).toBe(143);
+      expect(commands()).toEqual([row.command]);
+      const uploads = readStubEasInvocations(projectRoot).filter(
+        ({ args }) => args[0] === 'deploy'
+      );
+      expect(uploads).toEqual([]);
     });
 
     // @ref llp/0021-honest-reports.rfc.md §The rules

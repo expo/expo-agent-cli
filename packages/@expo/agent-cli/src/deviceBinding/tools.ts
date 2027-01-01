@@ -1,7 +1,7 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Records
 // The platform tools the registry drives, as subprocesses. Injected in tests.
 
-import { spawn, spawnSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -29,55 +29,54 @@ export function defaultTools(): DeviceTools {
   };
 }
 
+/** Starts the emulator of its arguments, prints the pid or the error, and exits. */
+const EMULATOR_LAUNCHER = `
+const [command, shell, ...args] = process.argv.slice(1);
+const child = require('child_process').spawn(command, args, {
+  detached: true,
+  shell: shell === 'true',
+  stdio: ['ignore', 2, 2],
+});
+child.once('error', (error) => process.stdout.write(error.message));
+child.once('spawn', () => process.stdout.write(String(child.pid)));
+child.unref();
+`;
+
 /**
- * Detached, with its output in a log file and the handle unreferenced, so the instance outlives
- * this process; a pipe nobody reads would fill up and block the emulator. A Windows `.cmd` starts
- * under `cmd.exe`, so the pid is the shell's and {@link killEmulator} takes its tree.
+ * Starts the emulator from a launcher that exits, so the emulator has no living parent and is in no
+ * process tree of this CLI: on Windows `dev:stop` ends the whole tree of a run, and the emulator
+ * outlives the run. Its output goes to a log file, because a pipe nobody reads would fill up and
+ * block it. A Windows `.cmd` starts under `cmd.exe`, so the pid is the shell's and
+ * {@link killEmulator} takes its tree.
  */
 function spawnEmulator(emulator: string, args: string[]): EmulatorHandle {
   const port = args[args.indexOf('-ports') + 1]?.split(',')[0];
   const log = path.join(os.tmpdir(), `agent-cli-emulator-${port}.log`);
   const output = openLog(log);
-  let spawnError: string | null = null;
-  const lastOutput = () =>
-    spawnError ?? (output === 'ignore' ? null : lastLineOf(log)) ?? 'it printed nothing';
-  let child: ReturnType<typeof spawn>;
-  try {
-    const target = resolveSpawnTarget(emulator, args, process.env);
-    child = spawn(target.command, target.args, {
-      detached: true,
-      stdio: ['ignore', output, output],
-      shell: target.shell,
-    });
-  } catch (error: unknown) {
-    spawnError = error instanceof Error ? error.message : String(error);
-    return { exited: Promise.resolve(null), kill: () => {}, lastOutput };
-  } finally {
-    if (output !== 'ignore') {
-      fs.closeSync(output);
-    }
+  const target = resolveSpawnTarget(emulator, args, process.env);
+  const launcher = spawnSync(
+    process.execPath,
+    ['-e', EMULATOR_LAUNCHER, target.command, String(target.shell), ...target.args],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', output], windowsHide: true }
+  );
+  if (output !== 'ignore') {
+    fs.closeSync(output);
   }
-  const exited = new Promise<number | null>((resolve) => {
-    child.once('error', (error) => {
-      spawnError = error.message;
-      resolve(null);
-    });
-    child.once('exit', (code) => resolve(code));
-  });
-  child.unref();
+  const pid = Number(launcher.stdout);
+  if (!pid) {
+    const spawnError = launcher.error?.message ?? launcher.stdout;
+    return { kill: () => {}, lastOutput: () => spawnError };
+  }
   return {
-    pid: child.pid,
-    exited,
+    pid,
     kill: () => {
       try {
-        if (child.pid != null) {
-          killEmulator(child.pid);
-        }
+        killEmulator(pid);
       } catch {
         // Already gone.
       }
     },
-    lastOutput,
+    lastOutput: () => (output === 'ignore' ? null : lastLineOf(log)) ?? 'it printed nothing',
   };
 }
 

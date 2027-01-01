@@ -138,8 +138,6 @@ async function spawnInstance(
     '-read-only',
   ]);
   if (handle.pid == null) {
-    handle.kill();
-    await handle.exited;
     throw deviceUnavailableError('spawn-failed', {
       platform: 'android',
       detail: handle.lastOutput(),

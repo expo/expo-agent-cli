@@ -14,6 +14,7 @@ import { runDevServerAsync, type DevServerRun } from '../start/startAsync';
 import { CommandError } from '../utils/errors';
 import { isInteractive } from '../utils/interactive';
 import type { SubprocessOutput } from '../utils/subprocess';
+import { withSubprocessScopeAsync } from '../utils/subprocessDeadline';
 import { portDemandedError, warnPortMove } from './devServerPort';
 import { event as devEvent } from './events';
 import { buildsBeforeServing, resolveBuildPlatform, withPortArg } from './forwardedArgs';
@@ -122,8 +123,8 @@ export class DevServerStepRunner {
     const spawnedAt = Date.now();
     // Session cleanup stays inside the active step so interruption waits for it.
     const result = await steps.stepAsync(async (signal) => {
-      let attemptActive = true;
-      const stillWanted = () => attemptActive && !steps.interrupted;
+      const server = new AbortController();
+      const stillWanted = () => !server.signal.aborted && !steps.interrupted;
       const easPlatform = openPlatform ? easOpenPlatform(options) : null;
       const eas = easPlatform
         ? easRunLifecycle(projectRoot, {
@@ -160,13 +161,14 @@ export class DevServerStepRunner {
                   openPlatform,
                   url,
                   stillWanted,
-                  acquired
+                  acquired,
+                  server.signal
                 ).then((open) => lock.setOpenResult(openPlatform, open));
               }
             }
           : undefined,
       }).finally(async () => {
-        attemptActive = false;
+        server.abort(new Error('the dev server stopped before the app was opened'));
         await eas?.finishAsync();
       });
     });
@@ -280,27 +282,33 @@ async function portTakenAfterRetryError(stop: {
   return error;
 }
 
-/** Never throws: `dev`'s server outlives a failed open. */
+/**
+ * Never throws: `dev`'s server outlives a failed open. The open ends with `serverEnd`, and so does
+ * the tool that it waits for: an Expo Go download would keep the run alive after its dev server.
+ */
 async function openAppForRunAsync(
   projectRoot: string,
   plan: StartPlan,
   platform: NativePlatform,
   devServerUrl: string,
   stillWanted: () => boolean,
-  acquired: AcquireResult | null
+  acquired: AcquireResult | null,
+  serverEnd: AbortSignal
 ): Promise<DevAppOpenResult> {
   const { openAppOnDeviceAsync } = require('./openApp') as typeof import('./openApp');
   let reason: string;
   try {
-    const report = await openAppOnDeviceAsync(projectRoot, {
-      platform,
-      expoGo: plan.target === 'expo-go',
-      devServerUrl,
-      stillWanted,
-      interactive: isInteractive(),
-      device: acquired?.device ?? null,
-      justBooted: acquired?.justBooted ?? false,
-    });
+    const report = await withSubprocessScopeAsync(serverEnd, () =>
+      openAppOnDeviceAsync(projectRoot, {
+        platform,
+        expoGo: plan.target === 'expo-go',
+        devServerUrl,
+        stillWanted,
+        interactive: isInteractive(),
+        device: acquired?.device ?? null,
+        justBooted: acquired?.justBooted ?? false,
+      })
+    );
     if (report.opened) {
       Log.progress(
         `Opened the app on the ${platform === 'ios' ? 'iOS simulator' : 'Android device'}${

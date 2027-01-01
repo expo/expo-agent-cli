@@ -172,23 +172,19 @@ async function acquireAndroidAsync(
   };
 }
 
-/** Why the instance is gone: a spawned child that exited, or a reused pid that died. */
+/** Why the instance is gone, with its last output when this process started it. */
 function instanceWatcher(
   binding: Binding,
   handle: EmulatorHandle | null,
   tools: DeviceTools
 ): () => string | null {
   const { device } = binding;
-  if (handle) {
-    let exit: string | null = null;
-    void handle.exited.then((code) => {
-      exit = `the emulator exited with ${code ?? 'a signal'}: ${handle.lastOutput()}`;
-    });
-    return () => exit;
-  }
   if (device.backend === 'local-android' && device.origin.kind === 'spawned') {
     const { emulatorPid } = device.origin;
-    return () => (tools.isPidAlive(emulatorPid) ? null : `the emulator pid ${emulatorPid} is gone`);
+    return () =>
+      tools.isPidAlive(emulatorPid)
+        ? null
+        : `the emulator pid ${emulatorPid} is gone${handle ? `: ${handle.lastOutput()}` : ''}`;
   }
   return () => null;
 }

@@ -54,7 +54,8 @@ Two other states stay `1`, because neither changes within a second and the fix i
 
 `install`, `start` and the `expo` passthrough return the subprocess's exit code unchanged. For a child that a signal ended, the CLI picks the code:
 
-- An `expo` child ended by `SIGINT` or `SIGTERM` gives `0`. Any other signal gives `1`.
+- A dev server, or an `expo` or `eas` child that owns the terminal, gives `0` when `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT` ends it, and `1` for any other signal.
+- Any other child that a signal stops gives 128 plus the number of the signal, also when it exited 0. When the CLI itself got the stop signal, the CLI waits for the child, cleans up, and ends with that code and the error `INTERRUPTED`. So no command goes on to its next step after it was interrupted: a `deploy` that is stopped during its sign-in check or its export uploads nothing (`deploy-test`). `dev` and `smoke --web` handle the signal themselves.
 - The bare install's package manager gives `1` for any signal.
 
 `dev` does not forward a signal code. It follows the signal rule of §Exit codes: `DEV_INTERRUPTED` and `128` plus the signal number, except a signal that ends the dev-server step, which is exit `0`. A failed step is §Needs-human protocol's `PLAN_STEP_FAILED`.

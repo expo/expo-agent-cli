@@ -3,9 +3,9 @@
 // of its own, and a command that waited for the run ends with the same error.
 
 import fs from 'fs';
-import path from 'path';
 
 import { EXIT_ERROR } from '../exitCodes';
+import { makeDotExpoDirectorySync } from '../utils/dotExpo';
 import { CommandError, isNeedsHumanError, NeedsHumanError, type NeedsHuman } from '../utils/errors';
 import { removeLeftoverRunFilesSync, runErrorPath } from './logFile';
 import { DEV_INTERRUPTED } from './runSteps';
@@ -42,7 +42,7 @@ export function writeRunErrorSync(projectRoot: string, error: unknown): void {
   };
   try {
     const target = runErrorPath(projectRoot, process.pid);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
+    makeDotExpoDirectorySync(projectRoot, 'dev', 'logs');
     removeLeftoverRunFilesSync(projectRoot);
     fs.writeFileSync(target, JSON.stringify(file) + '\n');
   } catch {

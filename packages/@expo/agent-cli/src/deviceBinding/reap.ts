@@ -1,6 +1,5 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Reap
-import fs from 'fs';
-
+import { rootDeleted } from '../utils/dir';
 import type { IosInventory } from './choose';
 import { runCleanupAsync, type Cleanup, type CleanupReport } from './cleanup';
 import { clearInspectCache } from './inspect';
@@ -20,15 +19,6 @@ import type { Binding, DeviceTools } from './types';
 
 /** The longest an EAS Simulator session runs; a binding older than this names an ended session. */
 const EAS_SESSION_CAP_MS = 115 * 60_000;
-
-export function rootDeleted(root: string): boolean {
-  try {
-    fs.lstatSync(root);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT';
-  }
-}
 
 function pastSessionCap(binding: Binding, now: Date): boolean {
   return now.getTime() - Date.parse(binding.boundAt) > EAS_SESSION_CAP_MS;
