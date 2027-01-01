@@ -166,7 +166,7 @@ export const topLevelCommands: { [command: string]: TopLevelCommand } = {
     help: () => import('./start').then((i) => i.startHelp),
   },
   status: {
-    summary: 'Check Expo Go support and whether to rebuild',
+    summary: 'Show builds, dev server, EAS sessions, next step',
     load: () => import('./status').then((i) => i.agentCliStatus),
     help: () => import('./status').then((i) => i.statusHelp),
   },
