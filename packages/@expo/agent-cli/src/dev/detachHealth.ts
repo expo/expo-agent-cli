@@ -272,6 +272,26 @@ export function readChildVerdictSync(logFile: string, since?: number): DetachedC
   return read == null ? null : parseDetachedChildVerdict(read.lines);
 }
 
+/** The child stopped at a step that only a person can complete, and said so in its log. */
+export function handoffError(
+  verdict: DetachedChildVerdict,
+  scenarioId: string,
+  logFile: string
+): CommandError {
+  const scenario = findNeedsHumanScenario(scenarioId);
+  const message = [
+    `The detached dev server stopped at a step only a person can complete, so there is no dev server.`,
+    `Why: the run was started in a process of its own, and that process ran its plan and stopped. This is its own report of why, from ${logFile}:`,
+    wrapUntrustedAppOutput(verdict.message),
+  ].join('\n');
+  return scenario
+    ? needsHumanErrorFrom(needsHumanOf(scenario, { detectedBy: 'detached-child-log' }), {
+        message,
+        code: 'DEV_DETACH_NEEDS_HUMAN',
+      })
+    : new CommandError('DEV_DETACH_NEEDS_HUMAN', message);
+}
+
 export function detachFailureError(
   kind: DetachFailureKind,
   {
@@ -285,7 +305,7 @@ export function detachFailureError(
     lock: DevServerLockInfo;
     logFile: string;
     verdict: DetachedChildVerdict | null;
-    childExit: { code: number | null; signal: NodeJS.Signals | null } | null;
+    childExit: ChildExit | null;
     platform: PlanPlatform;
     eas: DetachEas | null;
   }
@@ -295,18 +315,7 @@ export function detachFailureError(
     return relayed;
   }
   if (kind === 'needs-human' && verdict?.scenario != null) {
-    const scenario = findNeedsHumanScenario(verdict.scenario);
-    const message = [
-      `The detached dev server stopped at a step only a person can complete, so there is no dev server on ${lock.url}.`,
-      `Why: the run was started in a process of its own, and that process ran its plan and stopped. This is its own report of why, from ${logFile}:`,
-      wrapUntrustedAppOutput(verdict.message),
-    ].join('\n');
-    return scenario
-      ? needsHumanErrorFrom(needsHumanOf(scenario, { detectedBy: 'detached-child-log' }), {
-          message,
-          code: 'DEV_DETACH_NEEDS_HUMAN',
-        })
-      : new CommandError('DEV_DETACH_NEEDS_HUMAN', message);
+    return handoffError(verdict, verdict.scenario, logFile);
   }
 
   const easFlag = eas ? ' --eas' : '';
@@ -314,13 +323,7 @@ export function detachFailureError(
     kind === 'child-exited' ? 'DEV_DETACH_DIED' : 'DEV_DETACH_NOT_ANSWERING',
     [
       kind === 'child-exited'
-        ? `The dev server is not running any more: the process holding its lock (pid ${lock.pid}) exited${
-            childExit?.signal
-              ? ` on ${childExit.signal}`
-              : childExit?.code != null
-                ? ` with code ${childExit.code}`
-                : ''
-          } before this command could report it.`
+        ? `The dev server is not running any more: the process holding its lock (pid ${lock.pid}) exited${exitText(childExit)} before this command could report it.`
         : `The dev server on ${lock.url} stopped answering before this command could report it.`,
       `Why: a detached run is two processes, and only this one is being read. The bundler answered while the other one was starting, and it is not there now — so "ready" would be a claim about a moment that has passed.`,
       `How: read what it printed with "${PROGRAM_PREFIX} dev:logs" (the file is ${logFile}), fix what it names, and start it again with "${PROGRAM_PREFIX} dev --${platform}${easFlag} --detach --wait-ready". Running "${PROGRAM_PREFIX} dev --${platform}${easFlag}" in this terminal shows the same start in the foreground, which is the quickest way to watch it fail.${eas ? ` ${easKeptSentence(eas)}` : ''}${logTail(logFile)}`,
@@ -329,6 +332,14 @@ export function detachFailureError(
   error.exitCode = EXIT_OUTCOME_FAILED;
   error.suggestedCommand = `${PROGRAM_PREFIX} dev:logs`;
   return error;
+}
+
+export type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
+
+/** ` with code 1`, ` on SIGKILL`, or nothing when only the end of the process is known. */
+function exitText(exit: ChildExit | null): string {
+  if (exit?.signal) return ` on ${exit.signal}`;
+  return exit?.code != null ? ` with code ${exit.code}` : '';
 }
 
 const FAILURE_LOG_LINES = 20;
@@ -413,28 +424,43 @@ export function buildEndedError(
   return error;
 }
 
-export function notStartedError(
-  /** The child's own log. It never named its run, so the project's log may not be its log. */
-  logFile: string,
-  childExit: { code: number | null; signal: NodeJS.Signals | null } | null,
-  pid: number | null,
-  waitedMs: number,
-  platform: PlanPlatform
-): CommandError {
-  const how = childExit
-    ? `it exited ${childExit.signal ? `on ${childExit.signal}` : `with code ${childExit.code}`} before it did`
-    : `it was still running ${waitedMs}ms later without having published one`;
-
+/** A child that ended, or published no lock in time, before its bundler answered this command. */
+export function notStartedError({
+  logFile,
+  exited,
+  childExit,
+  pid,
+  waitedMs,
+  foreground,
+  eas,
+}: {
+  logFile: string;
+  exited: boolean;
+  childExit: ChildExit | null;
+  pid: number | null;
+  waitedMs: number;
+  /** The caller's command in the foreground. */
+  foreground: string;
+  eas: DetachEas | null;
+}): CommandError {
+  const pidText = pid == null ? '' : ` (pid ${pid})`;
   const error = new CommandError(
     'DEV_DETACH_FAILED',
     [
-      `The detached dev server did not start${pid == null ? '' : ` (pid ${pid})`}.`,
-      `Why: a dev server this CLI starts publishes its port on the project's lock as soon as it is listening, and ${how}. Without that lock nothing can find the dev server, so reporting one here would name a server no other command could reach.`,
-      `How: read what it printed in ${logFile}, or run "${PROGRAM_PREFIX} dev --${platform}" in this terminal to watch the same start happen in the foreground.${logTail(logFile)}`,
+      ...(exited
+        ? [
+            `The detached dev server ended during its start: its process${pidText} exited${exitText(childExit)}.`,
+            `Why: this command reports a dev server only while its process runs, and that process is gone.`,
+          ]
+        : [
+            `The detached dev server did not start${pidText}.`,
+            `Why: a dev server this CLI starts publishes its port on the project's lock, and it was still running ${waitedMs}ms later without having published one. Without that lock nothing can find the dev server, so reporting one here would name a server no other command could reach.`,
+          ]),
+      `How: read what it printed in ${logFile}, or run "${foreground}" in this terminal to watch the same start happen in the foreground.${eas ? ` ${easKeptSentence(eas)}` : ''}${logTail(logFile)}`,
     ].join('\n')
   );
   // Not `dev:logs`: it reads the project's log, which can be the log of another run by now.
-  error.suggestedCommand = `${PROGRAM_PREFIX} dev --${platform}`;
+  error.suggestedCommand = foreground;
   return error;
 }
 

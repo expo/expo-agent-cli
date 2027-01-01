@@ -314,7 +314,8 @@ describe('a dev run that starts while another dev run plans', () => {
       expect(winningLog).toContain(`Detached dev run, pid ${winningPid}.`);
       const failedLog = /Log: ([^\n]+\.log)/.exec(error.message)?.[1];
       expect(failedLog).toBeDefined();
-      expect(failedLog).not.toBe(path.join(projectRoot, DETACHED_LOG_PATH));
+      // By name: the CLI prints the real path of the project.
+      expect(path.basename(failedLog!)).not.toBe(path.basename(DETACHED_LOG_PATH));
       expect(fs.readFileSync(failedLog!, 'utf8')).toContain(`Port ${busyPort} is taken`);
     } finally {
       gate.open();

@@ -411,30 +411,37 @@ it.concurrent('fails on a named port that serves another project', async () => {
   }
 });
 
-it.concurrent('fails when the dev server does not start, and names the next step', async () => {
-  const projectRoot = await setupFixtureAsync('go-app');
-  // Its own port: on the default one, the server of another test can answer for this one.
-  const port = await freePortAsync();
-  const result = await executeAgentCliAsync(
-    projectRoot,
-    ['smoke', '--web', '--port', `${port}`, '--json'],
-    {
-      env: {
-        ...stubExpoEnv(projectRoot),
-        STUB_EXPO_EXIT_CODE: '1',
-        EXPO_AGENT_CLI_CHROME: process.execPath,
-      },
-      reject: false,
-    }
-  );
-  expect(result.exitCode, result.all).toBe(20);
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    outcome: 'failed',
-    started: false,
-    errors: [expect.stringContaining('did not start')],
-    followups: [expect.objectContaining({ command: 'npx @expo/agent-cli dev --web' })],
-  });
-});
+// The lock of the start names its port at once. So a run that ends late is a run whose lock was read.
+it.concurrent.each([0, 1500])(
+  'fails when the dev server exits %i ms after its start, and names the next step',
+  async (exitAfterMs) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    // Its own port: on the default one, the server of another test can answer for this one.
+    const port = await freePortAsync();
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['smoke', '--web', '--port', `${port}`, '--json'],
+      {
+        env: {
+          ...stubExpoEnv(projectRoot),
+          STUB_EXPO_DELAY_MS: `${exitAfterMs}`,
+          STUB_EXPO_EXIT_CODE: '1',
+          EXPO_AGENT_CLI_CHROME: process.execPath,
+        },
+        reject: false,
+      }
+    );
+    expect(result.exitCode, result.all).toBe(20);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      outcome: 'failed',
+      started: false,
+      errors: [expect.stringContaining('ended during its start')],
+      followups: [
+        expect.objectContaining({ command: `npx @expo/agent-cli dev --web --port ${port}` }),
+      ],
+    });
+  }
+);
 
 it.concurrent('refuses a browser path that is a directory', async () => {
   const projectRoot = await setupFixtureAsync('go-app');

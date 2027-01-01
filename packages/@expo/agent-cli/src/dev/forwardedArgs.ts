@@ -110,6 +110,13 @@ export function withoutPortArgs(args: readonly string[]): string[] {
   return takeValueFlag(args, ['--port', '-p']).rest;
 }
 
+const DETACH_FLAGS = ['--detach', '--wait-ready', '--json'];
+
+/** The options without the three of a detached run. `dev` reads them also after `--`. */
+export function withoutDetachArgs(args: readonly string[]): string[] {
+  return args.filter((arg) => !DETACH_FLAGS.includes(arg));
+}
+
 /** Step arguments with `--port <port>` before any `--`, replacing any port they already name. */
 export function withPortArg(args: readonly string[], port: number): string[] {
   const rest = withoutPortArgs(args);
