@@ -3,7 +3,6 @@
 // so only for npm, and it does not undo the ranges when npm fails. Delete this file when the
 // package manager of the oldest supported SDK does.
 
-import { createForProject, NPM_LOCK_FILE } from '@expo/package-manager';
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
@@ -14,9 +13,7 @@ import {
   type ProjectPackageJson,
 } from '../project/nodeModules';
 import { toPosixPath } from '../utils/filePath';
-
-/** npm writes this file in `node_modules` when it completes an install. */
-const INSTALLED_LOCK_FILE = '.package-lock.json';
+import type { ManagerRun } from './managerFiles';
 
 /** An entry of package.json that npm did not install. */
 export interface UninstalledEntry {
@@ -25,35 +22,15 @@ export interface UninstalledEntry {
   range: string;
 }
 
-/** A project before npm runs in it. */
-export interface NpmState {
+/** package.json before npm runs. */
+export interface ManifestState {
   text: string;
   manifest: ProjectPackageJson | null;
-  writeTimes: Map<string, number | undefined>;
 }
 
-/** The project before `expo install`, or null when npm does not do the install. */
-export function readNpmStateSync(projectRoot: string, expoArgs: string[]): NpmState | null {
-  if (!usesNpm(projectRoot, expoArgs)) {
-    return null;
-  }
+export function readManifestStateSync(projectRoot: string): ManifestState {
   const file = path.join(projectRoot, 'package.json');
-  return {
-    text: fs.readFileSync(file, 'utf8'),
-    manifest: readJsonFileSync(file),
-    writeTimes: readWriteTimes(projectRoot),
-  };
-}
-
-/** @param expoArgs the arguments of `expo install`, where a flag can select another manager. */
-function usesNpm(projectRoot: string, expoArgs: string[]): boolean {
-  const manager = createForProject(projectRoot, {
-    npm: expoArgs.includes('--npm'),
-    yarn: expoArgs.includes('--yarn'),
-    pnpm: expoArgs.includes('--pnpm'),
-    bun: expoArgs.includes('--bun'),
-  });
-  return manager.name === 'npm';
+  return { text: fs.readFileSync(file, 'utf8'), manifest: readJsonFileSync(file) };
 }
 
 /**
@@ -64,17 +41,15 @@ function usesNpm(projectRoot: string, expoArgs: string[]): boolean {
  *
  * @param packages the specs that the command names. Another install can change package.json at the
  * same time, so only `--fix` and `--check` undo an entry that the command does not name.
- * @returns the entries that were in package.json and are not there now.
+ *
+ * @returns the entries that were in package.json after the run and are not there now.
  */
 export function undoUninstalledEntriesSync(
   projectRoot: string,
-  before: NpmState,
+  before: ManifestState,
+  { isCompleted, npmLockfile }: ManagerRun,
   { packages, expoArgs, exitCode }: { packages: string[]; expoArgs: string[]; exitCode: number }
 ): UninstalledEntry[] {
-  const written = [...readWriteTimes(projectRoot)]
-    .filter(([file, time]) => time !== before.writeTimes.get(file))
-    .map(([file]) => file);
-  const isCompleted = written.some((file) => path.basename(file) === INSTALLED_LOCK_FILE);
   // The exit code alone is not sufficient: the Expo CLI exits 0 when a signal stops it.
   if (isCompleted && exitCode === 0) {
     return [];
@@ -83,8 +58,9 @@ export function undoUninstalledEntriesSync(
   const manifest = readJsonFileSync<ProjectPackageJson>(file);
   const previous = before.manifest;
   // npm can complete an install and write no lockfile. Then nothing shows what it installed.
-  const lockfile = written.find((file) => path.basename(file) === NPM_LOCK_FILE);
-  const installed = isCompleted ? lockfile && readLockedManifest(lockfile, projectRoot) : previous;
+  const installed = isCompleted
+    ? npmLockfile && readLockedManifest(npmLockfile, projectRoot)
+    : previous;
   if (!manifest || !previous || !installed) {
     return [];
   }
@@ -121,20 +97,6 @@ export function undoUninstalledEntriesSync(
     fs.writeFileSync(file, isSame ? before.text : `${JSON.stringify(manifest, null, 2)}\n`);
   }
   return undone;
-}
-
-/** When npm last wrote its files. It selects the project or a folder above it. */
-function readWriteTimes(projectRoot: string): Map<string, number | undefined> {
-  const times = new Map<string, number | undefined>();
-  for (let dir = projectRoot; ; dir = path.dirname(dir)) {
-    for (const name of [NPM_LOCK_FILE, path.join('node_modules', INSTALLED_LOCK_FILE)]) {
-      const file = path.join(dir, name);
-      times.set(file, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs);
-    }
-    if (path.dirname(dir) === dir) {
-      return times;
-    }
-  }
 }
 
 /** npm's copy of the package.json that it installed. */

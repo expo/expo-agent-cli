@@ -1,6 +1,7 @@
 import { vol } from 'memfs';
 
-import { readNpmStateSync, undoUninstalledEntriesSync } from '../npmManifest';
+import { readManagerFilesSync, readManagerRunSync } from '../managerFiles';
+import { readManifestStateSync, undoUninstalledEntriesSync } from '../npmManifest';
 
 type Ranges = Record<string, string>;
 
@@ -46,13 +47,18 @@ describe(undoUninstalledEntriesSync, () => {
     vol.reset();
     write('package.json', { dependencies: old });
     completeInstall(1, old);
-    const before = readNpmStateSync('/project', [])!;
+    const files = readManagerFilesSync('/project', []);
+    const manifest = readManifestStateSync('/project');
     write('package.json', { dependencies: { ...old, ...changes } });
     if (installs) {
       completeInstall(2, { ...old, ...installs });
     }
 
-    undoUninstalledEntriesSync('/project', before, { packages, expoArgs: packages, exitCode: 1 });
+    undoUninstalledEntriesSync('/project', manifest, readManagerRunSync('/project', files), {
+      packages,
+      expoArgs: packages,
+      exitCode: 1,
+    });
 
     const { dependencies } = JSON.parse(
       vol.readFileSync('/project/package.json', 'utf8') as string

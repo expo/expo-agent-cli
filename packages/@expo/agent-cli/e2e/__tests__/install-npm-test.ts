@@ -15,36 +15,47 @@ import {
 /** The ranges that the stub Expo SDK wants. */
 const SDK = { 'gone-lib': '9.0.0' };
 
+const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock'];
+
 /**
  * `expo install <package...>`: `expo` first and in its own npm run, as the Expo CLI does. With
- * `--fix`, the packages of {@link SDK} come after `expo`.
+ * `--fix`, the packages of {@link SDK} come after `expo`, and a named package that package.json does
+ * not list is not installed. STUB_CONFIG_CODE is the exit code of the step after the install, which
+ * adds the config plugins.
  */
 const STUB_EXPO = `const { createForProject } = require(${JSON.stringify(require.resolve('@expo/package-manager'))});
 const SDK = ${JSON.stringify(SDK)};
 const args = process.argv.slice(3);
 const { dependencies } = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
-const specs = args.filter((arg) => !arg.startsWith('-'));
+const isExpo = (spec) => spec.startsWith('expo@');
+let specs = args.filter((arg) => !arg.startsWith('-'));
 if (args.includes('--fix')) {
+  specs = specs.filter(isExpo);
   specs.push(...Object.keys(SDK).filter((name) => dependencies[name]).map((name) => name + '@' + SDK[name]));
 }
 const manager = createForProject(process.cwd(), { npm: args.includes('--npm') });
-const isExpo = (spec) => spec.startsWith('expo@');
 (async () => {
   for (const batch of [specs.filter(isExpo), specs.filter((spec) => !isExpo(spec))]) {
     if (batch.length) {
       await (args.includes('--dev') ? manager.addDevAsync(batch) : manager.addAsync(batch));
     }
   }
+  process.exit(Number(process.env.STUB_CONFIG_CODE || 0));
 })().catch(() => process.exit(process.env.STUB_INTERRUPTED ? 0 : 1));
 `;
 
 /**
- * A package manager whose registry has only the versions 1.x. A good install writes node_modules
- * and the lockfiles, and then runs the root \`postinstall\`, which STUB_POSTINSTALL_CODE can fail.
+ * A package manager whose registry has only the versions 1.x, and no tag `next`. A good install
+ * writes node_modules and the lockfiles, and then runs the root `postinstall`, which
+ * STUB_POSTINSTALL_CODE can fail.
  */
 const STUB_MANAGER = `const fs = require('fs');
 const path = require('path');
 const [command, ...specs] = process.argv.slice(2);
+// bun has no file in node_modules, and its last step is package.json.
+const LAST = { pnpm: 'node_modules/.modules.yaml', yarnpkg: 'node_modules/.yarn-integrity' }[path.parse(process.argv[1]).name];
+if (LAST === 'node_modules/.yarn-integrity') fs.rmSync(LAST, { force: true });
+if (process.env.STUB_OFFLINE) process.exit(1);
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\\n');
 const pkg = read('package.json');
@@ -53,7 +64,7 @@ if (command === 'add') {
 }
 const { dependencies, devDependencies } = pkg;
 const ranges = Object.entries({ ...dependencies, ...devDependencies });
-if (ranges.some(([, range]) => range.startsWith('9.'))) {
+if (ranges.some(([, range]) => /^(9\\.|next)/.test(range))) {
   console.error('npm error code ETARGET');
   process.exit(1);
 }
@@ -63,6 +74,7 @@ for (const [name, version] of ranges) {
 }
 if (command === 'add') {
   write('package.json', pkg);
+  if (LAST) write(LAST, {});
 } else {
   const root = process.env.STUB_LOCK_ROOT || process.cwd();
   const entry = path.relative(root, process.cwd()).split(path.sep).join('/');
@@ -108,8 +120,9 @@ async function setupProjectAsync({
     await installStubBinAsync(dir, name, path.join(binDir, `${name}.js`));
   };
   await installBin(path.join(projectRoot, 'node_modules', '.bin'), 'expo', STUB_EXPO);
-  await installBin(binDir, 'npm', STUB_MANAGER);
-  await installBin(binDir, 'pnpm', STUB_MANAGER);
+  for (const name of ['npm', 'pnpm', 'yarnpkg', 'bun', 'nub']) {
+    await installBin(binDir, name, STUB_MANAGER);
+  }
 
   return {
     readManifest: () => fs.readFileSync(manifest, 'utf8'),
@@ -147,7 +160,8 @@ describe('@expo/agent-cli install that fails in npm', () => {
     const failed = await installAsync([spec!, '--json', ...flags], env);
 
     expect(readManifest()).toBe(before);
-    expect(JSON.parse(failed.stdout)).toMatchObject({ installed: false, impact: [] });
+    expect(failed.exitCode).toBe(1);
+    expect(JSON.parse(failed.stdout)).toMatchObject({ installed: false, exitCode: 1, impact: [] });
     expect(failed.stderr).toContain(`npm did not install ${spec}`);
     // The next command works, and needs no edit by hand.
     expect(await installAsync(['new-lib@1.0.0', ...flags])).toMatchObject({ exitCode: 0 });
@@ -204,5 +218,80 @@ describe('@expo/agent-cli install that fails in npm', () => {
 
     expect(JSON.parse(stdout)).toMatchObject({ installed: true });
     expect(readRanges()).toHaveProperty('new-lib', '1.0.0');
+  });
+});
+
+describe('@expo/agent-cli install reports what the project has', () => {
+  it.each(['package-lock.json', 'pnpm-lock.yaml'])(
+    'says that --fix did not install a package, and names the command that does, with %s',
+    async (lockfile) => {
+      const { readRanges, installAsync } = await setupProjectAsync({ lockfile });
+
+      const failed = await installAsync(['--fix', 'new-lib@1.0.0', '--json']);
+
+      expect(failed.exitCode).toBe(1);
+      expect(JSON.parse(failed.stdout)).toMatchObject({
+        installed: false,
+        exitCode: 1,
+        impact: [],
+      });
+      const [, command] = failed.stderr.match(/Run "[^"]* install ([^"]*)"/)!;
+      const fixed = await installAsync([...command!.split(' '), '--json']);
+      expect(JSON.parse(fixed.stdout)).toMatchObject({ installed: true, exitCode: 0 });
+      expect(readRanges()).toHaveProperty('new-lib', '1.0.0');
+    }
+  );
+
+  // The Expo CLI cannot write a dynamic config, and then it exits 1 after a complete install.
+  it.each([...LOCKFILES.map((lockfile) => [lockfile, 'new-lib']), ['package-lock.json', 'expo']])(
+    'reports a package that is installed each time a step after the install fails, with %s and %s',
+    async (lockfile, name) => {
+      const { installAsync } = await setupProjectAsync({ lockfile });
+
+      for (const run of ['first', 'second']) {
+        const result = await installAsync([`${name}@1.0.0`, '--json'], { STUB_CONFIG_CODE: '1' });
+
+        expect(result.exitCode).toBe(1);
+        expect({ run, ...JSON.parse(result.stdout) }).toMatchObject({
+          run,
+          installed: true,
+          exitCode: 1,
+          impact: [{ packageName: name }],
+        });
+      }
+    }
+  );
+
+  it.each(LOCKFILES)('does not report an install that fails, with %s', async (lockfile) => {
+    const { installAsync } = await setupProjectAsync({ lockfile });
+    await installAsync(['new-lib@1.0.0']);
+
+    const failed = await installAsync(['new-lib@1.0.0', '--json'], { STUB_OFFLINE: '1' });
+
+    expect(failed.exitCode).toBe(1);
+    expect(JSON.parse(failed.stdout)).toMatchObject({ installed: false, impact: [] });
+  });
+
+  // The Expo CLI installs `expo` first, so the package manager completes one of two installs.
+  it.each([[['expo@1.0.0', 'new-lib@next']], [['expo@1.0.0', '--fix']]])(
+    'does not report the old version of a package as installed after %j',
+    async (args) => {
+      const { installAsync } = await setupProjectAsync({ lockfile: 'pnpm-lock.yaml' });
+      await installAsync(['new-lib@1.0.0', 'gone-lib@1.0.0']);
+
+      const { exitCode, stdout } = await installAsync([...args, '--json']);
+
+      expect(exitCode).toBe(1);
+      expect(JSON.parse(stdout)).toMatchObject({ installed: false, impact: [] });
+    }
+  );
+
+  // nub.lock selects a manager that shows nothing about a completed install.
+  it('runs the install with a package manager that it does not know', async () => {
+    const { installAsync } = await setupProjectAsync({ lockfile: 'nub.lock' });
+
+    const { stdout } = await installAsync(['new-lib@1.0.0', '--json']);
+
+    expect(JSON.parse(stdout)).toMatchObject({ installed: true, exitCode: 0 });
   });
 });

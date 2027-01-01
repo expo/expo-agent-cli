@@ -25,6 +25,14 @@ export function parsePackageName(spec: string): string {
   return versionIndex > 0 ? spec.slice(0, versionIndex) : spec;
 }
 
+/** Whether a spec shows the name of its package. A file, a URL or a repository does not. */
+export function isPackageSpec(spec: string): boolean {
+  const name = parsePackageName(spec);
+  // `lib.tgz` is a file, and `git@github.com:owner/lib` is a repository.
+  const isOther = name === spec ? /\.t(ar\.)?gz$/ : /^[\w-]+@[\w-]+(\.[\w-]+)+:/;
+  return /^(@[\w.~-]+\/)?[\w~-][\w.~-]*$/.test(name) && !isOther.test(spec);
+}
+
 /**
  * The npm package a module path belongs to, e.g. `expo-build-properties/app.plugin.js` ->
  * `expo-build-properties`.
@@ -142,6 +150,24 @@ export function listDependencyNames(packageJson: ProjectPackageJson | null): str
       ...Object.keys(packageJson?.devDependencies ?? {}),
     ]),
   ].sort();
+}
+
+const DEPENDENCY_SECTIONS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+] as const;
+
+/** Every package that package.json names, also as an optional or a peer dependency. */
+export function listAllDependencyNames(
+  packageJson:
+    | {
+        [section in (typeof DEPENDENCY_SECTIONS)[number]]?: Record<string, string>;
+      }
+    | null
+): string[] {
+  return DEPENDENCY_SECTIONS.flatMap((section) => Object.keys(packageJson?.[section] ?? {}));
 }
 
 /**
