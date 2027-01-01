@@ -41,7 +41,11 @@ import {
 } from './preflight';
 import type { RuntimeEvalOptions, RuntimeErrorsOptions } from './resolveOptions';
 import { EXPO_GO_APP_ID, isValidAppId } from './appId';
-import { CdpRuntimeErrorCollector, type RuntimeErrorRecord } from './runtimeErrorCollector';
+import {
+  CdpRuntimeErrorCollector,
+  type RuntimeErrorRecord,
+  type RuntimeErrorWindow,
+} from './runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from './symbolicate';
 import { classifyTargets, scopeJson } from './targetSelection';
 import type { OutcomeExitCode } from '../exitCodes';
@@ -226,15 +230,14 @@ export async function runtimeErrorsAsync(
 ): Promise<OutcomeExitCode> {
   const { durationMs, json, failOnError } = options;
 
-  const { devServerUrl, capability, appLoaded, log, errors, check } = await readErrorWindowAsync(
-    options,
-    context
-  );
+  const { devServerUrl, window, log, errors, check } = await readErrorWindowAsync(options, context);
+  const { capability, appLoaded, endedBy, endEvidence, observedMs } = window;
   const blind = capability.blind === true;
 
   event('runtime_errors', {
     devServerUrl,
-    durationMs,
+    durationMs: observedMs,
+    endedBy,
     count: errors.length,
     symbolicated: errors.filter((error) => error.symbolicated).length,
   });
@@ -246,14 +249,18 @@ export async function runtimeErrorsAsync(
     ? buildRuntimeErrorsFollowUps({
         count: errors.length,
         durationMs,
+        endedEarly: endEvidence != null,
         platform: check?.platform ?? options.platform ?? null,
         nativeCrash: errors.some((error) => error.source === 'native-crash'),
       })
     : [];
 
   const caveat = [
+    endEvidence
+      ? `CAVEAT: ${endEvidence}. The app was not observed after that, so run this command again.`
+      : null,
     blind ? blindRuntimeCaveat(capability.evidence, log) : null,
-    !blind && !appLoaded && errors.length === 0
+    !endEvidence && !blind && !appLoaded && errors.length === 0
       ? `CAVEAT: this command did not see that the app ran its JavaScript bundle, so an empty window means nothing about the app. Why: ${unseenBundleWhy(appLoaded)}`
       : null,
     check ? formatNativeCrashCheck(check) : null,
@@ -265,7 +272,9 @@ export async function runtimeErrorsAsync(
     Log.log(
       JSON.stringify(
         {
-          ...runtimeErrorsToJson(devServerUrl, durationMs, errors, {
+          ...runtimeErrorsToJson(devServerUrl, observedMs, errors, {
+            endedBy,
+            endEvidence,
             runtimeReadable: capability.blind == null ? null : !blind,
             runtimeEvidence: capability.evidence,
             appLoaded,
@@ -279,7 +288,7 @@ export async function runtimeErrorsAsync(
       )
     );
   } else {
-    Log.log(formatRuntimeErrors(devServerUrl, durationMs, errors, caveat));
+    Log.log(formatRuntimeErrors(devServerUrl, observedMs, errors, caveat));
   }
   reportFollowUps('runtime:errors', followups, { json });
 
@@ -290,21 +299,32 @@ export async function runtimeErrorsAsync(
   if (failOnError && errors.length > 0) {
     return EXIT_OUTCOME_FAILED;
   }
-  // ...and an empty window on a runtime with no debugger is not even that. It is *no observation*,
-  // so a gate must not read it as a pass. `22` is llp/0010's code for "nothing was shown to be
-  // wrong and nothing was proved right", which is exactly this — and it differs from llp/0010's
-  // earlier reading of `runtime:errors` as always-0-unless-caught, which was written before any
-  // runtime that cannot answer had been seen (llp/0005-runtime-loop-tools.rfc.md §Android records the change).
-  if (failOnError && blind && !log.read) {
-    Log.error(inconclusiveWindowError(devServerUrl, capability.evidence, log));
-    return EXIT_OUTCOME_TIMEOUT;
-  }
-  if (failOnError && !blind && !appLoaded) {
-    Log.error(unseenBundleError(devServerUrl, appLoaded, options.platform));
+  // ...and an empty window that did not observe the app to its end is not even that, so a gate must
+  // not read it as a pass. `22` is llp/0010's code for "nothing was shown to be wrong and nothing
+  // was proved right". The dev server's log stands in for a runtime with no debugger.
+  const observed = endedBy === 'duration' && (blind ? log.read : appLoaded);
+  if (failOnError && !observed) {
+    Log.error(
+      endEvidence
+        ? endedEarlyError(endEvidence)
+        : blind
+          ? inconclusiveWindowError(devServerUrl, capability.evidence, log)
+          : unseenBundleError(devServerUrl, appLoaded, options.platform)
+    );
     return EXIT_OUTCOME_TIMEOUT;
   }
   return 0;
 }
+
+/** The window of a run that could not open one, and that has a native crash to report. */
+const NO_ERROR_WINDOW = {
+  errors: [],
+  observedMs: 0,
+  endedBy: null,
+  endEvidence: null,
+  capability: { blind: null, evidence: 'the JavaScript runtime could not be read' },
+  appLoaded: null,
+};
 
 interface ErrorWindowObservation {
   scope?: Parameters<NonNullable<RuntimePreflightOptions['onScopeResolved']>>[0];
@@ -362,17 +382,13 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     }
     throw runtime.error;
   }
-  const capability =
-    'error' in runtime
-      ? { blind: null, evidence: 'the JavaScript runtime could not be read' }
-      : runtime.capability;
+  const window = 'error' in runtime ? NO_ERROR_WINDOW : runtime.window;
   const log =
     'error' in runtime
       ? { ...NO_DEV_SERVER_LOG, reason: 'the JavaScript error window could not open' }
       : runtime.log;
-  const appLoaded = 'error' in runtime ? null : runtime.appLoaded;
-  const errors = [...('error' in runtime ? [] : runtime.errors), ...native.records];
-  return { devServerUrl, capability, appLoaded, log, errors, check: native.check };
+  const errors = [...window.errors, ...native.records];
+  return { devServerUrl, window, log, errors, check: native.check };
 }
 
 async function crashAppIdAsync(
@@ -437,7 +453,7 @@ async function readJavascriptErrorsAsync(
   // would be the same overclaim the empty window was, pointed the other way.
   const logMark = markDevServerLog(context.projectRoot ?? null);
 
-  let errors: RuntimeErrorRecord[];
+  let window: RuntimeErrorWindow;
   const collector = new CdpRuntimeErrorCollector({
     metroUrl: devServerUrl,
     durationMs,
@@ -446,7 +462,7 @@ async function readJavascriptErrorsAsync(
     deviceInventory,
   });
   try {
-    errors = await collector.collectAsync();
+    window = await collector.collectAsync();
   } catch (error: unknown) {
     const failure = runtimeErrorsFailedError(devServerUrl, error);
     failure.data = { ...failure.data, devServerUrl };
@@ -455,17 +471,17 @@ async function readJavascriptErrorsAsync(
     observed.app = collector.observation;
   }
 
-  errors = await symbolicateRuntimeErrorsAsync(errors, devServerUrl, context.projectRoot ?? null);
+  const errors = await symbolicateRuntimeErrorsAsync(
+    window.errors,
+    devServerUrl,
+    context.projectRoot ?? null
+  );
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Android — friction run 6, F52. When the runtime has no
   // debugger, the debugger window is silence and the dev server's own log is where the app's errors
   // actually are. Read only then: on a runtime that answers, the log would add a second, unlabelled
   // copy of what the window already reported.
-  // `?? ` rather than a bare read: a collector that established nothing — an injected fake, a
-  // socket that closed before the probe answered — has not shown the runtime to be blind.
-  const capability = collector.capability ?? { blind: null, evidence: null };
-  const blind = capability.blind === true;
-  const logRead = blind
+  const logRead = window.capability.blind
     ? readDevServerLogWindow(context.projectRoot ?? null, logMark)
     : { json: NO_DEV_SERVER_LOG, entries: [] };
   const log: RuntimeErrorsLogJson = logRead.json.read
@@ -473,9 +489,7 @@ async function readJavascriptErrorsAsync(
     : logRead.json;
   return {
     devServerUrl,
-    errors: [...errors, ...logRecordsOf(logRead.entries)],
-    capability,
-    appLoaded: collector.appLoaded,
+    window: { ...window, errors: [...errors, ...logRecordsOf(logRead.entries)] },
     log,
   };
 }
@@ -493,6 +507,15 @@ function blindRuntimeCaveat(evidence: string | null, log: RuntimeErrorsLogJson):
     ? ` The errors below marked "dev server log" were read from ${log.logFile} instead, which is where a bridgeless app's errors do arrive${log.older > 0 ? `; ${log.older} more ${log.older === 1 ? 'was' : 'were'} already in that log before this window opened` : ''}.${ambiguity}`
     : ` ${log.reason ?? 'No dev server log was available to read instead.'}`;
   return `CAVEAT: this runtime cannot report errors over the debugger protocol, so an empty window from it means nothing about the app. Why: ${evidence ?? 'it answered no debugger call'}.${readClause}`;
+}
+
+/** The what / why / how for a gate whose window ended before the time it asked for. */
+function endedEarlyError(endEvidence: string): string {
+  return [
+    `--fail-on-error has nothing to judge: the app was not observed for the whole window.`,
+    `Why: ${endEvidence}. Exiting 0 here would report health that nothing observed.`,
+    `How: run this command again. It waits a few seconds for an app that reloads or starts again, and it says what to do when there is no app.`,
+  ].join('\n');
 }
 
 /** The what / why / how for a gate that was given no observation to gate on. */

@@ -13,6 +13,7 @@ import type { RuntimeErrorsOptions, RuntimeEvalOptions } from '../resolveOptions
 import { runtimeErrorsAsync, runtimeEvalAsync } from '../runtimeAsync';
 import { CdpRuntimeErrorCollector } from '../runtimeErrorCollector';
 import { printed } from '../../utils/__tests__/printed';
+import { makeErrorWindow } from './errorWindowFixture';
 
 vi.mock('../../log');
 vi.mock('../discoverDevServer', () => ({ discoverDevServerAsync: vi.fn() }));
@@ -74,7 +75,7 @@ beforeEach(() => {
     return { evaluateAsync: async () => ({}) } as any;
   });
   vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
-    return { collectAsync: async () => [] } as any;
+    return { collectAsync: async () => makeErrorWindow() } as any;
   });
   mockDiscovered('http://127.0.0.1:8083');
 });

@@ -119,8 +119,10 @@ export interface SmokeAppFit {
 
 export interface SmokeErrorsResult {
   observation?: RuntimeAppObservation;
+  /** The app was observed to the end of the window. `records` count also when it was not. */
   ok: boolean;
   records: RuntimeErrorRecord[];
+  /** Why the window observed less than it asked for. Null for a runtime with no debugger. */
   reason: string | null;
 }
 

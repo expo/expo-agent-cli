@@ -10,7 +10,7 @@ import { probeDevServerAsync } from '../../runtime/devServer';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
-import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
+import { CdpRuntimeErrorCollector, observedToTheEnd } from '../../runtime/runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
 import { readShownScreenAsync } from '../../runtime/shownScreen';
 import type { TargetSelection } from '../../runtime/targetSelection';
@@ -262,12 +262,16 @@ async function collectErrors(
       targetSelection,
       deviceInventory,
     });
-    const records = await collector.collectAsync();
+    const window = await collector.collectAsync();
     return {
-      ok: true,
+      ok: observedToTheEnd(window),
       observation: collector.observation,
-      records: await symbolicateRuntimeErrorsAsync(records, devServerUrl, ctx.projectRoot),
-      reason: null,
+      records: await symbolicateRuntimeErrorsAsync(window.errors, devServerUrl, ctx.projectRoot),
+      reason:
+        window.endEvidence ??
+        (window.appLoaded === false
+          ? 'the app answered that no JavaScript bundle ran in it'
+          : null),
     };
   } catch (error: unknown) {
     return {

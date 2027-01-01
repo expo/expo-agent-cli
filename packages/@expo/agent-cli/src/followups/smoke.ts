@@ -282,7 +282,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
     {
       id: 'typecheck',
       command: `${PROGRAM_PREFIX} typecheck`,
-      why: `Nothing threw${input.bundle?.outcome === 'ok' ? ' and the bundle compiled' : ''}, which is not the same as the types being right — a value that is undefined renders rather than throwing.`,
+      why: `No error was reported${input.bundle?.outcome === 'ok' ? ' and the bundle compiled' : ''}, which is not the same as the types being right — a value that is undefined renders rather than throwing.`,
     },
   ];
   if (input.screenshotPath) {

@@ -35,9 +35,9 @@ export interface RuntimeErrorRecord {
    *
    * `exception` and `console` are the two debugger channels. `dev-server-log` is not a debugger
    * channel at all: it is a line the **dev server** printed, read back out of the detached log
-   * (`src/dev/logErrors.ts`). It exists because Expo Go for Android has no CDP debugger, so the two
-   * channels above are silent there while the dev server's log carries the same error, symbolicated
-   * and with a code frame [friction run 6, F52]. A record from that source has no structured stack
+   * (`src/dev/logErrors.ts`). It exists for a runtime with no CDP debugger: the two channels above
+   * are silent there while the dev server's log carries the same error, symbolicated and with a
+   * code frame [friction run 6, F52]. A record from that source has no structured stack
    * and does not say which platform reported it — the log does not label one.
    * `native-crash` comes from the bound device and carries its native stack.
    */
@@ -106,7 +106,10 @@ export type CdpRuntimeErrorCollectorConfig = CdpClientOptions & {
   /** How long to listen for errors before resolving, in milliseconds (default: 2000). */
   durationMs?: number;
 
-  /** How long to wait for the debugger connection to open, in milliseconds (default: 2000). */
+  /**
+   * How long to wait for the debugger connection to open, and for the runtime's answer at the end
+   * of the window, in milliseconds (default: 2000).
+   */
   timeoutMs?: number;
 };
 
@@ -119,38 +122,89 @@ interface CdpMessage {
 }
 
 /**
- * What the runtime said, itself, about being able to answer a debugger at all.
+ * Whether the runtime has a debugger, from its answers to `Runtime.evaluate`.
  *
- * @ref llp/0005-runtime-loop-tools.rfc.md §Android — friction run 6, F52 and F61.
- *
- * Expo Go for Android **acknowledges** the calls that open a window and then sends nothing: live,
- * `Runtime.enable` and `Network.enable` both answered `{}` and no app event ever followed
- * [observed — 2026-08-25, Expo Go on an Android emulator, SDK 57]. So an empty window there is not
- * evidence of a healthy app; it is the runtime having no debugger. Two things say so out loud, and
- * both are recorded because either alone could change between versions:
- *
- *  - `Runtime.evaluate` answers `-32601` (`Console.enable` too; `Runtime.enable`, `Log.enable`,
- *    `Network.enable` and `Debugger.enable` all answer `{}`);
- *  - `Log.entryAdded` carries `"The current JavaScript engine, HermesRuntime[RNBridgeless], does
- *    not support debugging over the Chrome DevTools Protocol."`
- *
- * On iOS the same probe answers `{"result":{"result":{"type":"number","value":1}}}` and the log
- * entry is absent, so this is a live distinction rather than a platform assumption.
+ * @ref llp/0005-runtime-loop-tools.rfc.md §Android.
+ * A runtime with no debugger **acknowledges** the calls that open a window and then sends nothing,
+ * so an empty window from it is not evidence of a healthy app. `Runtime.evaluate` is the call that
+ * tells the two apart: it answers `-32601`. A runtime that reloads also answers `-32601` until it is
+ * back, so one value outweighs each `-32601` of the same window.
  */
 export interface RuntimeDebuggerCapability {
-  /**
-   * The runtime cannot report anything over this protocol, so an empty window proves nothing.
-   *
-   * Null when the probe did not finish — a socket that closed early, a window of zero.
-   */
+  /** The runtime has no debugger. Null when it answered nothing. */
   blind: boolean | null;
   /** One clause naming what said so, for a report that has to justify a caveat. */
   evidence: string | null;
 }
 
-/** The sentence the runtime uses to announce that it has no CDP debugger. */
-export const NO_CDP_DEBUGGER_ANNOUNCEMENT =
-  'does not support debugging over the Chrome DevTools Protocol';
+/** @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early */
+export interface RuntimeErrorWindow {
+  errors: RuntimeErrorRecord[];
+  /** How long the app was observed, in milliseconds. */
+  observedMs: number;
+  /**
+   * - `duration`: the window ran to its end, and the runtime replied then.
+   * - `no-answer`: the runtime was gone at the end. The socket can stay open for an app that went:
+   *   `@react-native/dev-middleware` before 0.89 keeps it when the app registers a new page.
+   * - `disconnect`: the debugger connection closed first.
+   */
+  endedBy: 'duration' | 'no-answer' | 'disconnect';
+  /** One clause that says why the window ended early. Null for `duration`. */
+  endEvidence: string | null;
+  capability: RuntimeDebuggerCapability;
+  /** Whether the app last said that it ran a bundle. Null when it did not say. */
+  appLoaded: AppLoaded;
+}
+
+/** Whether an empty window says something about the app: it ran its bundle, to the end. */
+export function observedToTheEnd({ endedBy, appLoaded }: RuntimeErrorWindow): boolean {
+  return endedBy === 'duration' && appLoaded === true;
+}
+
+/** The question of one window to the runtime: did a bundle run? Each answer also says "here". */
+class RuntimeProbe {
+  /** The last answer. Null before the first one. */
+  appLoaded: AppLoaded = null;
+  /** When the runtime first said that a bundle ran. */
+  answeredAt?: number;
+  private questionId = 0;
+  private refused = false;
+
+  constructor(private readonly send: (method: string, params: object) => number) {}
+
+  ask() {
+    const params = { expression: APP_LOADED_EXPRESSION, returnByValue: true };
+    this.questionId = this.send('Runtime.evaluate', params);
+  }
+
+  /** Whether the runtime is there, when `message` is its reply to the last question. */
+  read(message: CdpMessage): 'present' | 'gone' | null {
+    if (message.id !== this.questionId) {
+      return null;
+    }
+    const answer = appLoadedFromAnswer(message.result?.result?.value);
+    if (answer != null) {
+      this.appLoaded = answer;
+      if (answer) this.answeredAt ??= Date.now();
+      return 'present';
+    }
+    if (message.error?.code !== RPC_METHOD_NOT_FOUND) {
+      return 'gone';
+    }
+    this.refused = true;
+    // A runtime that gave a value before has a debugger, so its `-32601` is a reload.
+    return this.appLoaded == null ? 'present' : 'gone';
+  }
+
+  get capability(): RuntimeDebuggerCapability {
+    if (this.appLoaded != null) {
+      const evidence = 'the runtime answered Runtime.evaluate, so it does carry a debugger';
+      return { blind: false, evidence };
+    }
+    const evidence = `the runtime answered Runtime.evaluate with "method not found" (${RPC_METHOD_NOT_FOUND})`;
+    return this.refused ? { blind: true, evidence } : { blind: null, evidence: null };
+  }
+}
 
 /**
  * Collects runtime errors from the running app over a time window, over the debugger protocol.
@@ -161,24 +215,12 @@ export const NO_CDP_DEBUGGER_ANNOUNCEMENT =
 export class CdpRuntimeErrorCollector {
   public readonly name = 'cdp-runtime-errors';
   private client?: CdpClient;
-  private answeredAt?: number;
+  private probe?: RuntimeProbe;
 
   get observation(): RuntimeAppObservation | undefined {
     const app = this.client?.selectedApp;
-    if (!app) return undefined;
-    return { ...app, answeredAt: this.answeredAt };
+    return app && { ...app, answeredAt: this.probe?.answeredAt };
   }
-
-  /**
-   * What the runtime said about its own debugger, filled in by {@link collectAsync}.
-   *
-   * A field rather than part of the return value, so every existing caller keeps its signature and
-   * a caller that has to qualify an empty window can ask (F52).
-   */
-  public capability: RuntimeDebuggerCapability = { blind: null, evidence: null };
-
-  /** Whether the app said inside the window that it ran a bundle. Null when it did not say. */
-  public appLoaded: AppLoaded = null;
 
   constructor(private readonly config: CdpRuntimeErrorCollectorConfig) {}
 
@@ -190,11 +232,11 @@ export class CdpRuntimeErrorCollector {
   }
 
   /**
-   * Listens for runtime errors for `durationMs` and resolves with the errors seen in that window.
+   * Listens for runtime errors for `durationMs` and resolves with what that window observed.
    *
    * Rejects when the app cannot be reached, so callers can tell "no errors" from "not connected".
    */
-  async collectAsync(): Promise<RuntimeErrorRecord[]> {
+  async collectAsync(): Promise<RuntimeErrorWindow> {
     const { durationMs = 2000, timeoutMs = 2000, ...clientOptions } = this.config;
 
     // @ref llp/0005-runtime-loop-tools.rfc.md §Android — F100.
@@ -202,113 +244,99 @@ export class CdpRuntimeErrorCollector {
     // it wanted and so silently dropped the platform scope, which both callers pass. The result was
     // `runtime:errors --android` reading the iOS runtime and reporting it as Android's —
     // not by accident, but because the default selector ranks a runtime that answers above one that
-    // answers `-32601`, and Expo Go for Android is the second kind. A rest spread cannot go stale
-    // the next time an option is added to the client.
+    // answers `-32601`. A rest spread cannot go stale the next time an option is added to the client.
     const client = new CdpClient(clientOptions);
     this.client = client;
-    this.answeredAt = undefined;
     const ws: WebSocket = await client.createWebSocketAsync();
 
     const errors: RuntimeErrorRecord[] = [];
     let requestId = 0;
-    let capabilityRequestId = 0;
-    // Starts as "answers the debugger" and is only ever moved by something the runtime said, so a
-    // socket that closes early leaves `null` rather than an unearned verdict in either direction.
-    this.capability = { blind: null, evidence: null };
-    this.appLoaded = null;
-    const sawEvidence = (blind: boolean, evidence: string) => {
-      // The first answer wins, so a later `{}` cannot erase a `-32601`.
-      if (this.capability.blind == null || (blind && !this.capability.blind)) {
-        this.capability = { blind, evidence };
-      }
+    let openedAt = 0;
+    let lastHeardAt = 0;
+    let ending = false;
+
+    const send = (method: string, params?: object) => {
+      ws.send(JSON.stringify({ id: ++requestId, method, params }));
+      return requestId;
     };
+    const probe = new RuntimeProbe(send);
+    this.probe = probe;
+    /** The part of the window up to `at`. */
+    const observedUntil = (at: number) => Math.min(at - openedAt, durationMs);
 
-    return new Promise<RuntimeErrorRecord[]>((resolve, reject) => {
-      let settled = false;
-      let timeoutHandle: NodeJS.Timeout;
-      let collectionHandle: NodeJS.Timeout;
-
-      const settle = (finalize: () => void) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearTimeout(timeoutHandle);
-        clearTimeout(collectionHandle);
-        finalize();
+    return new Promise<RuntimeErrorWindow>((resolve, reject) => {
+      let timer: NodeJS.Timeout;
+      const stop = () => {
+        clearTimeout(timer);
+        ws.close();
+      };
+      // Only the first end counts: a promise settles once.
+      const endWindow = (
+        endedBy: RuntimeErrorWindow['endedBy'],
+        observedMs: number,
+        endEvidence: string | null
+      ) => {
+        const { capability, appLoaded } = probe;
+        resolve({ errors, observedMs, endedBy, endEvidence, capability, appLoaded });
+        stop();
+      };
+      const endUnanswered = () => {
+        const heardMs = observedUntil(lastHeardAt);
+        endWindow(
+          'no-answer',
+          heardMs,
+          `the runtime did not answer at the end of the ${durationMs}ms window, and it was last heard after ${heardMs}ms`
+        );
       };
 
-      timeoutHandle = setTimeout(() => {
-        settle(() => {
-          reject(
-            new Error(
-              `The debugger connection to the app did not open within ${timeoutMs}ms. Make sure the app is running and connected to the dev server.`
-            )
-          );
-          ws.close();
-        });
+      timer = setTimeout(() => {
+        reject(
+          new Error(
+            `The debugger connection to the app did not open within ${timeoutMs}ms. Make sure the app is running and connected to the dev server.`
+          )
+        );
+        stop();
       }, timeoutMs);
 
       ws.on('open', () => {
-        clearTimeout(timeoutHandle);
+        clearTimeout(timer);
+        openedAt = lastHeardAt = Date.now();
+        send('Runtime.enable');
+        probe.ask();
 
-        ws.send(JSON.stringify({ id: ++requestId, method: 'Runtime.enable' }));
-        // Two more openings, both for the capability probe rather than for the window. `Log.enable`
-        // is where the runtime announces that it has no CDP debugger, and the evaluate is the
-        // second, independent way of learning the same thing (F52). Neither adds an error record:
-        // `parseRuntimeErrorMessage` only reads `Runtime.exceptionThrown` and `consoleAPICalled`.
-        ws.send(JSON.stringify({ id: ++requestId, method: 'Log.enable' }));
-        capabilityRequestId = ++requestId;
-        ws.send(
-          JSON.stringify({
-            id: capabilityRequestId,
-            method: 'Runtime.evaluate',
-            params: { expression: APP_LOADED_EXPRESSION, returnByValue: true },
-          })
-        );
-
-        collectionHandle = setTimeout(() => {
-          settle(() => {
-            ws.send(JSON.stringify({ id: ++requestId, method: 'Runtime.disable' }));
-            // Give a brief moment for the disable command to send before closing.
-            setTimeout(() => {
-              ws.close();
-              resolve(errors);
-            }, 100);
-          });
+        timer = setTimeout(() => {
+          ending = true;
+          timer = setTimeout(endUnanswered, timeoutMs);
+          probe.ask();
         }, durationMs);
       });
 
       ws.on('error', (error) => {
-        settle(() => {
-          reject(error);
-          ws.close();
-        });
+        reject(error);
+        stop();
       });
 
-      ws.on('close', () => {
-        settle(() => resolve(errors));
+      ws.on('close', (code: number, reason: Buffer) => {
+        const openMs = observedUntil(Date.now());
+        endWindow(
+          'disconnect',
+          openMs,
+          `the debugger disconnected after ${openMs}ms of the ${durationMs}ms window (${[`code ${code}`, reason.toString()].filter(Boolean).join(', ')})`
+        );
       });
 
       ws.on('message', (data) => {
         try {
           const message: CdpMessage = JSON.parse(data.toString());
 
-          // The runtime announcing itself, which is the clearest of the two signals: it is a
-          // sentence written by the engine about the engine.
-          const announced = readNoCdpAnnouncement(message);
-          if (announced) {
-            sawEvidence(true, announced);
+          const reply = probe.read(message);
+          if (reply !== 'gone') {
+            lastHeardAt = Date.now();
           }
-          if (message.id === capabilityRequestId && capabilityRequestId > 0) {
-            this.appLoaded = appLoadedFromAnswer(message.result?.result?.value);
-            if (this.appLoaded) this.answeredAt = Date.now();
-            sawEvidence(
-              message.error?.code === RPC_METHOD_NOT_FOUND,
-              message.error?.code === RPC_METHOD_NOT_FOUND
-                ? `the runtime answered Runtime.evaluate with "method not found" (${RPC_METHOD_NOT_FOUND})`
-                : `the runtime answered Runtime.evaluate, so it does carry a debugger`
-            );
+          if (ending && reply === 'present') {
+            endWindow('duration', durationMs, null);
+          } else if (ending && reply === 'gone') {
+            endUnanswered();
           }
 
           const record = parseRuntimeErrorMessage(message);
@@ -323,24 +351,6 @@ export class CdpRuntimeErrorCollector {
       });
     });
   }
-}
-
-/**
- * The runtime's own announcement that it has no CDP debugger, or null.
- *
- * It arrives on `Log.entryAdded` as a `warning`, in italics
- * [observed — 2026-08-25: `"The current JavaScript engine, \u001b[3mHermesRuntime[RNBridgeless]\u001b[23m,
- * does not support debugging over the Chrome DevTools Protocol."`], so the text is matched on the
- * part that carries no formatting and no engine name.
- */
-export function readNoCdpAnnouncement(message: CdpMessage): string | null {
-  if (message.method !== 'Log.entryAdded') {
-    return null;
-  }
-  const text = message.params?.entry?.text;
-  return typeof text === 'string' && text.includes(NO_CDP_DEBUGGER_ANNOUNCEMENT)
-    ? `the runtime announced over Log.entryAdded that it "${NO_CDP_DEBUGGER_ANNOUNCEMENT}"`
-    : null;
 }
 
 const ERROR_CONSOLE_TYPES = new Set(['error', 'assert']);

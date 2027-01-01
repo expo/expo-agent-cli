@@ -8,8 +8,13 @@ import {
   RPC_METHOD_NOT_FOUND,
 } from '../cdpClient';
 import { runtimeErrorsAsync, runtimeEvalAsync } from '../runtimeAsync';
-import { CdpRuntimeErrorCollector } from '../runtimeErrorCollector';
+import {
+  CdpRuntimeErrorCollector,
+  type RuntimeErrorRecord,
+  type RuntimeErrorWindow,
+} from '../runtimeErrorCollector';
 import { UNTRUSTED_OUTPUT_BEGIN } from '../untrusted';
+import { makeErrorWindow } from './errorWindowFixture';
 import { EVERY_TARGET_CLIENT } from './targetSelectionFixtures';
 import { printed } from '../../utils/__tests__/printed';
 import { mockDevServer } from './fakeDevServer';
@@ -33,10 +38,15 @@ function mockEvaluate(implementation: () => Promise<any>) {
   return evaluateAsync;
 }
 
-function mockCollect(implementation: () => Promise<any>) {
-  const collectAsync = vi.fn(implementation);
+function mockCollect(
+  readErrors: () => Promise<RuntimeErrorRecord[]>,
+  window: Partial<RuntimeErrorWindow> = {}
+) {
+  const collectAsync = vi.fn(async () =>
+    makeErrorWindow({ errors: await readErrors(), ...window })
+  );
   vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
-    return { collectAsync, appLoaded: true } as any;
+    return { collectAsync } as any;
   });
   return collectAsync;
 }
@@ -411,10 +421,12 @@ describe(runtimeErrorsAsync, () => {
     expect(JSON.parse(printed())).toEqual({
       devServerUrl,
       durationMs: 2000,
+      endedBy: 'duration',
+      endEvidence: null,
       count: 0,
       errors: [],
-      runtimeReadable: null,
-      runtimeEvidence: null,
+      runtimeReadable: true,
+      runtimeEvidence: 'the runtime answered Runtime.evaluate',
       appLoaded: true,
       devServerLog: {
         read: false,
@@ -457,6 +469,8 @@ describe(runtimeErrorsAsync, () => {
       'devServerLog',
       'devServerUrl',
       'durationMs',
+      'endEvidence',
+      'endedBy',
       'errors',
       'followups',
       'nativeCrashCheck',
@@ -516,23 +530,18 @@ describe(runtimeErrorsAsync, () => {
   });
 });
 
-// @ref ../runtimeErrorCollector, ../../dev/logErrors — friction run 6, F52. Expo Go for Android
+// @ref ../runtimeErrorCollector, ../../dev/logErrors — friction run 6, F52. A runtime with no debugger
 // acknowledges `Runtime.enable` and then sends nothing, so this command reported an empty window,
 // exit 0, for an app on a red screen — and `--fail-on-error` called that health.
 describe(`${runtimeErrorsAsync.name} on a runtime with no debugger`, () => {
   /** A collector that answers with nothing and says why nothing is all it can answer with. */
-  function mockBlindCollect(records: any[] = []) {
-    const collectAsync = vi.fn(async () => records);
-    vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
-      return {
-        collectAsync,
-        capability: {
-          blind: true,
-          evidence: 'the runtime answered Runtime.evaluate with "method not found" (-32601)',
-        },
-      } as any;
+  function mockBlindCollect(readErrors: () => Promise<RuntimeErrorRecord[]> = async () => []) {
+    return mockCollect(readErrors, {
+      capability: {
+        blind: true,
+        evidence: 'the runtime answered Runtime.evaluate with "method not found" (-32601)',
+      },
     });
-    return collectAsync;
   }
 
   it(`puts a caveat above the empty window instead of reporting it as quiet`, async () => {
@@ -608,17 +617,9 @@ describe(`${runtimeErrorsAsync.name} on a runtime with no debugger`, () => {
      * with no platform prefix, which is what makes the log unscopeable (F105).
      */
     function mockBlindCollectWritingToLog() {
-      vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
-        return {
-          collectAsync: vi.fn(async () => {
-            vol.appendFileSync(logFile, ' ERROR  [Error: W25 boom on ios]\n');
-            return [];
-          }),
-          capability: {
-            blind: true,
-            evidence: 'the runtime answered Runtime.evaluate with "method not found" (-32601)',
-          },
-        } as any;
+      mockBlindCollect(async () => {
+        vol.appendFileSync(logFile, ' ERROR  [Error: W25 boom on ios]\n');
+        return [];
       });
     }
 

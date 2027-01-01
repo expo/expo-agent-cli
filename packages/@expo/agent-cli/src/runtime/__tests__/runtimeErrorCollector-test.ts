@@ -86,8 +86,8 @@ const ANDROID_TARGET = {
 /**
  * A socket that answers the way the runtime behind that URL really answers.
  *
- * The iOS runtime returns a value for `Runtime.evaluate`; Expo Go for Android answers `-32601`
- * [observed — 2026-08-25, and again 2026-08-27]. That asymmetry is not decoration: the default
+ * The iOS runtime returns a value for `Runtime.evaluate`; a runtime with no debugger answers `-32601`
+ * [observed — 2026-08-25, and again 2026-08-27, Expo Go for Android on SDK 57]. That asymmetry is not decoration: the default
  * target selector keeps a `-32601` target only as a *fallback*, so an unscoped selection over both
  * of these lands on iOS every time.
  */
@@ -135,6 +135,7 @@ describe('CdpRuntimeErrorCollector.collectAsync', () => {
       metroUrl: 'http://localhost:8081',
       targetSelector: async () => TARGET,
       durationMs: 20,
+      timeoutMs: 20,
       createWebSocket: (url) =>
         new MockWebSocket(url, (request, socket) => {
           requests.push(request);
@@ -167,16 +168,13 @@ describe('CdpRuntimeErrorCollector.collectAsync', () => {
         }) as unknown as WebSocketImpl,
     });
 
-    const errors = await collector.collectAsync();
+    const { errors } = await collector.collectAsync();
 
     expect(requests.map((request) => request.method)).toEqual([
       'Runtime.enable',
-      // Two openings for the capability probe, not for the window: `Log.enable` is where a runtime
-      // with no CDP debugger announces itself, and the evaluate is the second, independent way of
-      // learning the same thing (llp/0005-runtime-loop-tools.rfc.md §Android, F52).
-      'Log.enable',
+      // The same question at the open and at the end of the window.
       'Runtime.evaluate',
-      'Runtime.disable',
+      'Runtime.evaluate',
     ]);
     expect(errors).toHaveLength(2);
     expect(errors[0]).toEqual({
@@ -229,10 +227,51 @@ describe('CdpRuntimeErrorCollector.collectAsync', () => {
         }) as unknown as WebSocketImpl,
     });
 
-    const errors = await collector.collectAsync();
-    expect(errors).toHaveLength(1);
-    expect(errors[0]!.source).toBe('exception');
+    const window = await collector.collectAsync();
+    expect(window).toMatchObject({ endedBy: 'disconnect', errors: [{ source: 'exception' }] });
+    expect(window.observedMs).toBeLessThan(5000);
   });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early
+  // The reply at the open and at the end of the window.
+  it.each([
+    ['answers both times', 'ran', 'ran', 'duration', false, true],
+    ['runs its bundle in the window', 'empty', 'ran', 'duration', false, true],
+    ['runs no bundle', 'empty', 'empty', 'duration', false, false],
+    ['was reloading at the open', 'refusal', 'ran', 'duration', false, true],
+    ['has no debugger', 'refusal', 'refusal', 'duration', true, null],
+    ['is reloading at the end', 'ran', 'refusal', 'no-answer', false, true],
+    ['went, and the socket stayed open', 'ran', 'none', 'no-answer', false, true],
+    ['never answers', 'none', 'none', 'no-answer', null, null],
+  ] as const)(
+    'reads a runtime that %s',
+    async (_name, atOpen, atEnd, endedBy, blind, appLoaded) => {
+      const replies = {
+        ran: { result: { result: { type: 'string', value: 'bundle:ran' } } },
+        empty: { result: { result: { type: 'string', value: 'bundle:none' } } },
+        refusal: { error: { code: -32601, message: "Unsupported method 'Runtime.evaluate'" } },
+        none: null,
+      };
+      const answers = [atOpen, atEnd];
+      const collector = new CdpRuntimeErrorCollector({
+        ...EVERY_TARGET_CLIENT,
+        metroUrl: 'http://localhost:8081',
+        targetSelector: async () => TARGET,
+        durationMs: 20,
+        timeoutMs: 20,
+        createWebSocket: (url) =>
+          new MockWebSocket(url, ({ id, method }, socket) => {
+            const reply = method === 'Runtime.evaluate' ? replies[answers.shift()!] : null;
+            if (reply) socket.emit('message', JSON.stringify({ id, ...reply }));
+          }) as unknown as WebSocketImpl,
+      });
+
+      const window = await collector.collectAsync();
+
+      expect(window).toMatchObject({ endedBy, capability: { blind }, appLoaded });
+      expect(window.endEvidence == null).toBe(endedBy === 'duration');
+    }
+  );
 
   it(`should reject when the app cannot be reached`, async () => {
     globalThis.fetch = (async () => ({
@@ -265,6 +304,7 @@ describe('CdpRuntimeErrorCollector.collectAsync', () => {
       metroUrl: 'http://localhost:8081',
       targetSelector: async () => TARGET,
       durationMs: 20,
+      timeoutMs: 20,
       createWebSocket: (url) =>
         new MockWebSocket(url, (request, socket) => {
           if (request.method !== 'Runtime.enable') {
@@ -275,7 +315,7 @@ describe('CdpRuntimeErrorCollector.collectAsync', () => {
         }) as unknown as WebSocketImpl,
     });
 
-    await expect(collector.collectAsync()).resolves.toHaveLength(1);
+    expect((await collector.collectAsync()).errors).toHaveLength(1);
   });
 
   // F100 — CRITICAL, found live on 2026-08-27 against Expo Go on `tuft-pixel` with an iPhone 17 Pro

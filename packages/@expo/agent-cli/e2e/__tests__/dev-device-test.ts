@@ -315,12 +315,13 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
 
   // The runtime of the app on the bound simulator answers the bundle question.
   it.skipIf(process.platform !== 'darwin').concurrent.each([
-    ['exits 0 for an app that ran its bundle', { __r() {} }, 8626, undefined],
-    ['exits 20 for an attached app with a render error', { __r() {} }, 8628, 'Render error'],
-    ['exits 22 APP_NOT_LOADED for an app that ran no bundle', {}, 8627, undefined],
+    ['exits 0 for an app that ran its bundle', { __r() {} }, 8626, undefined, []],
+    ['exits 0 with a warning for an app that then goes', { __r() {} }, 8629, undefined, [300]],
+    ['exits 20 for an attached app with a render error', { __r() {} }, 8628, 'Render error', []],
+    ['exits 22 APP_NOT_LOADED for an app that ran no bundle', {}, 8627, undefined, []],
   ])(
     '--wait-ready on iOS %s',
-    async (_case, globals, port, error) => {
+    async (_case, globals, port, error, inspectorDisconnects) => {
       const { projectRoot, env } = await setupIosAsync('go-app');
       const { evaluate } = appRuntime(globals);
       const runtime = await startStubDevServerAsync({
@@ -334,6 +335,7 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
           return value;
         },
         inspectorErrors: error ? { sim: error } : { android: 'Unrelated Android error' },
+        inspectorDisconnects,
       });
       const target = runtimeTarget('sim', {
         appId: 'host.exp.Exponent',
@@ -375,6 +377,9 @@ describe('@expo/agent-cli dev --detach --wait-ready, with devices on', () => {
         if ('__r' in globals) {
           expect(result.exitCode).toBe(0);
           expect(report.app).toMatchObject({ attached: true, loaded: true });
+          expect(result.stderr.includes('Could not read runtime errors')).toBe(
+            inspectorDisconnects.length > 0
+          );
           return;
         }
         expect(result.exitCode).toBe(22);

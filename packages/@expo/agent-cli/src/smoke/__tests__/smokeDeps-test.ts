@@ -38,6 +38,7 @@ import { deviceBoundByStart } from '../deps/startArgs';
 import { buildSmokeDeps, cleanupLeft } from '../smokeAsync';
 import type { SmokeEnvironmentJson } from '../types';
 import type { CdpTarget } from '../../runtime/cdpClient';
+import { makeErrorWindow } from '../../runtime/__tests__/errorWindowFixture';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
 vi.mock('../../log');
@@ -59,7 +60,10 @@ vi.mock('../../utils/easCli', async (importOriginal) => ({
 }));
 vi.mock('../../utils/spawnCapture', () => ({ spawnCaptureAsync: vi.fn() }));
 vi.mock('../../utils/gitExclude', () => ({ ensureGitExcludedAsync: vi.fn() }));
-vi.mock('../../runtime/runtimeErrorCollector', () => ({ CdpRuntimeErrorCollector: vi.fn() }));
+vi.mock('../../runtime/runtimeErrorCollector', async () => ({
+  ...(await vi.importActual('../../runtime/runtimeErrorCollector')),
+  CdpRuntimeErrorCollector: vi.fn(),
+}));
 vi.mock('../../runtime/resolveTargetSelection', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../runtime/resolveTargetSelection')>();
   return {
@@ -416,15 +420,18 @@ it(`collectErrors reports the project file and line of an error, as runtime:erro
   );
   vi.mocked(CdpRuntimeErrorCollector).mockImplementation(function () {
     return {
-      collectAsync: async () => [
-        {
-          source: 'exception' as const,
-          timestamp: 1700000000000,
-          message: "TypeError: Cannot read property 'name' of undefined",
-          stack: `  at App (${bundleUrl}:49572:40)`,
-          frames: [{ methodName: 'App', file: bundleUrl, lineNumber: 49572, column: 39 }],
-        },
-      ],
+      collectAsync: async () =>
+        makeErrorWindow({
+          errors: [
+            {
+              source: 'exception',
+              timestamp: 1700000000000,
+              message: "TypeError: Cannot read property 'name' of undefined",
+              stack: `  at App (${bundleUrl}:49572:40)`,
+              frames: [{ methodName: 'App', file: bundleUrl, lineNumber: 49572, column: 39 }],
+            },
+          ],
+        }),
     } as never;
   });
   serveTargets(() => [], {

@@ -69,7 +69,10 @@ declare module '2g' {
     };
     'cli:runtime_errors': {
       devServerUrl: string;
+      /** How long the app was observed. */
       durationMs: number;
+      /** How the window ended, or null when no window opened. */
+      endedBy: 'duration' | 'no-answer' | 'disconnect' | null;
       count: number;
       /** How many of the collected errors got a stack mapped onto project files. */
       symbolicated: number;

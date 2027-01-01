@@ -615,6 +615,32 @@ describe.concurrent('@expo/agent-cli smoke', () => {
     });
   });
 
+  // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early
+  it.each(['ios', 'android'] as const)(
+    'does not pass when the %s app disconnects during the error window',
+    async (platform) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+
+      const { result, report } = await runSmokeAsync(
+        projectRoot,
+        [`--${platform}`, '--json', '--no-screenshot', '--no-reload', '--window', '2s'],
+        {
+          targets: [expoGoRuntimeTarget(platform)],
+          inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+          inspectorDisconnects: [200],
+        }
+      );
+
+      expect(phaseOf(report, 'runtime')).toMatchObject({ status: 'ok' });
+      expect(phaseOf(report, 'errors')).toMatchObject({
+        status: 'inconclusive',
+        reason: expect.stringContaining('disconnected'),
+      });
+      expect(report.outcome).toBe('inconclusive');
+      expect(result.exitCode).toBe(22);
+    }
+  );
+
   // @ref llp/0005-runtime-loop-tools.rfc.md §Which platform is the caller's to say
   it.each([
     { args: ['--ios', '--bogus'], suggested: 'npx @expo/agent-cli smoke --help' },

@@ -19,7 +19,7 @@ import {
   stubExpoEnv,
   waitForAsync,
 } from '../utils';
-import { appRuntime, runtimeTarget } from '../runtimeTargetFixtures';
+import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
 import { startStubDevServerAsync, InspectorThrows } from '../stubDevServer';
 import { androidBindingFixture, EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
 
@@ -383,6 +383,46 @@ describe.concurrent('@expo/agent-cli runtime:errors', () => {
       await stub.close();
     }
   });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early — the app quit or the dev
+  // server dropped it, so the rest of the window was not observed.
+  it.each([
+    { name: 'no error', error: undefined, exitCode: 22, next: 'runtime-errors-again' },
+    { name: 'an error', error: 'Error: boom', exitCode: 20, next: 'runtime-errors-rerun' },
+  ])(
+    'reports the observed time when the debugger disconnects after $name',
+    async ({ error, exitCode, next }) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const stub = await startStubDevServerAsync({
+        projectRoot,
+        targets: [expoGoRuntimeTarget('ios')],
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+        inspectorErrors: error ? { ios: error } : {},
+        inspectorDisconnects: [300],
+      });
+      const release = await holdLockForAsync(projectRoot, stub);
+      const run = (args: string[]) =>
+        executeAgentCliAsync(projectRoot, args, { env: stubExpoEnv(projectRoot), reject: false });
+      try {
+        const cut = await run(['runtime:errors', '--duration', '2s', '--fail-on-error', '--json']);
+
+        expect(cut.exitCode, cut.all).toBe(exitCode);
+        const report = JSON.parse(cut.stdout);
+        expect(report).toMatchObject({ endedBy: 'disconnect', count: error ? 1 : 0 });
+        expect(report.durationMs).toBeGreaterThanOrEqual(250);
+        expect(report.durationMs).toBeLessThan(2000);
+
+        // The follow-up asks for the window that was requested, and it is a command that works.
+        const { command } = report.followups.find(({ id }: { id: string }) => id === next);
+        const again = await run([...command.split(' ').slice(2), '--fail-on-error', '--json']);
+        expect(again.exitCode, again.all).toBe(error ? 20 : 0);
+        expect(JSON.parse(again.stdout)).toMatchObject({ endedBy: 'duration', durationMs: 2000 });
+      } finally {
+        release();
+        await stub.close();
+      }
+    }
+  );
 
   it('rejects a duration that is not one, before it connects to anything', async () => {
     const projectRoot = await setupFixtureAsync('go-app');

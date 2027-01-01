@@ -125,6 +125,12 @@ export type StubDevServerOptions = {
   /** Error messages replayed on Runtime.enable, keyed by inspector device. */
   inspectorErrors?: Record<string, string>;
   /**
+   * How long the first error windows stay open, in order. The socket closes that many milliseconds
+   * after `Runtime.enable`, with the code and the reason that `@react-native/dev-middleware` 0.88
+   * sends when the app goes. A window past the end of the list stays open.
+   */
+  inspectorDisconnects?: readonly number[];
+  /**
    * Clients `getpeers` reports before any reload. Defaults to one that looks like an iOS app.
    *
    * An empty object is a dev server nothing has connected to, which is the case where there is
@@ -270,6 +276,7 @@ export async function startStubDevServerAsync({
   targetsAppearWithFile = null,
   inspectorEvaluate,
   inspectorErrors = {},
+  inspectorDisconnects = [],
 }: StubDevServerOptions = {}): Promise<StubDevServer> {
   let port = 0;
   const bundlePlatforms: string[] = [];
@@ -487,6 +494,7 @@ export async function startStubDevServerAsync({
   // id, as React Native's host agent does [observed — SDK 58 development build, React Native
   // 0.88, 2026-10-21; the new context is not observed].
   const markers = new Map<string, Map<string, string>>();
+  const disconnects = [...inspectorDisconnects];
   if (inspectorSocket === 'live') {
     inspectorServer?.on('connection', (socket: WebSocket, request: IncomingMessage) => {
       const device = new URL(request.url ?? '/', 'http://stub').searchParams.get('device') ?? '';
@@ -500,6 +508,13 @@ export async function startStubDevServerAsync({
         const reply = (result: object) => socket.send(JSON.stringify({ id: message.id, result }));
         if (message.method === 'Runtime.enable') {
           reply({});
+          const disconnectMs = disconnects.shift();
+          if (disconnectMs != null) {
+            setTimeout(
+              () => socket.close(1000, '[CONNECTION_LOST] Connection lost to corresponding device'),
+              disconnectMs
+            );
+          }
           const error = inspectorErrors[device];
           if (error) {
             socket.send(
