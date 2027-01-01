@@ -1,17 +1,24 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
 
 import { createServer, type Server } from 'http';
+import { vol } from 'memfs';
 import type { AddressInfo } from 'net';
 
 import type { DevServerLockInfo } from '../../devLock';
 import {
   devServerRunningError,
   devServerRunningReason,
+  readServerNeedAsync,
   runningDevServerAsync,
   type RunningDevServer,
 } from '../runningDevServer';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { resolveLaunchTargetAsync, type LaunchTarget } from '../../plan/launchTarget';
 import type { RebuildNeed } from '../../plan/types';
+import type { StartPlan } from '../../project/types';
+import { resolveDevOptions } from '../resolveOptions';
+
+vi.mock('../../plan/launchTarget', () => ({ resolveLaunchTargetAsync: vi.fn() }));
 
 const projectRoot = '/workspace/apps/my-app';
 
@@ -132,6 +139,58 @@ describe(runningDevServerAsync, () => {
   });
 });
 
+describe(readServerNeedAsync, () => {
+  const GO = { target: 'expo-go' } as StartPlan;
+  const BUILD = { target: 'dev-client' } as StartPlan;
+  const NO_ROUTE = {
+    target: 'dev-client',
+    buildLocation: { runsOn: 'eas', selection: { implicit: true } },
+  } as StartPlan;
+
+  afterEach(() => vol.reset());
+
+  // @ref llp/0015-backend-selection-and-config.rfc.md §The run target
+  it.each<[string, { expoGo: boolean; devClient: boolean }, StartPlan, string[], RebuildNeed]>([
+    ['--go beside a build', { expoGo: false, devClient: true }, GO, ['--ios'], 'other-app'],
+    ['a build beside --go', { expoGo: true, devClient: true }, BUILD, ['--ios'], 'other-app'],
+    ['--go beside --go', { expoGo: true, devClient: true }, GO, ['--ios'], 'none'],
+    ['a build beside a build', { expoGo: false, devClient: true }, BUILD, ['--ios'], 'none'],
+    // `dev` refuses this plan, so a restart would only stop the server.
+    ['no chosen route beside --go', { expoGo: true, devClient: true }, NO_ROUTE, ['--ios'], 'none'],
+    ['web beside --go', { expoGo: true, devClient: true }, BUILD, ['--web'], 'none'],
+    ['EAS beside a build', { expoGo: false, devClient: true }, GO, ['--ios', '--eas'], 'none'],
+  ])(`compares the app of %s`, async (_name, { expoGo, devClient }, plan, flags, need) => {
+    vol.fromJSON({
+      [`${projectRoot}/package.json`]: JSON.stringify({
+        dependencies: devClient ? { 'expo-dev-client': '*' } : {},
+      }),
+    });
+
+    await expect(
+      readServerNeedAsync(
+        projectRoot,
+        { ...lockOn(8081), expoGo },
+        plan,
+        resolveDevOptions([...flags])
+      )
+    ).resolves.toBe(need);
+  });
+
+  // The lock names no app, so the server is for the app that the project runs by itself.
+  it.each([
+    ['none', 'expo-go'],
+    ['other-app', 'native-build'],
+    ['none', null],
+  ] as const)(`is %s for --go beside a plain start of %s`, async (need, installWithKind) => {
+    vol.fromJSON({ [`${projectRoot}/package.json`]: '{}' });
+    vi.mocked(resolveLaunchTargetAsync).mockResolvedValue({ installWithKind } as LaunchTarget);
+
+    await expect(
+      readServerNeedAsync(projectRoot, lockOn(8081), GO, resolveDevOptions(['--ios']))
+    ).resolves.toBe(need);
+  });
+});
+
 describe(devServerRunningError, () => {
   const serving: RunningDevServer = { lock: lockOn(8081), phase: 'serving', rebuild: 'none' };
 
@@ -145,6 +204,16 @@ describe(devServerRunningError, () => {
     expect(error.message).toContain(`How: run "${error.suggestedCommand}".`);
     expect(error.data).toMatchObject({ rebuild: 'proven' });
     expect(devServerRunningReason(stale)).toMatch(/The plan must build/);
+  });
+
+  it(`names the stop and the caller's dev when the server opens the other app`, () => {
+    const devCommand = 'npx @expo/agent-cli dev --ios --go --detach --wait-ready';
+    const other: RunningDevServer = { ...serving, rebuild: 'other-app' };
+    const error = devServerRunningError(other, 'ios', { devCommand });
+
+    expect(error.suggestedCommand).toBe(`npx @expo/agent-cli dev:stop && ${devCommand}`);
+    expect(error.message).not.toMatch(/build matches|builds the app/);
+    expect(devServerRunningReason(other)).toMatch(/opens the other app/);
   });
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend

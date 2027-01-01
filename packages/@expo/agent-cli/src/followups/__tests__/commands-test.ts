@@ -37,7 +37,7 @@ function mockReport(overrides: Partial<StatusReport> = {}): StatusReport {
       usesDevClient: false,
       hasWeb: true,
     },
-    expoGo: { compatible: true, reasonCount: 0 },
+    expoGo: { compatible: true, ruledOut: false, reasonCount: 0 },
     freshness: null,
     installed: null,
     builds: null,
@@ -275,7 +275,7 @@ describe(buildStatusFollowUps, () => {
   it(`should offer nothing but a way out when the directory is not an Expo app`, () => {
     const followups = buildStatusFollowUps(
       mockReport({
-        expoGo: { compatible: false, reasonCount: 2 },
+        expoGo: { compatible: false, ruledOut: true, reasonCount: 2 },
         probe: { app: 'not-expo-app' } as NoAppProbe,
       })
     );
@@ -286,34 +286,23 @@ describe(buildStatusFollowUps, () => {
 
   // The reasons themselves are in `status --json` now, so the follow-up is the action they imply
   // rather than a second command that would only reprint them.
-  it(`should offer the dev client install when Expo Go is out and none is installed`, () => {
-    const followups = buildStatusFollowUps(
-      mockReport({ expoGo: { compatible: false, reasonCount: 2 } })
-    );
-
-    expect(ids(followups)).toEqual(['install-dev-client']);
-    expect(followups[0]!.command).toBe('npx @expo/agent-cli install expo-dev-client');
-  });
-
-  it(`should not offer a dev client the project already depends on`, () => {
+  // A bare app builds without expo-dev-client, and `dev --go` can serve it in Expo Go.
+  it.each([
+    ['needs-dev-client', ['install-dev-client']],
+    ['dev-client-stale', []],
+    ['bare-stale', []],
+    ['expo-go', []],
+  ])(`should offer the dev client install only for the plan that needs it: %s`, (rule, offered) => {
     const followups = buildStatusFollowUps(
       mockReport({
-        expoGo: { compatible: false, reasonCount: 2 },
-        project: {
-          root: '/project',
-          name: 'my-app',
-          isExpoApp: true,
-          dependenciesInstalled: true,
-          sdkVersion: '54.0.0',
-          native: 'cng',
-          nativeDirs: { ios: false, android: false },
-          usesDevClient: true,
-          hasWeb: true,
-        },
+        expoGo: { compatible: false, ruledOut: true, reasonCount: 2 },
+        next: { ...mockReport().next!, rule },
       })
     );
 
-    expect(ids(followups)).toEqual([]);
+    expect(followups.map(({ id, command }) => [id, command])).toEqual(
+      offered.map((id) => [id, 'npx @expo/agent-cli install expo-dev-client'])
+    );
   });
 
   it(`should never repeat the command the next line already names`, () => {
@@ -333,7 +322,8 @@ describe(buildStatusFollowUps, () => {
           openUrls: [],
         },
         skills: { agentIds: ['claude-code'], discovered: 3, linked: 0 },
-        expoGo: { compatible: false, reasonCount: 1 },
+        expoGo: { compatible: false, ruledOut: true, reasonCount: 1 },
+        next: { ...mockReport().next!, rule: 'needs-dev-client' },
       })
     );
 

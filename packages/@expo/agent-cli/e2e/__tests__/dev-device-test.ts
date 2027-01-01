@@ -118,8 +118,12 @@ describe('@expo/agent-cli dev, with devices on', () => {
     const opens = adb
       .calls()
       .filter((args) => args.includes('am') && args.includes('start'))
-      .map((args) => [args[1], args.at(-1)!.replace(/^'|'$/g, '')]);
-    expect(opens).toEqual(opened ? [[BOUND_SERIAL, `exp://127.0.0.1:${port}/--/?`]] : []);
+      .map((args) => [args[1], ...args.slice(args.indexOf('-d') + 1)])
+      .map((args) => args.map((arg) => arg!.replace(/^'|'$/g, '')));
+    // The package at the end keeps the link away from every other app on the device.
+    expect(opens).toEqual(
+      opened ? [[BOUND_SERIAL, `exp://127.0.0.1:${port}/--/?`, 'host.exp.exponent']] : []
+    );
     // A run that opens nothing says nothing about an open, not even that one failed.
     const said = result.all
       .split(/\r?\n/)

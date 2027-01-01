@@ -353,6 +353,18 @@ describe(openAppOnEasAsync, () => {
     }
   );
 
+  // The lock can name a server of the other app, so the open says which app it is for.
+  it.each([true, false])(`names the app that it opens: Expo Go %s`, async (expoGo) => {
+    await open({ expoGo, buildId: expoGo ? null : 'build-1' });
+
+    const names = expect.objectContaining({ opensExpoGo: expoGo });
+    expect(resolveRouteUrlAsync).toHaveBeenCalledWith(projectRoot, names);
+
+    mockActiveSession();
+    await open({ expoGo });
+    expect(openRouteAsync).toHaveBeenCalledWith(projectRoot, names);
+  });
+
   it.each([
     ['has no connection URL', [], 'no URL to point the development build at this dev server'],
     ...['http://127.0.0.1:8081', 'http://192.168.1.2:8081', 'https://old.tunnel.example'].map(

@@ -68,6 +68,8 @@ export type ProjectStatus = ProjectAppFields & {
 
 export interface ExpoGoStatus {
   compatible: boolean;
+  /** A reason rules Expo Go out. When not, "dev --go" can still run a project that is not compatible. */
+  ruledOut: boolean;
   /** How many reasons block Expo Go. The reasons themselves are in {@link StatusReport.probe}. */
   reasonCount: number;
 }

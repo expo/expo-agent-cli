@@ -120,7 +120,7 @@ Every other tool of the family (`expo`, `tsc`, `fingerprint`, `expo-doctor`) res
 
 ## The run target
 
-`target` (`expo-go` | `dev-build`) says which app runs. `dev-build` moves one row of the decision table, `expo-go`, to `needs-dev-client`. `expo-go` moves nothing: no config makes an incompatible project fit Expo Go, so the plan says "Expo Go cannot run this project, so the plan is a development build regardless".
+`target` (`expo-go` | `dev-build`) says which app runs. With no `target`, a project runs in Expo Go when it is compatible and does not depend on `expo-dev-client`. `dev-build` moves such a project from the `expo-go` row to `needs-dev-client`. `expo-go` moves a project with that dependency, or with checked-in native directories, to the `expo-go` row, and the plan builds nothing (unit `decide-test.ts`). `expo-go` cannot run a project that Expo Go is ruled out for, so that plan says "Expo Go cannot run this project, so the plan is a development build regardless".
 
 The flags are `expo start`'s own `--go` and `--dev-client`. `dev` reads them first as the run target and still forwards them. Both together are refused.
 

@@ -91,7 +91,7 @@ export function buildStatusFollowUps(report: StatusReport): FollowUp[] {
 
   // The reasons Expo Go is out are in the report already (`probe.expoGo.reasons`), so the follow-up
   // is the action they imply rather than a command that would only print them again.
-  if (report.expoGo?.compatible === false && report.project?.usesDevClient === false) {
+  if (report.expoGo?.compatible === false && report.next?.rule === 'needs-dev-client') {
     followups.push({
       id: 'install-dev-client',
       command: `${PROGRAM_PREFIX} install expo-dev-client`,

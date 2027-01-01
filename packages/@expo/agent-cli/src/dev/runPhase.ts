@@ -124,6 +124,20 @@ function storedBuildRow(devCommand: string): RunPhase & { command: string; resta
   };
 }
 
+function otherAppRow(devCommand: string): RunPhase & { command: string; restarts: true } {
+  const command = restartCommand(devCommand);
+  return {
+    ...RUN_PHASE.serving,
+    restarts: true,
+    command,
+    does: 'This stops the dev server, then starts one for the app that the plan opens.',
+    why: () =>
+      'a dev server opens Expo Go or a development build, and the running one opens the other app.',
+    how: () =>
+      `run "${command}". It stops the dev server for every platform, then starts one for the app that this run opens.`,
+  };
+}
+
 /** The `serving` row when the app on the EAS session is older than the project. */
 function staleSessionRow(devCommand: string): RunPhase & { command: string; restarts: true } {
   const command = restartCommand(devCommand, { eas: true });
@@ -146,5 +160,6 @@ export function runningRow(
 ): RunPhase & { restarts?: true } {
   if (phase !== 'serving' || rebuild === 'none') return RUN_PHASE[phase];
   if (eas && rebuild === 'proven') return staleSessionRow(devCommand);
+  if (rebuild === 'other-app') return otherAppRow(devCommand);
   return rebuild === 'stored' ? storedBuildRow(devCommand) : rebuildRow(devCommand, { eas });
 }

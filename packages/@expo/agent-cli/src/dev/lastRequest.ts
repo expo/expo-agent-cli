@@ -4,6 +4,7 @@ import path from 'path';
 
 import { live, readCloudBindings } from '../deviceBinding/cloud';
 import type { Binding, DevicePlatform } from '../deviceBinding/types';
+import type { RunTarget } from '../settings/types';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 
 /** Recovery preferences, never evidence that a process or device is alive. */
@@ -16,6 +17,8 @@ export type LastDevRequest = Pick<
    * before the field. The readers prefer that session (llp/0035 §Readers, Scope).
    */
   deviceBackend?: 'local' | 'eas';
+  /** The app that the open put on the EAS session. `runTarget` is only what the person asked for. */
+  easApp?: RunTarget;
 };
 
 const FILE = 'agent-cli-last-dev.json';
@@ -34,11 +37,12 @@ export function readLastDevRequest(projectRoot: string): LastDevRequest | null {
       ![null, 'local', 'eas'].includes(value.buildBackend) ||
       ![null, 'expo-go', 'dev-build'].includes(value.runTarget) ||
       !(value.device === undefined || typeof value.device === 'string') ||
-      ![undefined, 'local', 'eas'].includes(value.deviceBackend)
+      ![undefined, 'local', 'eas'].includes(value.deviceBackend) ||
+      ![undefined, 'expo-go', 'dev-build'].includes(value.easApp)
     )
       return null;
-    const { platform, port, device, buildBackend, runTarget, deviceBackend } = value;
-    return { platform, port, device, buildBackend, runTarget, deviceBackend };
+    const { platform, port, device, buildBackend, runTarget, deviceBackend, easApp } = value;
+    return { platform, port, device, buildBackend, runTarget, deviceBackend, easApp };
   } catch {
     return null;
   }
@@ -46,23 +50,31 @@ export function readLastDevRequest(projectRoot: string): LastDevRequest | null {
 
 /**
  * Record the run's request. A run that opens its app on EAS records `eas` only once the open put
- * the app on the session (`easOpened`). Before that, and after a failed open, the record keeps the
- * previous device backend, or `local` when there is none.
+ * the app on the session (`easApp`). Before that, and after a failed open, the record keeps the
+ * previous device backend and app, or `local` when there is none.
  */
 export function recordLastDevRequest(
   projectRoot: string,
   options: DevOptions,
-  { easOpened = false }: { easOpened?: boolean } = {}
+  opened: { easApp?: RunTarget } = {}
 ): void {
   if (options.mode !== 'run') return;
   // Smoke can start a temporary dev server on the other platform. Check under the run lock,
   // where the write would happen, in case another dev recorded its EAS session in the meantime.
-  if (process.env[PRESERVE_EAS_REQUEST_ENV] === '1' && lastDevSession(projectRoot, null)) return;
-  const deviceBackend = easOpened
-    ? 'eas'
-    : easOpenPlatform(options) != null
-      ? (readLastDevRequest(projectRoot)?.deviceBackend ?? 'local')
-      : 'local';
+  // The `dev --eas` of a smoke repeats the last one, so that request stays after its session too.
+  const last = readLastDevRequest(projectRoot);
+  const repeatsLast =
+    options.deviceBackend === 'eas' &&
+    last?.deviceBackend === 'eas' &&
+    last.platform === options.platform;
+  if (
+    process.env[PRESERVE_EAS_REQUEST_ENV] === '1' &&
+    (repeatsLast || lastDevSession(projectRoot, null))
+  )
+    return;
+  const previous = easOpenPlatform(options) != null ? last : null;
+  const easApp = opened.easApp ?? previous?.easApp;
+  const deviceBackend = opened.easApp ? 'eas' : (previous?.deviceBackend ?? 'local');
   try {
     // Nonrecursive: a late invocation must not resurrect a deleted checkout.
     try {
@@ -81,6 +93,7 @@ export function recordLastDevRequest(
         buildBackend,
         runTarget,
         deviceBackend,
+        easApp,
       }) + '\n'
     );
   } catch {

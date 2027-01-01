@@ -336,6 +336,31 @@ describe(devStopAsync, () => {
       expect(printed()).not.toContain('SIGKILL');
     });
 
+    // The plan adds `--go` to each Expo Go step, so the lock alone does not say who asked for it.
+    it.each([
+      ['the last dev asked for it', 'expo-go', true, / --go$/],
+      ['nobody asked for it', null, true, /dev --ios$/],
+      ['another server ran', 'expo-go', false, /dev --ios$/],
+    ])(`suggests --go only when %s`, async (_name, runTarget, expoGo, command) => {
+      vol.fromJSON({
+        [`${projectRoot}/.expo/agent-cli-last-dev.json`]: JSON.stringify({
+          version: 1,
+          platform: 'ios',
+          port: null,
+          buildBackend: null,
+          runTarget,
+        }),
+      });
+      lockThenGone(lock({ expoGo }));
+      mockPort({ answering: false });
+
+      await devStopAsync(projectRoot, options({ followups: true }));
+
+      expect(JSON.parse(printed()).followups).toEqual([
+        expect.objectContaining({ id: 'dev', command: expect.stringMatching(command) }),
+      ]);
+    });
+
     // @ref llp/0021-honest-reports.rfc.md §How they show up
     it(`should signal the lock's pid when --port names the port the lock holds`, async () => {
       lockThenGone(lock({ port: 8190, url: 'http://127.0.0.1:8190' }));

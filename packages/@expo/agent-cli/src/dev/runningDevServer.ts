@@ -4,6 +4,7 @@
 
 import {
   publishPlannedPortAsync,
+  servedTarget,
   waitForLockHolderAsync,
   type DevServerLockInfo,
   type PublishOutcome,
@@ -11,10 +12,12 @@ import {
 } from '../devLock';
 import { isHeld } from '../devLock/runState';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
+import { dependsOnDevClientSync } from '../followups/projectFiles';
 import { Log } from '../log';
 import { previewLocalBuildAsync } from '../localBuilds/plan';
 import { devicesDisabled, hostBindsPlatform } from '../deviceBinding';
-import { readRebuildNeedAsync } from '../plan/rebuildNeed';
+import { resolveLaunchTargetAsync } from '../plan/launchTarget';
+import { isUnchosenEasRoute, readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { PlanPlatform, RebuildNeed } from '../plan/types';
@@ -92,6 +95,25 @@ async function settleRebuildNeedAsync(
   }
 }
 
+/** What the local run of `plan` needs before it can use the dev server of `lock`. */
+export async function readServerNeedAsync(
+  projectRoot: string,
+  lock: DevServerLockInfo,
+  plan: StartPlan,
+  options: DevOptions
+): Promise<RebuildNeed> {
+  const { platform, deviceBackend } = options;
+  const need = await readRebuildNeedAsync(projectRoot, platform, plan, options);
+  if (need !== 'none' || platform === 'web' || deviceBackend === 'eas') return need;
+  // `dev` refuses this plan, so a restart would only stop the server.
+  if (isUnchosenEasRoute(plan)) return 'none';
+  const served =
+    servedTarget(lock, dependsOnDevClientSync(projectRoot)) ??
+    (await resolveLaunchTargetAsync(projectRoot, platform, 'off')).installWithKind;
+  const isOther = served != null && (served === 'expo-go') !== (plan.target === 'expo-go');
+  return isOther ? 'other-app' : 'none';
+}
+
 /**
  * The stop for a run. Beside a server that serves it reads the plan, and still binds no device and records no request.
  */
@@ -118,7 +140,7 @@ export async function devServerRunningStopAsync(
         !devicesDisabled() && hostBindsPlatform(options.platform)
           ? await previewLocalBuildAsync(plan, state, options)
           : plan;
-      return readRebuildNeedAsync(projectRoot, options.platform, localPlan, options);
+      return readServerNeedAsync(projectRoot, lock, localPlan, options);
     },
   });
   return devServerRunningError(running, options.platform, {
@@ -141,9 +163,11 @@ export function devServerRunningReason(
       ? unknown
       : rebuild === 'stored'
         ? ' The dev server must stop before dev installs the stored development build.'
-        : eas && rebuild === 'proven'
-          ? ' The app on the EAS Simulator session does not match this project, and a session keeps its app.'
-          : ' The plan must build, and no build runs beside that dev server.'
+        : rebuild === 'other-app'
+          ? ' That dev server opens the other app: Expo Go or a development build.'
+          : eas && rebuild === 'proven'
+            ? ' The app on the EAS Simulator session does not match this project, and a session keeps its app.'
+            : ' The plan must build, and no build runs beside that dev server.'
   }`;
 }
 

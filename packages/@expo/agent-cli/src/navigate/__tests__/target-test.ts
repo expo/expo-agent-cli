@@ -1,4 +1,10 @@
-import { EXPO_GO_APP_IDS, decideExpoGoTarget, isSameApp } from '../target';
+import type { RunTarget } from '../../settings/types';
+import {
+  EXPO_GO_APP_IDS,
+  decideExpoGoTarget,
+  isSameApp,
+  type ExpoGoDecisionInput,
+} from '../target';
 
 function input(overrides: Partial<Parameters<typeof decideExpoGoTarget>[0]> = {}) {
   return {
@@ -43,6 +49,15 @@ describe(decideExpoGoTarget, () => {
     expect(decision.reason).toContain('--app-id');
   });
 
+  it.each([
+    [true, { targetAppIds: ['com.example.demo'], usesDevClient: true }],
+    [false, { targetAppIds: ['host.exp.Exponent'], servesExpoGo: true }],
+  ])(`should trust the app that the caller opens: Expo Go %s`, (opensExpoGo, overrides) => {
+    const decision = decideExpoGoTarget(input({ opensExpoGo, ...overrides }));
+
+    expect(decision).toMatchObject({ isExpoGo: opensExpoGo, certain: true });
+  });
+
   it(`should read Expo Go from the app connected to the dev server`, () => {
     const decision = decideExpoGoTarget(input({ targetAppIds: ['host.exp.exponent'] }));
 
@@ -72,6 +87,28 @@ describe(decideExpoGoTarget, () => {
 
   it(`should not assume Expo Go when the project uses expo-dev-client`, () => {
     expect(decideExpoGoTarget(input({ usesDevClient: true })).isExpoGo).toBe(false);
+  });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
+  it.each([
+    ['outranks the dependency', { usesDevClient: true }, true],
+    ['outranks a native directory', { hasNativeDirs: true }, true],
+    ['loses to the connected app', { targetAppIds: ['com.example.demo'] }, false],
+    ['loses to an incompatible project', { expoGoCompatible: false }, false],
+  ])(`a dev server started with --go %s`, (_name, overrides, isExpoGo) => {
+    const decision = decideExpoGoTarget(input({ servesExpoGo: true, ...overrides }));
+
+    expect(decision).toMatchObject({ isExpoGo, certain: true });
+  });
+
+  it.each<[string, RunTarget, Partial<ExpoGoDecisionInput>, boolean]>([
+    ['outranks the --go of the dev server', 'dev-build', { servesExpoGo: true }, false],
+    ['outranks the dependency', 'expo-go', { usesDevClient: true }, true],
+    ['loses to the connected app', 'expo-go', { targetAppIds: ['com.example.demo'] }, false],
+  ])(`the app of an EAS session %s`, (_name, sessionTarget, overrides, isExpoGo) => {
+    const decision = decideExpoGoTarget(input({ sessionTarget, ...overrides }));
+
+    expect(decision).toMatchObject({ isExpoGo, certain: true });
   });
 });
 

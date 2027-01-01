@@ -294,6 +294,32 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
       // AGENT_CLI_LIVE_EAS_OWNER / AGENT_CLI_LIVE_EAS_PROJECT_ID.
       writeLivecheckLink(projectRoot);
 
+      // The harder Expo Go project: it depends on `expo-dev-client` and runs its JavaScript, it has a
+      // plugin of the dev launcher, and its native directories are in git. `dev --go` below picks Expo
+      // Go, and every later command has to open Expo Go too (llp/0015 §The run target).
+      expectExit(
+        await runLiveEasAsync(run, projectRoot, ['install', 'expo-dev-client', '--json'], {
+          label: 'install-dev-client',
+        }),
+        0
+      );
+      const layoutFile = path.join(projectRoot, 'src', 'app', '_layout.tsx');
+      fs.writeFileSync(
+        layoutFile,
+        `import 'expo-dev-client';\n${fs.readFileSync(layoutFile, 'utf8')}`
+      );
+      const appJsonFile = path.join(projectRoot, 'app.json');
+      const appJson = JSON.parse(fs.readFileSync(appJsonFile, 'utf8'));
+      (appJson.expo.plugins ??= []).push(['expo-dev-launcher', { launchMode: 'most-recent' }]);
+      fs.writeFileSync(appJsonFile, JSON.stringify(appJson, null, 2));
+      const gitignoreFile = path.join(projectRoot, '.gitignore');
+      const gitignore = fs.readFileSync(gitignoreFile, 'utf8');
+      fs.writeFileSync(gitignoreFile, gitignore.replace(/^\/(ios|android)$/gm, ''));
+      for (const file of ['ios/Podfile', 'android/build.gradle']) {
+        fs.mkdirSync(path.dirname(path.join(projectRoot, file)));
+        fs.writeFileSync(path.join(projectRoot, file), '');
+      }
+
       // The lab screen, so the `--route` reload has somewhere to go that is not the root. Same fixture
       // and same tab-trigger insertion as `live-local`; see that file for why it is an insertion.
       fs.writeFileSync(
@@ -383,11 +409,11 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     // The dev server. In tunnel mode `--tunnel` (v2, via suiteEnv) is what makes the origin; in
     // proxy mode the origin is advertised through EXPO_PACKAGER_PROXY_URL instead (fact 1).
     // `--no-open` serves without opening a local device — the device is the cloud sim — and in
-    // dev-build mode `--dev-client` serves the installed dev client instead of Expo Go.
+    // dev-build mode `--dev-client` serves the installed dev client instead of Expo Go (`--go`).
     const devArgs = [
       'dev',
       `--${CLOUD_PLATFORM}`,
-      ...(CLOUD_MODE === 'dev-build' ? ['--dev-client'] : []),
+      CLOUD_MODE === 'dev-build' ? '--dev-client' : '--go',
       ...(PROXY_ORIGIN ? [] : ['--tunnel']),
       '--no-open',
       '--detach',

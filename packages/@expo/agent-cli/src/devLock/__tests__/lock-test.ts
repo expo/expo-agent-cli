@@ -8,7 +8,7 @@ import net from 'net';
 import path from 'path';
 
 import { lockAddressFor } from '../address';
-import { probeDevServerLockAsync, readDevServerLockAsync } from '../client';
+import { lockServesExpoGo, probeDevServerLockAsync, readDevServerLockAsync } from '../client';
 import { readDevRunRecord, writeDevRunRecord } from '../runRecord';
 import { acquireDevServerLockAsync } from '../server';
 import type { DevServerLockInfo } from '../types';
@@ -61,13 +61,14 @@ describe('dev server lock', () => {
   });
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-  it(`answers the open platforms of the run, easOpenFinished and the phase`, async () => {
+  it(`answers the open platforms of the run, easOpenFinished, expoGo and the phase`, async () => {
     const projectRoot = makeProjectRoot();
     const info: DevServerLockInfo = {
       ...lockInfo(projectRoot, 8097),
       easPlatform: 'android',
       localOpenPlatform: 'ios',
       easOpenFinished: true,
+      expoGo: true,
       phase: 'finishing',
     };
 
@@ -76,7 +77,7 @@ describe('dev server lock', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
   });
 
-  it(`reads an answer with no open platforms, easOpenFinished or phase as a serving run with none`, async () => {
+  it(`reads an answer with no open platforms, easOpenFinished, expoGo or phase as a serving run with none`, async () => {
     const projectRoot = makeProjectRoot();
     const info = lockInfo(projectRoot, 8098);
     await acquireAsync({
@@ -84,10 +85,20 @@ describe('dev server lock', () => {
       easPlatform: undefined,
       localOpenPlatform: undefined,
       easOpenFinished: undefined,
+      expoGo: undefined,
       phase: undefined,
     } as unknown as DevServerLockInfo);
 
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
+  });
+
+  it.each([
+    ['its own dev server', 'http://localhost:8081', true],
+    ['another dev server', 'http://127.0.0.1:8082', false],
+    ['a remote URL', 'https://x8fj2.on.expo.app', false],
+  ])(`says that a server started with --go serves Expo Go for %s`, (_name, url, expected) => {
+    expect(lockServesExpoGo(fakeLock({ expoGo: true }), url)).toBe(expected);
+    expect(lockServesExpoGo(fakeLock({ expoGo: false }), url)).toBe(false);
   });
 
   it(`stops answering once released`, async () => {

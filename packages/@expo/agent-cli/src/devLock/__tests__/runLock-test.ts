@@ -25,6 +25,7 @@ const published = {
   source: 'arg',
   since: Date.now(),
   easPlatform: 'ios',
+  expoGo: false,
 } as const;
 
 async function loggedEventsAsync(): Promise<{ _e: string }[]> {

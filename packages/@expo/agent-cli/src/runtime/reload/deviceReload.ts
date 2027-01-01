@@ -1,5 +1,6 @@
 import { isTunnelCurrent, resolveDevServerReachAsync } from '../../dev/advertisedUrl';
 import { lastDevSession } from '../../dev/lastRequest';
+import { readSessionTarget } from '../../dev/sessionTarget';
 import { liveCloudBindings } from '../../deviceBinding/cloud';
 import {
   openUrlOnDeviceAsync,
@@ -10,6 +11,7 @@ import { resolveDeviceAsync, type NavigateDevice } from '../../navigate/device';
 import { isCallerNamedDevServer } from '../../navigate/routeResolution';
 import { decideExpoGoTarget } from '../../navigate/target';
 import { PROGRAM_PREFIX } from '../../programName';
+import { lockServesExpoGo, readDevServerLockAsync } from '../../devLock';
 import { checkExpoGoCompatibilityAsync, decidesAgainstExpoGo } from '../../project/expoGo';
 import { readProjectNativeDirsAsync } from '../../project/nativeCode';
 import {
@@ -86,7 +88,13 @@ export async function reloadOnDeviceAsync(
   }
   const { device } = resolution;
 
-  const appId = await resolveAppIdAsync(projectRoot, devServerUrl, device, own, options.appId);
+  const connectedAppIds = await connectedAppIdsAsync(devServerUrl, own);
+  const { appId } = resolveAppId({
+    platform: device.platform,
+    appIdOverride: options.appId,
+    targetAppIds: connectedAppIds,
+    configured: readConfiguredAppId(projectRoot, device.platform),
+  });
   const stopped = await stopAppOnDeviceAsync({
     platform: device.platform,
     deviceId: device.deviceId,
@@ -110,7 +118,13 @@ export async function reloadOnDeviceAsync(
 
   // Starting it again is the deep link, which is the same step `navigate` runs — so a run with a
   // `--route` opens the route directly and a run without one opens the root.
-  const opened = await openRouteAfterReloadAsync(projectRoot, options, devServerUrl, device);
+  const opened = await openRouteAfterReloadAsync(
+    projectRoot,
+    options,
+    devServerUrl,
+    device,
+    connectedAppIds
+  );
   if (opened == null || opened.exitCode !== 0) {
     return {
       attempt: {
@@ -154,17 +168,19 @@ export async function openRouteAfterReloadAsync(
   projectRoot: string,
   options: ReloadOptions,
   devServerUrl: string,
-  known: NavigateDevice | null
+  known: NavigateDevice | null,
+  connectedAppIds: string[]
 ): Promise<{
   url: string;
   command: string;
   exitCode: number | null;
   device: NavigateDevice;
 } | null> {
-  const [config, nativeDirs, packageJson, reach] = await Promise.all([
+  const [config, nativeDirs, packageJson, lock, reach] = await Promise.all([
     readProjectSchemeConfig(projectRoot),
     readProjectNativeDirsAsync(projectRoot),
     readProjectPackageJsonAsync(projectRoot),
+    readDevServerLockAsync(projectRoot),
     // The same question `navigate` asks, through the same function: not where this dev server
     // listens, but where a device reaches it. `options.devServerUrl` is the caller's flag, so a run
     // that pinned a host keeps it and every other run gets the advertised one.
@@ -177,11 +193,20 @@ export async function openRouteAfterReloadAsync(
     listDependencyNames(packageJson),
     'expo-dev-client'
   );
+  const device =
+    known ??
+    (await resolveDeviceAsync(options.platform, {
+      cloud: options.cloud ? 'required' : 'off',
+      projectRoot,
+    }));
   const target = decideExpoGoTarget({
     appIdOverride: options.appId,
-    targetAppIds: [],
+    targetAppIds: connectedAppIds,
+    sessionTarget:
+      device.backend === 'cloud' ? readSessionTarget(projectRoot, device.platform) : undefined,
     hasNativeDirs: nativeDirs.ios || nativeDirs.android,
     usesDevClient,
+    servesExpoGo: lockServesExpoGo(lock, devServerUrl),
     // @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it
     // This rung starts an app that is not running, so it builds the same deep link `navigate` does
     // and owes the same answer: starting Expo Go for a project that cannot run there would put the
@@ -204,12 +229,6 @@ export async function openRouteAfterReloadAsync(
     return null;
   }
 
-  const device =
-    known ??
-    (await resolveDeviceAsync(options.platform, {
-      cloud: options.cloud ? 'required' : 'off',
-      projectRoot,
-    }));
   const result = await openUrlOnDeviceAsync({
     platform: device.platform,
     deviceId: device.deviceId,
@@ -222,28 +241,14 @@ export async function openRouteAfterReloadAsync(
   return { url: resolved.url, command: result.command, exitCode: result.exitCode, device };
 }
 
-/**
- * The application id to stop, resolved the way `runtime:stop` resolves it.
- *
- * @see ../appId — the dev server outranks the app config, because the config says what a build of
- * this project would be called and the dev server says what is running.
- */
-async function resolveAppIdAsync(
-  projectRoot: string,
+/** Only this worktree's apps: a skipped app's id stops the wrong app (llp/0005 §Target owner). */
+async function connectedAppIdsAsync(
   devServerUrl: string,
-  device: NavigateDevice,
-  own: (targets: CdpTarget[]) => CdpTarget[],
-  appIdOverride?: string
-): Promise<string> {
+  own: (targets: CdpTarget[]) => CdpTarget[]
+): Promise<string[]> {
   const { probeDevServerAsync } = require('../devServer') as typeof import('../devServer');
   const probe = await probeDevServerAsync(devServerUrl);
-  return resolveAppId({
-    platform: device.platform,
-    appIdOverride,
-    // Only this worktree's apps: a skipped app's id stops the wrong app (llp/0005 §Target owner).
-    targetAppIds: own(probe.targets)
-      .map((target) => target.appId)
-      .filter(Boolean),
-    configured: readConfiguredAppId(projectRoot, device.platform),
-  }).appId;
+  return own(probe.targets)
+    .map((target) => target.appId)
+    .filter(Boolean);
 }

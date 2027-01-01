@@ -322,7 +322,13 @@ export async function reloadAsync(
   // second billed verb for a link the app is already on.
   const landing =
     route != null && ladder.method != null && ladder.cloudUrl == null && observation.observed
-      ? await openRouteAfterReloadAsync(projectRoot, options, preflight.devServerUrl, ladder.device)
+      ? await openRouteAfterReloadAsync(
+          projectRoot,
+          options,
+          preflight.devServerUrl,
+          ladder.device,
+          ladder.prepared.classifiedTargets.read.map((target) => target.appId).filter(Boolean)
+        )
       : null;
   const device = landing?.device ?? ladder.device;
 

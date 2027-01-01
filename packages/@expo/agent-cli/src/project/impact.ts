@@ -1,7 +1,10 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Sub-features
 // "What must rerun after installing this package?" — the same classification the decision table
 // uses, consumed right after `expo install`.
+import { readAgentCliSettings } from '../settings/read';
 import { readAppConfigPlugins } from './appConfig';
+import { checkExpoGoCompatibilityAsync, runsInExpoGo } from './expoGo';
+import { isExpoGoConfigPlugin, isExpoGoNativeModule } from './expoGoModules';
 import {
   describeNativeCode,
   hasNativeCode,
@@ -13,6 +16,7 @@ import {
   loadBundledNativeModulesAsync,
   parsePackageName,
   readProjectPackageJsonAsync,
+  readSdkVersionAsync,
   resolvePackageRootAsync,
 } from './nodeModules';
 import type { InstallImpact, InstallImpactReport } from './types';
@@ -34,18 +38,23 @@ export async function classifyInstallImpactAsync(
     return [];
   }
 
-  const [bundledNativeModules, appConfig, nativeDirs, packageJson] = await Promise.all([
-    loadBundledNativeModulesAsync(projectRoot),
-    readAppConfigPlugins(projectRoot),
-    readProjectNativeDirsAsync(projectRoot),
-    readProjectPackageJsonAsync(projectRoot),
-  ]);
+  const [sdkVersion, bundledNativeModules, appConfig, nativeDirs, packageJson, expoGo] =
+    await Promise.all([
+      readSdkVersionAsync(projectRoot),
+      loadBundledNativeModulesAsync(projectRoot),
+      readAppConfigPlugins(projectRoot),
+      readProjectNativeDirsAsync(projectRoot),
+      readProjectPackageJsonAsync(projectRoot),
+      checkExpoGoCompatibilityAsync(projectRoot),
+    ]);
 
   const isBare = nativeDirs.ios || nativeDirs.android;
-  // `expo-dev-client` as a dependency means the project builds its own runtime, so a new native
-  // module needs a new build even when Expo Go would have it.
-  const usesDevClient = listDependencyNames(packageJson).includes('expo-dev-client');
-  const targetsExpoGo = !isBare && !usesDevClient;
+  // A project that builds its own runtime needs a new build for a new native module, even when Expo
+  // Go would have it.
+  const targetsExpoGo = runsInExpoGo(readAgentCliSettings(projectRoot).settings.target, {
+    expoGo,
+    usesDevClient: listDependencyNames(packageJson).includes('expo-dev-client'),
+  });
 
   const reports: InstallImpactReport[] = [];
   for (const spec of packageNames) {
@@ -84,7 +93,8 @@ export async function classifyInstallImpactAsync(
       : isConfigPlugin
         ? 'config-plugin'
         : 'js-only';
-    const expoGoBundled = !!bundledNativeModules?.[packageName];
+    const isInExpoGo = impact === 'config-plugin' ? isExpoGoConfigPlugin : isExpoGoNativeModule;
+    const expoGoBundled = isInExpoGo(packageName, { sdkVersion, bundledNativeModules });
 
     reports.push({
       packageName,

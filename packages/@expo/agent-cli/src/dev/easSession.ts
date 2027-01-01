@@ -481,6 +481,7 @@ export async function resolveEasOpenUrlAsync(
     tunnelHost,
     routeCheck: false,
     command: 'navigate',
+    opensExpoGo: options.expoGo,
     cloud: 'required',
   });
   const target = options.expoGo ? 'expo-go' : 'dev-build';
@@ -491,10 +492,8 @@ export async function resolveEasOpenUrlAsync(
     );
   }
   // A full URL bypasses openRoute's host check, so refuse any host but the tunnel.
-  const serverUrl = options.expoGo
-    ? connect.url
-    : new URL(connect.url).searchParams.get('__expo_url');
-  if (!serverUrl || new URL(serverUrl).host !== tunnelHost) {
+  const serverUrl = new URL(connect.url).searchParams.get('__expo_url') ?? connect.url;
+  if (new URL(serverUrl).host !== tunnelHost) {
     throw new Error('the connection URL does not point at the current tunnel');
   }
   return connect.url;

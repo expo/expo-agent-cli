@@ -7,9 +7,10 @@ import path from 'path';
 import { isTunnelCurrent, type DevServerReach } from '../dev/advertisedUrl';
 import type { CloudPlatform } from '../device/cloudSimulator';
 import type { LocalDeviceProbe } from '../device/localDevice';
+import { lockServesExpoGo, type DevServerLockInfo } from '../devLock';
 import { resolveLanHost } from '../followups/network';
 import { classifyAgainstRecordedBuild, type RecordedImpact } from '../impact/fromRecord';
-import { buildConnectUrls, openInPhrase, type ConnectUrl } from '../navigate/connectUrl';
+import { buildConnectUrls, openInPhrase } from '../navigate/connectUrl';
 import { decideExpoGoTarget } from '../navigate/target';
 import { decideStartPlan } from '../plan/decide';
 import type { LastBuildRecord } from '../plan/lastBuild';
@@ -110,7 +111,11 @@ export function buildProjectStatus(state: ProjectProbe, packageName: string | nu
 
 /** The Expo Go verdict, as a count. The reasons themselves ride along in `probe`. */
 export function buildExpoGoStatus(state: ProjectState): ExpoGoStatus {
-  return { compatible: state.expoGo.compatible, reasonCount: state.expoGo.reasons.length };
+  return {
+    compatible: state.expoGo.compatible,
+    ruledOut: decidesAgainstExpoGo(state.expoGo) === false,
+    reasonCount: state.expoGo.reasons.length,
+  };
 }
 
 /**
@@ -405,39 +410,6 @@ export function buildDevServerStatus(
 }
 
 /**
- * Every URL that points an app at this dev server, as a device would use it.
- *
- * One resolver for the two places that need it — the `openUrls` of the dev-server section and the
- * address the next action hands over — so a reader can never be given two different strings for the
- * same thing. The tunnel host wins over the LAN address, because a tunnel is the one that works
- * from anywhere.
- */
-function resolveConnectUrls(
-  devServer: Pick<DevServerStatus, 'url' | 'tunnelUrl'>,
-  state: ProjectProbe,
-  scheme: string | null,
-  { targetAppIds = [] }: { targetAppIds?: string[] } = {}
-): ConnectUrl[] {
-  const target = decideExpoGoTarget({
-    targetAppIds,
-    hasNativeDirs: state.nativeDirs.ios || state.nativeDirs.android,
-    usesDevClient: state.usesDevClient === true,
-    // Free here: the probe already answered it, and this is the same fact the `expo go` row of this
-    // very report prints. A connect URL for Expo Go printed under "expo go not compatible" is this
-    // report arguing with itself (llp/0021 §The rules).
-    expoGoCompatible: state.expoGo && decidesAgainstExpoGo(state.expoGo),
-  });
-  const tunnelHost = devServer.tunnelUrl ? hostOf(devServer.tunnelUrl) : null;
-  return buildConnectUrls({
-    host: tunnelHost ?? lanHostForPort(portOf(devServer.url)),
-    hostType: tunnelHost ? 'tunnel' : 'lan',
-    scheme,
-    isExpoGo: target.isExpoGo,
-    certain: target.certain,
-  });
-}
-
-/**
  * Fill in the URLs that open this project's app on a device, once the project is known.
  *
  * @ref llp/0021-honest-reports.rfc.md §The rules
@@ -449,14 +421,16 @@ function resolveConnectUrls(
 export function applyOpenUrls(
   devServer: DevServerStatus | null,
   state: ProjectProbe,
-  scheme: string | null
+  scheme: string | null,
+  lock: DevServerLockInfo | null
 ): void {
   // Another project's server has no code of this project, so no link opens this app there.
   if (!devServer?.running || devServer.projectRootMatched === false) {
     return;
   }
-  // With no answer about Expo Go, only a dev client says which app opens the link.
-  if (state.expoGo == null && !state.usesDevClient) {
+  const servesExpoGo = lockServesExpoGo(lock, devServer.url);
+  // With no answer about Expo Go, only a dev client or a `--go` server says which app opens the link.
+  if (state.expoGo == null && !state.usesDevClient && !servesExpoGo) {
     return;
   }
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status — a tunnel the log names and
@@ -464,7 +438,25 @@ export function applyOpenUrls(
   if (devServer.hostType === 'tunnel' && devServer.tunnelUrl == null) {
     return;
   }
-  devServer.openUrls = resolveConnectUrls(devServer, state, scheme);
+  const target = decideExpoGoTarget({
+    targetAppIds: [],
+    hasNativeDirs: state.nativeDirs.ios || state.nativeDirs.android,
+    usesDevClient: state.usesDevClient === true,
+    servesExpoGo,
+    // Free here: the probe already answered it, and this is the same fact the `expo go` row of this
+    // very report prints. A connect URL for Expo Go printed under "expo go not compatible" is this
+    // report arguing with itself (llp/0021 §The rules).
+    expoGoCompatible: state.expoGo && decidesAgainstExpoGo(state.expoGo),
+  });
+  // The tunnel wins over the LAN address, because it works from anywhere.
+  const tunnelHost = devServer.tunnelUrl ? hostOf(devServer.tunnelUrl) : null;
+  devServer.openUrls = buildConnectUrls({
+    host: tunnelHost ?? lanHostForPort(portOf(devServer.url)),
+    hostType: tunnelHost ? 'tunnel' : 'lan',
+    scheme,
+    isExpoGo: target.isExpoGo,
+    certain: target.certain,
+  });
 }
 
 /** The device section: what this machine has to open an app on. */
@@ -511,7 +503,6 @@ export function buildNextActionStatus(
   platform: PlanPlatform,
   devServer: DevServerStatus | null,
   device: LocalDeviceStatus | null = null,
-  scheme: string | null = null,
   /**
    * The platform of the EAS Simulator session this worktree has a live binding for, or null.
    *
@@ -535,7 +526,7 @@ export function buildNextActionStatus(
   resolvedPlan: StartPlan | null = null
 ): NextActionStatus {
   const plan = resolvedPlan ?? decideStartPlan(state, { platform, lastBuild });
-  const verify = verifyAction(devServer, device, state, scheme, cloudSession);
+  const verify = verifyAction(devServer, device, state, cloudSession);
   if (verify) {
     return {
       ...verify,
@@ -570,7 +561,6 @@ function verifyAction(
   devServer: DevServerStatus | null,
   device: LocalDeviceStatus | null,
   state: ProjectState,
-  scheme: string | null,
   /** The platform of the EAS Simulator session on record, or null. See the caller's parameter. */
   cloudSession: CloudPlatform | null
 ): { command: string; why: string } | null {
@@ -625,7 +615,7 @@ function verifyAction(
   // `absent` only, never `unknown`: a probe that could not run establishes nothing, and turning a
   // working suggestion off on the strength of a missing `adb` would be the same mistake backwards.
   if (device?.state === 'absent') {
-    return noLocalDeviceAction(devServer, state, scheme);
+    return noLocalDeviceAction(devServer);
   }
 
   return {
@@ -644,17 +634,12 @@ function verifyAction(
  * the two is running, this line names neither — one line cannot carry a labelled pair, so it names
  * the command that prints both [decided, 2026-08-26].
  */
-function noLocalDeviceAction(
-  devServer: DevServerStatus,
-  state: ProjectState,
-  scheme: string | null
-): { command: string; why: string } {
+function noLocalDeviceAction(devServer: DevServerStatus): { command: string; why: string } {
   const noDevice =
     'no dev server client is attached and this machine has no booted simulator or attached device, so nothing here can open the app';
 
-  // Zero apps are connected — that is the branch this is in — so the dev server has nothing to say
-  // about which app it would be, and `targetAppIds` stays empty.
-  const connect = resolveConnectUrls(devServer, state, scheme);
+  // The links of the report itself, so its two lines never name two different strings.
+  const connect = devServer.openUrls;
   const tunnelHost = devServer.tunnelUrl ? hostOf(devServer.tunnelUrl) : null;
 
   if (connect.length === 1) {
@@ -674,7 +659,7 @@ function noLocalDeviceAction(
     why: `${noDevice} — this prints the URL to open elsewhere, without looking for a device${
       connect.length > 1
         ? ', and it prints one per app because nothing established whether Expo Go or a development build is running'
-        : ', because this host reports no address a device could use'
+        : ', because this report confirmed no address a device could use'
     }`,
   };
 }

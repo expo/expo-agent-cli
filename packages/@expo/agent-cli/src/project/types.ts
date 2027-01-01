@@ -119,7 +119,7 @@ export type InstallImpact = 'js-only' | 'native-module' | 'config-plugin';
 export interface InstallImpactReport {
   packageName: string;
   impact: InstallImpact;
-  /** Bundled in Expo Go for the project's SDK (per bundledNativeModules.json). */
+  /** Expo Go of the project's SDK has the package, or runs without it. */
   expoGoBundled: boolean;
   /** What must rerun after installing this package. */
   action: 'none' | 'reload' | 'prebuild-and-build' | 'native-sync';

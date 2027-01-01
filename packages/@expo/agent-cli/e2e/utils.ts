@@ -615,6 +615,8 @@ export type DevLockInfo = {
   localOpenPlatform?: 'ios' | 'android';
   /** Set while the build waits for the same build in another worktree. */
   sharedBuildWaiting?: true;
+  /** The dev server was started with `--go`. */
+  expoGo?: boolean;
 };
 
 /**
@@ -807,7 +809,8 @@ export function readEvents(eventsFile: string): any[] {
 /** Point the project's dev-server lock at the stub, the way an `@expo/agent-cli`-started server does. */
 export async function holdLockForAsync(
   projectRoot: string,
-  stub: StubDevServer
+  stub: StubDevServer,
+  fields: Partial<DevLockInfo> = {}
 ): Promise<() => void> {
   return await holdDevLockAsync(projectRoot, {
     url: stub.url,
@@ -815,6 +818,7 @@ export async function holdLockForAsync(
     pid: process.pid,
     startedAt: new Date().toISOString(),
     projectRoot,
+    ...fields,
   });
 }
 

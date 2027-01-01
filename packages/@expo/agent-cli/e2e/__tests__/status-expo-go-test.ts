@@ -194,7 +194,7 @@ describe('@expo/agent-cli status', () => {
         usesDevClient: false,
         hasWeb: true,
       });
-      expect(report.expoGo).toEqual({ compatible: true, reasonCount: 0 });
+      expect(report.expoGo).toEqual({ compatible: true, ruledOut: false, reasonCount: 0 });
       expect(report.next?.rule).toBe('expo-go');
       expect(report.next?.steps[0]!.argv).toEqual([
         'expo',
@@ -434,7 +434,7 @@ describe('@expo/agent-cli status', () => {
     it('should report a new go-app as compatible', async () => {
       const report = await reportInAsync(await goAppOnDumpSdkAsync());
 
-      expect(report.expoGo).toEqual({ compatible: true, reasonCount: 0 });
+      expect(report.expoGo).toEqual({ compatible: true, ruledOut: false, reasonCount: 0 });
       expect(report.probe?.expoGo.reasons).toEqual([]);
     });
 
@@ -444,7 +444,7 @@ describe('@expo/agent-cli status', () => {
 
       const report = await reportInAsync(projectRoot);
 
-      expect(report.expoGo).toEqual({ compatible: true, reasonCount: 0 });
+      expect(report.expoGo).toEqual({ compatible: true, ruledOut: false, reasonCount: 0 });
       expect(report.probe?.expoGo.reasons).toEqual([]);
     });
 
@@ -455,7 +455,7 @@ describe('@expo/agent-cli status', () => {
 
       const report = await reportInAsync(projectRoot);
 
-      expect(report.expoGo).toEqual({ compatible: true, reasonCount: 0 });
+      expect(report.expoGo).toEqual({ compatible: true, ruledOut: false, reasonCount: 0 });
       expect(report.probe?.expoGo.reasons).toEqual([]);
     });
 
@@ -598,7 +598,7 @@ describe('@expo/agent-cli status', () => {
 
       expect(report.project?.native).toBe('cng');
       expect(report.project?.nativeDirs).toEqual({ ios: false, android: false });
-      expect(report.expoGo).toEqual({ compatible: true, reasonCount: 0 });
+      expect(report.expoGo).toEqual({ compatible: true, ruledOut: false, reasonCount: 0 });
       expect(report.probe?.expoGo.reasons).toEqual([]);
     });
 
@@ -611,7 +611,7 @@ describe('@expo/agent-cli status', () => {
 
       expect(report.project?.native).toBe('cng');
       expect(report.project?.nativeDirs).toEqual({ ios: false, android: false });
-      expect(report.expoGo).toEqual({ compatible: true, reasonCount: 0 });
+      expect(report.expoGo).toEqual({ compatible: true, ruledOut: false, reasonCount: 0 });
     });
 
     it('should report custom-native-code when prebuild output is tracked', async () => {

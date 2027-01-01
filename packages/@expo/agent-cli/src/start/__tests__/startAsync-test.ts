@@ -170,23 +170,29 @@ describe(startAsync, () => {
     await promise;
   });
 
-  // `expo start` reads the dependency, not only the flag, so the URL shape has to as well.
-  it(`should offer a tunnel for a project that depends on expo-dev-client`, async () => {
-    vol.fromJSON({
-      [`${projectRoot}/package.json`]: JSON.stringify({
-        dependencies: { 'expo-dev-client': '~5.0.0' },
-      }),
-    });
-    const end = mockLongRunningStart();
-    const promise = startAsync(projectRoot, resolveStartOptions([]));
-    await settleFollowUps();
+  // `expo start` reads the dependency when no flag names the app, so the URL shape has to as well.
+  it.each([
+    [[], 'npx @expo/agent-cli start --tunnel', 'exp://'],
+    [['--go'], 'exp://192.168.1.5:8081', 'the development build'],
+  ])(
+    `should name the app that expo start %j serves for a project with expo-dev-client`,
+    async (args, offered, absent) => {
+      vol.fromJSON({
+        [`${projectRoot}/package.json`]: JSON.stringify({
+          dependencies: { 'expo-dev-client': '~5.0.0' },
+        }),
+      });
+      const end = mockLongRunningStart();
+      const promise = startAsync(projectRoot, resolveStartOptions(args));
+      await settleFollowUps();
 
-    expect(printed(Log.log)).toContain('npx @expo/agent-cli start --tunnel');
-    expect(printed(Log.log)).not.toContain('exp://');
+      expect(printed(Log.log)).toContain(offered);
+      expect(printed(Log.log)).not.toContain(absent);
 
-    end(0);
-    await promise;
-  });
+      end(0);
+      await promise;
+    }
+  );
 
   // @ref llp/0009-smart-followups.rfc.md §Examples per command — the web ladder.
   // A web run has no device steps and no debugger target, so its rungs are the site, the check

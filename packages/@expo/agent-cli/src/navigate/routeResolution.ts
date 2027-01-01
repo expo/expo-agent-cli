@@ -6,8 +6,11 @@ import {
   type DevServerHostType,
   type DevServerReach,
 } from '../dev/advertisedUrl';
+import { lastDevSession } from '../dev/lastRequest';
+import { readSessionTarget } from '../dev/sessionTarget';
 import { PROGRAM_PREFIX } from '../programName';
 import { hostPlatform } from '../smoke/suggest';
+import { lockServesExpoGo, readDevServerLockAsync } from '../devLock';
 import { checkExpoGoCompatibilityAsync, decidesAgainstExpoGo } from '../project/expoGo';
 import { readProjectNativeDirsAsync } from '../project/nativeCode';
 import {
@@ -20,6 +23,7 @@ import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { resolveTargetSelectionAsync } from '../runtime/resolveTargetSelection';
 import type { CdpTarget } from '../runtime/cdpClient';
 import type { DevServerSource } from '../runtime/devServer';
+import type { RunTarget } from '../settings/types';
 import { CommandError } from '../utils/errors';
 import { buildConnectUrls, type ConnectUrl } from './connectUrl';
 import {
@@ -48,6 +52,8 @@ export interface RouteUrlOptions {
   scheme?: string;
   /** Application id, for scoping the Android intent. */
   appId?: string;
+  /** Whether the caller opens Expo Go. Left out, the command finds the app itself. */
+  opensExpoGo?: boolean;
   /** The `--dev-server-url` the caller named, or null when it is still to be found. */
   devServerUrl: string | null;
   /**
@@ -146,8 +152,8 @@ export function currentTunnelHost(
 export async function loadRouteFactsAsync(projectRoot: string, options: RouteUrlOptions) {
   const { route, platform } = options;
 
-  const [devServer, config, nativeDirs, packageJson, routeTable, reach, expoGo] = await Promise.all(
-    [
+  const [devServer, config, nativeDirs, packageJson, routeTable, reach, expoGo, lock] =
+    await Promise.all([
       discoverDevServerAsync(options.devServerUrl ?? undefined, { projectRoot }),
       readProjectSchemeConfig(projectRoot),
       readProjectNativeDirsAsync(projectRoot),
@@ -169,8 +175,8 @@ export async function loadRouteFactsAsync(projectRoot: string, options: RouteUrl
       // project answers with reasons rather than an error — and its `compatible` is handed to
       // `decideExpoGoTarget` as the one fact about the *project* that outranks the guesses.
       checkExpoGoCompatibilityAsync(projectRoot),
-    ]
-  );
+      readDevServerLockAsync(projectRoot),
+    ]);
   const devServerUrl = devServer.devServerUrl;
 
   // Before anything is opened, and before the device is even looked for. A route the project has
@@ -214,6 +220,7 @@ export async function loadRouteFactsAsync(projectRoot: string, options: RouteUrl
     reach,
     expoGo,
     usesDevClient,
+    servesExpoGo: lockServesExpoGo(lock, devServerUrl),
     routeCheck,
     automation: process.env.EXPO_NO_DEV_MENU !== '0',
   };
@@ -222,16 +229,23 @@ export async function loadRouteFactsAsync(projectRoot: string, options: RouteUrl
 type RouteFacts = Awaited<ReturnType<typeof loadRouteFactsAsync>>;
 
 /** Finalize from project facts and only the targets the caller may read. No device or network I/O. */
-export function finalizeRouteUrl(facts: RouteFacts, decisionTargets: CdpTarget[]): ResolvedRoute {
+export function finalizeRouteUrl(
+  facts: RouteFacts,
+  decisionTargets: CdpTarget[],
+  sessionTarget?: RunTarget
+): ResolvedRoute {
   const { options, devServer, config, nativeDirs, reach, expoGo, usesDevClient, routeCheck } =
     facts;
-  const { route, platform, scheme, appId } = options;
+  const { route, platform, scheme, appId, opensExpoGo } = options;
   const devServerUrl = devServer.devServerUrl;
   const target = decideExpoGoTarget({
     appIdOverride: appId,
+    opensExpoGo,
     targetAppIds: decisionTargets.map((item) => item.appId).filter(Boolean),
+    sessionTarget,
     hasNativeDirs: nativeDirs.ios || nativeDirs.android,
     usesDevClient,
+    servesExpoGo: facts.servesExpoGo,
     expoGoCompatible: decidesAgainstExpoGo(expoGo),
   });
 
@@ -296,9 +310,12 @@ export async function resolveRouteUrlAsync(
   options: RouteUrlOptions
 ): Promise<ResolvedRoute> {
   const facts = await loadRouteFactsAsync(projectRoot, options);
+  const onSession =
+    options.cloud === 'required' || lastDevSession(projectRoot, options.platform) != null;
+  const sessionTarget = onSession ? readSessionTarget(projectRoot, options.platform) : undefined;
   // With no app listed there is nothing to place, so the binding is not read and an unreadable one
   // does not refuse a URL that does not depend on it.
-  if (facts.devServer.targets.length === 0) return finalizeRouteUrl(facts, []);
+  if (facts.devServer.targets.length === 0) return finalizeRouteUrl(facts, [], sessionTarget);
   const { classifiedTargets } = await resolveTargetSelectionAsync({
     projectRoot,
     flags: { platform: options.platform, eas: options.cloud === 'required' },
@@ -307,7 +324,7 @@ export async function resolveRouteUrlAsync(
     // `navigate` places it.
     devServerUrl: facts.devServer.devServerUrl,
   });
-  return finalizeRouteUrl(facts, classifiedTargets.read);
+  return finalizeRouteUrl(facts, classifiedTargets.read, sessionTarget);
 }
 
 /** Project-only URL for a no-device diagnostic; it never decides what gets opened. */

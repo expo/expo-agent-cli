@@ -332,7 +332,7 @@ async function reuseRunningAsync(
   // Read the verdict and PID after all probes: any can outlast the running server.
   await checkReuseFailureAsync(context, hasExited, lock, statusAnswering);
   if (session.kind === 'reopened') {
-    recordLastDevRequest(projectRoot, options, { easOpened: easOpenPlatform(options) != null });
+    recordLastDevRequest(projectRoot, options, { easApp: session.app });
   }
   const app = await appWaitAsync(context, lock, {
     run:
@@ -421,6 +421,7 @@ async function sessionForExistingRunAsync(
   const reopen = await reopenForRunningAsync(context, lock, tunnelUrl);
   return {
     kind: 'reopened',
+    app: reopen?.app,
     sessionId: reopen?.sessionId ?? null,
     staleTargetIds: reopen?.staleTargetIds ?? [],
   };

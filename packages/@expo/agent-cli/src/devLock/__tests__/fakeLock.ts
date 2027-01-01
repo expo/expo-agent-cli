@@ -12,6 +12,7 @@ export function lockInfo(overrides: Partial<DevServerLockInfo> = {}): DevServerL
     easPlatform: null,
     localOpenPlatform: null,
     easOpenFinished: false,
+    expoGo: false,
     phase: 'serving',
     ...overrides,
   };

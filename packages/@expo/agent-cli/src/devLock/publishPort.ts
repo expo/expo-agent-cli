@@ -4,6 +4,7 @@
 import { lockAddressOrEmpty } from './address';
 import { debugEvent } from './events';
 import {
+  hasGoFlag,
   readPortArg,
   resolveDevServerPortAsync,
   servesAnotherProjectAsync,
@@ -71,6 +72,7 @@ export async function publishDevServerPortAsync(
       source: resolved.source,
       since: options.since,
       easPlatform: options.easPlatform ?? null,
+      expoGo: hasGoFlag(args),
     });
   };
 
@@ -136,6 +138,8 @@ export async function publishPlannedPortAsync(
     type: 'published',
     source: 'arg',
     since: Date.now(),
+    // Nothing serves yet. The step publishes the app with the port.
+    expoGo: false,
     ...planned,
   });
 }

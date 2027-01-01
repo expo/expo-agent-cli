@@ -3,6 +3,7 @@
 // happens here, so every row is exhaustively unit-testable without a project or a device.
 
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
+import { decidesAgainstExpoGo, runsInExpoGo } from '../project/expoGo';
 import { describeVersionMismatches } from '../project/versionMismatches';
 import type { PlanStep, ProjectState, StartPlan } from '../project/types';
 import { easBuildLocation, localBuildLocation } from '../toolchain/planLocation';
@@ -188,9 +189,13 @@ export function decideStartPlan(
     );
   };
 
-  // Checked-in native directories are the strongest signal: the project is bare, so the plan
-  // never regenerates them with prebuild. `expo run:*` performs the pod install / gradle sync
-  // that the LLP table calls for before building.
+  // Above the bare rows: an asked-for Expo Go needs no build of a checked-in native directory.
+  if (runsInExpoGo(runTarget?.target ?? null, state)) {
+    return plan('expo-go', 'expo-go', [startExpoGoStep(options)], [...facts, ...targetFacts]);
+  }
+
+  // The project is bare, so the plan never regenerates its native directories with prebuild.
+  // `expo run:*` performs the pod install / gradle sync that the LLP table calls for before building.
   if (state.nativeDirs.ios || state.nativeDirs.android) {
     if (build.fresh) {
       return currentBuildPlan('bare');
@@ -247,14 +252,6 @@ export function decideStartPlan(
           ],
           location()
         );
-  }
-
-  // @ref llp/0015-backend-selection-and-config.rfc.md §The run target
-  // The one row a run-target preference can move. Everything below it already ends in a
-  // development build, and nothing a config says can make an incompatible project run in Expo Go —
-  // so `dev-build` is the only value that changes a plan here, and it changes exactly this one.
-  if (state.expoGo.compatible && runTarget?.target !== 'dev-build') {
-    return plan('expo-go', 'expo-go', [startExpoGoStep(options)], [...facts, ...targetFacts]);
   }
 
   // Not compatible with Expo Go — or compatible and passed over, because a development build was
@@ -497,18 +494,19 @@ function runTargetReasons(
   if (!runTarget) {
     return [];
   }
+  const verdict = decidesAgainstExpoGo(state.expoGo);
   if (runTarget.target === 'dev-build') {
     return [
-      state.expoGo.compatible
-        ? `${runTarget.why} Expo Go could run this project, and the plan builds one anyway.`
-        : `${runTarget.why} Expo Go could not have run this project in any case.`,
+      verdict === false
+        ? `${runTarget.why} Expo Go could not have run this project in any case.`
+        : `${runTarget.why} ${verdict ? 'Expo Go could run this project' : 'Nothing rules Expo Go out'}, and the plan builds one anyway.`,
     ];
   }
   // `expo-go` asked for, which this CLI can honour and cannot enforce.
   return [
-    state.expoGo.compatible
-      ? `${runTarget.why} Expo Go can run this project, so that is what the plan uses.`
-      : `${runTarget.why} Expo Go cannot run this project, so the plan is a development build regardless — the reasons are above.`,
+    verdict === false
+      ? `${runTarget.why} Expo Go cannot run this project, so the plan is a development build regardless — the reasons are above.`
+      : `${runTarget.why} ${verdict ? 'Expo Go can run this project' : 'Nothing rules Expo Go out'}, so that is what the plan uses.`,
   ];
 }
 
@@ -589,13 +587,17 @@ export function describeExpoGo(state: ProjectState): string {
   if (state.expoGo.compatible) {
     return 'Expo Go can run this project.';
   }
+  const verdict =
+    decidesAgainstExpoGo(state.expoGo) === false
+      ? 'Expo Go cannot run this project'
+      : 'Expo Go may not run this project';
   const details = state.expoGo.reasons.map((reason) => reason.detail).filter(Boolean);
   if (!details.length) {
-    return 'Expo Go cannot run this project.';
+    return `${verdict}.`;
   }
   // Probe details are sentences of their own, which may already end in a period.
   const joined = details.join('; ');
-  return `Expo Go cannot run this project: ${joined.endsWith('.') ? joined : `${joined}.`}`;
+  return `${verdict}: ${joined.endsWith('.') ? joined : `${joined}.`}`;
 }
 
 interface Freshness {

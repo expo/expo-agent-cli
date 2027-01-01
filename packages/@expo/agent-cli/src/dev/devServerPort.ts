@@ -5,7 +5,6 @@
 import type { DevServerLockInfo } from '../devLock/types';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
-import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
 import type { StartPlan } from '../project/types';
@@ -15,7 +14,11 @@ import { findFreePortAsync, formatPortMove, resolvePlannedPortAsync } from './po
 import { findPortListenerAsync } from './portListener';
 import type { DevOptions } from './resolveOptions';
 import { DEFAULT_DEV_STOP_SIGNAL, DEFAULT_DEV_STOP_TIMEOUT_MS } from './resolveStopOptions';
-import { devServerRunningReason, runningDevServerAsync } from './runningDevServer';
+import {
+  devServerRunningReason,
+  readServerNeedAsync,
+  runningDevServerAsync,
+} from './runningDevServer';
 import { readPlanSessionNeedAsync } from './sessionApp';
 import {
   claimEndedRunAsync,
@@ -49,12 +52,11 @@ export async function planDevServerPortAsync(
   const serving = forwardedPlan.steps.filter(isDevServerStep).at(-1);
   let plan: StartPlan = forwardedPlan;
   if (lock) {
-    const { platform } = options;
     const eas = options.deviceBackend === 'eas';
     const expoGo = forwardedPlan.target === 'expo-go';
     // Only a plan gets here with a live lock; a run stopped on it before the probe.
     const running = await runningDevServerAsync(projectRoot, lock, {
-      readRebuildNeed: () => readRebuildNeedAsync(projectRoot, platform, forwardedPlan, options),
+      readRebuildNeed: () => readServerNeedAsync(projectRoot, lock, forwardedPlan, options),
       readSessionNeed: eas
         ? () => readPlanSessionNeedAsync(projectRoot, options, lock, expoGo)
         : undefined,

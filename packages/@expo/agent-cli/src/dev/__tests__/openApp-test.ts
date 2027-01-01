@@ -78,6 +78,8 @@ describe(openAppOnDeviceAsync, () => {
         platform: 'ios',
         devServerUrl: DEV_SERVER,
         devServerUrlSource: 'discovered',
+        // An attached development build must not take the link of a run that serves Expo Go.
+        opensExpoGo: true,
         device: navigateDeviceOf(BOUND),
       })
     );
@@ -125,7 +127,10 @@ describe(openAppOnDeviceAsync, () => {
 
     expect(simulatorHasAppAsync).not.toHaveBeenCalled();
     expect(installExpoGoAsync).not.toHaveBeenCalled();
-    expect(openRouteAsync).toHaveBeenCalled();
+    expect(openRouteAsync).toHaveBeenCalledWith(
+      projectRoot,
+      expect.objectContaining({ opensExpoGo: false })
+    );
   });
 
   it(`goes no further once the dev server is gone`, async () => {

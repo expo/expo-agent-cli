@@ -403,7 +403,7 @@ export function buildStartPlanFollowUps(
     });
   }
 
-  if (!state.expoGo.compatible) {
+  if (!state.expoGo.compatible && plan.rule !== 'expo-go') {
     followups.push({
       id: 'project-context',
       command: `${PROGRAM_PREFIX} status --json`,

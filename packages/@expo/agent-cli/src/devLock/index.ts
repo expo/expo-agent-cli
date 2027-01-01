@@ -10,6 +10,8 @@ export { DEV_LOCK_PIPE_PREFIX, DEV_LOCK_SOCKET_NAME, lockAddressFor } from './ad
 export type { DevLockAddress } from './address';
 export {
   DEV_LOCK_CONNECT_TIMEOUT_MS,
+  lockServesExpoGo,
+  servedTarget,
   namedHolder,
   probeDevServerLockAsync,
   readDevServerLockAsync,
@@ -23,6 +25,7 @@ export {
   DEFAULT_DEV_SERVER_PORT,
   PORT_WATCH_INTERVAL_MS,
   PORT_WATCH_TIMEOUT_MS,
+  hasGoFlag,
   readLastLoggedDevServerPort,
   readPortArg,
   resolveDevServerPortAsync,

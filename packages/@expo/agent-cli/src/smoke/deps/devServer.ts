@@ -2,6 +2,7 @@ import chalk from 'chalk';
 
 import { devDetachAsync } from '../../dev/detachAsync';
 import { lastDevSession } from '../../dev/lastRequest';
+import { lastEasRequest } from '../../dev/sessionTarget';
 import type { DetachedRun } from '../../dev/detachReport';
 import { readDevServerLockAsync } from '../../devLock';
 import { resolveDevOptions } from '../../dev/resolveOptions';
@@ -13,6 +14,7 @@ import { inspectBindingAsync } from '../../deviceBinding';
 import { cloudSessionRefusalAsync } from '../../deviceBinding/cloudRung';
 import { event } from '../../events';
 import * as Log from '../../log';
+import { savedRequestArgs } from '../../plan/rerun';
 import { checkEntryBundleAsync } from '../../runtime/bundleCheck';
 import { discoverDevServerAsync } from '../../runtime/discoverDevServer';
 import { waitForBundlerReadyAsync } from '../../runtime/waitReady';
@@ -131,11 +133,14 @@ async function startDevServer(
     (await inspectBindingAsync(projectRoot, options.platform, before.device.backend)).state;
   const beforeUp = state === 'up' || state === 'unknown';
   server.keepBoundDevice = beforeUp;
+  const last = useEas ? lastEasRequest(projectRoot, options.platform) : null;
+  // `expo start` refuses `--go` beside the `--dev-client` of a plan that Expo Go is ruled out for.
+  const dropsGo = last?.runTarget === 'expo-go' && target.installWithKind !== 'expo-go';
   const argv = [
     `--${options.platform}`,
     ...START_DEV_SERVER_ARGV,
     // @ref llp/0027-everything-on-eas.rfc.md §smoke
-    ...(useEas ? ['--eas'] : []),
+    ...(useEas ? ['--eas', ...savedRequestArgs(dropsGo ? null : last, null)] : []),
     ...startPortArgs(options.devServerUrl),
   ];
   let detached: DetachedRun;

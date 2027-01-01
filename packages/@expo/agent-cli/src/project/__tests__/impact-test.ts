@@ -1,16 +1,25 @@
 import { vol } from 'memfs';
 
+import { resetSettingsCache } from '../../settings/read';
+import { EXPO_GO_MODULES_DUMP } from '../expoGoModules';
 import { classifyInstallImpactAsync } from '../impact';
 
 const projectRoot = '/project';
+const DEV_CLIENT = { expo: '54.0.0', 'expo-dev-client': '~54.0.0' };
 
 interface ProjectFixture {
   /** Project dependencies, defaults to `expo` only. */
   dependencies?: Record<string, string>;
   /** Bundled native modules of the installed `expo` package. */
   bundled?: Record<string, string>;
+  /** The major of the installed `expo`. */
+  sdkVersion?: string;
+  /** The run target in `package.json`. */
+  target?: 'expo-go' | 'dev-build';
   /** Checked-in native directories. */
   nativeDirs?: boolean;
+  /** The project also has a native module that Expo Go does not have. */
+  hasUnbundled?: boolean;
   /** Extra files, e.g. the installed packages to classify. */
   files?: Record<string, string>;
 }
@@ -18,15 +27,31 @@ interface ProjectFixture {
 function writeProject({
   dependencies = { expo: '54.0.0' },
   bundled = {},
+  sdkVersion = '54',
+  target,
   nativeDirs = false,
+  hasUnbundled = false,
   files = {},
 }: ProjectFixture) {
   vol.fromJSON({
-    [`${projectRoot}/package.json`]: JSON.stringify({ name: 'app', dependencies }),
-    [`${projectRoot}/node_modules/expo/package.json`]: '{"name":"expo","version":"54.0.0"}',
+    [`${projectRoot}/package.json`]: JSON.stringify({
+      name: 'app',
+      dependencies: { ...dependencies, ...(hasUnbundled ? { 'react-native-mmkv': '*' } : null) },
+      expo: { 'agent-cli': { target } },
+    }),
+    [`${projectRoot}/node_modules/expo/package.json`]: JSON.stringify({
+      name: 'expo',
+      version: `${sdkVersion}.0.0`,
+    }),
     [`${projectRoot}/node_modules/expo/bundledNativeModules.json`]: JSON.stringify(bundled),
     ...(nativeDirs
       ? { [`${projectRoot}/ios/Podfile`]: '', [`${projectRoot}/android/build.gradle`]: '' }
+      : null),
+    ...(hasUnbundled
+      ? {
+          [`${projectRoot}/node_modules/react-native-mmkv/package.json`]: '{}',
+          [`${projectRoot}/node_modules/react-native-mmkv/ios/Mmkv.mm`]: '',
+        }
       : null),
     ...files,
   });
@@ -34,6 +59,7 @@ function writeProject({
 
 afterEach(() => {
   vol.reset();
+  resetSettingsCache();
 });
 
 describe(classifyInstallImpactAsync, () => {
@@ -159,8 +185,31 @@ describe(classifyInstallImpactAsync, () => {
     expect(report?.reasons.join(' ')).toContain('app.plugin.js');
   });
 
-  it(`should only need a reload for a bundled module in an Expo Go project`, async () => {
+  // @ref llp/0015-backend-selection-and-config.rfc.md §The run target
+  it.each([
+    ['a project without expo-dev-client', {}, 'reload'],
+    ['a project with expo-dev-client', { dependencies: DEV_CLIENT }, 'prebuild-and-build'],
+    [
+      'a project with expo-dev-client and the target expo-go',
+      { dependencies: DEV_CLIENT, target: 'expo-go' },
+      'reload',
+    ],
+    ['a project with the target dev-build', { target: 'dev-build' }, 'prebuild-and-build'],
+    ['a bare project', { nativeDirs: true }, 'native-sync'],
+    ['a bare project with the target expo-go', { nativeDirs: true, target: 'expo-go' }, 'reload'],
+    [
+      'a project that Expo Go is ruled out for, with the target expo-go',
+      { dependencies: DEV_CLIENT, target: 'expo-go', hasUnbundled: true },
+      'prebuild-and-build',
+    ],
+    [
+      'a bare project that Expo Go is ruled out for, with the target expo-go',
+      { nativeDirs: true, target: 'expo-go', hasUnbundled: true },
+      'native-sync',
+    ],
+  ] as const)(`should tell what a bundled module needs in %s`, async (_name, project, action) => {
     writeProject({
+      ...project,
       bundled: { 'expo-camera': '~54.0.0' },
       files: {
         [`${projectRoot}/node_modules/expo-camera/package.json`]: '{}',
@@ -170,58 +219,59 @@ describe(classifyInstallImpactAsync, () => {
 
     const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-camera']);
 
+    expect(report).toMatchObject({ impact: 'native-module', expoGoBundled: true, action });
+  });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Sub-features
+  it(`should only need a reload for a config plugin that the catalog lists`, async () => {
+    writeProject({
+      sdkVersion: EXPO_GO_MODULES_DUMP.defaultSdk,
+      bundled: { 'expo-build-properties': '*' },
+      files: {
+        [`${projectRoot}/node_modules/expo-build-properties/package.json`]: '{}',
+        [`${projectRoot}/node_modules/expo-build-properties/app.plugin.js`]: '',
+      },
+    });
+
+    const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-build-properties']);
+
     expect(report).toMatchObject({
-      impact: 'native-module',
+      impact: 'config-plugin',
       expoGoBundled: true,
       action: 'reload',
     });
   });
 
-  it(`should require a build for a bundled module in a dev client project`, async () => {
+  it(`should require a build for a catalog package that Expo Go leaves out`, async () => {
     writeProject({
-      dependencies: { expo: '54.0.0', 'expo-dev-client': '~54.0.0' },
-      bundled: { 'expo-camera': '~54.0.0' },
+      bundled: { 'expo-observe': '~54.0.0' },
+      target: 'expo-go',
       files: {
-        [`${projectRoot}/node_modules/expo-dev-client/package.json`]: '{}',
-        [`${projectRoot}/node_modules/expo-dev-client/ios/DevClient.swift`]: '',
-        [`${projectRoot}/node_modules/expo-camera/package.json`]: '{}',
-        [`${projectRoot}/node_modules/expo-camera/ios/Camera.swift`]: '',
+        [`${projectRoot}/node_modules/expo-observe/package.json`]: '{}',
+        [`${projectRoot}/node_modules/expo-observe/expo-module.config.json`]: '{}',
       },
     });
 
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-camera']);
+    const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-observe']);
 
-    expect(report).toMatchObject({ expoGoBundled: true, action: 'prebuild-and-build' });
-  });
-
-  it(`should require a native sync for a bundled module in a bare project`, async () => {
-    writeProject({
-      nativeDirs: true,
-      bundled: { 'expo-camera': '~54.0.0' },
-      files: {
-        [`${projectRoot}/node_modules/expo-camera/package.json`]: '{}',
-        [`${projectRoot}/node_modules/expo-camera/ios/Camera.swift`]: '',
-      },
-    });
-
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-camera']);
-
-    expect(report).toMatchObject({ expoGoBundled: true, action: 'native-sync' });
+    expect(report).toMatchObject({ expoGoBundled: false, action: 'prebuild-and-build' });
   });
 
   it(`should strip the version range from a package spec`, async () => {
     writeProject({
-      bundled: { '@expo/ui': '~54.0.0' },
+      bundled: { '@shopify/react-native-skia': '~54.0.0' },
       files: {
-        [`${projectRoot}/node_modules/@expo/ui/package.json`]: '{}',
-        [`${projectRoot}/node_modules/@expo/ui/ios/UI.swift`]: '',
+        [`${projectRoot}/node_modules/@shopify/react-native-skia/package.json`]: '{}',
+        [`${projectRoot}/node_modules/@shopify/react-native-skia/ios/UI.swift`]: '',
       },
     });
 
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['@expo/ui@~54.0.0']);
+    const [report] = await classifyInstallImpactAsync(projectRoot, [
+      '@shopify/react-native-skia@~54.0.0',
+    ]);
 
     expect(report).toMatchObject({
-      packageName: '@expo/ui',
+      packageName: '@shopify/react-native-skia',
       impact: 'native-module',
       expoGoBundled: true,
     });

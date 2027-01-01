@@ -27,6 +27,7 @@ import { PACKAGER_STATUS_READY } from '../runtime/waitReady';
 import { env } from '../utils/env';
 import { EAS_SESSION_START_TIMEOUT_MS, EAS_TUNNEL_WAIT_MS } from './easSession';
 import { debugEvent, event } from './events';
+import { readLastDevRequest } from './lastRequest';
 import { findPortListenerAsync, isPortInUseAsync, type PortListener } from './portListener';
 import { isProcessAlive } from './processLiveness';
 import { stopDevicesAsync, type StoppedDevices } from './stopDevices';
@@ -193,7 +194,12 @@ export async function devStopAsync(
       ? await reportSimulatorsAsync()
       : null;
   report.followups = followUpsEnabled(options.followups)
-    ? buildFollowUps(report, runFinishing)
+    ? buildFollowUps(
+        report,
+        runFinishing,
+        // The plan adds `--go` itself, so the saved request says if the user asked for it.
+        report.lockHeld && lock?.expoGo && readLastDevRequest(projectRoot)?.runTarget === 'expo-go'
+      )
     : [];
 
   event('stop_done', {
@@ -524,8 +530,13 @@ export function looksLikeDevServerProcess(listener: PortListener): boolean {
 /**
  * @param finishing the stopped `dev --eas` run's lock answers `finishing`: its dev server is gone,
  * and it binds the session its start returns after this report.
+ * @param expoGo the run of the stopped dev server asked for `--go`, so the next `dev` keeps it.
  */
-export function buildFollowUps(report: DevStopResultJson, finishing = false): FollowUp[] {
+export function buildFollowUps(
+  report: DevStopResultJson,
+  finishing = false,
+  expoGo = false
+): FollowUp[] {
   const cloudRows = report.devices?.filter((d) => d.backend === 'cloud') ?? [];
   const kept = keptSessionFollowUp(report, cloudRows, finishing);
   const keptSession = kept ? [kept] : [];
@@ -548,9 +559,10 @@ export function buildFollowUps(report: DevStopResultJson, finishing = false): Fo
     const localPlatform = localPlatforms.length === 1 ? localPlatforms[0] : undefined;
     followups.push(...keptSession, {
       id: 'dev',
-      command: easPlatform
-        ? devCommand(easPlatform, '--eas')
-        : devCommand(localPlatform ?? hostPlatform()),
+      command: devCommand(
+        easPlatform ?? localPlatform ?? hostPlatform(),
+        [easPlatform && '--eas', expoGo && '--go'].filter(Boolean).join(' ')
+      ),
       why: 'The dev server is stopped, so this is what starts one again when the app is needed.',
     });
     return followups;

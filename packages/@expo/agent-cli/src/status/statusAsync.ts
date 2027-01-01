@@ -417,7 +417,7 @@ export async function collectStatusReportAsync(
     if (options.device) {
       errors.installed = `the app on ${options.device} was not read: ${label}`;
     }
-    applyOpenUrls(report.devServer, state, devBuildSchemeSync(projectRoot));
+    applyOpenUrls(report.devServer, state, devBuildSchemeSync(projectRoot), ownLock);
   } else {
     const { state } = project.value;
     // Advisory by contract, and read after the probe, so the fingerprint it is compared against
@@ -467,8 +467,7 @@ export async function collectStatusReportAsync(
     // The URL a device opens, next to the address the dev server listens on. Here, because the
     // scheme and the app target are the *project's* facts and the dev-server probe ran before them
     // (K7(c)).
-    const devBuildScheme = devBuildSchemeSync(projectRoot);
-    applyOpenUrls(report.devServer, state, devBuildScheme);
+    applyOpenUrls(report.devServer, state, devBuildSchemeSync(projectRoot), ownLock);
     const { platform, recoveryPort } = await resolveNextTargetAsync({
       platform: options.platform,
       devServerUrl: options.devServerUrl,
@@ -499,7 +498,6 @@ export async function collectStatusReportAsync(
       recoveryPort,
       devServer: report.devServer,
       device: report.device,
-      devBuildScheme,
       bindings: 'value' in binding ? bindings : null,
       ownLock,
       request,

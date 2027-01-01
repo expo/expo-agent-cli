@@ -123,7 +123,7 @@ A route that the project has not got is `ROUTE_NOT_FOUND`, exit 1, and nothing o
 
 The origin is `https` for a tunnel host, else `http`. The scheme is `--scheme`, then the config's `scheme`, then `exp+<slug>`; with none, there is no development-build URL. `status` and `start` print the same form. Rejected: a version lookup or a legacy protocol fallback.
 
-A connect URL loads an app; a route link navigates a loaded one (§Loading the app is not navigating it). `navigate --print-url` prints a `Connect` line beside `URL`. `connect` is always in `--json`. When the app kind cannot be told (no app attached, no `--app-id`, no `expo-dev-client`, a native directory checked in), both forms print, Expo Go first.
+A connect URL loads an app; a route link navigates a loaded one (§Loading the app is not navigating it). `navigate --print-url` prints a `Connect` line beside `URL`. `connect` is always in `--json`. When the app kind cannot be told (no app attached, no `--app-id`, no `--go` on the dev server, no `expo-dev-client`, a native directory checked in), both forms print, Expo Go first.
 
 Connect URLs generated for `navigate`, `smoke`, and EAS Simulator launches carry `__expo_disable_onboarding=1`, `__expo_disable_fab=1` and `__expo_disable_auto_launch=1`, for Expo Go and development builds alike. An EAS Simulator session opens its first app from that URL, and no device-side write can mark the onboarding as seen there. `EXPO_NO_DEV_MENU=0` disables these additions. Generated route links and caller-supplied full URLs carry their original parameters.
 
@@ -600,19 +600,21 @@ Only a proven need blocks the pass. A build record that is behind a current app 
 
 ### Expo Go is only a target for a project that fits in it
 
-The open picks Expo Go or a development build. The first row that matches decides. `navigate`, `runtime:reload`, `status` and `smoke` use the same decision.
+The open picks Expo Go or a development build. The first row that matches decides. `navigate`, `runtime:reload`, `status` and `smoke` use the same decision. `dev` opens the app of its own plan, so it names the app, and only `--app-id` ranks higher.
 
 | #   | input                                              | target                                                    | `certain` |
 | --- | -------------------------------------------------- | --------------------------------------------------------- | --------- |
 | 1   | `--app-id`                                         | Expo Go if it names an Expo Go id, else development build | true      |
 | 2   | an Expo Go app id among the apps on the dev server | Expo Go                                                   | true      |
 | 3   | another app id on the dev server                   | development build                                         | true      |
-| 4   | the project depends on `expo-dev-client`           | development build                                         | true      |
+| 4   | the app on the EAS session of the run is known     | that app                                                  | true      |
 | 5   | the Expo Go compatibility check rules Expo Go out  | development build                                         | true      |
-| 6   | a checked-in native directory                      | development build                                         | false     |
-| 7   | none of the above                                  | Expo Go                                                   | true      |
+| 6   | the dev server started with `--go`                 | Expo Go                                                   | true      |
+| 7   | the project depends on `expo-dev-client`           | development build                                         | true      |
+| 8   | a checked-in native directory                      | development build                                         | false     |
+| 9   | none of the above                                  | Expo Go                                                   | true      |
 
-Rows 1 to 3 observe what will open the link, so they rank above facts about the project. Only `unbundled-native-module` and `config-plugin` rule Expo Go out. `unknown-sdk` (a fresh clone with no `node_modules`), `unknown-app-config` and `custom-native-code` do not decide. Rejected: the two-valued `compatible` field, which is `false` for all five reasons.
+Rows 1 to 4 say what will open the link, so they rank above facts about the project. A session keeps its app ([[0035-one-device-per-worktree]] §Preserved sessions), and a dev server can be for the other app, so row 4 ranks above row 6. Row 4 reads the binding of the session that `.env.eas-simulator` names: the app that it records, else the app that the last `dev --eas` opened. A session that nothing describes, such as one from `eas simulator:start`, uses row 6 (unit `sessionTarget-test.ts`). `smoke` uses the same facts for the app that it expects on a session (unit `launchTargetOfServer-test.ts`). With no dev server, `smoke --eas` starts `dev --eas` with the target that the last `dev --eas` asked for, and a session that is over decides nothing (unit `startRefusal-test.ts`). Row 6 comes from the dev-server lock ([[0004-smart-start-and-project-state]] §Dev-server lock), and only when the lock names the dev server of the link. Only `unbundled-native-module` and `config-plugin` rule Expo Go out. `unknown-sdk` (a fresh clone with no `node_modules`), `unknown-app-config` and `custom-native-code` do not decide. Rejected: the two-valued `compatible` field, which is `false` for all five reasons.
 
 An Expo Go can already be attached, for example after `expo start --ios`. So the `app` phase also asks whether an attached Expo Go can run this project. An app mismatch alone never makes the row `failed`, because nothing is wrong with the code. The later phases still read the app and take the picture. The rows, the kinds and their follow-ups are in §Two mismatches, two next actions.
 

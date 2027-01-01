@@ -10,6 +10,7 @@ import {
   readJsonLines,
   setupFixtureAsync,
   stubExpoEnv,
+  type DevLockInfo,
 } from '../utils';
 import { startStubDevServerAsync, type StubDevServerOptions } from '../stubDevServer';
 import {
@@ -47,11 +48,15 @@ export async function runSmokeAsync(
   args: string[],
   {
     env = {},
+    lock,
     ...server
-  }: Omit<StubDevServerOptions, 'projectRoot'> & { env?: Record<string, string> } = {}
+  }: Omit<StubDevServerOptions, 'projectRoot'> & {
+    env?: Record<string, string>;
+    lock?: Partial<DevLockInfo>;
+  } = {}
 ) {
   const stub = await startStubDevServerAsync({ projectRoot, ...server });
-  const release = await holdLockForAsync(projectRoot, stub);
+  const release = await holdLockForAsync(projectRoot, stub, lock);
   try {
     const result = await executeAgentCliAsync(projectRoot, ['smoke', ...args], {
       env: { ...stubExpoEnv(projectRoot), ...env },

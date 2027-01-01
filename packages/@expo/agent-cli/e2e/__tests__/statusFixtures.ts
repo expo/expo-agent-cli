@@ -31,7 +31,7 @@ export type StatusReport = {
     usesDevClient: boolean;
     hasWeb: boolean;
   } | null;
-  expoGo: { compatible: boolean; reasonCount: number } | null;
+  expoGo: { compatible: boolean; ruledOut: boolean; reasonCount: number } | null;
   freshness: {
     hash: string | null;
     error?: string;

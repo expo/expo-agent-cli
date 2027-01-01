@@ -1067,16 +1067,44 @@ describe(decideStartPlan, () => {
       );
     });
 
-    it(`should keep the Expo Go plan when Expo Go was asked for and can run it`, () => {
-      const plan = decideStartPlan(createProjectState(), {
+    it(`should not say that Expo Go was impossible when nothing rules it out`, () => {
+      const plan = decideStartPlan(
+        createProjectState({ nativeDirs: { ios: true, android: true } }),
+        {
+          platform: 'ios',
+          runTarget: runTarget('dev-build'),
+        }
+      );
+
+      expect(plan.reasons).toContain(
+        'dev-build was asked for, for this test. Nothing rules Expo Go out, and the plan builds one anyway.'
+      );
+    });
+
+    it.each<[string, Partial<ProjectState>, string]>([
+      ['the project has no expo-dev-client', {}, 'Expo Go can run this project'],
+      [
+        'the project depends on expo-dev-client',
+        { usesDevClient: true },
+        'Expo Go can run this project',
+      ],
+      [
+        'native directories are checked in',
+        { nativeDirs: { ios: true, android: true } },
+        'Nothing rules Expo Go out',
+      ],
+    ])(`should serve Expo Go when it was asked for and %s`, (_name, overrides, because) => {
+      const plan = decideStartPlan(createProjectState(overrides), {
         platform: 'ios',
         runTarget: runTarget('expo-go'),
       });
 
       expect(plan.rule).toBe('expo-go');
+      expect(argvOf(plan.steps)).toEqual([['expo', 'start', '--go']]);
       expect(plan.reasons).toContain(
-        'expo-go was asked for, for this test. Expo Go can run this project, so that is what the plan uses.'
+        `expo-go was asked for, for this test. ${because}, so that is what the plan uses.`
       );
+      expect(plan.reasons.join(' ')).not.toContain('Expo Go cannot run');
     });
 
     it(`should not pretend a project Expo Go cannot run will run in it`, () => {
