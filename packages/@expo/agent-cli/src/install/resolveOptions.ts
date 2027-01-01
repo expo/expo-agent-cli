@@ -56,7 +56,7 @@ export interface InstallPlan {
   followups: boolean;
   /** Print one JSON object instead of the human output (`--json`). */
   json: boolean;
-  /** `--check` was passed, so nothing is installed and nothing changes. */
+  /** `--check` was passed. Without a prompt, it installs only a named version of `expo`. */
   check: boolean;
 }
 
