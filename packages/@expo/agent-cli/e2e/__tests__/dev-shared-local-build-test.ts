@@ -133,7 +133,7 @@ it.concurrent.each(platforms)(
         await fs.writeFile(gate, '');
       }
       const reuse = await result;
-      expect(reuse.exitCode).toBe(0);
+      expect(reuse.exitCode, reuse.all).toBe(0);
       const steps = JSON.parse(reuse.stdout).steps;
       expect(steps.map(({ id }: { id: string }) => id)).toEqual(['install-stored-build', 'start']);
       expect(readStubExpoInvocations(peer.root).map(({ args }) => args[0])).not.toContain(

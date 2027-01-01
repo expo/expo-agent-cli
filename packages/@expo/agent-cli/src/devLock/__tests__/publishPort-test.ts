@@ -3,9 +3,12 @@
 // server reports one. Against a real lock address.
 
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
+import { events, installEventLogger } from '2g';
 
 import { readDevServerLockAsync } from '../client';
+import { resolveDevServerPortAsync } from '../port';
 import { publishDevServerPortAsync } from '../publishPort';
 import { readDevRunRecord } from '../runRecord';
 import { RunLock } from '../runLock';
@@ -31,20 +34,25 @@ afterEach(() => {
   cleanupTempProjects();
 });
 
-/** The `LOG_EVENTS` file this process's `2g` writes, which the port watch reads Metro's report from. */
-const eventLog = vi.hoisted(() => ({ file: '' }));
-vi.mock('2g', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('2g')>()),
-  getEventLoggerInfo: () => ({
-    destination: 'file',
-    isUserVisibleOutput: false,
-    debug: true,
-    file: eventLog.file,
-  }),
-}));
+/**
+ * Where this process's `2g` writes, which the port watch reads Metro's report from: a `LOG_EVENTS`
+ * file, or the real session of one test.
+ */
+const eventLog = vi.hoisted(() => ({ file: '', session: false }));
+vi.mock('2g', async (importOriginal) => {
+  const real = await importOriginal<typeof import('2g')>();
+  return {
+    ...real,
+    getEventLoggerInfo: () =>
+      eventLog.session
+        ? real.getEventLoggerInfo()
+        : { destination: 'file', isUserVisibleOutput: false, debug: true, file: eventLog.file },
+  };
+});
 
 beforeEach(() => {
   eventLog.file = path.join(makeTempProject(), 'events.jsonl');
+  eventLog.session = false;
 });
 
 /** Append Metro's report of `port` to the event log, as `2g` writes it. */
@@ -54,6 +62,8 @@ function report(port: number) {
     `${JSON.stringify({ _e: 'metro:instantiate', _t: Date.now(), port })}\n`
   );
 }
+
+const logMetroEvent = events('metro') as unknown as (name: string, data: object) => void;
 
 /** Ask the lock until `check` holds, or fail after a second. */
 async function eventuallyAsync<T>(read: () => Promise<T>, check: (value: T) => boolean) {
@@ -66,6 +76,50 @@ async function eventuallyAsync<T>(read: () => Promise<T>, check: (value: T) => b
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+describe(resolveDevServerPortAsync, () => {
+  // `2g` 1.0.1 writes log lines to the descriptor of a session's follower after the follower left.
+  // By then the descriptor can be the output pipe of a child process.
+  it(`reads the report in this process's session without a connection to it`, async () => {
+    eventLog.session = true;
+    installEventLogger({ command: 'publishPort-test' });
+    const connect = vi.spyOn(net, 'connect');
+
+    const resolved = resolveDevServerPortAsync(makeTempProject(), ['start'], {
+      since: Date.now(),
+      isRunning: () => true,
+      timeoutMs: 5000,
+      servesAnotherProject: async () => false,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    logMetroEvent('instantiate', { port: 8091 });
+
+    await expect(resolved).resolves.toEqual({ port: 8091, source: 'reported' });
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it(`reads a second report after the session dropped the first one`, async () => {
+    eventLog.session = true;
+    installEventLogger({ command: 'publishPort-test' });
+    const asked: number[] = [];
+    const resolved = resolveDevServerPortAsync(makeTempProject(), ['start'], {
+      since: Date.now(),
+      isRunning: () => true,
+      timeoutMs: 5000,
+      servesAnotherProject: async (port) => asked.push(port) > 0 && port === 8092,
+    });
+    logMetroEvent('instantiate', { port: 8092 });
+    await eventuallyAsync(
+      async () => asked,
+      ([first]) => first === 8092
+    );
+    // More than a session keeps: three files of 512 KB.
+    for (let line = 0; line < 1700; line++) logMetroEvent('transform', { pad: 'x'.repeat(1024) });
+    logMetroEvent('instantiate', { port: 8093 });
+
+    await expect(resolved).resolves.toEqual({ port: 8093, source: 'reported' });
+  });
+});
 
 describe(publishDevServerPortAsync, () => {
   // `onResolved` comes after the publish: a caller that then waits for `/status` finds the lock

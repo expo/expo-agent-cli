@@ -19,6 +19,9 @@ export const DEFAULT_DEV_SERVER_PORT = 8081;
 /** How often the event log is read again while waiting for the port. */
 export const PORT_WATCH_INTERVAL_MS = 500;
 
+/** How often a `2g` session is checked for new events. Short, as a check without one is one `stat`. */
+const SESSION_CHECK_INTERVAL_MS = 50;
+
 /** How long the dev server gets to report its port before the fallbacks are used. */
 export const PORT_WATCH_TIMEOUT_MS = 20_000;
 
@@ -43,56 +46,86 @@ export function readLastLoggedDevServerPort(
   projectRoot: string,
   { since }: { since?: number } = {}
 ): number | null {
-  return portsInEventFile(path.join(projectRoot, ...START_LOG_SEGMENTS), since).at(-1) ?? null;
+  return (
+    reportsInEventFile(path.join(projectRoot, ...START_LOG_SEGMENTS), since).at(-1)?.port ?? null
+  );
 }
 
 /**
  * The ports Metro reports in this process's own `2g` event log at or after `since`, as they
  * arrive, until `signal` aborts.
  *
- * The Expo CLI, a child of this process, sends its events to that log: a `2g` session, followed
- * live through `2g/api`, or a `LOG_EVENTS` file, read again every `intervalMs`. A file can be shared
+ * The Expo CLI, a child of this process, sends its events to that log: the files of a `2g` session,
+ * or a `LOG_EVENTS` file. Either is read again when it changed. A `LOG_EVENTS` file can be shared
  * with other runs, so a port from it is only a candidate; the caller checks whose dev server answers
  * there. A log this process cannot read back (a file descriptor, or a parent's IPC socket) reports
  * nothing.
+ *
+ * Never `tap` with `follow`: `2g` 1.0.1 still writes log lines to the socket descriptor of a
+ * follower that left, and by then it can be the output pipe of a child of this process.
  */
 async function* reportedPorts(
   since: number,
   signal: AbortSignal,
   intervalMs: number
 ): AsyncGenerator<number> {
-  const info = getEventLoggerInfo();
-  if (info?.sessionDir) {
-    try {
-      const events = tap(info.sessionDir, {
-        since,
-        follow: true,
-        filter: 'metro:instantiate',
-        signal,
-      });
-      for await (const entry of events) {
-        if (typeof entry.port === 'number') {
-          yield entry.port;
-        }
+  const { sessionDir, file } = getEventLoggerInfo() ?? {};
+  // `2g` appends to segment 0 of a session, and starts it again when it rotates.
+  const current = sessionDir ? path.join(sessionDir, '0.jsonl') : file;
+  if (!current) return;
+  const checkMs = sessionDir ? Math.min(intervalMs, SESSION_CHECK_INTERVAL_MS) : intervalMs;
+  let version: string | null = null;
+  // By identity, not by count: a session drops its oldest events when it rotates.
+  const seen = new Set<string>();
+  while (!signal.aborted) {
+    const next = logVersion(current);
+    if (next !== version) {
+      version = next;
+      const reports = sessionDir
+        ? await reportsInSessionAsync(sessionDir, since)
+        : reportsInEventFile(current, since);
+      for (const { port, at } of reports) {
+        const id = `${at}:${port}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        yield port;
       }
-    } catch {
-      // A session that cannot be read reports nothing; the caller falls back.
     }
-    return;
-  }
-  if (info?.file) {
-    let seen = 0;
-    while (!signal.aborted) {
-      const ports = portsInEventFile(info.file, since);
-      yield* ports.slice(seen);
-      seen = ports.length;
-      await waitAsync(intervalMs, signal);
-    }
+    await waitAsync(checkMs, signal);
   }
 }
 
-/** The `metro:instantiate` ports in a `2g` JSONL file, in order, written at or after `since` when given. */
-function portsInEventFile(file: string, since: number | undefined): number[] {
+/** A value that changes when the file grows or starts again, or null for no file. */
+function logVersion(file: string): string | null {
+  try {
+    const { mtimeMs, size } = fs.statSync(file);
+    return `${mtimeMs}:${size}`;
+  } catch {
+    return null;
+  }
+}
+
+/** One `metro:instantiate` event: the port, and the time that `2g` gave it. */
+interface PortReport {
+  port: number;
+  at: unknown;
+}
+
+/** The port reports in the files of a `2g` session, in order, written at or after `since`. */
+async function reportsInSessionAsync(sessionDir: string, since: number): Promise<PortReport[]> {
+  const reports: PortReport[] = [];
+  try {
+    for await (const { port, _t: at } of tap(sessionDir, { since, filter: 'metro:instantiate' })) {
+      if (typeof port === 'number') reports.push({ port, at });
+    }
+  } catch {
+    // A session that cannot be read reports nothing; the caller falls back.
+  }
+  return reports;
+}
+
+/** The port reports in a `2g` JSONL file, in order, written at or after `since` when given. */
+function reportsInEventFile(file: string, since: number | undefined): PortReport[] {
   let contents: string;
   try {
     contents = fs.readFileSync(file, 'utf8');
@@ -100,7 +133,7 @@ function portsInEventFile(file: string, since: number | undefined): number[] {
     return [];
   }
 
-  const ports: number[] = [];
+  const reports: PortReport[] = [];
   for (const line of contents.split('\n')) {
     if (!line.includes('"metro:instantiate"')) {
       continue;
@@ -118,9 +151,9 @@ function portsInEventFile(file: string, since: number | undefined): number[] {
     if (since != null && (typeof entry._t !== 'number' || entry._t < since)) {
       continue;
     }
-    ports.push(entry.port);
+    reports.push({ port: entry.port, at: entry._t });
   }
-  return ports;
+  return reports;
 }
 
 /** Whether the flags of an `expo start` ask for Expo Go. It refuses `--go` with `--dev-client`. */
@@ -242,9 +275,8 @@ export async function resolveDevServerPortAsync(
 
   try {
     const reports = reportedPorts(since, done.signal, intervalMs);
-    // Settles only on a report: a stream that ends first (`2g` gives up on a session's live
-    // socket silently) is no answer, and the deadline and the dev server decide as if there
-    // were no stream.
+    // Settles only on a report: a log that cannot be read back is no answer, and the deadline and
+    // the dev server decide.
     const ownReport = (async () => {
       for await (const port of reports) {
         if (!(await servesAnotherProject(port))) {

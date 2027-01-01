@@ -15,27 +15,16 @@ import {
 
 const projectRoot = path.join(path.sep, 'project');
 
-/**
- * Where this process's `2g` writes, which the port watch reads Metro's report from: the `LOG_EVENTS`
- * file by default, or a session whose stream of reports ends at once (the mocked `tap` below).
- */
-const eventLog = vi.hoisted(() => ({
-  file: require('path').join(require('path').sep, 'events.jsonl') as string,
-  sessionDir: null as string | null,
-}));
+/** Where this process's `2g` writes, which the port watch reads Metro's report from. */
+const eventLog = vi.hoisted(() => {
+  const file = require('path').join(require('path').sep, 'events.jsonl') as string;
+  return { file, info: { destination: 'file', file } as { destination: string } | null };
+});
+const fileLog = eventLog.info;
 vi.mock('2g', async (importOriginal) => ({
   ...(await importOriginal<typeof import('2g')>()),
-  getEventLoggerInfo: () =>
-    eventLog.sessionDir
-      ? {
-          destination: 'session',
-          isUserVisibleOutput: false,
-          debug: false,
-          sessionDir: eventLog.sessionDir,
-        }
-      : { destination: 'file', isUserVisibleOutput: false, debug: true, file: eventLog.file },
+  getEventLoggerInfo: () => eventLog.info,
 }));
-vi.mock('2g/api', () => ({ tap: async function* () {} }));
 
 /** Append Metro's report of `port` to the event log, as `2g` writes it. */
 function report(port: number) {
@@ -58,7 +47,7 @@ function writeStartLog(entries: { port: number; at: number }[]) {
 
 beforeEach(() => {
   vol.reset();
-  eventLog.sessionDir = null;
+  eventLog.info = fileLog;
 });
 
 describe(readPortArg, () => {
@@ -183,11 +172,10 @@ describe(resolveDevServerPortAsync, () => {
     ).resolves.toEqual({ port: 8097, source: 'reported' });
   });
 
-  // `2g` follows a session through its live socket and gives up silently when it cannot connect,
-  // so the stream of reports can end while the dev server runs. The wait then goes on without it,
-  // for as long as it would with no report at all.
-  it(`keeps waiting when the stream of reports ends before the dev server does`, async () => {
-    eventLog.sessionDir = path.join(path.sep, 'session');
+  // A log that this process cannot read back, such as a file descriptor, gives no report. The wait
+  // then goes on for as long as the dev server runs.
+  it(`keeps waiting when the event log cannot be read back`, async () => {
+    eventLog.info = { destination: 'fd' };
     let running = true;
     let stop!: () => void;
     const stopped = new Promise<void>((resolve) => (stop = resolve));
