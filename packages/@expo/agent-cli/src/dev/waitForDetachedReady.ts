@@ -53,11 +53,11 @@ export async function waitForDetachedReadyAsync(
   try {
     for (;;) {
       if (options.signal?.aborted || options.hasExited()) {
-        return failed("The process holding this project's dev-server lock exited.");
+        return failed("the process holding this project's dev-server lock exited");
       }
       if (Date.now() >= deadline) {
         return failed(
-          `No ready dev server for this project was confirmed within ${options.timeoutMs}ms.`,
+          'the time for this wait ended before GET /status answered for this project',
           true
         );
       }
@@ -69,12 +69,12 @@ export async function waitForDetachedReadyAsync(
         timeoutMs: Math.min(2000, Math.max(1, deadline - Date.now())),
       });
       if (current && current.pid !== initialLock.pid) {
-        return failed('The dev-server lock changed owners while waiting for readiness.');
+        return failed('the dev-server lock changed owners while waiting for readiness');
       }
       if (current?.phase === 'finishing') {
         lock = current;
         return failed(
-          'The dev server exited; the process holding its lock is finishing its EAS session start.'
+          'the dev server exited; the process holding its lock is finishing its EAS session start'
         );
       }
       if (current && current.url !== lock.url) {

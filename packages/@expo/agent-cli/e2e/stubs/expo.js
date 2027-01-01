@@ -4,6 +4,7 @@
 //
 // Behavior is controlled through environment variables set by the test:
 // - STUB_EXPO_EXIT_CODE: exit code to return (default 0), to test exit code forwarding
+// - STUB_EXPO_START_EXIT_CODE: the same for `start` only, so the calls before it still succeed
 // - STUB_EXPO_DELAY_MS: milliseconds to stay alive before exiting (default 0), for `start`
 // - STUB_EXPO_CATCHES_SIGNALS: exit 0 on SIGINT and SIGTERM, as the real CLI does
 //   [observed - expo 58.1.5, `expo export`]
@@ -48,6 +49,7 @@
 //   single-line double made the parse look correct on the only case it never had to read.
 // - STUB_EXPO_TARGETS: with STUB_EXPO_LISTEN, the JSON array `GET /json/list` answers instead of
 //   the empty one, for a run that needs an app attached to the dev server it started.
+// - STUB_EXPO_TARGETS_DELAY_MS: with STUB_EXPO_TARGETS, list them only this long after the start.
 // - STUB_EXPO_TARGETS_AFTER_EAS_OPEN: with STUB_EXPO_TARGETS, list them only once the stub `eas`
 //   opened an app on a session (`stub-eas-app-opened` under the cwd), as an app attaches after its
 //   open. Before that `GET /json/list` answers the empty list. `{opens}` in the list becomes how
@@ -72,6 +74,9 @@
 //   milliseconds late, which is what a dev server that has never bundled does while it transforms
 //   the dependency graph. The knob a test needs to prove that a first compile is not charged to
 //   the window `smoke --timeout` bounds.
+// - STUB_EXPO_BUNDLE_ERROR: a file path. With STUB_EXPO_LISTEN and while the file exists, the entry
+//   bundle answers 500 with the JSON of the file, as Metro does for a bundle that does not compile
+//   (`metro/src/lib/formatBundlingError.js`).
 // - STUB_EXPO_WEB_PAGE: with STUB_EXPO_LISTEN, the HTML that `GET /` answers a browser
 // - EXPO_NO_TYPESCRIPT_SETUP: `customize tsconfig.json` writes the two generated declaration files
 //   and edits `.gitignore` and `tsconfig.json`, all in its own folder, as the real CLI does with
@@ -104,7 +109,11 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const cwd = process.cwd();
 const logPath = process.env.STUB_EXPO_LOG || path.join(cwd, 'stub-expo-invocations.jsonl');
-const exitCode = Number(process.env.STUB_EXPO_EXIT_CODE || 0);
+const exitCode = Number(
+  (args[0] === 'start' && process.env.STUB_EXPO_START_EXIT_CODE) ||
+    process.env.STUB_EXPO_EXIT_CODE ||
+    0
+);
 const delayMs = Number(process.env.STUB_EXPO_DELAY_MS || 0);
 const devServerPort = process.env.STUB_EXPO_DEV_SERVER_PORT
   ? Number(process.env.STUB_EXPO_DEV_SERVER_PORT)
@@ -497,6 +506,8 @@ function listen(port) {
       }
       const emptyNeeded = Number(process.env.STUB_EXPO_EMPTY_POLLS_AFTER_OPEN || 0);
       let opened = !process.env.STUB_EXPO_TARGETS_AFTER_EAS_OPEN || opens > 0;
+      if (process.uptime() * 1000 < Number(process.env.STUB_EXPO_TARGETS_DELAY_MS || 0))
+        opened = false;
       if (opened && opens > 0 && emptyAnswers < emptyNeeded) {
         emptyAnswers += 1;
         opened = false;
@@ -542,8 +553,14 @@ function listen(port) {
     if (route === '/index.bundle') {
       setTimeout(
         () => {
-          response.writeHead(200, { 'Content-Type': 'application/javascript' });
-          response.end(request.method === 'HEAD' ? '' : 'var __BUNDLE_START_TIME__=0;');
+          const errorFile = process.env.STUB_EXPO_BUNDLE_ERROR;
+          const bundleError =
+            errorFile && fs.existsSync(errorFile) ? fs.readFileSync(errorFile, 'utf8') : null;
+          response.writeHead(bundleError ? 500 : 200, {
+            'Content-Type': bundleError ? 'application/json' : 'application/javascript',
+          });
+          const body = bundleError || 'var __BUNDLE_START_TIME__=0;';
+          response.end(request.method === 'HEAD' ? '' : body);
         },
         Number(process.env.STUB_EXPO_BUNDLE_DELAY_MS || 0)
       ).unref();

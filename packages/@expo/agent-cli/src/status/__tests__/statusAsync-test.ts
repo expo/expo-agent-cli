@@ -123,6 +123,7 @@ beforeEach(() => {
   // Whether `dev` binds a device here is a fact about the host; the rule must not read this one's.
   vi.spyOn(deviceBinding, 'hostBindsPlatform').mockReturnValue(true);
   vi.spyOn(devLock, 'readDevServerLockAsync').mockResolvedValue(null);
+  vi.spyOn(devLock, 'readDevRunAsync').mockResolvedValue(null);
   // Status asks the server that answered for its manifest. A machine with a dev server on 8081
   // would answer for real, and leave a keep-alive socket whose timer a later test counts.
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
@@ -332,6 +333,7 @@ describe('status retains discovery results at its deadline', () => {
     // Answered at once, so the probe's budget starts where the advances below count from.
     vi.spyOn(appConfig, 'readEasProject').mockReturnValue({ kind: 'unlinked', source: null });
     vi.spyOn(devLock, 'readDevServerLockAsync').mockResolvedValue(null);
+    vi.spyOn(devLock, 'readDevRunAsync').mockResolvedValue(null);
     vi.spyOn(localDevice, 'probeLocalDeviceAsync').mockResolvedValue({
       state: 'absent',
       device: null,
@@ -502,7 +504,7 @@ describe('status retains discovery results at its deadline', () => {
       devServerUrl: 'http://127.0.0.1:8090',
       source: 'lock',
     } as const;
-    vi.spyOn(devLock, 'readDevServerLockAsync').mockResolvedValue(
+    vi.spyOn(devLock, 'readDevRunAsync').mockResolvedValue(
       lockInfo({ url: silent.devServerUrl, port: 8090 })
     );
     vi.mocked(discoverDevServerAsync).mockResolvedValue({
@@ -520,6 +522,7 @@ describe('status retains discovery results at its deadline', () => {
       url: silent.devServerUrl,
       source: 'lock',
       reason: 'silent',
+      run: { phase: 'starting' },
     });
   });
 });

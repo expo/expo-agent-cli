@@ -663,14 +663,19 @@ describe('@expo/agent-cli status', () => {
     });
 
     // The lock names the port this worktree's dev server holds now; a saved request names the one
-    // it asked for last time. The lock is probed, never trusted: a silent port is not `running`.
-    // With no saved port, nobody typed one, so `next` has none.
+    // it asked for last time. With no saved port, nobody typed one, so `next` has none.
     it.each([
       { saved: true, next: '--android --local --go --port <own> --detach --wait-ready' },
-      { saved: false, next: process.platform === 'darwin' ? '--ios' : '--android' },
-    ])('names the port of a silent held lock (saved request: $saved)', async ({ saved, next }) => {
+      {
+        saved: false,
+        next: `${process.platform === 'darwin' ? '--ios' : '--android'} --detach --wait-ready`,
+      },
+    ])('follows a running own lock (saved request: $saved)', async ({ saved, next }) => {
       const projectRoot = await setupAsync('go-app');
-      const ownUrl = await getUnusedDevServerUrlAsync();
+      const adb = await installStubAdbAsync(projectRoot, 'host.exp.Exponent', { attached: false });
+      const devServer = await startDevServerDoubleAsync([]);
+      server = devServer.server;
+      const ownUrl = devServer.url;
       const ownPort = Number(new URL(ownUrl).port);
       if (saved) {
         await fs.promises.mkdir(path.join(projectRoot, '.expo'), { recursive: true });
@@ -694,13 +699,15 @@ describe('@expo/agent-cli status', () => {
       });
 
       try {
-        const result = await executeAgentCliAsync(projectRoot, ['status', '--json']);
+        const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+          env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' },
+        });
 
         expect(result.exitCode).toBe(0);
         const report: StatusReport = JSON.parse(result.stdout);
-        expect(report.devServer).toMatchObject({ url: ownUrl, running: false, source: 'lock' });
+        expect(report.devServer).toMatchObject({ url: ownUrl, running: true, source: 'lock' });
         expect(report.next?.command).toBe(
-          `npx @expo/agent-cli dev ${next.replace('<own>', String(ownPort))}`
+          `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev ${next.replace('<own>', String(ownPort))}`
         );
       } finally {
         releaseLock();

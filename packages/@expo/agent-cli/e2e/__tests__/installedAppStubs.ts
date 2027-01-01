@@ -138,6 +138,33 @@ export function stubDeviceLogPath(root: string, serial: string): string {
   return path.join(root, `.adb-log-${serial}`);
 }
 
+/**
+ * The stub tools of both platforms, with no device up: a run that needs one makes it. `env` turns
+ * devices on. A case that lets an emulator start ends with {@link killBoundEmulatorsAsync}.
+ */
+export async function installStubDevicesAsync(
+  root: string,
+  { bootFailsAfterMs }: { bootFailsAfterMs?: number } = {}
+) {
+  const xcrun = await installStubXcrunAsync(root, { bootFailsAfterMs });
+  const adb = await installStubAdbAsync(root, 'host.exp.exponent', { attached: false });
+  const emulator = await installStubEmulatorAsync(root, { bootFailsAfterMs });
+  const bindings = path.join(expoHomeOf(root), 'agent-cli', 'bindings');
+  return {
+    env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' },
+    made: () => ({
+      simulators: xcrun.calls().filter((args) => args[1] === 'create'),
+      emulators: emulator.calls().filter((args) => args.includes('-ports')),
+      bindings: fs.existsSync(bindings) ? fs.readdirSync(bindings) : [],
+    }),
+    /** The argv of each open of a URL that a device tool was asked for. */
+    opens: () => [
+      ...xcrun.calls().filter((args) => args[1] === 'openurl'),
+      ...adb.calls().filter((args) => args.includes('start') && args.includes('-d')),
+    ],
+  };
+}
+
 /** The serials the stub `emulator` instances of a fixture are up under, one per line. */
 export function stubEmulatorStatePath(root: string): string {
   return path.join(root, '.stub-emulators');
@@ -148,10 +175,11 @@ export function stubEmulatorStatePath(root: string): string {
  * its argv, answers `-list-avds` with `avds`, and otherwise behaves as a spawned instance: appends
  * its serial (from `-ports`) to {@link stubEmulatorStatePath}, removes it on `SIGTERM`, and stays
  * alive until killed. A case that spawns one kills it afterwards ({@link killBoundEmulatorsAsync}).
+ * With `bootFailsAfterMs`, a spawned instance never gets a serial and exits after that time.
  */
 export async function installStubEmulatorAsync(
   root: string,
-  { avds = [EMULATOR_NAME] }: { avds?: string[] } = {}
+  { avds = [EMULATOR_NAME], bootFailsAfterMs }: { avds?: string[]; bootFailsAfterMs?: number } = {}
 ): Promise<{ calls: StubCalls }> {
   const recordPath = path.join(root, '.emulator-calls.jsonl');
   const sdk = path.join(root, '.stub-android-sdk');
@@ -164,6 +192,9 @@ export async function installStubEmulatorAsync(
       `const args = process.argv.slice(2);`,
       `fs.appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify(args) + '\\n');`,
       `if (args[0] === '-list-avds') { process.stdout.write(${JSON.stringify(avds.join('\n') + '\n')}); process.exit(0); }`,
+      ...(bootFailsAfterMs == null
+        ? []
+        : [`setTimeout(() => process.exit(1), ${bootFailsAfterMs});`, `return;`]),
       `const serial = 'emulator-' + args[args.indexOf('-ports') + 1].split(',')[0];`,
       `const state = ${JSON.stringify(stubEmulatorStatePath(root))};`,
       `fs.appendFileSync(state, serial + '\\n');`,
@@ -217,6 +248,7 @@ export async function killBoundEmulatorsAsync(home: string): Promise<void> {
  * without the tools does, and `pull` then copies the fixture to the path asked for.
  * `STUB_ADB_HANG_READ=<file>` makes `exec-out` write its pid there and never exit.
  * `logcat -d -s ReactNativeJS:I` prints {@link stubDeviceLogPath}.
+ * `shell am start` of a URL exits 1 while {@link openRefusedPath} exists.
  * `shell pidof` answers that no app is running, or prints the pid in `STUB_ADB_PIDOF` (`STUB_ADB_PIDOF_ON=<serial>`: on that device only), or with `STUB_ADB_PIDOF_BROKEN` writes to stderr and exits 127; `shell am force-stop` exits 0.
  *
  * A stub run that throws, its own record write included, exits 70 and leaves its args and stack
@@ -308,6 +340,7 @@ export async function installStubAdbAsync(
       `  process.exit(serials.includes(args[1]) ? 0 : 1);`,
       `}`,
       `if (args[2] === 'shell' && args[3] === 'am' && args[4] === 'start' && args.includes('-d')) {`,
+      `  if (fs.existsSync(${JSON.stringify(openRefusedPath(root))})) process.exit(1);`,
       `  if (process.env.STUB_ADB_START_FAILS_AFTER_STOP && fs.readFileSync(${JSON.stringify(recordPath)}, 'utf8').includes('force-stop')) process.exit(1);`,
       `  process.exit(serials.includes(args[1]) ? 0 : 1);`,
       `}`,
@@ -329,6 +362,11 @@ export async function installStubAdbAsync(
     calls: () => readJsonLines<string[]>(recordPath),
     failures: () => (fs.existsSync(failuresPath) ? fs.readFileSync(failuresPath, 'utf8') : ''),
   };
+}
+
+/** While this file exists, the stub devices refuse to open a URL. */
+export function openRefusedPath(root: string): string {
+  return path.join(root, '.stub-open-refused');
 }
 
 /** Where the stub `xcrun` marks the app as running: `openurl` writes it, `terminate` removes it. */
@@ -359,9 +397,11 @@ export const PNG_HEADER_ESCAPE = '\\x89PNG\\r\\n\\x1a\\n';
  * iOS runtime.
  *
  * `openurl` and `terminate` mark the app started and stopped at {@link appStartedMarkerPath}.
+ * `openurl` exits 1 while {@link openRefusedPath} exists.
  * `io screenshot` writes a PNG to the path it is given.
  * `terminate` refuses an app outside `runningAppIds` the way `simctl` does, when the list is given.
  * A subcommand named in `refuses` exits 1 with a stub message, for a device that refuses the call.
+ * With `bootFailsAfterMs`, `bootstatus` takes that time and exits 1.
  *
  * `devicectl list` answers with the fixture phones when `phone` is given; a `launch` then answers
  * the way the dev-launcher responder does, posting `phone.fingerprint` to the callback URL carried
@@ -378,6 +418,7 @@ export async function installStubXcrunAsync(
     bind = true,
     listFails = false,
     refuses = [],
+    bootFailsAfterMs,
   }: {
     booted?: { fingerprint: string };
     simulators?: { udid: string; name: string; state?: 'Booted' | 'Shutdown' }[];
@@ -391,6 +432,7 @@ export async function installStubXcrunAsync(
     /** `simctl list devices booted` exits 1, as when CoreSimulator is down. */
     listFails?: boolean;
     refuses?: ('openurl' | 'terminate')[];
+    bootFailsAfterMs?: number;
   } = {}
 ): Promise<{ binDir: string; calls: StubCalls }> {
   const recordPath = path.join(root, '.xcrun-calls.jsonl');
@@ -472,6 +514,13 @@ export async function installStubXcrunAsync(
       `  process.exit(0);`,
       `}`,
       `if (args[0] === 'simctl' && args[1] === 'bootstatus') {`,
+      ...(bootFailsAfterMs == null
+        ? []
+        : [
+            `  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${bootFailsAfterMs});`,
+            `  process.stderr.write('Unable to boot the Simulator.\\n');`,
+            `  process.exit(1);`,
+          ]),
       `  const sim = args.includes('-b') ? find(args[2]) : null;`,
       `  if (sim) { sim.state = 'Booted'; save(); }`,
       `  process.exit(0);`,
@@ -501,6 +550,7 @@ export async function installStubXcrunAsync(
       `  process.exit(1);`,
       `}`,
       `if (args[0] === 'simctl' && args[1] === 'openurl') {`,
+      `  if (fs.existsSync(${JSON.stringify(openRefusedPath(root))})) { process.stderr.write('The stub simulator refused the URL.\\n'); process.exit(1); }`,
       `  if (${expoGoMissing} && !find(args[2])?.expoGoInstalled) process.exit(115);`,
       `  fs.writeFileSync(marker, '');`,
       `  process.exit(0);`,

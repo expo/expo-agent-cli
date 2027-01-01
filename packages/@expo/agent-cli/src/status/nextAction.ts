@@ -2,7 +2,7 @@
 // The `next` line of `status`: which platform it is for, which port a re-run keeps, and the command
 // that gets this worktree a device. Pure: `statusAsync` reads the facts, and this decides.
 
-import type { DevServerLockInfo } from '../devLock';
+import type { DevRunInfo, DevServerLockInfo } from '../devLock';
 import { localPortOf } from '../devLock/port';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
@@ -73,7 +73,7 @@ export interface NextTargetFacts {
   /** Explicit --dev-server-url. */
   devServerUrl: string | null;
   /** This project's dev-server lock, in any phase. */
-  ownLock: DevServerLockInfo | null;
+  ownLock: DevRunInfo | null;
   request: LastDevRequest | null;
   bindings: BindingSummary[];
   devServer: DevServerStatus | null;
@@ -123,6 +123,8 @@ export interface NextActionHost {
   bindsPlatform(platform: DevicePlatform): boolean;
   childStartsSession(lock: DevServerLockInfo, platform: NativePlatform): boolean;
   unreadableBindingFile(platform: DevicePlatform): string | null;
+  /** Whether the run writes the log that `dev:logs` reads. A run in a terminal does not. */
+  runHasLog(pid: number): boolean;
 }
 
 export interface NextActionFacts {
@@ -135,7 +137,7 @@ export interface NextActionFacts {
   /** Null when the binding registry could not be read. */
   bindings: BindingSummary[] | null;
   /** This project's dev-server lock, in any phase. */
-  ownLock: DevServerLockInfo | null;
+  ownLock: DevRunInfo | null;
   request: LastDevRequest | null;
   deviceBackend: DeviceBackend;
   /** The plan `@expo/agent-cli dev` would make here, or null when it could not be made. */
@@ -182,7 +184,7 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
   );
   const devNext = buildNextActionStatus(state, record, platform, null, device, null, recoveryPlan);
   const noRun =
-    unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
+    unservedRunNext(facts, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
   // A recorded EAS session is the device, and a restart would build for a local one.
@@ -362,26 +364,29 @@ function endedRunNext(
   };
 }
 
-/** The lock of a dev server that serves, or null for none or a run that builds or finishes. */
-function servingLock(lock: DevServerLockInfo | null): DevServerLockInfo | null {
+/** The lock of a dev server that serves, or null for none or a run that does not serve. */
+function servingLock(lock: DevRunInfo | null): DevServerLockInfo | null {
   return lock?.phase === 'serving' ? lock : null;
 }
 
 /**
- * The next step beside a run that builds or finishes, from its row of the phase table; null for no
- * run or one that serves.
+ * The next step beside a run that does not serve, from its row of the phase table; null for no run
+ * or one that serves.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run with no dev server
  * outranks every device step: each of them runs `dev`, which this run's lock refuses.
  */
 function unservedRunNext(
-  lock: DevServerLockInfo | null,
+  { ownLock, devServer, host }: NextActionFacts,
   devNext: NextActionStatus
 ): NextActionStatus | null {
-  const phase = lock?.phase;
-  if (!lock || (phase !== 'building' && phase !== 'finishing')) return null;
+  if (!ownLock) return null;
+  const phase = devServer?.run?.phase ?? ownLock.phase;
+  if (phase === 'serving') return null;
   const row = RUN_PHASE[phase];
-  return { ...devNext, command: row.command, why: `${row.state(lock)}. ${row.does}` };
+  const prepares = phase === 'planning' || phase === 'building';
+  const { command, does } = prepares && !host.runHasLog(ownLock.pid) ? RUN_PHASE.starting : row;
+  return { ...devNext, command, why: `${row.state(ownLock)}. ${does}` };
 }
 
 /** The `dev` re-run that keeps the saved request's flags and the recovery port. */

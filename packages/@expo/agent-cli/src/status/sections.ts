@@ -7,7 +7,7 @@ import path from 'path';
 import { isTunnelCurrent, type DevServerReach } from '../dev/advertisedUrl';
 import type { CloudPlatform } from '../device/cloudSimulator';
 import type { LocalDeviceProbe } from '../device/localDevice';
-import { lockServesExpoGo, type DevServerLockInfo } from '../devLock';
+import { lockServesExpoGo, type DevRunInfo } from '../devLock';
 import { resolveLanHost } from '../followups/network';
 import { classifyAgainstRecordedBuild, type RecordedImpact } from '../impact/fromRecord';
 import { buildConnectUrls, openInPhrase } from '../navigate/connectUrl';
@@ -429,13 +429,13 @@ export function applyOpenUrls(
   devServer: DevServerStatus | null,
   state: ProjectProbe,
   scheme: string | null,
-  lock: DevServerLockInfo | null
+  run: DevRunInfo | null
 ): void {
   // Another project's server has no code of this project, so no link opens this app there.
   if (!devServer?.running || devServer.projectRootMatched === false) {
     return;
   }
-  const servesExpoGo = lockServesExpoGo(lock, devServer.url);
+  const servesExpoGo = lockServesExpoGo(run, devServer.url);
   // With no answer about Expo Go, only a dev client or a `--go` server says which app opens the link.
   if (state.expoGo == null && !state.usesDevClient && !servesExpoGo) {
     return;

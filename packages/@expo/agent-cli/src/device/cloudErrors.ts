@@ -5,7 +5,7 @@ import { findEasBlockerAsync } from '../needsHuman/easBlocker';
 import { needsHumanErrorFrom } from '../needsHuman/error';
 import { PROGRAM_PREFIX } from '../programName';
 import { EAS_RUNNER_RECOVERY } from '../utils/easCli';
-import { readEasFailure } from '../utils/easFailure';
+import { easFailureReason, readEasFailure } from '../utils/easFailure';
 import { CommandError } from '../utils/errors';
 import {
   checkBinaryCommand,
@@ -226,6 +226,8 @@ function heldDeviceHow(session: string | null): string {
  * says that the device got no command. Without an answer, the run did not reach the controller, so
  * the text of the run is quoted. Who is signed in is not in question: the listing that named the
  * session needed the account.
+ *
+ * `cause` is the failure in one line, for a caller that quotes it in a sentence of its own.
  */
 export function cloudVerbFailedError(
   result: CloudVerbResult,
@@ -255,6 +257,7 @@ export function cloudVerbFailedError(
     error.data = { controller };
     // For a session that may have ended, and for a held device. The listing starts nothing.
     error.suggestedCommand = cloudSessionListCommand();
+    error.cause = `the session's controller answered ${describeControllerError(controller)}`;
     return error;
   }
 
@@ -263,7 +266,7 @@ export function cloudVerbFailedError(
     ? runnerCrashDetail({ tool: 'eas', exitCode: result.exitCode }, result.command)
     : `\nWhat the tool printed:\n${(result.stderr.trim() || result.stdout.trim() || 'nothing').trim()}`;
 
-  return new CommandError(
+  const error = new CommandError(
     'CLOUD_SIMULATOR_COMMAND_FAILED',
     [
       `"${result.command}" exited ${result.exitCode ?? 'on a signal'}, so ${what}`,
@@ -276,6 +279,8 @@ export function cloudVerbFailedError(
       detail,
     ].join('\n')
   );
+  error.cause = easFailureReason(result, result.command);
+  return error;
 }
 
 /**

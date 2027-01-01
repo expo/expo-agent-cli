@@ -9,13 +9,11 @@ import { rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
-import { parseDetachedChildPid } from './childVerdict';
-import { readDetachedLogSync } from './logFile';
+import { runLogFileSync } from './logFile';
+import { appNotOpenedError } from './openOutcome';
 import { EAS_TUNNEL_WAIT_MS } from './easSession';
 import { EAS_SESSION_START_TIMEOUT_MS } from './easSessionStart';
 import { isProcessAlive } from './processLiveness';
-
-const WHOLE_LOG = Number.MAX_SAFE_INTEGER;
 
 const EAS_SESSION_POLL_MS = 1_000;
 
@@ -62,10 +60,7 @@ export function childStartsSessionSync(
   if (lock.easPlatform !== platform || lock.easOpenFinished) return false;
   const startWindowMs = EAS_TUNNEL_WAIT_MS + EAS_SESSION_START_TIMEOUT_MS;
   if (Date.now() - Date.parse(lock.startedAt) >= startWindowMs) return false;
-  const log = readDetachedLogSync(projectRoot, WHOLE_LOG);
-  if (log == null || parseDetachedChildPid(log.lines) !== lock.pid || !isProcessAlive(lock.pid)) {
-    return false;
-  }
+  if (runLogFileSync(projectRoot, lock.pid) == null || !isProcessAlive(lock.pid)) return false;
   const now = new Date();
   const since = Date.parse(lock.startedAt);
   return !readCloudBindings(projectRoot).bindings.some(
@@ -79,7 +74,8 @@ export function childStartsSessionSync(
  * Wait for the child's session binding.
  *
  * @returns the session id, or null when the child is gone: the caller reports the child's failure.
- * @throws {CommandError} `DEV_DETACH_SESSION_PENDING`, exit 22, when the budget runs out.
+ * @throws {CommandError} `DEV_DETACH_SESSION_PENDING`, exit 22, when the budget runs out, and
+ * `DEV_APP_NOT_OPENED`, exit 20, when the open returned and bound no session.
  */
 export async function waitForEasSessionAsync(
   projectRoot: string,
@@ -103,14 +99,16 @@ export async function waitForEasSessionAsync(
     timeoutMs: number;
   }
 ): Promise<string | null> {
+  const rerun = rerunDevCommand(platform, callerArgv);
   const check = async () => {
     const current = await readDevServerLockAsync(projectRoot);
-    const openFinished = current?.pid === lock.pid && current.easOpenFinished === true;
+    const own = current?.pid === lock.pid ? current : null;
+    const openFinished = own?.easOpenFinished === true;
     const id = boundSessionIdSync(projectRoot, platform, {
       since,
       knownId: openFinished ? knownId : null,
     });
-    return { id, openFinished };
+    return { id, openFinished, open: own?.app?.open };
   };
   const first = boundSessionIdSync(projectRoot, platform, { since, knownId: null });
   if (first) return first;
@@ -120,40 +118,34 @@ export async function waitForEasSessionAsync(
   Log.progress(
     `Waiting up to ${Math.round(timeoutMs / 1000)} s for the EAS Simulator session of the detached run (pid ${lock.pid}). A start takes a few minutes.`
   );
-  let openReturned = false;
   for (;;) {
     await new Promise((resolve) =>
       setTimeout(resolve, Math.max(0, Math.min(EAS_SESSION_POLL_MS, deadline - Date.now())))
     );
     // The child binds before it sets the flag: a finished open with no binding binds none later.
-    const { id, openFinished } = await check();
+    const { id, openFinished, open } = await check();
     if (id) {
       Log.progress(`EAS Simulator session ${id} is bound to this worktree.`);
       return id;
     }
     if (hasExited()) return null;
     if (openFinished) {
-      openReturned = true;
-      break;
+      const failed =
+        open?.opened === false
+          ? open
+          : { opened: false as const, sessionId: null, reason: 'its open bound no session' };
+      throw appNotOpenedError(lock, { on: 'eas', platform }, failed, rerun);
     }
     if (Date.now() >= deadline) break;
   }
 
-  const rerun = rerunDevCommand(platform, callerArgv);
   const waitedS = Math.round((Date.now() - waitStarted) / 1000);
   const error = new CommandError(
     'DEV_DETACH_SESSION_PENDING',
     [
       `The dev server is up on ${lock.url}${tunnelUrl ? ` (tunnel ${tunnelUrl})` : ''}, and its EAS Simulator session is not bound after ${waitedS} s.`,
-      ...(openReturned
-        ? [
-            `Why: the open of the detached run (pid ${lock.pid}) already returned without a session binding, so that run binds none later.`,
-            `How: run "${rerun}" again. It reopens the session. "${PROGRAM_PREFIX} dev:logs" shows the open. "${PROGRAM_PREFIX} dev:stop --eas" stops the dev server and the session.`,
-          ]
-        : [
-            `Why: the detached run (pid ${lock.pid}) starts the session after the dev server, and a start takes a few minutes. The run keeps going and binds the session to this worktree when it is up. The session bills from its start.`,
-            `How: run "${rerun}" again. It waits for this run's session and starts no second one, and a longer --timeout waits longer. "${PROGRAM_PREFIX} dev:logs" shows the start. "${PROGRAM_PREFIX} dev:stop --eas" stops the dev server and the session.`,
-          ]),
+      `Why: the detached run (pid ${lock.pid}) starts the session after the dev server, and a start takes a few minutes. The run keeps going and binds the session to this worktree when it is up. The session bills from its start.`,
+      `How: run "${rerun}" again. It waits for this run's session and starts no second one, and a longer --timeout waits longer. "${PROGRAM_PREFIX} dev:logs" shows the start. "${PROGRAM_PREFIX} dev:stop --eas" stops the dev server and the session.`,
     ].join('\n')
   );
   error.exitCode = EXIT_OUTCOME_TIMEOUT;

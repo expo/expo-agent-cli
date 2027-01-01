@@ -10,12 +10,11 @@ import path from 'node:path';
 import { list as listSessions, tap } from '2g/api';
 
 import { PORT_WATCH_TIMEOUT_MS } from '../../src/devLock/port';
-import { EXIT_NEEDS_HUMAN } from '../../src/exitCodes';
 import { needsHumanOf } from '../../src/needsHuman/error';
 import { findNeedsHumanScenario } from '../../src/needsHuman/registry';
 import { rerunDevCommand } from '../../src/plan/rerun';
 import { devCommand } from '../../src/smoke/suggest';
-import { formatErrorCodeRow, formatNeedsHumanBlock } from '../../src/utils/errors';
+import { formatNeedsHumanBlock } from '../../src/utils/errors';
 import {
   collectOutput,
   executeAgentCliAsync,
@@ -444,31 +443,46 @@ describe('@expo/agent-cli dev --detach', () => {
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
-  // The plan and its reasons go to the log of the child, which the caller does not read.
-  it('says on stderr that an installed version is not the declared one', async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
-    const manifestPath = path.join(projectRoot, 'package.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    manifest.dependencies['expo-camera'] = '~17.1.0';
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  it.each([
+    { name: 'with its plan', holdsPort: false },
+    { name: 'when the run ends before its plan', holdsPort: true },
+  ])(
+    'says one time on stderr that an installed version is not the declared one, $name',
+    async ({ holdsPort }) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const manifestPath = path.join(projectRoot, 'package.json');
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      manifest.dependencies['expo-camera'] = '~17.1.0';
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      const holder = holdsPort ? await holdPortAsync('another program', projectRoot) : null;
 
-    try {
-      const result = await executeAgentCliAsync(
-        projectRoot,
-        ['dev', '--ios', '--detach', '--json'],
-        {
-          env: detachEnv(projectRoot, await freePortAsync()),
-        }
-      );
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          [
+            'dev',
+            '--ios',
+            '--detach',
+            '--json',
+            ...(holder ? ['--port', String(holder.port)] : []),
+          ],
+          { env: detachEnv(projectRoot, await freePortAsync()), reject: false }
+        );
 
-      expect(JSON.parse(result.stdout).phase).toBe('serving');
-      expect(result.stderr).toContain(
-        'package.json asks for expo-camera ~17.1.0, and node_modules has 17.0.0'
-      );
-    } finally {
-      await cleanUpDetachedAsync(projectRoot);
+        expect(JSON.parse(result.stdout), result.all).toMatchObject(
+          holder ? { error: { code: 'PORT_IN_USE' } } : { phase: 'serving' }
+        );
+        expect(
+          result.stderr.match(
+            /package\.json asks for expo-camera ~17\.1\.0, and node_modules has 17\.0\.0/g
+          )
+        ).toHaveLength(1);
+      } finally {
+        await holder?.closeAsync();
+        await cleanUpDetachedAsync(projectRoot);
+      }
     }
-  });
+  );
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
   // The port is picked before the plan runs and passed as `--port` to every step that serves.
@@ -778,7 +792,7 @@ describe('@expo/agent-cli dev --detach', () => {
       { timeout: [], buildBudgetMs: '5000' },
       { timeout: ['--timeout', '5s'], buildBudgetMs: '60000' },
     ])(
-      'names its log while it waits, and dev:logs, not a retry, when a --no-open run is still building at its deadline ($timeout)',
+      'names its log and its plan while it waits, and dev:logs, not a retry, when a --no-open run is still building at its deadline ($timeout)',
       async ({ timeout, buildBudgetMs }) => {
         const projectRoot = await setupFixtureAsync('bare-app');
         await installStubFingerprintAsync(projectRoot);
@@ -807,6 +821,14 @@ describe('@expo/agent-cli dev --detach', () => {
           expect(await waitForAsync(() => output.stderr.includes(logLine), 4000), output.all).toBe(
             true
           );
+          // The plan says what the wait is for.
+          expect(
+            await waitForAsync(
+              () => /Smart start plan[^]*expo run:ios/.test(output.stderr),
+              10_000
+            ),
+            output.all
+          ).toBe(true);
           expect(child.exitCode).toBeNull();
           expect(output.stdout).toBe('');
 
@@ -996,10 +1018,10 @@ describe('@expo/agent-cli dev --detach', () => {
   });
 
   // @ref llp/0021-honest-reports.rfc.md §The rules
-  // The child classified its stop and exited, so the parent relays the child's verdict, not ready.
+  // The run classified its stop and ended, so the parent ends with the run's own error, not ready.
   it.each([
     {
-      // The child is gone before the parent reads its lock.
+      // The run is gone before the parent reads its lock.
       name: 'an Expo CLI prompt at once',
       fixture: 'go-app',
       flags: ['--wait-ready'],
@@ -1011,7 +1033,7 @@ describe('@expo/agent-cli dev --detach', () => {
       scenario: 'expo-prompt',
     },
     {
-      // The child dies inside the parent's tunnel wait.
+      // The run dies inside the parent's tunnel wait.
       name: 'an Expo CLI prompt during the tunnel wait',
       fixture: 'go-app',
       flags: ['--tunnel'],
@@ -1052,7 +1074,7 @@ describe('@expo/agent-cli dev --detach', () => {
       scenario: 'macos-automation',
     },
   ])(
-    'hands on the child’s own verdict instead of reporting a dev server that has gone: $name',
+    'ends with the error of the run instead of reporting a dev server that has gone: $name',
     async ({ fixture, flags, env, scenario }) => {
       const projectRoot = await setupFixtureAsync(fixture);
       await installStubFingerprintAsync(projectRoot);
@@ -1073,33 +1095,37 @@ describe('@expo/agent-cli dev --detach', () => {
         ).toBe(7);
         expect(JSON.parse(result.stdout).error.needsHuman).toMatchObject({
           scenario,
-          detectedBy: 'detached-child-log',
+          detectedBy: 'exit-signature',
         });
-        expect(result.stdout).not.toContain('"ready": true');
-        expect(result.all).not.toContain('Bundler      ready');
       } finally {
         await cleanUpDetachedAsync(projectRoot);
       }
     }
   );
 
-  // Build output is not the child's verdict: only a child that exits 7 handed off.
+  // Build output is not the error of the run.
   it.each([
-    { ends: 'fails', kill: false, env: { STUB_EXPO_DELAY_MS: '1500', STUB_EXPO_EXIT_CODE: '1' } },
-    // A killed child has no exit code. The code row in the build output must not stand in for it.
-    { ends: 'is killed', kill: true, env: { STUB_EXPO_DELAY_MS: '5000' } },
+    {
+      ends: 'fails',
+      kill: false,
+      env: { STUB_EXPO_DELAY_MS: '1500', STUB_EXPO_EXIT_CODE: '1' },
+      code: 'PLAN_STEP_FAILED',
+    },
+    // A killed run leaves no error, and its output must not stand in for one.
+    {
+      ends: 'is killed',
+      kill: true,
+      env: { STUB_EXPO_DELAY_MS: '5000' },
+      code: 'DEV_DETACH_FAILED',
+    },
   ])(
-    'reports a build that $ends as failed when its output holds a handoff block',
-    async ({ kill, env }) => {
+    'reports a build that $ends as $code when its output holds a handoff block',
+    async ({ kill, env, code }) => {
       const projectRoot = await setupFixtureAsync('bare-app');
       await installStubFingerprintAsync(projectRoot);
-      const codeRow = formatErrorCodeRow('NEEDS_HUMAN', EXIT_NEEDS_HUMAN);
-      const block = [
-        ...formatNeedsHumanBlock(
-          needsHumanOf(findNeedsHumanScenario('expo-login')!, { detectedBy: 'exit-signature' })
-        ),
-        codeRow,
-      ].join('\n');
+      const block = formatNeedsHumanBlock(
+        needsHumanOf(findNeedsHumanScenario('expo-login')!, { detectedBy: 'exit-signature' })
+      ).join('\n');
       const parent = spawnAgentCli(
         projectRoot,
         ['dev', '--ios', '--detach', '--wait-ready', '--local', '--json'],
@@ -1118,17 +1144,14 @@ describe('@expo/agent-cli dev --detach', () => {
         if (kill) {
           const logFile = path.join(projectRoot, DETACHED_LOG_PATH);
           const printed = () =>
-            fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes(codeRow);
+            fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes(block);
           expect(await waitForAsync(printed, 30_000)).toBe(true);
           process.kill((await readDevLockAsync(projectRoot))!.pid, 'SIGKILL');
         }
         const result = await waitForExitAsync(parent, output);
 
         expect(result.exitCode, result.all).toBe(1);
-        expect(JSON.parse(result.stdout).error).toMatchObject({
-          code: 'DEV_DETACH_FAILED',
-          needsHuman: null,
-        });
+        expect(JSON.parse(result.stdout).error).toMatchObject({ code, needsHuman: null });
       } finally {
         await killAsync(parent);
         await cleanUpDetachedAsync(projectRoot);

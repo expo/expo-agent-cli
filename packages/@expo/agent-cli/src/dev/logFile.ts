@@ -6,9 +6,11 @@ import fs from 'fs';
 import path from 'path';
 import { stripVTControlCharacters } from 'util';
 
+import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
+import { CommandError } from '../utils/errors';
 import type { SubprocessOutput } from '../utils/subprocess';
 
 const DEV_LOGS_DIR = path.join('.expo', 'dev', 'logs');
@@ -57,11 +59,43 @@ export function printDetachedLogPath(projectRoot: string): void {
 /** Names a `--detach` child's own log to that child. */
 const OWN_LOG_ENV = '__EXPO_AGENT_CLI_DETACHED_LOG';
 
-/** An own log, or the link a claim makes from it: `dev-detached.<pid>.log`, with `.link` or not. */
-const OWN_LOG_NAME = /^dev-detached\.\d+\.log(\.link)?$/;
+/**
+ * The files of one run: an own log, or the link a claim makes from it (`dev-detached.<pid>.log`, with
+ * `.link` or not), and the error a run ended with (`dev-error.<pid>.json`).
+ */
+const RUN_FILE_NAME = /^(dev-detached\.\d+\.log(\.link)?|dev-error\.\d+\.json)$/;
 
-/** An own log this old has no reader: no `--detach` parent waits for its child for a day. */
-const LEFTOVER_LOG_AGE_MS = 24 * 60 * 60 * 1000;
+/** A run file this old has no reader: no `--detach` parent waits for its child for a day. */
+const LEFTOVER_FILE_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The error that the run with `pid` ended with. Written and read by `./runError`. */
+export function runErrorPath(projectRoot: string, pid: number): string {
+  return path.join(projectRoot, DEV_LOGS_DIR, `dev-error.${pid}.json`);
+}
+
+/**
+ * Line 1 of a detached child's log, printed by `devAsync` before anything else.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+ * Only line 1 is read, so output written after it cannot fake it.
+ */
+export function detachedPidLine(pid: number): string {
+  return `Detached dev run, pid ${pid}.`;
+}
+
+const PID_LINE = /^Detached dev run, pid (\d+)\.$/;
+
+/** The pid line 1 of the child's log names, or null. */
+export function parseDetachedChildPid(lines: readonly string[]): number | null {
+  const match = PID_LINE.exec(lines[0]?.trim() ?? '');
+  return match ? Number(match[1]) : null;
+}
+
+/** The project's log when the run with `pid` writes to it, or null, as for a run in a terminal. */
+export function runLogFileSync(projectRoot: string, pid: number | null): string | null {
+  const log = readDetachedLogSync(projectRoot, Number.MAX_SAFE_INTEGER);
+  return log && pid != null && parseDetachedChildPid(log.lines) === pid ? log.logFile : null;
+}
 
 /**
  * Open a `--detach` child's own log, beside the project's log. The child writes this one file for
@@ -76,20 +110,42 @@ export function openDetachedLogSync(projectRoot: string): {
   env: Record<string, string>;
 } {
   const projectLog = detachedLogPath(projectRoot);
-  const dir = path.dirname(projectLog);
-  fs.mkdirSync(dir, { recursive: true });
-  removeLeftoverLogsSync(dir);
   const logFile = projectLog.replace(/\.log$/, `.${process.pid}.log`);
-  return { logFile, fd: fs.openSync(logFile, 'w'), env: { [OWN_LOG_ENV]: logFile } };
+  try {
+    fs.mkdirSync(path.dirname(projectLog), { recursive: true });
+    removeLeftoverRunFilesSync(projectRoot);
+    return { logFile, fd: fs.openSync(logFile, 'w'), env: { [OWN_LOG_ENV]: logFile } };
+  } catch (error) {
+    throw logsUnwritableError(path.dirname(projectLog), error);
+  }
 }
 
-/** An own log stays when its parent was killed, or when a failure report names it. */
-function removeLeftoverLogsSync(dir: string): void {
+function logsUnwritableError(directory: string, cause: unknown): CommandError {
+  const { code, message } = cause as NodeJS.ErrnoException;
+  const error = new CommandError(
+    'DEV_LOGS_UNWRITABLE',
+    [
+      `The directory ${directory} cannot be written (${code ?? message}), so no dev run started.`,
+      'Why: a detached dev run writes its log there, and its log is its only output.',
+      'How: let this command write to that directory, then run it again.',
+    ].join('\n')
+  );
+  error.exitCode = EXIT_NEEDS_HUMAN;
+  error.data = { reason: 'unwritable' };
+  return error;
+}
+
+/**
+ * An own log stays when its parent was killed, or when a failure report names it. A run error stays
+ * when no command waited for the run.
+ */
+export function removeLeftoverRunFilesSync(projectRoot: string): void {
+  const dir = path.join(projectRoot, DEV_LOGS_DIR);
   for (const name of fs.readdirSync(dir)) {
-    if (!OWN_LOG_NAME.test(name)) continue;
+    if (!RUN_FILE_NAME.test(name)) continue;
     const file = path.join(dir, name);
     try {
-      if (Date.now() - fs.statSync(file).mtimeMs > LEFTOVER_LOG_AGE_MS) fs.rmSync(file);
+      if (Date.now() - fs.statSync(file).mtimeMs > LEFTOVER_FILE_AGE_MS) fs.rmSync(file);
     } catch {
       // Another start removed it.
     }
@@ -139,7 +195,7 @@ export function releaseOwnLogSync(projectRoot: string, ownLog: string): void {
   }
 }
 
-export interface DetachedLogRead {
+interface DetachedLogRead {
   logFile: string;
   /** ANSI stripped, oldest first. */
   lines: string[];

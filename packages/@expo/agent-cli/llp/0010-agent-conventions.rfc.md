@@ -175,7 +175,7 @@ A needs-human `7` comes from one error class, one event, one registry and four l
 The needs-human error is a tool error with exit `7` and a record: `scenario`, `need`, `command`, `url`, `unattendedEnv`, `resumable`, `detectedBy`.
 
 - A failure that the protocol reclassifies keeps the error code its site already had. The exception is a `dev` plan step, which takes the registry row's code.
-- A `dev --detach` parent relays a stop that its child process classified, with `detectedBy: "detached-child-log"`, so a reader knows it was relayed, not seen.
+- A `dev --detach` parent ends with the needs-human error of its run unchanged, so the record is the same as in the foreground ([[0004-smart-start-and-project-state]] §Daemonization).
 
 The CLI emits `cli:error` with `needsHuman: true`, then `cli:needs_human` with the whole record. Then it prints this block in place of the `Try:` line, since its second line is the command:
 

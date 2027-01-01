@@ -23,12 +23,7 @@ import {
   waitForExitAsync,
 } from '../utils';
 import { DETACHED_LOG_PATH } from '../detachUtils';
-import {
-  installStubAdbAsync,
-  installStubEmulatorAsync,
-  installStubXcrunAsync,
-  killBoundEmulatorsAsync,
-} from './installedAppStubs';
+import { installStubDevicesAsync, killBoundEmulatorsAsync } from './installedAppStubs';
 
 /** A `fingerprint` bin that holds the first run that reaches it in its planning. */
 async function gatePlanningAsync(projectRoot: string) {
@@ -63,22 +58,6 @@ function isAlive(pid: number): boolean {
   } catch {
     return false;
   }
-}
-
-/** Devices on, with stub tools that list no device: a run that binds one must make it. */
-async function setupDevicesAsync(projectRoot: string) {
-  const xcrun = await installStubXcrunAsync(projectRoot);
-  const adb = await installStubAdbAsync(projectRoot, 'host.exp.exponent', { attached: false });
-  const emulator = await installStubEmulatorAsync(projectRoot);
-  const bindings = path.join(expoHomeOf(projectRoot), 'agent-cli', 'bindings');
-  return {
-    env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' },
-    made: () => ({
-      simulators: xcrun.calls().filter((args) => args[1] === 'create'),
-      emulators: emulator.calls().filter((args) => args.includes('-ports')),
-      bindings: fs.existsSync(bindings) ? fs.readdirSync(bindings) : [],
-    }),
-  };
 }
 
 function lastRequest(projectRoot: string): unknown {
@@ -163,7 +142,7 @@ describe('a dev run that starts while another dev run plans', () => {
     async ({ platform, detach }) => {
       const projectRoot = await setupFixtureAsync('go-app');
       roots.push(projectRoot);
-      const devices = await setupDevicesAsync(projectRoot);
+      const devices = await installStubDevicesAsync(projectRoot);
       const gate = await gatePlanningAsync(projectRoot);
       const port = await freePortAsync();
       const first = spawnAgentCli(
@@ -190,6 +169,7 @@ describe('a dev run that starts while another dev run plans', () => {
           expect(isAlive(child)).toBe(false);
         }
         expect(devices.made()).toEqual({ simulators: [], emulators: [], bindings: [] });
+        expect(fs.globSync('.expo/dev/logs/dev-error.*', { cwd: projectRoot })).toEqual([]);
         expect(lastRequest(projectRoot)).toMatchObject({ platform: 'web', port });
         // The losing run can exit before the winner's Expo subprocess has logged its argv.
         expect(
@@ -325,9 +305,9 @@ describe('a dev run that starts while another dev run plans', () => {
     }
   });
 
-  // A `--detach` parent waits the whole budget for its child, so the child's wait must end first.
+  // An older version of this CLI answers nothing while it plans.
   it.each([{ detach: [] }, { detach: ['--detach'] }])(
-    'stops dev $detach with DEV_LOCK_HELD on a holder that never names its run',
+    'stops dev $detach with DEV_LOCK_HELD on a holder that answers nothing',
     async ({ detach }) => {
       const projectRoot = await setupFixtureAsync('go-app');
       const release = await holdSilentLockAsync(projectRoot);
@@ -335,13 +315,13 @@ describe('a dev run that starts while another dev run plans', () => {
         const result = await executeAgentCliAsync(
           projectRoot,
           ['dev', '--ios', '--local', '--no-open', ...detach, '--json'],
-          { env: { AGENT_CLI_DETACH_TIMEOUT_MS: '4000' }, reject: false }
+          { env: { AGENT_CLI_DETACH_TIMEOUT_MS: '2000' }, reject: false }
         );
 
         expect(result.exitCode, result.all).toBe(20);
         expect(JSON.parse(result.stdout).error).toMatchObject({
           code: 'DEV_LOCK_HELD',
-          message: expect.stringContaining('named no dev server for 2 s'),
+          message: expect.stringContaining('answered nothing for 2 s'),
           suggestedCommand: 'npx @expo/agent-cli status',
         });
         expect(readProjectFile(projectRoot, '.expo', 'agent-cli-last-dev.json')).toBeNull();

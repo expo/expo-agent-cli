@@ -1,4 +1,4 @@
-import { probeDevServerLockAsync, readDevServerLockAsync } from '../../devLock';
+import { probeDevServerLockAsync, readDevRunAsync, type DevServerLockInfo } from '../../devLock';
 import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../../exitCodes';
 import { findPortListenerAsync, findPortListenersAsync, isPortInUseAsync } from '../portListener';
 import type { DevStopOptions } from '../resolveStopOptions';
@@ -15,21 +15,20 @@ import path from 'path';
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { readCloudBindings } from '../../deviceBinding/cloud';
 import { bindingPathFor } from '../../deviceBinding/registry';
-import { localBackendOf } from '../../deviceBinding/types';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
-import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { lockInfo, planningInfo } from '../../devLock/__tests__/fakeLock';
 import { readDevRunRecord, writeDevRunRecord } from '../../devLock/runRecord';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 import { printed } from '../../utils/__tests__/printed';
 
 vi.mock('../../devLock', () => {
-  const readDevServerLockAsync = vi.fn(async (_projectRoot: string): Promise<unknown> => null);
+  const readDevRunAsync = vi.fn(async (_projectRoot: string): Promise<unknown> => null);
   return {
-    readDevServerLockAsync,
+    readDevRunAsync,
     // The address is the project root, and a probe is held when the mocked read answers.
     lockAddressFor: (projectRoot: string) => ({ address: projectRoot }),
     probeDevServerLockAsync: vi.fn(async (address: string) => {
-      const info = await readDevServerLockAsync(address);
+      const info = await readDevRunAsync(address);
       return info ? { status: 'named', info } : { status: 'gone' };
     }),
   };
@@ -80,8 +79,8 @@ let signalKills = true;
 
 beforeEach(() => {
   vi.mocked(probeDevServerLockAsync).mockImplementation(async (address) => {
-    const info = await readDevServerLockAsync(address);
-    return info ? { status: 'named', info } : { status: 'gone' };
+    const info = await readDevRunAsync(address);
+    return info ? { status: 'named', info: info as DevServerLockInfo } : { status: 'gone' };
   });
   mockPlatform('darwin');
   originalFetch = globalThis.fetch;
@@ -112,7 +111,7 @@ afterEach(() => {
 describe(devStopAsync, () => {
   describe('observations on --port when no stop is authorized', () => {
     beforeEach(() => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
+      vi.mocked(readDevRunAsync).mockResolvedValue(null);
       vi.mocked(findPortListenerAsync).mockResolvedValue(null);
       vi.mocked(isPortInUseAsync).mockResolvedValue(false);
       mockPort({ answering: false });
@@ -194,7 +193,7 @@ describe(devStopAsync, () => {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
   describe('the pid is the evidence, and the port is not', () => {
     function lockThenGone(held = lock()) {
-      vi.mocked(readDevServerLockAsync)
+      vi.mocked(readDevRunAsync)
         .mockResolvedValueOnce(held as never)
         .mockResolvedValue(null as never);
       return held;
@@ -264,7 +263,7 @@ describe(devStopAsync, () => {
 
     // The signal worked, and what did not go away is the project's own lock.
     it(`should not offer SIGKILL when the pid is gone and the lock still answers`, async () => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(lock() as never);
+      vi.mocked(readDevRunAsync).mockResolvedValue(lock() as never);
       mockPort({ answering: false });
 
       await expect(devStopAsync(projectRoot, options({ timeoutMs: 200 }))).resolves.toBe(
@@ -278,6 +277,30 @@ describe(devStopAsync, () => {
       expect(printed(console.error)).toContain('SIGKILL has nothing left to signal');
       expect(printed(console.error)).not.toContain('which the process cannot decline');
       expect(printed(console.error)).toContain('npx @expo/agent-cli status --json');
+    });
+
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+    it.each([
+      ['with no --port', null, [4242]],
+      ['on the port that the run named', 8195, [4242]],
+      ['on another port', 8196, []],
+    ])(`should act on a run that has no dev server yet %s`, async (_name, port, signalled) => {
+      vi.mocked(readDevRunAsync)
+        .mockReset()
+        .mockResolvedValue(planningInfo({ namedPort: 8195 }));
+      vi.mocked(probeDevServerLockAsync).mockResolvedValue({ status: 'gone' });
+      mockPort({ answering: false });
+      livePids.add(4242);
+
+      await expect(devStopAsync(projectRoot, options({ port }))).resolves.toBe(EXIT_OK);
+
+      expect(killed.map(({ pid }) => pid)).toEqual(signalled);
+      const report = JSON.parse(printed());
+      expect(report).toMatchObject(
+        signalled.length
+          ? { stopped: true, pid: 4242, port: null, url: null, portStillAnswering: false }
+          : { stopped: false, detail: expect.stringContaining('with no --port stops it') }
+      );
     });
 
     it(`should not call a silent lock holder or a slow /status a finished dev --eas run`, async () => {
@@ -302,7 +325,7 @@ describe(devStopAsync, () => {
     ] as const)(
       `should report a dev --eas run whose lock says finishing %s as stopped, without SIGKILL`,
       async (_when, firstPhase, signal) => {
-        vi.mocked(readDevServerLockAsync)
+        vi.mocked(readDevRunAsync)
           .mockResolvedValueOnce(lock({ easPlatform: 'android', phase: firstPhase }) as never)
           .mockResolvedValue(lock({ easPlatform: 'android', phase: 'finishing' }) as never);
         mockPort({ answering: false });
@@ -325,7 +348,7 @@ describe(devStopAsync, () => {
     );
 
     it(`should say the dev --eas run is finishing its session start`, async () => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(
+      vi.mocked(readDevRunAsync).mockResolvedValue(
         lock({ easPlatform: 'ios', phase: 'finishing' }) as never
       );
       mockPort({ answering: false });
@@ -362,6 +385,19 @@ describe(devStopAsync, () => {
       ]);
     });
 
+    it.each(['ios', 'android', 'web'])(`suggests dev on %s after a run there`, async (platform) => {
+      const last = { version: 1, platform, port: null, buildBackend: null, runTarget: null };
+      vol.fromJSON({ [`${projectRoot}/.expo/agent-cli-last-dev.json`]: JSON.stringify(last) });
+      lockThenGone(lock());
+      mockPort({ answering: false });
+
+      await devStopAsync(projectRoot, options({ followups: true }));
+
+      expect(JSON.parse(printed()).followups).toMatchObject([
+        { id: 'dev', command: `${PROGRAM_PREFIX} dev --${platform}` },
+      ]);
+    });
+
     // @ref llp/0021-honest-reports.rfc.md §How they show up
     it(`should signal the lock's pid when --port names the port the lock holds`, async () => {
       lockThenGone(lock({ port: 8190, url: 'http://127.0.0.1:8190' }));
@@ -379,7 +415,7 @@ describe(devStopAsync, () => {
   // a foreground dev" proves the stop with no flags; these are the cases e2e cannot set up.
   describe('the dev server a killed run left', () => {
     beforeEach(() => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(null as never);
+      vi.mocked(readDevRunAsync).mockResolvedValue(null as never);
       vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 9191, command: 'node' });
       vi.mocked(findPortListenersAsync).mockResolvedValue([{ pid: 9191, command: 'node' }]);
       livePids.add(9191);
@@ -426,7 +462,7 @@ describe(devStopAsync, () => {
 
   describe('a dev server this CLI did not start', () => {
     beforeEach(() => {
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(null as never);
+      vi.mocked(readDevRunAsync).mockResolvedValue(null as never);
       mockPort({ answering: true });
       vi.mocked(findPortListenerAsync).mockResolvedValue({ pid: 777, command: 'node' });
     });
@@ -546,7 +582,7 @@ describe('dev:stop --eas', () => {
       vi.setSystemTime(0);
       livePids.add(4242);
       mockPort({ answering: false });
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(finishingLock as never);
+      vi.mocked(readDevRunAsync).mockResolvedValue(finishingLock as never);
       vi.mocked(cloud().probeCloudSessionAsync).mockResolvedValue(
         cloudProbe.active({ id: 'sess-1', platform: 'ios' })
       );
@@ -554,7 +590,7 @@ describe('dev:stop --eas', () => {
     });
     afterEach(() => {
       vi.useRealTimers();
-      vi.mocked(readDevServerLockAsync).mockResolvedValue(null as never);
+      vi.mocked(readDevRunAsync).mockResolvedValue(null as never);
     });
 
     it(`waits past a silent holder until the open returns, then stops the session`, async () => {
@@ -834,15 +870,6 @@ describe(buildFollowUps, () => {
     shutDown: false,
     reason: null,
   });
-  const local = (platform: 'ios' | 'android', released: boolean | null) => ({
-    backend: localBackendOf(platform),
-    platform,
-    id: 'dev-1',
-    name: 'dev-1',
-    released,
-    shutDown: false,
-    reason: null,
-  });
 
   it.each<[string, Partial<DevStopResultJson>, string[], string | null | undefined, boolean?]>([
     [
@@ -922,30 +949,6 @@ describe(buildFollowUps, () => {
         platformFlag && `${PROGRAM_PREFIX} dev ${platformFlag}`
       );
     }
-  });
-
-  // Each host's fallback is the other platform, so only a read of the device rows passes.
-  it.each<[string, ReturnType<typeof local>[], NodeJS.Platform, string]>([
-    ['a kept local Android emulator', [local('android', null)], 'darwin', '--android'],
-    ['a released local iOS simulator', [local('ios', true)], 'linux', '--ios'],
-    [
-      'local devices on both platforms, on macOS',
-      [local('ios', null), local('android', null)],
-      'darwin',
-      '--ios',
-    ],
-    [
-      'local devices on both platforms, on Linux',
-      [local('ios', null), local('android', null)],
-      'linux',
-      '--android',
-    ],
-  ])('restarts dev on the platform of %s', (_name, devices, host, platformFlag) => {
-    mockPlatform(host);
-
-    const followups = buildFollowUps(result({ devices }));
-
-    expect(followups.map((f) => f.command)).toEqual([`${PROGRAM_PREFIX} dev ${platformFlag}`]);
   });
 
   it(`does not say the dev server is stopped when no dev-server lock answered`, () => {

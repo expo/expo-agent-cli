@@ -1,6 +1,4 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
-
-import { outputTail } from '../deploy/parseOutput';
 import { deviceIdOf, type AcquireResult, type BoundDevice } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import type { RunLock } from '../devLock';
@@ -20,7 +18,7 @@ import { needsHumanErrorFrom } from '../needsHuman/error';
 import { lastNonEmptyLine } from '../needsHuman/promptShape';
 import { event as planEvent } from '../plan/events';
 import { recordLastBuildFingerprint } from '../plan/lastBuild';
-import { rerunDevCommand } from '../plan/rerun';
+import { foregroundDevCommand, rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import {
@@ -43,6 +41,7 @@ import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
 import { spawnSubprocessAsync, type SubprocessOutput } from '../utils/subprocess';
+import { outputTail } from '../utils/text';
 import {
   looksLikeWrapperCrash,
   wrapperCrashDetail,
@@ -118,83 +117,67 @@ export async function executeDevPlanAsync(
   const output: SubprocessOutput = options.json ? 'capture' : isInteractive() ? 'inherit' : 'tee';
   let ran = plan;
   const server = new DevServerStepRunner(projectRoot, plan, options, acquired, output);
-  const outcome = await withRunAsync(
-    projectRoot,
-    plan,
-    options,
-    server.easPlatform,
-    lock,
-    async (steps) => {
-      const device = acquired?.device;
-      const key =
-        device && device.backend !== 'cloud' ? sharedBuildKey(state, plan, options) : null;
-      const shared = key
-        ? await steps.stepAsync((signal) =>
-            withLeaseExtendedAsync(projectRoot, () =>
-              openSharedBuildAsync(key, signal, (waiting) =>
-                lock.apply({
-                  type: 'shared-build-wait',
-                  waiting,
-                })
-              )
+  const outcome = await withRunAsync(projectRoot, plan, options, lock, async (steps) => {
+    const device = acquired?.device;
+    const key = device && device.backend !== 'cloud' ? sharedBuildKey(state, plan, options) : null;
+    const shared = key
+      ? await steps.stepAsync((signal) =>
+          withLeaseExtendedAsync(projectRoot, () =>
+            openSharedBuildAsync(key, signal, (waiting) =>
+              lock.apply({
+                type: 'shared-build-wait',
+                waiting,
+              })
             )
           )
-        : null;
-      let released = false;
-      const release = () => {
-        if (!shared || released) return;
-        released = true;
-        shared.release();
-        pruneSharedBuilds();
-      };
-      try {
-        if (key && device && device.backend !== 'cloud') {
-          ran = resolveLocalBuildPlan(plan, device.platform, shared?.artifact ?? null, device);
-          const artifact = shared?.artifact;
-          if (artifact) {
-            await steps.stepAsync(() =>
-              confirmSharedBuildFingerprintAsync(projectRoot, state.fingerprint.hash)
-            );
-            steps.assertNotInterrupted();
-            await announce(ran);
-            const cached = await runPlanStepsAsync(
-              projectRoot,
-              ran,
-              state,
-              options,
-              output,
-              server,
-              {
-                lock,
-                steps,
-                acquired,
-                releaseStoredBuild: release,
-              }
-            );
-            if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
-              return cached;
-            }
-            warnStoredInstallFailure(cached.failure);
-            ran = resolveLocalBuildPlan(plan, device.platform, null, device);
+        )
+      : null;
+    let released = false;
+    const release = () => {
+      if (!shared || released) return;
+      released = true;
+      shared.release();
+      pruneSharedBuilds();
+    };
+    try {
+      if (key && device && device.backend !== 'cloud') {
+        ran = resolveLocalBuildPlan(plan, device.platform, shared?.artifact ?? null, device);
+        const artifact = shared?.artifact;
+        if (artifact) {
+          await steps.stepAsync(() =>
+            confirmSharedBuildFingerprintAsync(projectRoot, state.fingerprint.hash)
+          );
+          steps.assertNotInterrupted();
+          await announce(ran);
+          const cached = await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
+            lock,
+            steps,
+            acquired,
+            releaseStoredBuild: release,
+          });
+          if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
+            return cached;
           }
+          warnStoredInstallFailure(cached.failure);
+          ran = resolveLocalBuildPlan(plan, device.platform, null, device);
         }
-        await announce(ran);
-        const storeBuild = shared && key ? { key, release } : undefined;
-        return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
-          lock,
-          steps,
-          acquired,
-          storeBuild,
-        });
-      } finally {
-        release();
       }
+      await announce(ran);
+      const storeBuild = shared && key ? { key, release } : undefined;
+      return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
+        lock,
+        steps,
+        acquired,
+        storeBuild,
+      });
+    } finally {
+      release();
     }
-  );
+  });
   if (outcome.status === 'failed') {
     const { failure } = outcome;
     if (failure.stoppedBeforeInstall) throw stoppedBeforeInstallError(failure, options);
-    throw planStepFailedError(failure, output, failure.exitCode, options.platform);
+    throw planStepFailedError(failure, output, failure.exitCode, options);
   }
   return {
     plan: planAsRun(ran, outcome.serving),
@@ -276,7 +259,7 @@ async function runPlanStepsAsync(
       step,
       { args, devServerStep, installed: ended.installed, ...ended.result },
       compiled,
-      options.platform,
+      options,
       output
     );
     if (failure) return { status: 'failed', failure };
@@ -366,7 +349,7 @@ async function settleStepFailureAsync(
     ...run
   }: StepResult & { args: string[]; devServerStep: boolean; installed: boolean },
   compiled: FingerprintResult | null,
-  platform: PlanPlatform,
+  options: DevOptions,
   output: SubprocessOutput
 ): Promise<StepFailure | null> {
   const stoppedBeforeInstall =
@@ -390,9 +373,9 @@ async function settleStepFailureAsync(
   if (step.id === 'install-stored-build') return failure;
   // An inherited step has no captured output, and a person saw what EAS asked.
   if (step.argv[0] === 'eas' && output !== 'inherit') {
-    await assertSignInHeldAsync(projectRoot, failure, output);
+    await assertSignInHeldAsync(projectRoot, failure, isUnseen(output, options));
   }
-  assertNotNeedsHuman(failure, platform);
+  assertNotNeedsHuman(failure, options.platform);
   return failure;
 }
 
@@ -508,7 +491,7 @@ async function runEasStepAsync(
 async function assertSignInHeldAsync(
   projectRoot: string,
   failure: StepFailure,
-  output: SubprocessOutput
+  unseen: boolean
 ): Promise<void> {
   const blocker = easAnswered(failure) ? await findSignInBlockerAsync(projectRoot) : null;
   if (!blocker) return;
@@ -517,17 +500,22 @@ async function assertSignInHeldAsync(
       `The plan stopped at "${failure.step.id}": "${invocationOf(failure)}" exited ${failure.exitCode}.`,
       `Why: a check after that failure found that ${blocker.why}`,
       `How: ${blocker.how}`,
-      capturedTail(failure, output),
+      printedTail(failure, unseen),
     ]
       .filter(Boolean)
       .join('\n'),
   });
 }
 
-/** What a captured step printed. A streamed step printed it already. */
-function capturedTail(failure: StepFailure, output: SubprocessOutput): string {
-  const tail = output === 'capture' ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
-  return tail ? `\nWhat the tool printed:\n${tail}` : '';
+/** Whether the reader of the error saw no output: it was captured, or it went to a log. */
+function isUnseen(output: SubprocessOutput, { detachedChild }: DevOptions): boolean {
+  return output === 'capture' || detachedChild;
+}
+
+/** What a step printed, for a reader who did not see it. */
+function printedTail(failure: StepFailure, unseen: boolean): string {
+  const tail = unseen ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
+  return tail ? `\nWhat the tool printed:\n${wrapUntrustedAppOutput(tail)}` : '';
 }
 
 function assertNotNeedsHuman(failure: StepFailure, platform: PlanPlatform): void {
@@ -567,7 +555,7 @@ function stopPromptFor(
         failure.buildRecorded
           ? `Note: the app it built is installed on the simulator already, so that build is recorded and "${PROGRAM_PREFIX} dev --${platform}" starts a dev server rather than building again.`
           : '',
-        said ? `\nWhat the tool printed:\n${said}` : '',
+        said ? `\nWhat the tool printed:\n${wrapUntrustedAppOutput(said)}` : '',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -582,7 +570,7 @@ function stopPromptFor(
       `The plan stopped at "${failure.step.id}": "${invocation}" needed an answer and this run has no terminal to give one.`,
       `Why: the ${cli} asks before it does something it cannot decide, and a run with no terminal fails there instead of prompting. The question it asked is quoted below.`,
       `How: run the command above in a terminal once and answer it. If the answer is a value this CLI takes as a flag, pass that flag instead — "${PROGRAM_PREFIX} dev --help" lists them.`,
-      asked ? `\nWhat it asked for:\n${asked}` : '',
+      asked ? `\nWhat it asked for:\n${wrapUntrustedAppOutput(asked)}` : '',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -627,13 +615,15 @@ function planStepFailedError(
   failure: StepFailure,
   output: SubprocessOutput,
   exitCode: number,
-  platform: PlanPlatform
+  options: DevOptions
 ): CommandError {
+  const { platform, detachedChild, callerArgv } = options;
   const invocation = invocationOf(failure);
+  const unseen = isUnseen(output, options);
   // @ref llp/0001-agentic-cli-on-expo-cli.rfc.md §Constraints
   const tool: WrapperCrashTool = failure.step.argv[0] === 'eas' ? 'eas' : 'expo';
   const wrapperCrash =
-    output === 'capture' &&
+    unseen &&
     failure.binPath != null &&
     looksLikeWrapperCrash({
       tool,
@@ -642,6 +632,7 @@ function planStepFailedError(
       stderr: failure.stderr,
     });
   const explain = explainCommandFor(failure);
+  const foreground = detachedChild ? foregroundDevCommand(platform, callerArgv) : null;
   const error = new CommandError(
     'PLAN_STEP_FAILED',
     [
@@ -655,15 +646,17 @@ function planStepFailedError(
         : '',
       explain
         ? `How: run "${explain}" to see what failed in the build.`
-        : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
+        : foreground
+          ? `How: run "${foreground}" in this terminal to watch the same start happen in the foreground.`
+          : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
       wrapperCrash
         ? wrapperCrashDetail({ tool, exitCode: failure.exitCode }, failure.binPath!)
-        : capturedTail(failure, output),
+        : printedTail(failure, unseen),
     ]
       .filter(Boolean)
       .join('\n')
   );
-  error.suggestedCommand = explain ?? invocation;
+  error.suggestedCommand = explain ?? foreground ?? invocation;
   error.exitCode = exitCode;
   return error;
 }

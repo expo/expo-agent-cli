@@ -360,7 +360,7 @@ async function printWhoamiJsonAsync(
 
   const source = `${cli.tool} whoami`;
   const answer = readWhoamiAnswer(result, cli.tool);
-  const { outputTail } = require('../deploy/parseOutput') as typeof import('../deploy/parseOutput');
+  const { outputTail } = require('../utils/text') as typeof import('../utils/text');
   const { wrapUntrustedAppOutput } =
     require('../runtime/untrusted') as typeof import('../runtime/untrusted');
   // Another program's bytes, so they are fenced below this CLI's own sentences, never inside one

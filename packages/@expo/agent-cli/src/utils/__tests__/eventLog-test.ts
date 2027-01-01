@@ -2,10 +2,12 @@
 // Follow this process's own event log, against a real `2g` session.
 
 import net from 'net';
+import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { events, installEventLogger } from '2g';
+import path from 'path';
+import { events, getEventLoggerInfo, installEventLogger } from '2g';
 
-import { followEvents } from '../eventLog';
+import { followEvents, readEventFile } from '../eventLog';
 
 vi.unmock('fs');
 vi.unmock('node:fs');
@@ -29,10 +31,21 @@ function followMarks(intervalMs?: number) {
   return { followed, stopAsync };
 }
 
+/** A failure tells a mark that is older than `startedAt` from one that the follower did not see. */
+function waitForMarks(check: () => void, options?: { interval: number }) {
+  return vi.waitFor(check, options).catch((error: Error) => {
+    const log = path.join(getEventLoggerInfo()!.sessionDir!, '0.jsonl');
+    const marks = readEventFile(log, { name: 'follow:mark' }).map(({ n, _t }) => `${n} at ${_t}`);
+    error.message += `\nstartedAt: ${startedAt}, marks in the log: ${marks.join(', ') || 'none'}`;
+    throw error;
+  });
+}
+
+// The clock of `2g`. On Windows, `Date.now()` can be some milliseconds ahead of it.
 let startedAt: number;
 beforeEach(async () => {
   await delay(5);
-  startedAt = Date.now();
+  startedAt = Math.floor(performance.timeOrigin + performance.now());
 });
 
 // `2g` 1.0.1 writes log lines to the descriptor of a session's follower after the follower left. By
@@ -42,11 +55,11 @@ it(`follows the session of this process without a connection to it`, async () =>
   const { followed, stopAsync } = followMarks();
 
   logEvent('mark', { n: 1 });
-  await vi.waitFor(() => expect(followed).toEqual([1]));
+  await waitForMarks(() => expect(followed).toEqual([1]));
   // More than a session keeps: three files of 512 KB. The first mark is gone after these lines.
   for (let line = 0; line < 1700; line++) logEvent('pad', { pad: 'x'.repeat(1024) });
   logEvent('mark', { n: 2 });
-  await vi.waitFor(() => expect(followed).toEqual([1, 2]));
+  await waitForMarks(() => expect(followed).toEqual([1, 2]));
 
   await delay(120);
   await stopAsync();
@@ -65,9 +78,9 @@ it(`goes on after another follower left`, async () => {
       await new Promise((resolve) => setImmediate(resolve));
     }
     logEvent('mark', { n });
-    await vi.waitFor(() => expect(port.followed.at(-1)).toBe(n), { interval: 1 });
+    await waitForMarks(() => expect(port.followed.at(-1)).toBe(n), { interval: 1 });
     await port.stopAsync();
-    await vi.waitFor(() => expect(install.followed.at(-1)).toBe(n), { interval: 1 });
+    await waitForMarks(() => expect(install.followed.at(-1)).toBe(n), { interval: 1 });
   }
   await install.stopAsync();
 });

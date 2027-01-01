@@ -4,7 +4,7 @@ import { devDetachAsync } from '../../dev/detachAsync';
 import { lastDevSession } from '../../dev/lastRequest';
 import { lastEasRequest } from '../../dev/sessionTarget';
 import type { DetachedRun } from '../../dev/detachReport';
-import { readDevServerLockAsync } from '../../devLock';
+import { readDevRunAsync } from '../../devLock';
 import { resolveDevOptions } from '../../dev/resolveOptions';
 import { resolveDevStopOptions } from '../../dev/resolveStopOptions';
 import { isProcessAlive } from '../../dev/processLiveness';
@@ -42,7 +42,7 @@ async function ownedAsync(
   server: DevServerState
 ): Promise<'lock' | 'child' | null> {
   if (server.spawnedPid == null) return null;
-  const lock = await readDevServerLockAsync(projectRoot);
+  const lock = await readDevRunAsync(projectRoot);
   if (lock == null || lock.pid === server.spawnedPid) return 'lock';
   return isProcessAlive(server.spawnedPid) ? 'child' : null;
 }

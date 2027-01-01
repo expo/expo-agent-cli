@@ -1,6 +1,7 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
 import type { DevServerLockInfo } from '../devLock';
 import { readLastBuildRecord } from '../plan/lastBuild';
+import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { NativePlatform } from '../plan/types';
 import { probeReadyProjectAsync } from '../project/probe';
@@ -8,6 +9,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import type { RunTarget } from '../settings/types';
 import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync, otherPlatformRefusalAsync } from './openAppEas';
+import { appNotOpenedError, failedOpenOf } from './openOutcome';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { assertSessionAppAsync } from './sessionApp';
 
@@ -66,30 +68,16 @@ export async function reopenEasAsync(
     readStaleTargets: options.waitReady,
   });
   if (result.refusal) throw result.refusal;
-  if (!result.opened) throw reopenFailedError(platform, result.sessionId, result.reason);
+  if (!result.opened) {
+    const rerun = rerunDevCommand(platform, options.callerArgv);
+    throw appNotOpenedError(lock, { on: 'eas', platform }, failedOpenOf(result), rerun);
+  }
   return {
     app: expoGo ? 'expo-go' : 'dev-build',
     sessionId: result.sessionId,
     // Expo Go's route link only moves the loaded app, so its target stays and none is stale.
     staleTargetIds: expoGo ? [] : (result.targetsBeforeOpen ?? []),
   };
-}
-
-function reopenFailedError(
-  platform: 'ios' | 'android',
-  sessionId: string | null,
-  reason: string | null
-): CommandError {
-  const retry = `${PROGRAM_PREFIX} dev --${platform} --eas --detach`;
-  const error = new CommandError(
-    'DEVICE_UNAVAILABLE',
-    [
-      `The app was not opened on EAS Simulator session ${sessionId ?? '(id unknown)'}: ${reason ?? 'no reason was given'}.`,
-      `How: run "${retry}" again. If it fails again, read "${PROGRAM_PREFIX} dev:logs".`,
-    ].join('\n')
-  );
-  error.suggestedCommand = retry;
-  return error;
 }
 
 function noTunnelError(platform: 'ios' | 'android'): CommandError {

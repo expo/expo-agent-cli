@@ -1,5 +1,5 @@
 import type { LastDevRequest } from '../../dev/lastRequest';
-import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { lockInfo, planningInfo } from '../../devLock/__tests__/fakeLock';
 import type { BindingSummary } from '../../deviceBinding/summary';
 import { decideStartPlan } from '../../plan/decide';
 import { PROGRAM_PREFIX } from '../../programName';
@@ -127,6 +127,7 @@ const host: NextActionHost = {
   bindsPlatform: () => true,
   childStartsSession: () => false,
   unreadableBindingFile: () => null,
+  runHasLog: () => true,
 };
 
 interface Row {
@@ -383,6 +384,19 @@ describe(chooseNextAction, () => {
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run with no dev server
     // outranks the device steps, whose `dev` its lock would refuse.
     {
+      name: 'shows the log of a run that plans',
+      facts: { ownLock: planningInfo({ pid: 4242 }) },
+      command: `${PROGRAM_PREFIX} dev:logs`,
+      why: expect.stringMatching(/^This project's dev run \(pid 4242\) is starting: /),
+    },
+    {
+      name: 'names no log for a run in a terminal that plans',
+      facts: { ownLock: planningInfo({ pid: 4242 }) },
+      host: { runHasLog: () => false },
+      command: `${PROGRAM_PREFIX} status`,
+      why: expect.stringMatching(/^This project's dev run \(pid 4242\) is starting: .* This says /),
+    },
+    {
       name: 'shows the build of a run that builds before it serves',
       facts: { ownLock: lockInfo({ phase: 'building', pid: 4242, port: 8090 }) },
       command: `${PROGRAM_PREFIX} dev:logs`,
@@ -433,6 +447,17 @@ describe(chooseNextAction, () => {
       },
       command: `${PROGRAM_PREFIX} dev:logs`,
       why: expect.any(String),
+    },
+    {
+      name: 'waits for an own dev server that does not answer',
+      facts: {
+        devServer: { ...stopped, run: { phase: 'starting', pid: 4242, url: stopped.url } },
+        ownLock: lockInfo({ pid: 4242 }),
+      },
+      command: `${PROGRAM_PREFIX} status`,
+      why: expect.stringMatching(
+        /^This project's dev server is starting on port 8081 \(pid 4242\)\./
+      ),
     },
     {
       name: 'stops the session a finishing run binds',

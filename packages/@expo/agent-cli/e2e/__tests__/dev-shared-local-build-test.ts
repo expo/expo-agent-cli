@@ -104,16 +104,23 @@ it.concurrent.each(platforms)(
       expect(timeout.exitCode).toBe(22);
       expect(timeout.stderr).toContain('Waiting for another worktree');
 
+      // No `--no-open`: a command follows only a build that opens the app.
+      const detachArgs = ['dev', `--${platform}`, '--local', '--detach', '--json'];
       try {
-        const detached = await executeAgentCliAsync(
-          peer.root,
-          [...args, '--detach', '--wait-ready'],
-          {
-            env: { ...peer.env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '800' },
-            reject: false,
-          }
-        );
-        expect(detached.exitCode).toBe(22);
+        const started = await executeAgentCliAsync(peer.root, detachArgs, { env: peer.env });
+        expect(JSON.parse(started.stdout).phase).toBe('building');
+        // The check of the lock's owner can be slow, so the short budget starts after it.
+        expect(
+          await waitForAsync(
+            async () => (await readDevLockAsync(peer.root))?.sharedBuildWaiting === true,
+            30_000
+          )
+        ).toBe(true);
+        const detached = await executeAgentCliAsync(peer.root, [...detachArgs, '--wait-ready'], {
+          env: { ...peer.env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '500' },
+          reject: false,
+        });
+        expect(detached.exitCode, detached.all).toBe(22);
         expect(JSON.parse(detached.stdout).error.code).toBe('SHARED_BUILD_TIMEOUT');
         expect(detached.stderr.match(/Waiting for another worktree/g)).toHaveLength(1);
       } finally {

@@ -118,11 +118,7 @@ export function formatBuildLocation(location: PlanBuildLocation): string {
   }
 }
 
-/**
- * The state of the plan's dev-server port, in words after `port <n>`.
- *
- * `, because <n> is …` is read back by a `--detach` parent (`parseDetachedChildPort`).
- */
+/** The state of the plan's dev-server port, in words after `port <n>`. */
 function devServerPortState(devServerPort: DevServerPort): string {
   switch (devServerPort.state) {
     case 'picked':

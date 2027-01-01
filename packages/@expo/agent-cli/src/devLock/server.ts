@@ -12,24 +12,21 @@ import path from 'path';
 
 import { ensureDotExpoProjectDirectoryInitialized } from '../utils/dotExpo';
 import { lockAddressFor } from './address';
-import { namedHolder, probeDevServerLockAsync } from './client';
+import { holderOf, MAX_ANSWER_BYTES, probeDevServerLockAsync } from './client';
 import { debugEvent } from './events';
 import { clearDevRunRecord, writeDevRunRecord } from './runRecord';
-import type { DevServerLockHandle, DevServerLockInfo, DevServerLockReservation } from './types';
+import type { DevRunInfo, DevServerLockHandle } from './types';
 
 type TakeResult<Lock> =
   /** The address is ours. */
   | { status: 'acquired'; lock: Lock }
   /** Another live process already owns this project's address. `holder` is what it answered. */
-  | { status: 'in-use'; address: string; holder: DevServerLockInfo | null }
+  | { status: 'in-use'; address: string; holder: DevRunInfo | null }
   /** The address could not be taken at all, e.g. a path the kernel refuses. */
   | { status: 'failed'; address: string; error: NodeJS.ErrnoException };
 
 /** `acquired` answers with the info it was acquired with. */
 export type DevServerLockResult = TakeResult<DevServerLockHandle>;
-
-/** `acquired` answers nothing until its `publish`. */
-export type DevServerLockReservationResult = TakeResult<DevServerLockReservation>;
 
 /**
  * Take this project's lock address and answer every connection with `info`.
@@ -37,48 +34,30 @@ export type DevServerLockReservationResult = TakeResult<DevServerLockReservation
  * Never throws. Every way this can go wrong is one of the three results, because the caller runs
  * a dev server and a lock it could not take must not change that.
  */
-export async function acquireDevServerLockAsync(
-  info: DevServerLockInfo
-): Promise<DevServerLockResult> {
+export async function acquireDevServerLockAsync(info: DevRunInfo): Promise<DevServerLockResult> {
   const take = await takeAddressAsync(info.projectRoot, info);
   return take.status === 'acquired' ? { ...take, lock: createHandle(take.lock, info) } : take;
 }
 
 /**
- * Take this project's lock address and answer nothing, until the reservation's `publish`. A reader
- * reads no dev server meanwhile, and another take is `in-use` with no holder to name.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ * One line of at most what a reader reads. The reasons of a plan are the one part with no bound,
+ * so an answer that is too long goes without them.
  */
-export async function reserveDevServerLockAsync(
-  projectRoot: string
-): Promise<DevServerLockReservationResult> {
-  const take = await takeAddressAsync(projectRoot, null);
-  if (take.status !== 'acquired') return take;
-  const bound = take.lock;
-  return {
-    ...take,
-    lock: {
-      address: bound.address,
-      replacedStale: bound.replacedStale,
-      release: bound.close,
-      publish: (info) => {
-        bound.answer(info);
-        return createHandle(bound, info);
-      },
-    },
-  };
+function lockLine(info: DevRunInfo): string {
+  const line = `${JSON.stringify(info)}\n`;
+  if (!info.plan || Buffer.byteLength(line) < MAX_ANSWER_BYTES) return line;
+  return `${JSON.stringify({ ...info, plan: { ...info.plan, reasons: [] } })}\n`;
 }
 
-/** Bind this project's lock address, and answer each connection with `info`, or with nothing. */
+/** Bind this project's lock address, and answer each connection with `info`. */
 async function takeAddressAsync(
   projectRoot: string,
-  info: DevServerLockInfo | null
+  info: DevRunInfo
 ): Promise<TakeResult<BoundAddress>> {
   const { kind, address } = lockAddressFor(projectRoot);
   // One line, then the end of the connection: a reader needs no protocol beyond "read until
   // close". Serialized once per info, so every answer between two updates is byte-identical.
-  let answer = info ? `${JSON.stringify(info)}\n` : '';
+  let answer = lockLine(info);
 
   if (kind === 'unix') {
     try {
@@ -110,7 +89,7 @@ async function takeAddressAsync(
     if (kind === 'pipe') {
       // A Windows named pipe exists only while the process that created it does, so an address
       // that is taken has a live owner by definition. There is nothing stale to clean up.
-      const holder = namedHolder(await probeDevServerLockAsync(address));
+      const holder = holderOf(await probeDevServerLockAsync(address));
       closeQuietly(server);
       return { status: 'in-use', address, holder };
     }
@@ -120,7 +99,7 @@ async function takeAddressAsync(
     const probe = await probeDevServerLockAsync(address);
     if (probe.status !== 'gone') {
       closeQuietly(server);
-      return { status: 'in-use', address, holder: namedHolder(probe) };
+      return { status: 'in-use', address, holder: holderOf(probe) };
     }
 
     // Nothing accepted the connection, so the file is an orphan of a dead dev server. Removing it
@@ -166,7 +145,7 @@ async function takeAddressAsync(
   return {
     status: 'acquired',
     lock: holdAddress(server, kind, address, replacedStale, (next) => {
-      answer = `${JSON.stringify(next)}\n`;
+      answer = lockLine(next);
     }),
   };
 }
@@ -180,7 +159,7 @@ async function lostBindRaceAsync(server: net.Server, address: string): Promise<T
   for (let tries = 0; ; tries++) {
     const probe = await probeDevServerLockAsync(address);
     if (probe.status !== 'gone' || tries === 5) {
-      return { status: 'in-use', address, holder: namedHolder(probe) };
+      return { status: 'in-use', address, holder: holderOf(probe) };
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -218,7 +197,7 @@ interface BoundAddress {
   replacedStale: boolean;
   readonly closed: boolean;
   /** Answer every later connection with `info`. Nothing after the close. */
-  answer(info: DevServerLockInfo): void;
+  answer(info: DevRunInfo): void;
   /** Stop answering and clean up the address. Safe to call more than once. */
   close(): void;
   /** Run `work` in the close, after the last answer and before the address is removed. */
@@ -230,7 +209,7 @@ function holdAddress(
   kind: 'unix' | 'pipe',
   address: string,
   replacedStale: boolean,
-  answer: (info: DevServerLockInfo) => void
+  answer: (info: DevRunInfo) => void
 ): BoundAddress {
   let closed = false;
   let closeWork = () => {};
@@ -277,7 +256,7 @@ function holdAddress(
 }
 
 /** Wrap an address that answers with `initial` in the handle its holder releases. */
-function createHandle(bound: BoundAddress, initial: DevServerLockInfo): DevServerLockHandle {
+function createHandle(bound: BoundAddress, initial: DevRunInfo): DevServerLockHandle {
   let current = initial;
   bound.onClose(() => clearDevRunRecord(current.projectRoot, current.pid));
 
@@ -288,7 +267,7 @@ function createHandle(bound: BoundAddress, initial: DevServerLockInfo): DevServe
     get info() {
       return current;
     },
-    update: (info: DevServerLockInfo) => {
+    update: (info: DevRunInfo) => {
       if (bound.closed) return;
       current = info;
       bound.answer(info);

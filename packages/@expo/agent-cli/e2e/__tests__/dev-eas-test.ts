@@ -36,6 +36,11 @@ import {
   freePortAsync,
   waitForDevLockAsync,
 } from '../utils';
+import {
+  cleanUpDetachedAsync as cleanUpAsync,
+  EAS_TUNNEL_HOST as TUNNEL_HOST,
+  easRunEnv,
+} from '../detachUtils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import { installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
 import { installEnvFingerprintStubAsync } from './statusFixtures';
@@ -372,40 +377,15 @@ describe('@expo/agent-cli dev — the EAS route', () => {
 
 // @ref llp/0027-everything-on-eas.rfc.md
 // Each run owns its fixture and session store. Give repeated rows distinct ports too.
+const FAILED_BUILD = { STUB_EAS_BUILD_EXIT: '1', STUB_EAS_BUILD_STDERR: 'Failed: e2e-followed' };
+const FAILED_START = {
+  STUB_EXPO_LISTEN: '',
+  STUB_EXPO_DELAY_MS: '500',
+  STUB_EXPO_START_EXIT_CODE: '1',
+  STUB_EXPO_STDERR: 'Failed: e2e-followed',
+};
+
 describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
-  /** How long the stub dev server stays up: long enough for the child's open to reach the stub eas. */
-  const STUB_ALIVE_MS = '20000';
-  const TUNNEL_HOST = 'abc.tunnel.example';
-  /** One app on the session's simulator, listed once the stub `eas` opened it. */
-  const SESSION_APP_TARGETS = JSON.stringify([
-    runtimeTarget('cloud-app', { appId: 'host.exp.Exponent', deviceName: 'iPhone 17 Pro' }),
-  ]);
-
-  /** A stub dev server that binds, advertises a tunnel, and stays up; and a stub eas with no session. */
-  function easRunEnv(projectRoot: string, port: number): Record<string, string> {
-    return {
-      ...stubExpoEnv(projectRoot),
-      STUB_EXPO_DEV_SERVER_PORT: String(port),
-      STUB_EXPO_LISTEN: '1',
-      STUB_EXPO_DELAY_MS: STUB_ALIVE_MS,
-      STUB_EXPO_TUNNEL_HOST: TUNNEL_HOST,
-      STUB_EXPO_TUNNEL_DELAY_MS: '200',
-      STUB_SIM_SESSIONS: '0',
-      STUB_EXPO_TARGETS: SESSION_APP_TARGETS,
-      STUB_EXPO_TARGETS_AFTER_EAS_OPEN: '1',
-      // The app attaches only after the dev server answered an empty list again and again.
-      STUB_EXPO_EMPTY_POLLS_AFTER_OPEN: '3',
-    };
-  }
-
-  /** Stop whatever the test started, so a failed assertion never leaves a process behind. */
-  async function cleanUpAsync(projectRoot: string, args: string[] = []): Promise<void> {
-    await executeAgentCliAsync(projectRoot, ['dev:stop', ...args, '--json'], {
-      env: stubExpoEnv(projectRoot),
-      reject: false,
-    });
-  }
-
   function sessionBindingFile(projectRoot: string): string {
     return cloudBindingFile(expoHomeOf(projectRoot), fs.realpathSync(projectRoot));
   }
@@ -690,7 +670,7 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
                 ? easRan(projectRoot, 'simulator')
                 : output.stderr.includes(
                     state === 'failed'
-                      ? 'The app was not opened on an EAS Simulator session'
+                      ? 'The app was not opened on EAS Simulator session sess-e2e-started'
                       : 'Opened the app on EAS Simulator session'
                   ),
             10000
@@ -860,6 +840,15 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
           1
         );
 
+        const waiting = spawnAgentCli(projectRoot, [...detachArgs, '--wait-ready', '--json'], {
+          env: { ...env, AGENT_CLI_DETACH_BUILD_TIMEOUT_MS: '30000' },
+        });
+        const output = collectOutput(waiting);
+        const ended = waitForExitAsync(waiting, output);
+        expect(await waitForAsync(() => output.stderr.includes('runs step 1 of'), 10_000)).toBe(
+          true
+        );
+
         const stop = await executeAgentCliAsync(projectRoot, ['dev:stop', '--json'], {
           env: stubExpoEnv(projectRoot),
           reject: false,
@@ -870,6 +859,13 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
           pid,
           lockHeld: true,
           easPlatform: platform,
+        });
+        // The signal was for the run. An exit 143 here would say that this command got it.
+        const { exitCode, stdout } = await ended;
+        expect(exitCode).toBe(1);
+        expect(JSON.parse(stdout).error).toMatchObject({
+          code: 'DEV_INTERRUPTED',
+          message: expect.stringMatching(/^The dev run stopped on SIGTERM\./),
         });
         expect(
           await waitForAsync(() => {
@@ -891,17 +887,21 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
   );
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-  it.skipIf(process.platform === 'win32').each(['ios', 'android'] as const)(
-    'reports a followed build that fails, and starts no second build (%s)',
-    async (platform) => {
+  it.skipIf(process.platform === 'win32').each([
+    { platform: 'ios', fails: 'eas build', port: 8590, env: FAILED_BUILD },
+    { platform: 'android', fails: 'eas build', port: 8610, env: FAILED_BUILD },
+    { platform: 'ios', fails: 'expo start', port: 8591, env: FAILED_START },
+    { platform: 'android', fails: 'expo start', port: 8611, env: FAILED_START },
+  ] as const)(
+    'gives a command that follows a build the error of the run when its $fails fails, and starts no second build ($platform)',
+    async ({ platform, fails, port, env: failure }) => {
       const projectRoot = await setupAsync();
       await writeAppConfigAsync(projectRoot, { scheme: 'devclient' });
       const env = {
-        ...easRunEnv(projectRoot, platform === 'ios' ? 8590 : 8610),
+        ...easRunEnv(projectRoot, port),
         STUB_EAS_BUILD_DELAY_MS: '4000',
-        STUB_EAS_BUILD_EXIT: '1',
-        STUB_EAS_BUILD_STDERR: 'Build failed: e2e-followed',
         AGENT_CLI_DETACH_TIMEOUT_MS: '1500',
+        ...failure,
       };
       const logFile = path.join(projectRoot, '.expo', 'dev', 'logs', 'dev-detached.log');
       try {
@@ -918,15 +918,17 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
           { env: { ...env, AGENT_CLI_DETACH_TIMEOUT_MS: '15000' }, reject: false }
         );
 
-        expect(again.exitCode).not.toBe(0);
         const { error } = JSON.parse(again.stdout);
-        expect(error.suggestedCommand).toMatch(/dev:logs$/);
-        expect(error.message).toContain('ended during its build');
-        expect(error.message).not.toContain('still running');
+        expect(error.message.split('\n')[0]).toMatch(new RegExp(`"npx ${fails} .*" exited 1\\.$`));
+        expect(error.message).toContain('e2e-followed');
+        expect(error.code).toBe('PLAN_STEP_FAILED');
+        expect(again.exitCode, again.all).toBe(1);
+        expect(again.stderr).toMatch(/The detached run runs step 1 of \d+ \(eas-build\)/);
+        expect(error.message).toContain(`Log: ${fs.realpathSync.native(logFile)}`);
         expect(easInvocationArgs(projectRoot).filter((args) => args[0] === 'build')).toHaveLength(
           1
         );
-        expect(fs.readFileSync(logFile, 'utf8')).toContain('Build failed: e2e-followed');
+        expect(fs.readFileSync(logFile, 'utf8')).toContain('e2e-followed');
       } finally {
         await cleanUpAsync(projectRoot);
       }
@@ -1225,9 +1227,9 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
     }
   });
 
-  // A run that plans holds no named lock, so a command that returns now leaves a run that dev:stop
-  // cannot find, and that starts a session later.
-  it('a timed EAS start waits until its run has a name, so dev:stop --eas finds the run', async () => {
+  // A command that returns while its run plans must leave a run that dev:stop finds: that run would
+  // start a session later.
+  it('a timed EAS start ends at its deadline while its run plans, and dev:stop --eas stops that run', async () => {
     const hash = '0f1e2d3c4b5a69788796a5b4c3d2e1f001234567';
     const projectRoot = await setupAsync('dev-client-fresh-app');
     await installEnvFingerprintStubAsync(projectRoot);
@@ -1241,14 +1243,15 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
     const args = ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--timeout', '2s', '--json'];
     try {
       const start = await executeAgentCliAsync(projectRoot, args, { env, reject: false });
-      expect(start.stderr).toContain('The --timeout budget ended');
-      expect(JSON.parse(start.stdout).error.code, start.all).toBe('DEV_DETACH_NOT_READY');
-      expect(start.exitCode).toBe(22);
+      expect(start.exitCode, start.all).toBe(22);
+      const { error } = JSON.parse(start.stdout);
+      expect(error.code).toBe('DEV_DETACH_STILL_PLANNING');
 
       const stop = await executeAgentCliAsync(projectRoot, ['dev:stop', '--eas', '--json'], {
         env,
       });
-      expect(JSON.parse(stop.stdout).stopped).toBe(true);
+      expect(JSON.parse(stop.stdout)).toMatchObject({ stopped: true, pid: error.data.pid });
+      expect(easRan(projectRoot, 'simulator')).toBe(false);
     } finally {
       await cleanUpAsync(projectRoot, ['--eas']);
     }
