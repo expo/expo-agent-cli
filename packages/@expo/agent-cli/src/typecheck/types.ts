@@ -33,9 +33,8 @@ export interface TypeCheckReport {
   /**
    * Whether a compiler ran at all.
    *
-   * `false` is not a failure and is deliberately not one: a project with no TypeScript in it has
-   * nothing for this command to check, and a gate that went red on it would be red for every
-   * JavaScript project forever. {@link reason} says which of the two ways it did not run.
+   * `false` is not a failure: a project with no `tsconfig.json` has nothing for this command to
+   * check, and a gate that went red on it would be red for every JavaScript project forever.
    */
   checked: boolean;
   /** Why nothing was checked. Present exactly when {@link checked} is false. */

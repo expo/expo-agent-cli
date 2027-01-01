@@ -40,6 +40,7 @@ export interface ForeignFlagUse {
 const SPAWN_HELPERS = new Set([
   'spawnExpoAsync',
   'runExpoAsync',
+  'captureExpoAsync',
   'spawnEasAsync',
   'runEasAsync',
   'spawnSubprocessAsync',

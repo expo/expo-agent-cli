@@ -61,8 +61,6 @@ export async function printTypeCheckAsync(
 
   reportFollowUps('typecheck', followups, { json: !!options.json });
 
-  // A project with nothing to check exits 0, and says so in `checked`. The alternative — failing
-  // for the absence of TypeScript — would make the gate red for every JavaScript project forever,
-  // and a red that is not about the code is a red nobody can act on.
+  // A project with nothing to check exits 0, and says so in `checked`.
   return report.errorCount > 0 ? EXIT_OUTCOME_FAILED : EXIT_OK;
 }

@@ -1,7 +1,7 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — `typecheck`.
 // The three outcomes need three different next steps: a project that does not type-check has one
 // thing worth doing, a clean one has the checks this gate cannot make, and a project with no
-// TypeScript in it needs to know that nothing was checked rather than that everything passed.
+// `tsconfig.json` needs to know that nothing was checked rather than that everything passed.
 
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
@@ -27,7 +27,7 @@ export function buildTypeCheckFollowUps({
       {
         id: 'typecheck-not-run',
         command: smokeCommand(platform),
-        why: 'Nothing was type-checked, so this proves nothing about the code: the bundle check inside the smoke gate is what still applies to a project without TypeScript.',
+        why: 'Nothing was type-checked, so this proves nothing about the code: the bundle check inside the smoke gate is what still applies to a project with no tsconfig.json.',
       },
     ]);
   }

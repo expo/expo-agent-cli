@@ -75,36 +75,42 @@ A bare `install` in an Expo app with a declared package that does not resolve ru
 
 `typecheck` runs the project's own compiler and uses the outcome band.
 
-| Code | The project                                                                                                                                              |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | type-checks; or has no TypeScript, or a compiler but no `tsconfig.json` (`checked: false`)                                                               |
-| `20` | does not type-check. The diagnostics are the payload                                                                                                     |
-| `1`  | a TypeScript project with no compiler, a compiler that cannot start, or one that failed saying nothing; or route types that the Expo CLI could not write |
+| Code | The project                                                                                                                                                              |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | type-checks; or has no `tsconfig.json` (`checked: false`)                                                                                                                |
+| `20` | does not type-check. The diagnostics are the payload                                                                                                                     |
+| `1`  | has a `tsconfig.json` and no compiler; or the compiler cannot start, or fails and says nothing; or the route types cannot be written, or the compiler does not read them |
 
 `reason` is non-null exactly when `checked` is false. A follow-up also says that nothing was checked, so the `0` cannot read as a pass.
 
 What counts:
 
-- **A TypeScript project** has a `tsconfig.json`, or its own `.ts`, `.tsx`, `.mts` or `.cts` sources. `.d.ts` files alone do not count, because `expo-env.d.ts` is generated into every app.
+- **A project with no `tsconfig.json`** has nothing to check, whatever source files and compiler it has: the compiler has no set of files. In an Expo app the reason names `npx @expo/agent-cli customize tsconfig.json`, which creates the file and installs an absent compiler. When dependencies are missing, the reason names the bare `install` before it, because the Expo CLI creates no file without `expo`.
 - **The compiler** is a `node_modules/.bin/tsc` in the project or in a folder above it. Nothing is fetched, because the result depends on the project's own compiler, `tsconfig.json` and `@types`.
 
-A TypeScript project with no compiler stops with `TYPECHECK_CLI_MISSING` and `Try: npx @expo/agent-cli install typescript --dev`. When the app's dependencies are not installed, that is the cause, so the stop is `DEPENDENCIES_NOT_INSTALLED` with the bare `install` as its `Try:` line.
+Rejected: a scan for TypeScript source files. It needs a list of folders to skip and a limit, and with no `tsconfig.json` its answer leads to no check.
+
+A `tsconfig.json` with no compiler stops with `TYPECHECK_CLI_MISSING` and `Try: npx @expo/agent-cli install typescript --dev`. When the app's dependencies are not installed, that is the cause, so the stop is `DEPENDENCIES_NOT_INSTALLED` with the bare `install` as its `Try:` line.
 
 **The generated types are current before the compiler runs.** With typed routes on, the Expo CLI generates `expo-env.d.ts` and `.expo/types/` from the app's route files, and git ignores both. With no types, a link to a route that does not exist passes. With old types, a correct link to a new route fails. So `typecheck` first runs the project's own `expo customize tsconfig.json`, which Expo documents for this use. It needs no dev server.
 
-| State of the app                                                       | `typecheck`                                                         |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| typed routes on, `.expo/types` in `tsconfig.json`                      | writes the types, then checks                                       |
-| typed routes off, `.expo/types` in `tsconfig.json`                     | deletes old route types, then checks                                |
-| no `.expo/types` in `tsconfig.json`                                    | checks only: the compiler does not read the types                   |
-| a declared package is not installed, and the app config cannot be read | `DEPENDENCIES_NOT_INSTALLED`, exit `1`, no check                    |
-| the app config cannot be read, or the types cannot be written          | `TYPECHECK_TYPES_NOT_GENERATED` with the reason, exit `1`, no check |
+| State of the app                                                   | `typecheck`                                                         |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| typed routes on                                                    | writes the types, then checks                                       |
+| typed routes on, but the compiler does not read the types          | `TYPECHECK_TYPES_NOT_INCLUDED`, exit `1`                            |
+| typed routes off                                                   | deletes old route types, then checks                                |
+| the app config cannot be read, or the types cannot be written      | `TYPECHECK_TYPES_NOT_GENERATED` with the reason, exit `1`, no check |
+| the same, and a declared package is not installed                  | `DEPENDENCIES_NOT_INSTALLED`, exit `1`, no check                    |
+| the app config cannot be read, no `.expo/types` in `tsconfig.json` | checks only: the compiler does not read the types                   |
 
-- **The entry in `tsconfig.json` names the app.** `apps/mobile/.expo/types/**/*.ts` at a workspace root is the app in `apps/mobile`. A folder that is not an Expo app gets no types, because it has no Expo CLI to run.
+- **No answer without the types.** The compiler then passes a wrong link, and it rejects correct route parameters. Its own list (`--listFiles`) says what it read. An entry in `tsconfig.json` does not: the file can inherit it, or cancel it with `exclude`. The stop names `npx @expo/agent-cli customize tsconfig.json`, which adds the entry. A check does not edit the file itself. An error about `tsconfig.json` itself is still the answer, because it can be the cause.
+- **An entry names the apps of a workspace root.** `apps/mobile/.expo/types/**/*.ts` is the app in `apps/mobile`. A folder that is not an Expo app gets no types, because it has no Expo CLI to run.
 - **The Expo CLI says if typed routes are on** (`expo config --json`), with the caller's environment and no added `CI`. A second reader gives a second answer for a comment in `app.json`, an enum in `app.config.ts`, or a config that reads `CI`.
 - **A check writes only the generated types.** The Expo CLI also edits `tsconfig.json` and the app's `.gitignore`, which is a source of the native fingerprint, and it writes over an `expo-env.d.ts` that git tracks. So it runs in a scratch project in `.expo`, which has the evaluated app config and links to the project's folders. `typecheck` then moves the types into the project.
 
 Rejected: run the Expo CLI in the project and undo its edits. A `status` in that time reports another fingerprint, a second check can keep the edit, and an edit that the user makes in that time is lost.
+
+Rejected: a temporary `tsconfig.json` that extends the project's and adds the entry. `${configDir}` and the default `include` then start from another folder, and the project's own `tsc` and the editor still miss the wrong link.
 
 Rejected: a report that names the missing file and asks for a dev server. With a development build that is a native build of some minutes, and it does not find old types.
 

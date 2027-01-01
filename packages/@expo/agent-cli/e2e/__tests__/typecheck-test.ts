@@ -17,6 +17,7 @@ import path from 'node:path';
 import {
   collectOutput,
   executeAgentCliAsync,
+  getTemporaryPath,
   installStubBinAsync,
   readProjectFile,
   readStubExpoInvocations,
@@ -29,26 +30,40 @@ import { INSTALL_DEPENDENCIES_COMMAND } from '../../src/project/expoApp';
 
 const STUB_LOG_NAME = 'stub-tsc-invocations.jsonl';
 const ROUTE_TYPES = '.expo/types/router.d.ts';
+const REAL_TSC = require.resolve('typescript/bin/tsc');
 
 /**
- * Stub `tsc` bin. It records its invocation and prints what the compiler prints.
+ * Stub `tsc` bin. It records its invocation and prints what the compiler prints. The real compiler
+ * answers `--showConfig`, and says which files it reads.
  *
  * Environment variables the tests steer it with:
  * - STUB_TSC_MODE: `errors` (default), `clean`, `pretty`, `unreadable`, `slow`, or `routes`: an
- *   error on a correct link while the generated types are absent or old, and nothing when they are
+ *   error on a correct link while the generated types are absent or old, and no error when they are
  *   current
  */
 const STUB_TSC = `#!/usr/bin/env node
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const args = process.argv.slice(2);
+if (args[0] === '--showConfig') {
+  require(${JSON.stringify(REAL_TSC)});
+  return;
+}
 const cwd = process.cwd();
 fs.appendFileSync(
   path.join(cwd, ${JSON.stringify(STUB_LOG_NAME)}),
   JSON.stringify({ args, cwd }) + '\\n'
 );
+
+/** As the real compiler: the files that it reads, after the errors. */
+function finish(exitCode) {
+  const list = spawnSync(process.execPath, [${JSON.stringify(REAL_TSC)}, '--listFilesOnly']);
+  process.stdout.write(list.stdout);
+  process.exit(exitCode);
+}
 
 const mode = process.env.STUB_TSC_MODE || 'errors';
 
@@ -71,10 +86,10 @@ if (mode === 'routes') {
   };
   const routes = fs.readdirSync(path.join(cwd, 'src', 'app')).join(' ');
   if (read('expo-env.d.ts') && read('.expo', 'types', 'router.d.ts') === '// ' + routes) {
-    process.exit(0);
+    finish(0);
   }
   process.stdout.write("src/app/index.tsx(6,13): error TS2322: Type '/new' is not assignable.\\n");
-  process.exit(2);
+  finish(2);
 }
 
 if (mode === 'unreadable') {
@@ -101,16 +116,17 @@ process.stdout.write(
 );
 process.stdout.write("  Types of parameters 'value' and 'value' are incompatible.\\n");
 process.stdout.write("src/app/notes.tsx(66,22): error TS2339: Property 'md' does not exist on type '{ readonly two: 8; }'.\\n");
-process.exit(2);
+finish(2);
 `;
 
 /** Copy a fixture, then make it look like a TypeScript project with the stub compiler in it. */
-async function setupTypeScriptProjectAsync(): Promise<string> {
-  const projectRoot = await setupFixtureAsync('go-app');
+async function setupTypeScriptProjectAsync(folder = ''): Promise<string> {
+  const projectRoot = await setupFixtureAsync('go-app', path.join(getTemporaryPath(), folder));
   const stubScript = path.join(projectRoot, 'stub-tsc.js');
   await fs.promises.writeFile(stubScript, STUB_TSC);
   await installStubBinAsync(path.join(projectRoot, 'node_modules', '.bin'), 'tsc', stubScript);
   await fs.promises.writeFile(path.join(projectRoot, 'tsconfig.json'), '{}');
+  await fs.promises.writeFile(path.join(projectRoot, 'index.ts'), '');
   return projectRoot;
 }
 
@@ -122,6 +138,7 @@ async function setupTypedRoutesProjectAsync({
   const projectRoot = await setupTypeScriptProjectAsync();
   await fs.promises.writeFile(path.join(projectRoot, 'tsconfig.json'), JSON.stringify({ include }));
   await fs.promises.mkdir(path.join(projectRoot, 'src', 'app'), { recursive: true });
+  await fs.promises.writeFile(path.join(projectRoot, 'src', 'app', 'index.tsx'), '');
   const appJsonPath = path.join(projectRoot, 'app.json');
   const { expo } = JSON.parse(await fs.promises.readFile(appJsonPath, 'utf8'));
   await fs.promises.writeFile(
@@ -131,8 +148,19 @@ async function setupTypedRoutesProjectAsync({
   return projectRoot;
 }
 
+async function writeFileAsync(projectRoot: string, file: string, contents: string): Promise<void> {
+  await fs.promises.mkdir(path.dirname(path.join(projectRoot, file)), { recursive: true });
+  await fs.promises.writeFile(path.join(projectRoot, file), contents);
+}
+
 function typecheckAsync(projectRoot: string, env: Record<string, string> = {}) {
   return executeAgentCliAsync(projectRoot, ['typecheck', '--json'], { reject: false, env });
+}
+
+/** What a suggested command prints when the reader runs it. */
+function runInShell(command: string, cwd: string): string {
+  const shell = process.platform === 'win32' ? 'powershell.exe' : true;
+  return spawnSync(command, { cwd, shell, encoding: 'utf8' }).stdout;
 }
 
 /** Every recorded invocation of the stub compiler. */
@@ -177,7 +205,7 @@ describe('@expo/agent-cli typecheck', () => {
     // last segment, because macOS reports the temporary directory through its `/private` symlink.
     const calls = invocations(projectRoot);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.args).toEqual(['--noEmit', '--pretty', 'false']);
+    expect(calls[0]!.args).toEqual(['--noEmit', '--pretty', 'false', '--listFiles']);
     expect(calls[0]!.cwd).toContain(path.basename(path.dirname(projectRoot)));
   });
 
@@ -188,7 +216,7 @@ describe('@expo/agent-cli typecheck', () => {
 
       // A fresh worktree, and then one with a route that is newer than the types.
       for (const route of ['index.tsx', 'new.tsx']) {
-        await fs.promises.writeFile(path.join(projectRoot, 'src', 'app', route), '');
+        await writeFileAsync(projectRoot, `src/app/${route}`, '');
         const result = await typecheckAsync(projectRoot, { STUB_TSC_MODE: 'routes' });
 
         expect(result.exitCode).toBe(0);
@@ -196,20 +224,70 @@ describe('@expo/agent-cli typecheck', () => {
       }
     });
 
-    it(`should not be generated when tsconfig.json has no entry for them`, async () => {
-      const projectRoot = await setupTypedRoutesProjectAsync({ include: ['**/*.ts'] });
+    // Then a link to a route that does not exist passes, and correct route parameters fail.
+    it.each([
+      [
+        'has no entry for them',
+        'routes',
+        '{\n  // ".expo/types/**/*.ts"\n  "include": ["**/*.tsx"]\n}',
+      ],
+      [
+        'excludes them',
+        'errors',
+        '{ "include": ["**/*.tsx", ".expo/types/**/*.ts"], "exclude": ["node_modules", ".expo"] }',
+      ],
+    ])(`should stop when tsconfig.json %s`, async (_state, mode, tsConfig) => {
+      const projectRoot = await setupTypedRoutesProjectAsync();
+      await writeFileAsync(projectRoot, 'tsconfig.json', tsConfig);
 
-      const result = await typecheckAsync(projectRoot);
+      const result = await typecheckAsync(projectRoot, { STUB_TSC_MODE: mode });
+
+      expect(result.exitCode).toBe(1);
+      expect(JSON.parse(result.stdout).error).toMatchObject({
+        code: 'TYPECHECK_TYPES_NOT_INCLUDED',
+        suggestedCommand: 'npx @expo/agent-cli customize tsconfig.json',
+      });
+    });
+
+    it.each([
+      ['TS5083', '{ "extends": "./no-such-file.json" }'],
+      ['TS5024', '{ "include": ".expo/types" }'],
+    ])(`should not hide %s, an error in tsconfig.json`, async (code, tsConfig) => {
+      const projectRoot = await setupTypedRoutesProjectAsync();
+      await writeFileAsync(projectRoot, 'tsconfig.json', tsConfig);
+
+      const result = await typecheckAsync(projectRoot, { STUB_TSC_MODE: 'routes' });
 
       expect(result.exitCode).toBe(20);
-      expect(readProjectFile(projectRoot, ROUTE_TYPES)).toBeNull();
+      expect(JSON.parse(result.stdout).errors).toMatchObject([{ code }]);
+    });
+
+    it(`should be generated when tsconfig.json inherits the entry`, async () => {
+      const projectRoot = await setupTypedRoutesProjectAsync();
+      await writeFileAsync(projectRoot, 'tsconfig.json', '{ "extends": "./config/base.json" }');
+      await writeFileAsync(
+        projectRoot,
+        'config/base.json',
+        '{ "include": ["${configDir}/**/*.tsx", "${configDir}/.expo/**/*.ts"] }'
+      );
+
+      const result = await typecheckAsync(projectRoot, { STUB_TSC_MODE: 'routes' });
+
+      expect(result.exitCode).toBe(0);
+    });
+
+    it(`should need no entry in tsconfig.json when the app config throws`, async () => {
+      const projectRoot = await setupTypedRoutesProjectAsync({ include: ['**/*.tsx'] });
+
+      const result = await typecheckAsync(projectRoot, { STUB_EXPO_EXIT_CODE: '1' });
+
+      expect(result.exitCode).toBe(20);
     });
 
     // The compiler reads the file while it is there, and then rejects a link to a new route.
     it(`should be removed when typed routes are off`, async () => {
       const projectRoot = await setupTypedRoutesProjectAsync({ typedRoutes: false });
-      await fs.promises.mkdir(path.join(projectRoot, '.expo', 'types'), { recursive: true });
-      await fs.promises.writeFile(path.join(projectRoot, ROUTE_TYPES), '// index.tsx');
+      await writeFileAsync(projectRoot, ROUTE_TYPES, '// index.tsx');
 
       const result = await typecheckAsync(projectRoot);
 
@@ -225,7 +303,7 @@ describe('@expo/agent-cli typecheck', () => {
       await fs.promises.writeFile(path.join(root, 'package.json'), '{"workspaces":["*"]}');
       await fs.promises.writeFile(
         path.join(root, 'tsconfig.json'),
-        JSON.stringify({ include: ['.expo/types/**/*.ts', `${app}/.expo/types/**/*.ts`] })
+        JSON.stringify({ include: ['**/*.tsx', '.expo/types', `${app}/.expo/types/**/*.ts`] })
       );
       await installStubBinAsync(
         path.join(root, 'node_modules', '.bin'),
@@ -241,35 +319,30 @@ describe('@expo/agent-cli typecheck', () => {
     });
 
     // The project's own Expo CLI reads the config, with the variables that the caller has.
-    it.each([
-      ['has a comment in app.json', 'app.json', (appJson: string) => `// A comment\n${appJson}`],
-      [
-        'turns typed routes off in CI',
+    it(`should be generated from the evaluated app config`, async () => {
+      const projectRoot = await setupTypedRoutesProjectAsync({ typedRoutes: false });
+      await writeFileAsync(projectRoot, 'src/screens/home.tsx', '');
+      await writeFileAsync(
+        projectRoot,
         'app.config.js',
-        () =>
-          'module.exports = ({ config }) => ({ ...config, experiments: { typedRoutes: !process.env.CI } });',
-      ],
-      [
-        'has an absolute route root',
-        'app.config.js',
-        () =>
-          'module.exports = ({ config }) => ({ ...config, extra: { router: { root: `${__dirname}/src/app` } } });',
-      ],
-    ])(`should be generated when the app config %s`, async (_state, file, contents) => {
-      const projectRoot = await setupTypedRoutesProjectAsync();
-      const appJson = readProjectFile(projectRoot, 'app.json')!;
-      await fs.promises.writeFile(path.join(projectRoot, file), contents(appJson));
+        `module.exports = ({ config }) => ({
+          ...config,
+          experiments: { typedRoutes: !process.env.CI },
+          extra: { router: { root: __dirname + '/src/screens' } },
+        });`
+      );
 
-      const result = await typecheckAsync(projectRoot, { STUB_TSC_MODE: 'routes', CI: '' });
+      const result = await typecheckAsync(projectRoot, { CI: '' });
 
-      expect(result.exitCode).toBe(0);
+      expect(result.exitCode).toBe(20);
+      expect(readProjectFile(projectRoot, ROUTE_TYPES)).toBe('// home.tsx');
     });
 
     // In each of these states, the Expo CLI edits the file of the project that it runs in.
     it.each([
       ['.gitignore', 'node_modules/\n'],
       ['expo-env.d.ts', '/// <reference types="expo/types" />\n'],
-      ['tsconfig.json', '{\n  // "include": [".expo/types/**/*.ts", "expo-env.d.ts"]\n}'],
+      ['tsconfig.json', '{\n  // A comment\n  "include": ["**/*.tsx", ".expo/types/**/*.ts"]\n}'],
     ])(`should be generated with no write to %s`, async (file, contents) => {
       const projectRoot = await setupTypedRoutesProjectAsync();
       const filePath = path.join(projectRoot, file);
@@ -281,6 +354,10 @@ describe('@expo/agent-cli typecheck', () => {
       expect(result.exitCode).toBe(0);
       expect(readProjectFile(projectRoot, file)).toBe(contents);
       expect(fs.statSync(filePath).mtimeMs).toBe(mtimeMs);
+      expect(fs.readdirSync(path.join(projectRoot, '.expo')).sort()).toEqual([
+        'README.md',
+        'types',
+      ]);
     });
 
     it.each([
@@ -303,6 +380,9 @@ describe('@expo/agent-cli typecheck', () => {
       if (state === 'the project folder cannot be written') {
         // A file with that name fails on each platform, and for each user.
         await fs.promises.writeFile(path.join(projectRoot, '.expo'), '');
+      } else {
+        // Old types are not an answer.
+        await writeFileAsync(projectRoot, ROUTE_TYPES, '// index.tsx');
       }
 
       const result = await typecheckAsync(projectRoot, env);
@@ -314,12 +394,7 @@ describe('@expo/agent-cli typecheck', () => {
       expect(invocations(projectRoot)).toEqual([]);
 
       // The suggested command checks the code without the generated types.
-      const suggested = spawnSync(error.suggestedCommand, {
-        cwd: projectRoot,
-        shell: process.platform === 'win32' ? 'powershell.exe' : true,
-        encoding: 'utf8',
-      });
-      expect(suggested.stdout).toContain('src/app/notes.tsx(66,22): error TS2339');
+      expect(runInShell(error.suggestedCommand, projectRoot)).toContain('src/app/notes.tsx(66,22)');
     });
 
     // Without a local `expo`, the package runner would download one of another version. Without the
@@ -359,20 +434,23 @@ describe('@expo/agent-cli typecheck', () => {
 
   // Both children can exit 0 after a signal, and a check that did not finish is not a pass.
   it.skipIf(process.platform === 'win32').each([
-    ['the Expo CLI', { STUB_EXPO_DELAY_MS: '20000' }, readStubExpoInvocations],
-    ['the compiler', { STUB_TSC_MODE: 'slow' }, invocations],
-  ])(`should stop on Ctrl-C while %s runs`, async (_child, env, started) => {
-    const projectRoot = await setupTypedRoutesProjectAsync();
-    const child = spawnAgentCli(projectRoot, ['typecheck', '--json'], { env });
-    const output = collectOutput(child);
-    const exited = waitForExitAsync(child, output);
+    ['SIGINT', 130, 'the Expo CLI', { STUB_EXPO_DELAY_MS: '20000' }, readStubExpoInvocations],
+    ['SIGTERM', 143, 'the compiler', { STUB_TSC_MODE: 'slow' }, invocations],
+  ] as const)(
+    `should stop on %s with %i while %s runs`,
+    async (signal, code, _child, env, started) => {
+      const projectRoot = await setupTypedRoutesProjectAsync();
+      const child = spawnAgentCli(projectRoot, ['typecheck', '--json'], { env });
+      const output = collectOutput(child);
+      const exited = waitForExitAsync(child, output);
 
-    expect(await waitForAsync(() => started(projectRoot).length > 0, 10000)).toBe(true);
-    child.kill('SIGINT');
+      expect(await waitForAsync(() => started(projectRoot).length > 0, 10000)).toBe(true);
+      child.kill(signal);
 
-    expect((await exited).exitCode).toBe(130);
-    expect(JSON.parse(output.stdout).error.code).toBe('TYPECHECK_INTERRUPTED');
-  });
+      expect((await exited).exitCode).toBe(code);
+      expect(JSON.parse(output.stdout).error.code).toBe('TYPECHECK_INTERRUPTED');
+    }
+  );
 
   // `--pretty` is a compiler option as well as a flag, so a project can print the other form
   // whatever this CLI asks for. A parser that only knew one would report "no errors" for it.
@@ -396,20 +474,32 @@ describe('@expo/agent-cli typecheck', () => {
     });
   });
 
-  // A gate that went red for the absence of TypeScript would be red for every JavaScript project
-  // forever, and a red that is not about the code is a red nobody can act on.
-  it(`should exit 0 and check nothing in a project without TypeScript`, async () => {
-    const projectRoot = await setupFixtureAsync('go-app');
+  // Exit 0, because a gate that is red for each JavaScript project says nothing about the code. With
+  // no `expo` in node_modules, `customize` creates no file and exits 0.
+  it.each([
+    ['installed', ''],
+    ['not installed', 'run "npx @expo/agent-cli install", then '],
+  ])(
+    `should exit 0 and name the missing tsconfig.json when the dependencies are %s`,
+    async (state, installFirst) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      await writeFileAsync(projectRoot, 'src/build/screen.tsx', 'export {};\n');
+      if (state === 'not installed') {
+        await fs.promises.rm(path.join(projectRoot, 'node_modules', 'expo'), { recursive: true });
+      }
 
-    const result = await executeAgentCliAsync(projectRoot, ['typecheck', '--json']);
+      const result = await executeAgentCliAsync(projectRoot, ['typecheck', '--json']);
 
-    expect(result.exitCode).toBe(0);
-    const payload = JSON.parse(result.stdout);
-    expect(payload.checked).toBe(false);
-    expect(payload.reason).toContain('no TypeScript in it');
-    expect(payload.errors).toEqual([]);
-    expect(payload.followups.map((followup: any) => followup.id)).toEqual(['typecheck-not-run']);
-  });
+      expect(result.exitCode).toBe(0);
+      const payload = JSON.parse(result.stdout);
+      expect(payload).toMatchObject({
+        checked: false,
+        reason: `this project has no tsconfig.json, so the compiler has no set of files to check. To type-check it, ${installFirst}create one with "npx @expo/agent-cli customize tsconfig.json"`,
+        errors: [],
+      });
+      expect(payload.followups.map((followup: any) => followup.id)).toEqual(['typecheck-not-run']);
+    }
+  );
 
   // @ref llp/0010-agent-conventions.rfc.md §The fourth: `typecheck` — the state between the two
   // above. A `tsconfig.json` with no compiler behind it is a broken setup, and reporting it as
@@ -426,8 +516,6 @@ describe('@expo/agent-cli typecheck', () => {
     const { error } = JSON.parse(result.stdout);
     expect(error.code).toBe('TYPECHECK_CLI_MISSING');
     expect(error.suggestedCommand).toBe('npx @expo/agent-cli install typescript --dev');
-    // The two reasons must not read the same: that is the whole finding.
-    expect(error.message).not.toContain('nothing to type-check');
   });
 
   // @ref llp/0010-agent-conventions.rfc.md §The fourth: `typecheck`
@@ -450,16 +538,15 @@ describe('@expo/agent-cli typecheck', () => {
   // A compiler that failed without reporting a diagnostic has not answered the question, so it is
   // the tool failing and not a verdict on the code — exit 1, with the envelope.
   it(`should exit 1 when the compiler failed without reporting anything`, async () => {
-    const projectRoot = await setupTypeScriptProjectAsync();
+    const projectRoot = await setupTypeScriptProjectAsync('a folder');
 
-    const result = await executeAgentCliAsync(projectRoot, ['typecheck', '--json'], {
-      reject: false,
-      env: { STUB_TSC_MODE: 'unreadable' },
-    });
+    const result = await typecheckAsync(projectRoot, { STUB_TSC_MODE: 'unreadable' });
 
     expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout).error).toMatchObject({ code: 'TYPECHECK_FAILED' });
+    const { error } = JSON.parse(result.stdout);
+    expect(error.code).toBe('TYPECHECK_FAILED');
     expect(result.stderr).toContain('Killed: 9');
+    expect(runInShell(error.suggestedCommand, projectRoot)).toContain('src/app/notes.tsx(66,22)');
   });
 
   it(`should print the human report as labelled lines`, async () => {

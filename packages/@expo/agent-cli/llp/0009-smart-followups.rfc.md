@@ -45,7 +45,7 @@ Three places:
 
 Deliberately not added: the broken-bundle ladder, whose single rung names the file the bundler stopped in. Type-checking a file that does not parse reports the same failure plus noise.
 
-`typecheck`'s own ladder: a clean run offers `smoke` and then `runtime:errors --fail-on-error`. A failing one offers only itself. A run that checked nothing (a project with no TypeScript) offers `smoke`, because "nothing was checked" must not read as "everything passed".
+`typecheck`'s own ladder: a clean run offers `smoke` and then `runtime:errors --fail-on-error`. A failing one offers only itself. A run that checked nothing (a project with no `tsconfig.json`) offers `smoke`, because "nothing was checked" must not read as "everything passed".
 
 ## Device-aware ladders
 
