@@ -210,14 +210,12 @@ declare module '2g' {
       /** Whether this run called EAS for at least one platform. */
       easBuildsAsked: boolean;
       /**
-       * Where the project fingerprint came from: `computed` or `cache`.
+       * Where the project fingerprint came from: `computed`, or null with no fingerprint tool.
        *
        * @ref llp/0023-fingerprint-caching.rfc.md §The report says where the answer came from
-       * A cached hash is not a measurement of the project now, so the stream says which it was
-       * rather than leaving a consumer to assume (llp/0021).
        */
       fingerprintSource: string | null;
-      /** How many pinned files a cached hash was revalidated against. Null when it was computed. */
+      /** Always null. Kept for a reader of the event. */
       fingerprintRevalidatedAgainst: number | null;
       /**
        * What the change since the last recorded build costs, per platform.

@@ -7,7 +7,6 @@ import http from 'node:http';
 import path from 'node:path';
 
 import {
-  clearStubFingerprintInvocations,
   collectOutput,
   executeAgentCliAsync,
   hostPath,
@@ -17,7 +16,6 @@ import {
   pathEnvVars,
   readDevLockAsync,
   readStubExpoInvocations,
-  readStubFingerprintInvocations,
   setupFixtureAsync,
   spawnAgentCli,
   waitForAsync,
@@ -454,44 +452,6 @@ describe('@expo/agent-cli dev', () => {
       });
     });
 
-    // @ref llp/0023-fingerprint-caching.rfc.md §What invalidates an answer — a prebuild creates
-    // `ios/`, which no pinned file of the cache stamps, so the cache goes after every step that ran.
-    it.each([
-      ['forgets the fingerprint cache after its steps ran', '0', false],
-      ['keeps the fingerprint cache when a step failed', '3', true],
-    ])('%s', async (_case, exitCode, kept) => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local'], {
-        env: { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_EXIT_CODE: exitCode },
-        reject: false,
-      });
-
-      expect(fs.existsSync(path.join(projectRoot, '.expo', 'agent-cli-fingerprint.json'))).toBe(
-        kept
-      );
-    });
-
-    // @ref llp/0023-fingerprint-caching.rfc.md — a cache hit and a measurement print the same
-    // hash, so the stub's spawn count is the proof.
-    it.each([
-      ['reads the fingerprint cache that the plan before it wrote', [], 0],
-      [
-        'measures the fingerprint again under --no-fingerprint-cache',
-        ['--no-fingerprint-cache'],
-        1,
-      ],
-    ])('%s', async (_case, flags, spawns) => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      const plan = ['dev', '--plan', '--ios', '--local', '--json'];
-      await executeAgentCliAsync(projectRoot, plan);
-      expect(readStubFingerprintInvocations(projectRoot)).toHaveLength(1);
-      clearStubFingerprintInvocations(projectRoot);
-
-      await executeAgentCliAsync(projectRoot, [...plan, ...flags]);
-
-      expect(readStubFingerprintInvocations(projectRoot)).toHaveLength(spawns);
-    });
-
     it('runs only the dev server when the recorded build still matches', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
       const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local']);
@@ -641,6 +601,48 @@ describe('@expo/agent-cli dev', () => {
       }
       expect(plan.steps.map((step: { argv: string[] }) => step.argv)).toEqual(steps);
     });
+
+    // @ref llp/0023-fingerprint-caching.rfc.md §The decision. The `status` before the edit is the
+    // part that matters: no answer of an earlier command may hide the edit.
+    it.each([
+      ['ios', 'Podfile'],
+      ['android', 'build.gradle'],
+    ] as const)(
+      'builds again after an edit in a checked-in %s/, right after a status that said fresh',
+      async (platform, file) => {
+        const projectRoot = await setupAsync('dev-client-fresh-app');
+        const nativeFile = path.join(projectRoot, platform, file);
+        await fs.promises.mkdir(path.dirname(nativeFile), { recursive: true });
+        await fs.promises.writeFile(nativeFile, '// before\n');
+        await executeAgentCliAsync(projectRoot, ['dev', `--${platform}`, '--local'], {
+          env: HASH_FROM_PROJECT,
+        });
+        const localState = async () => {
+          const { stdout } = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+            env: HASH_FROM_PROJECT,
+          });
+          return JSON.parse(stdout).freshness.platforms.find(
+            (entry: { platform: string; backend: string }) =>
+              entry.platform === platform && entry.backend === 'local'
+          ).state;
+        };
+        expect(await localState()).toBe('fresh');
+
+        await fs.promises.writeFile(nativeFile, '// after an edit\n');
+
+        expect(await localState()).toBe('stale');
+        const { stdout } = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', '--plan', `--${platform}`, '--local', '--json'],
+          { env: HASH_FROM_PROJECT }
+        );
+        expect(JSON.parse(stdout).steps[0].argv).toEqual([
+          'expo',
+          `run:${platform}`,
+          '--no-bundler',
+        ]);
+      }
+    );
   });
 
   // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope, §Needs-human protocol

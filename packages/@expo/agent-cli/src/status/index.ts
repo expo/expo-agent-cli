@@ -19,7 +19,7 @@ export const statusHelp: CommandHelp = {
     `--device-timeout <secs>   Seconds a phone gets to answer (default: 15)`,
     `--dev-server-url <url>    Dev server to probe (default: the project's own, then 8081-8085)`,
     `--no-followups            Leave the suggested follow-up commands out of the report`,
-    `--no-fingerprint-cache    Ignore the records under .expo and compute everything again`,
+    `--no-fingerprint-cache    Ask EAS again instead of reading its last answer under .expo`,
     `-h, --help                Usage info`,
   ],
   examples: [
@@ -71,9 +71,9 @@ export const statusHelp: CommandHelp = {
     `Reports the change since the last build this CLI made, the sources that moved, whether an`,
     `update can ship over the air, whether EAS has a build of this fingerprint, and what the app on`,
     `a device was built from (debug builds, SDK 58+).`,
-    `Answers are cached under .expo: fingerprints and app.config.js for ten minutes, an EAS "none"`,
-    `for five, a found EAS build until the fingerprint changes. Nothing looks inside ios/ or`,
-    `android/, so the expiry is what covers a native edit.`,
+    `Each run measures the fingerprint again, and a checked-in ios/ or android/ is part of it. Only`,
+    `the answer of EAS is kept under .expo: a found build until the fingerprint changes, a "none"`,
+    `for five minutes.`,
   ],
 };
 
@@ -128,9 +128,7 @@ export const agentCliStatus: Command = async (argv) => {
       device,
       installedTimeoutMs,
       followups: !args['--no-followups'],
-      // Undefined rather than `true` when the flag is absent, so `AGENT_CLI_NO_FINGERPRINT_CACHE`
-      // still decides: a flag that was not passed states nothing.
-      fingerprintCache: args['--no-fingerprint-cache'] ? false : undefined,
+      fingerprintCache: !args['--no-fingerprint-cache'],
     });
   })();
 };

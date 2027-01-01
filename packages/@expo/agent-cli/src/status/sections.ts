@@ -168,14 +168,7 @@ export function buildFreshnessStatus(
   return error ? { hash, error, ...rest } : { hash, ...rest };
 }
 
-/**
- * Where the probe's hash came from, in the shape the report carries.
- *
- * @ref llp/0023-fingerprint-caching.rfc.md §The report says where the answer came from
- * Read off the fingerprint result rather than inferred from the flags: whether a cache answered is
- * something only the call that asked knows, and a report that guessed would sometimes claim a
- * measurement it did not take (llp/0021).
- */
+/** Where the probe's hash came from, in the shape the report carries. */
 export function fingerprintHashSource(
   fingerprint: Pick<
     FingerprintResult,

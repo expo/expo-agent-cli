@@ -46,7 +46,7 @@ export interface PlatformCheck {
   device: InstalledAppDevice | null;
   installedHash: string | null;
   currentHash: string | null;
-  /** Where the project hash came from: `computed`, `cache`, or null when there is none. */
+  /** `computed`, or null when nothing measured the project. */
   fingerprintSource: 'computed' | 'cache' | null;
   /** Booted iOS simulators this worktree did not bind, when no device answered. */
   unboundSimulators?: string[];

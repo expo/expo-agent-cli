@@ -367,7 +367,7 @@ stub tier. Every one of them was in the half of the work the stub could not doub
 - **F134** — `install expo-haptics` answered `impact: "native-module"` and "Only JavaScript
   changed" in one object. The reload rung now says which of the two reasons applies.
 
-Two things this suite found that are **not** defects and are worth knowing:
+One thing this suite found that is **not** a defect and is worth knowing:
 
 - **No published Expo module ships `skills/*/SKILL.md`.** Ten were probed in wave 31, six installed
   in a real scaffold and four straight off the registry, and none does. So the co-located skills of
@@ -375,9 +375,6 @@ Two things this suite found that are **not** defects and are worth knowing:
   then writes a `SKILL.md` into its own scratch `node_modules` the way a module author would, which
   is the only way to exercise the discovery for real. If a module starts shipping one, the first
   test in the `skills` block is what goes red.
-- **`install` does not drop the fingerprint record, and does not need to.** `@expo/agent-cli dev` clears it
-  after every plan step. `install` does not, and the next `status` misses the key anyway because
-  `package.json` and the lockfile are pinned sentinels. Asserted rather than assumed.
 
 `live-android` arrived with seven of its own, six fixed in the same wave and one left open:
 

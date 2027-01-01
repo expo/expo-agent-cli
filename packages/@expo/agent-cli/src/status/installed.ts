@@ -5,8 +5,11 @@ import { describeUnboundSimulators } from '../installedApp/describeUnbound';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { InspectState } from '../deviceBinding/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
+import { readFingerprintEmbedSupport } from '../installedApp/embedSupport';
 import { checkInstalledAppAsync, type PlatformCheck } from '../installedApp/installedAppAsync';
 import { hostPlatforms, type InstalledAppPlatform } from '../installedApp/options';
+import { generateFingerprintAsync } from '../project/fingerprint';
+import { readConfiguredAppId } from '../runtime/appId';
 import type { InstalledPlatformStatus, InstalledStatus } from './types';
 
 export interface InstalledStatusOptions {
@@ -20,6 +23,23 @@ export interface InstalledStatusOptions {
   timeoutMs?: number;
   /** Overrides the host platform detection, for tests. */
   hostPlatform?: string;
+}
+
+/**
+ * Measure the project fingerprints that {@link readInstalledStatusAsync} compares with the devices,
+ * before its time limit starts. The check answers for the other platforms without a fingerprint: no
+ * build embeds one, or the project names no app id.
+ */
+export async function measureInstalledFingerprintsAsync(
+  projectRoot: string,
+  { cache }: { cache?: boolean }
+): Promise<void> {
+  if (!readFingerprintEmbedSupport(projectRoot).supported) return;
+  await Promise.all(
+    hostPlatforms()
+      .filter((platform) => readConfiguredAppId(projectRoot, platform) != null)
+      .map((platform) => generateFingerprintAsync(projectRoot, { platform, cache }))
+  );
 }
 
 /**

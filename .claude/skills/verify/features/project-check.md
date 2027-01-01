@@ -33,7 +33,7 @@ Preconditions:
 
 ## Gotchas
 
-- `status` caches under `APP/.expo`: fingerprints for ten minutes. Pass `--no-fingerprint-cache` when the proof is about a fingerprint that moved.
+- `status` keeps the EAS answer under `APP/.expo`. Pass `--no-fingerprint-cache` when the proof needs a new answer from EAS. Each run measures the fingerprint again.
 - `status` always exits 0 without `--assert`. Assert on the report, not on the exit code.
 - While the dev server ran right after a first build, `status` reported `installed   rebuild required` and `freshness … local stale`, on iOS and on Android. After `dev:stop`, `dev --ios --plan` reported `dev-client-fresh`. The cause is not known. Do not use the `installed` line as proof of a build without a second read.
 - The `auth` line shows the EAS login of the machine. Do not put it in a report.

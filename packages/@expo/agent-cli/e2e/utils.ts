@@ -366,21 +366,18 @@ export type StubFingerprintInvocation = {
 };
 
 /**
- * Read every invocation of the stub `fingerprint` bin recorded for a project.
+ * What each run of the stub `fingerprint` bin measured, sorted: `all`, or its `--platform`.
  *
- * @ref llp/0023-fingerprint-caching.rfc.md §Proof
- * The only way to observe the caching from outside: a memo hit, a cache hit and a recomputation all
- * print the same hash, and differ only in how many subprocesses were spawned.
+ * @ref llp/0023-fingerprint-caching.rfc.md §The contracts
+ * The only way to count the measurements of one command: a joined run prints the same hash as a
+ * second one, and differs only in how many subprocesses were spawned.
  */
-export function readStubFingerprintInvocations(projectRoot: string): StubFingerprintInvocation[] {
-  return readJsonLines<StubFingerprintInvocation>(
-    path.join(projectRoot, STUB_FINGERPRINT_LOG_NAME)
-  );
-}
-
-/** Forget every invocation recorded so far, so the next command's count starts at zero. */
-export function clearStubFingerprintInvocations(projectRoot: string): void {
-  fs.rmSync(path.join(projectRoot, STUB_FINGERPRINT_LOG_NAME), { force: true });
+export function readStubFingerprintPlatforms(projectRoot: string): string[] {
+  return readJsonLines<StubFingerprintInvocation>(path.join(projectRoot, STUB_FINGERPRINT_LOG_NAME))
+    .map(({ args }) =>
+      args.includes('--platform') ? args[args.indexOf('--platform') + 1]! : 'all'
+    )
+    .sort();
 }
 
 export type ExecuteResult = {

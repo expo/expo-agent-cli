@@ -69,7 +69,7 @@ export function describeNativeCode(signals: PackageNativeSignals): string[] {
 }
 
 /** Autolinking's default local-modules directory (`expo.autolinking.nativeModulesDir`). */
-export const LOCAL_MODULES_DIR = 'modules';
+const LOCAL_MODULES_DIR = 'modules';
 
 /**
  * Native projects **checked into the repository**, i.e. bare rather than CNG.

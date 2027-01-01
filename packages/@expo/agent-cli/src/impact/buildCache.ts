@@ -32,10 +32,6 @@ export const BUILD_CACHE_TIMEOUT_MS = 20_000;
 
 /**
  * What a timeout adds to its reason when the invocation may need to download the CLI.
- *
- * Exported because the two timeouts a lookup can hit are in different modules — this one's, and the
- * per-platform deadline `status` wraps it in (`src/status/easBuilds.ts`) — and a reader should not
- * be told two different things about the same minute.
  */
 export function runnerDownloadNote(easCli: EasCli | null): string {
   if (!mayDownloadEasCli(easCli)) {

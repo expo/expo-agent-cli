@@ -63,7 +63,7 @@ export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
   lookUpEasBuild?: (projectRoot: string, platform: NativePlatform) => Promise<PlanEasBuild | null>;
   /** Injected for tests: whether `eas.json` has the simulator dev-client profile. */
   hasSimulatorProfile?: (projectRoot: string) => boolean;
-  /** Whether the per-platform fingerprint the EAS lookup needs may come from the `.expo` record. */
+  /** `false` for `--no-fingerprint-cache`, which has no effect on a fingerprint (llp/0023). */
   fingerprintCache?: boolean;
 }
 

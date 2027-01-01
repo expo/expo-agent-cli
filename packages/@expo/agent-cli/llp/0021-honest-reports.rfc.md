@@ -59,7 +59,7 @@ A generated `expo-env.d.ts` failing `typecheck` is rule 6. The report names the 
 
 `status` freshness vs an EAS build for the same hash is rule 7. Local and cloud are two answers ([[0011-impact-and-freshness]]).
 
-A cached fingerprint reported as a live measurement is rules 2 and 10. [[0023-fingerprint-caching]] requires the report to say which check ran and how old the hash is.
+A fingerprint of an earlier run reported as a live measurement is rules 2 and 10. [[0023-fingerprint-caching]] keeps no fingerprint after the process that measured it.
 
 Skills sync that could not link a name and omitted it from `--json` is rule 13. The payload has a `skipped` list.
 

@@ -80,10 +80,8 @@ export async function resolvePackageRootAsync(
 /**
  * {@link resolvePackageRootAsync}, for the callers that cannot await.
  *
- * The same walk and the same rules; the spelling differs because the fingerprint cache resolves a
- * version on the path that decides whether to spawn at all, beside a `resolveFingerprintCli` that
- * is synchronous for the same reason. One `statSync` per ancestor, which is what the async twin
- * costs too.
+ * The same walk and the same rules. One `statSync` per ancestor, which is what the async twin costs
+ * too.
  */
 export function resolvePackageRootSync(projectRoot: string, packageName: string): string | null {
   for (let dir = projectRoot; ; dir = path.dirname(dir)) {

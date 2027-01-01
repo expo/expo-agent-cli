@@ -22,7 +22,6 @@ export const devRunHelp: CommandHelp = {
     `--no-open           Skip opening the app on a device; open it yourself with navigate`,
     `--no-agent-skills   Skip linking agent skills from installed packages`,
     `--no-followups      Skip the "Suggested next:" section of suggested follow-up commands`,
-    `--no-fingerprint-cache   Hash the project again rather than revalidating the cached hash`,
     `-h, --help          Usage info`,
   ],
   examples: [
