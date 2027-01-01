@@ -12,7 +12,7 @@
 
 `status` and `dev` compare the fingerprint of the project with the fingerprint of a build. The answer decides if the app needs a native build. A hash from an earlier run that is no longer true makes `status` say `fresh`, and `dev` opens an app without the native edit.
 
-A fingerprint costs 0.4 to 1.6 seconds. One `status` needs up to three: the project, iOS and Android.
+A fingerprint costs 0.3 to 1.3 seconds. One `status` needs up to three: the project, iOS and Android.
 
 ## The decision
 
@@ -35,9 +35,9 @@ The cost of the decision, as the median `status --json` on an Apple M5 Pro with 
 
 | Project                                       | `status` | Saved by a record |
 | --------------------------------------------- | -------- | ----------------- |
-| SDK 59, no native directories                 | 1.1 s    | 0.8 s             |
-| SDK 59, `ios/` and `android/`                 | 1.5 s    | 1.2 s             |
-| SDK 59, the same with 88 more native packages | 1.5 s    | 1.3 s             |
+| SDK 59, no native directories                 | 1.3 s    | 1.0 s             |
+| SDK 59, `ios/` and `android/`                 | 1.8 s    | 1.6 s             |
+| SDK 59, the same with 88 more native packages | 2.3 s    | 1.9 s             |
 
 One or two seconds is less than the cost of one wrong `fresh`. The place to make it faster is `@expo/fingerprint`: one run that returns the hash of each platform replaces three.
 
