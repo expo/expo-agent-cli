@@ -12,7 +12,8 @@ import path from 'path';
 import { readDevRunAsync, readDevServerLockAsync } from '../devLock';
 import { childStartsSessionSync } from '../dev/detachEasProgress';
 import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
-import { probedPhase } from '../dev/runPhase';
+import { runLogFileSync } from '../dev/logFile';
+import { unansweredPhase } from '../dev/runPhase';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
 import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
 import { cloudStopCommand } from '../deviceBinding/cleanup';
@@ -375,8 +376,8 @@ export async function collectStatusReportAsync(
   if ('value' in devServer) {
     report.devServer = devServer.value;
     if (ownLock && !devServer.value.running && options.devServerUrl == null) {
-      const { pid, url } = ownLock;
-      report.devServer.run = { phase: probedPhase(ownLock, false), pid, url };
+      const { pid, url, phase } = ownLock;
+      report.devServer.run = { phase: unansweredPhase(phase), pid, url };
     }
   } else {
     errors.devServer = devServer.error;
@@ -500,6 +501,7 @@ export async function collectStatusReportAsync(
           childStartsSessionSync(projectRoot, lock, lockPlatform),
         unreadableBindingFile: (bindingPlatform) =>
           unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
+        runHasLog: (pid) => runLogFileSync(projectRoot, pid) != null,
       },
     };
   } else {

@@ -14,7 +14,7 @@ export interface LockPort {
 }
 
 /** A state in which the lock names the run's dev server. */
-export type ServerRunState = LockPort &
+type ServerRunState = LockPort &
   (
     | { phase: 'building'; easOpen: EasOpen; sharedBuildWaiting?: boolean }
     | { phase: 'serving'; easOpen: EasOpen }

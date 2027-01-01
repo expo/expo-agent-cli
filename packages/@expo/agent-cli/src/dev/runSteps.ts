@@ -3,6 +3,7 @@
 import os from 'node:os';
 
 import type { RunLock } from '../devLock';
+import { rerunDevCommand } from '../plan/rerun';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
 import type { DevOptions } from './resolveOptions';
@@ -35,16 +36,20 @@ export async function withRunAsync<T>(
   run: (steps: RunSteps) => Promise<T>
 ): Promise<T> {
   await takeRunLockForPlanAsync(lock, projectRoot, plan, options);
-  return await withSignalsAsync(run);
+  const rerun = rerunDevCommand(options.platform, options.callerArgv, { preserveRunMode: true });
+  return await withSignalsAsync(run, rerun);
 }
 
-async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promise<T> {
+async function withSignalsAsync<T>(
+  run: (steps: RunSteps) => Promise<T>,
+  rerun: string
+): Promise<T> {
   let signal: NodeJS.Signals | null = null;
   let running = 0;
   const abort = new AbortController();
   const onSignal = (received: NodeJS.Signals) => {
     signal ??= received;
-    abort.abort(interruptedError(signal));
+    abort.abort(interruptedError(signal, rerun));
     // A running step ends first, and the run stops after it. Between steps nothing runs to wait
     // for: end now, as Node does without a listener.
     if (running === 0) process.exit(128 + os.constants.signals[received]);
@@ -62,7 +67,7 @@ async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promis
       return signal != null;
     },
     assertNotInterrupted() {
-      if (signal) throw interruptedError(signal);
+      if (signal) throw interruptedError(signal, rerun);
     },
   };
   process.on('SIGINT', onSignal);
@@ -78,11 +83,15 @@ async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promis
 /** The code of a run that a signal ended during a step. */
 export const DEV_INTERRUPTED = 'DEV_INTERRUPTED';
 
-function interruptedError(signal: NodeJS.Signals): CommandError {
+function interruptedError(signal: NodeJS.Signals, rerun: string): CommandError {
   const error = new CommandError(
     DEV_INTERRUPTED,
-    `The dev run stopped on ${signal}. The step it reached ended, and no later step ran. An EAS build that was already submitted keeps running on EAS; "eas build:cancel" ends it.`
+    [
+      `The dev run stopped on ${signal}. The step it reached ended, and no later step ran. An EAS build that was already submitted keeps running on EAS; "eas build:cancel" ends it.`,
+      `How: run "${rerun}" to start again.`,
+    ].join('\n')
   );
+  error.suggestedCommand = rerun;
   error.exitCode = 128 + os.constants.signals[signal];
   return error;
 }

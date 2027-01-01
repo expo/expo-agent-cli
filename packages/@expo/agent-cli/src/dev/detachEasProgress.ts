@@ -107,7 +107,7 @@ export async function waitForEasSessionAsync(
       since,
       knownId: openFinished ? knownId : null,
     });
-    return { id, openFinished, open: own?.apps.find((app) => app.platform === platform)?.open };
+    return { id, openFinished, open: own?.app?.open };
   };
   const first = boundSessionIdSync(projectRoot, platform, { since, knownId: null });
   if (first) return first;

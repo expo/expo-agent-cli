@@ -195,7 +195,7 @@ export function releaseOwnLogSync(projectRoot: string, ownLog: string): void {
   }
 }
 
-export interface DetachedLogRead {
+interface DetachedLogRead {
   logFile: string;
   /** ANSI stripped, oldest first. */
   lines: string[];

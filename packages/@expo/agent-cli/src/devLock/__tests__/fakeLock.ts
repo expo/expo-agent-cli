@@ -7,7 +7,7 @@ const RUN = {
   easPlatform: null,
   localOpenPlatform: null,
   easOpenFinished: false,
-  apps: [],
+  app: null,
 };
 
 /** A dev-server lock as a run writes it; a test names only the fields it is about. */

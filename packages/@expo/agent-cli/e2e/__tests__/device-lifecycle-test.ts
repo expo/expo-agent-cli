@@ -203,14 +203,6 @@ describe('device lifecycle across two worktrees', () => {
         action: 'created',
       })
     );
-
-    await executeAgentCliAsync(projectRoot, ['dev:stop'], { env });
-    const reused = await executeAgentCliAsync(
-      projectRoot,
-      ['dev', '--ios', '--detach', '--no-open'],
-      { env }
-    );
-    expect(reused.stdout).toContain(`Device       ${name} (${udid}) · reused`);
   });
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Reap

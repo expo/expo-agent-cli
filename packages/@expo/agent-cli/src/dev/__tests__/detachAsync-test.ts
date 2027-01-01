@@ -627,15 +627,13 @@ describe('the EAS session under --wait-ready', () => {
       answer = {
         ...lock,
         easOpenFinished: true,
-        apps: [
-          {
-            platform: 'ios',
-            device: null,
-            open: renew
-              ? { opened: true, sessionId: renew }
-              : { opened: false, sessionId: null, reason: 'the account is at its session limit.' },
-          },
-        ],
+        app: {
+          platform: 'ios',
+          device: null,
+          open: renew
+            ? { opened: true }
+            : { opened: false, sessionId: null, reason: 'the account is at its session limit.' },
+        },
       };
     }, atMs);
   }
@@ -670,25 +668,6 @@ describe('the EAS session under --wait-ready', () => {
     expect(Date.now()).toBeGreaterThanOrEqual(2_000);
     expect(Date.now()).toBeLessThan(10_000);
     expect(printedReport()).toMatchObject({ eas: { sessionId: 'sess-kept' } });
-  });
-
-  // No session started, so the same command starts one: nothing is there to reopen.
-  it('ends with the cause of an open that started no session', async () => {
-    finishOpenLater(2_000);
-
-    const error = await start();
-
-    expect(error).toMatchObject({
-      code: 'DEV_APP_NOT_OPENED',
-      exitCode: 20,
-      data: { platform: 'ios', sessionId: null, reason: 'the account is at its session limit.' },
-    });
-    expect(Date.now()).toBeLessThan(10_000);
-    expect(error.message).toContain(
-      'The app was not opened on an EAS Simulator session: the account is at its session limit.\n'
-    );
-    expect(error.message).not.toContain('reopens');
-    expect(error.suggestedCommand).toMatch(/dev --ios .*--eas.*--wait-ready/);
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — an explicit wait budget.

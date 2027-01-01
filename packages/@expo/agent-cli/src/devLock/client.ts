@@ -192,13 +192,13 @@ function parseLockLine(answer: string): DevRunInfo | null {
     namedPort,
     planningStep,
     plan,
-    apps,
+    app,
   } = parsed as Record<string, unknown>;
   if (typeof pid !== 'number' || typeof startedAt !== 'string' || typeof projectRoot !== 'string') {
     return null;
   }
   // Optional on the wire: a lock held by an older CLI names no reported port, no EAS platform, no
-  // finished open, no plan, no apps and no phase, and an older CLI took its lock only while it served.
+  // finished open, no plan, no app and no phase, and an older CLI took its lock only while it served.
   const run = {
     pid,
     startedAt,
@@ -206,7 +206,7 @@ function parseLockLine(answer: string): DevRunInfo | null {
     easPlatform: isPlatform(easPlatform) ? easPlatform : null,
     localOpenPlatform: isPlatform(localOpenPlatform) ? localOpenPlatform : null,
     easOpenFinished: easOpenFinished === true,
-    apps: Array.isArray(apps) ? apps.flatMap((app) => parseApp(app) ?? []) : [],
+    app: parseApp(app),
     ...(isPlan(plan) ? { plan } : {}),
   };
   if (phase === 'planning') {
@@ -238,7 +238,7 @@ function isPlatform(value: unknown): value is DevRunApp['platform'] {
   return value === 'ios' || value === 'android';
 }
 
-/** The parts of the plan that a reader uses. The same version of this CLI writes and reads them. */
+/** Whether `value` has the parts of the plan that a reader uses. */
 function isPlan(value: unknown): value is StartPlan {
   const plan = value as Partial<StartPlan> | null | undefined;
   return (
@@ -257,10 +257,9 @@ function parseApp(value: unknown): DevRunApp | null {
 function parseOpen(value: unknown): DevAppOpenResult | null {
   const open = value as { opened?: unknown; sessionId?: unknown; reason?: unknown } | null;
   if (typeof open?.opened !== 'boolean') return null;
+  if (open.opened) return { opened: true };
   const sessionId = typeof open.sessionId === 'string' ? open.sessionId : null;
-  return open.opened
-    ? { opened: true, sessionId }
-    : { opened: false, sessionId, reason: String(open.reason ?? 'no reason was given') };
+  return { opened: false, sessionId, reason: String(open.reason ?? 'no reason was given') };
 }
 
 function parseBuildStep(value: unknown): DevBuildStep | null {

@@ -107,25 +107,22 @@ describe('a run that plans', () => {
     lock.apply({ type: 'run-ended' });
   });
 
-  it(`keeps the plan, and one entry for each platform, in every phase`, async () => {
+  it(`keeps the plan, the device and the open in every phase`, async () => {
     const projectRoot = makeTempProject();
     const refused = { opened: false, sessionId: 'sess-1', reason: 'it was refused' } as const;
-    const apps = [
-      { platform: 'ios', device: 'reused', open: null },
-      { platform: 'android', device: null, open: refused },
-    ];
     await withRunLockAsync(projectRoot, async (lock) => {
       await lock.startPlanAsync();
       lock.setPlan(plan);
-      lock.setOpenResult('android', refused);
       lock.setDevice('ios', 'reused');
+      lock.setOpenResult('ios', refused);
       expect(await readDevRunAsync(projectRoot)).toMatchObject({ phase: 'planning', plan });
 
       await lock.publishAsync({ ...published, phase: 'serving' });
-      const answer = await readDevRunAsync(projectRoot);
-      expect(answer).toMatchObject({ phase: 'serving', plan });
-      expect(answer?.apps).toEqual(expect.arrayContaining(apps));
-      expect(answer?.apps).toHaveLength(apps.length);
+      expect(await readDevRunAsync(projectRoot)).toMatchObject({
+        phase: 'serving',
+        plan,
+        app: { platform: 'ios', device: 'reused', open: refused },
+      });
     });
   });
 

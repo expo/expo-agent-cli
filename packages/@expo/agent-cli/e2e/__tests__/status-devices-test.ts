@@ -664,7 +664,10 @@ describe('@expo/agent-cli status', () => {
     // it asked for last time.
     it('follows a running own lock over the port of the saved request', async () => {
       const projectRoot = await setupAsync('go-app');
-      const ownUrl = await getUnusedDevServerUrlAsync();
+      const adb = await installStubAdbAsync(projectRoot, 'host.exp.Exponent', { attached: false });
+      const devServer = await startDevServerDoubleAsync([]);
+      server = devServer.server;
+      const ownUrl = devServer.url;
       const ownPort = Number(new URL(ownUrl).port);
       await fs.promises.mkdir(path.join(projectRoot, '.expo'), { recursive: true });
       await fs.promises.writeFile(
@@ -686,13 +689,15 @@ describe('@expo/agent-cli status', () => {
       });
 
       try {
-        const result = await executeAgentCliAsync(projectRoot, ['status', '--json']);
+        const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+          env: { ...adb.env, AGENT_CLI_NO_DEVICE: '0' },
+        });
 
         expect(result.exitCode).toBe(0);
         const report: StatusReport = JSON.parse(result.stdout);
-        expect(report.devServer).toMatchObject({ url: ownUrl, running: false, source: 'lock' });
+        expect(report.devServer).toMatchObject({ url: ownUrl, running: true, source: 'lock' });
         expect(report.next?.command).toBe(
-          `npx @expo/agent-cli dev --android --local --go --port ${ownPort} --detach --wait-ready`
+          `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --android --local --go --port ${ownPort} --detach --wait-ready`
         );
       } finally {
         releaseLock();

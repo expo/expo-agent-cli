@@ -639,8 +639,7 @@ function connectedSplit(devServer: DevServerStatus): string {
 function devServerLine(devServer: DevServerStatus): string {
   const { run } = devServer;
   if (run) {
-    const phase = run.phase === 'serving' ? 'running, no answer' : run.phase;
-    return `${chalk.yellow(phase)} · pid ${run.pid}${run.url ? ` (${run.url})` : ''}`;
+    return `${chalk.yellow(run.phase)} · pid ${run.pid}${run.url ? ` (${run.url})` : ''}`;
   }
   if (!devServer.running) {
     const foreign = devServer.foreignServers?.length

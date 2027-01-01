@@ -183,10 +183,10 @@ export function stillStartingError(
   rerunFollows: boolean
 ): CommandError {
   const planning = run.phase === 'planning';
-  const logFile = detachedLogPath(run.projectRoot);
+  const logFile = runLogFileSync(run.projectRoot, run.pid);
   const rerun = rerunDevCommand(options.platform, options.callerArgv);
-  const logs = `${PROGRAM_PREFIX} dev:logs`;
-  const shows = `"${logs}" shows the output of a detached run. "${PROGRAM_PREFIX} dev:stop" stops the run.`;
+  const look = `${PROGRAM_PREFIX} ${logFile ? 'dev:logs' : 'status'}`;
+  const shows = `"${look}" shows ${logFile ? 'its output' : 'what it does'}. "${PROGRAM_PREFIX} dev:stop" stops the run.`;
   const doing = !planning
     ? 'building'
     : run.planningStep === 'device'
@@ -206,7 +206,7 @@ export function stillStartingError(
   );
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
   error.data = { pid: run.pid, url: run.url, logFile, waitedMs };
-  error.suggestedCommand = rerunFollows ? rerun : logs;
+  error.suggestedCommand = rerunFollows ? rerun : look;
   return error;
 }
 

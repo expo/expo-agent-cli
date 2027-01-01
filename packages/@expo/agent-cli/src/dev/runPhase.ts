@@ -11,7 +11,7 @@ import type { RunningDevServerPhase } from '../project/types';
 /** `pid` is left out where the reader does not know it. `port` is null only for `planning`. */
 export type RunAt = { port: number | null; pid?: number };
 
-export interface RunPhase {
+interface RunPhase {
   /** The clause that names the run, e.g. `This project's dev server is starting on port 8081`. */
   state(at: RunAt): string;
   /** What a second run would start: "the run stops instead of starting a second …". */
@@ -93,12 +93,11 @@ export const RUN_PHASE: Record<
 
 export type RunPhaseName = keyof typeof RUN_PHASE;
 
-/**
- * The row of a run whose dev server `status` probed. A server that reported its port and does not
- * answer is busy, not starting.
- */
-export function probedPhase(run: DevRunInfo, answers: boolean): RunPhaseName {
-  return run.phase === 'serving' && !answers && !run.portReported ? 'starting' : run.phase;
+/** The row of a run whose dev server gives no answer for this project. */
+export function unansweredPhase<P extends DevRunInfo['phase']>(
+  phase: P
+): Exclude<P, 'serving'> | 'starting' {
+  return phase === 'serving' ? 'starting' : (phase as Exclude<P, 'serving'>);
 }
 
 export function restartCommand(devCommand: string, { eas = false } = {}): string {

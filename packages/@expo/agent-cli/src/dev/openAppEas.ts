@@ -281,7 +281,6 @@ export function easRunLifecycle(
     onOpened?: () => void;
   }
 ): {
-  platform: NativePlatform;
   /** A failed open never stops Metro. */
   open(run: { devServerUrl: string; stillWanted: () => boolean } & SessionBuild): void;
   /** How the open ended. Never resolves without an open. */
@@ -293,7 +292,6 @@ export function easRunLifecycle(
   let markFinished!: (open: DevAppOpenResult) => void;
   const finished = new Promise<DevAppOpenResult>((resolve) => (markFinished = resolve));
   return {
-    platform,
     finished,
     open({ devServerUrl, stillWanted, buildId, buildFingerprint }) {
       task = openAppOnEasForRunAsync(projectRoot, {
@@ -308,9 +306,7 @@ export function easRunLifecycle(
         onOpened,
       });
       void task.then((report) =>
-        markFinished(
-          report.opened ? { opened: true, sessionId: report.sessionId } : failedOpenOf(report)
-        )
+        markFinished(report.opened ? { opened: true } : failedOpenOf(report))
       );
     },
     async finishAsync() {

@@ -227,6 +227,55 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
     }
   );
 
+  describe('--wait-ready on a web page whose bundle still compiles', () => {
+    const waitReady = ['dev', '--web', '--detach', '--wait-ready'];
+    const slowPageEnvAsync = async () => ({
+      ...detachEnv(projectRoot, await freePortAsync()),
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_BUNDLE_DELAY_MS: '60000',
+      STUB_EXPO_WEB_PAGE: '<script src="/index.bundle?platform=web"></script>',
+    });
+
+    it('ends as a timeout at --timeout, and the dev server stays up', async () => {
+      const env = await slowPageEnvAsync();
+
+      const { exitCode, all, report } = await runJsonAsync([...waitReady, '--timeout', '6s'], env);
+
+      expect(exitCode, all).toBe(22);
+      expect(report.error).toMatchObject({
+        code: 'DEV_DETACH_NOT_READY',
+        message: expect.stringMatching(/web bundle of this project did not compile within \d+ ms/),
+        suggestedCommand: 'npx @expo/agent-cli smoke --web',
+      });
+      const status = await runJsonAsync(['status'], env);
+      expect(status.report.devServer).toMatchObject({ running: true });
+    });
+
+    it('ends with the end of the run when dev:stop stops it', async () => {
+      const env = await slowPageEnvAsync();
+      const started = runJsonAsync(waitReady, env);
+      await vi.waitFor(
+        async () => {
+          const { report } = await runJsonAsync(['status'], env);
+          expect(report.devServer).toMatchObject({ running: true });
+        },
+        { timeout: 20_000 }
+      );
+      // The wait for the bundle starts after the readiness answer that `status` got too.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+
+      const stopped = await runJsonAsync(['dev:stop'], env);
+
+      expect(stopped.report).toMatchObject({ stopped: true });
+      const { exitCode, all, report } = await started;
+      expect(exitCode, all).toBe(20);
+      expect(report.error).toMatchObject({
+        code: 'DEV_DETACH_DIED',
+        message: expect.stringContaining(`(pid ${stopped.report.pid}) exited`),
+      });
+    });
+  });
+
   it('status names the run until its dev server answers', async () => {
     const gate = path.join(projectRoot, 'listen');
     const port = await freePortAsync();

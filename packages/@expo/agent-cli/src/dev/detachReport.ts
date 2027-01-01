@@ -176,7 +176,7 @@ function plannedPortMove(lock: DevServerLockInfo): PortMove | null {
 }
 
 function deviceActionOf(lock: DevServerLockInfo, device: BindingSummary): DevRunApp['device'] {
-  return lock.apps.find(({ platform }) => platform === device.platform)?.device ?? null;
+  return lock.app?.platform === device.platform ? lock.app.device : null;
 }
 
 function printHumanReport(report: DevDetachResultJson, platform: PlanPlatform): void {

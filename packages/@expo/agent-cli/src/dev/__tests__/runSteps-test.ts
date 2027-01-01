@@ -7,7 +7,8 @@ import { withRunAsync } from '../runSteps';
 
 // A plan that serves nothing takes no lock, so the run touches no socket.
 const plan = { steps: [] } as unknown as StartPlan;
-const options = { platform: 'ios', deviceBackend: 'local' } as DevOptions;
+const callerArgv = ['--ios', '--detach'];
+const options = { platform: 'ios', deviceBackend: 'local', callerArgv } as DevOptions;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,7 +36,11 @@ describe(withRunAsync, () => {
         });
         steps.assertNotInterrupted();
       })
-    ).rejects.toMatchObject({ code: 'DEV_INTERRUPTED', exitCode: 130 });
+    ).rejects.toMatchObject({
+      code: 'DEV_INTERRUPTED',
+      exitCode: 130,
+      suggestedCommand: 'npx @expo/agent-cli dev --ios --detach',
+    });
     expect(exit).not.toHaveBeenCalled();
   });
 

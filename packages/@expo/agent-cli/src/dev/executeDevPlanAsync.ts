@@ -466,7 +466,7 @@ function stopPromptFor(
         failure.buildRecorded
           ? `Note: the app it built is installed on the simulator already, so that build is recorded and "${PROGRAM_PREFIX} dev --${platform}" starts a dev server rather than building again.`
           : '',
-        said ? `\nWhat the tool printed:\n${said}` : '',
+        said ? `\nWhat the tool printed:\n${wrapUntrustedAppOutput(said)}` : '',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -493,7 +493,7 @@ function stopPromptFor(
       `The plan stopped at "${failure.step.id}": "${invocation}" needed an answer and this run has no terminal to give one.`,
       `Why: the ${cli} asks before it does something it cannot decide, and a run with no terminal fails there instead of prompting. The question it asked is quoted below.`,
       `How: run the command above in a terminal once and answer it. If the answer is a value this CLI takes as a flag, pass that flag instead — "${PROGRAM_PREFIX} dev --help" lists them.`,
-      asked ? `\nWhat it asked for:\n${asked}` : '',
+      asked ? `\nWhat it asked for:\n${wrapUntrustedAppOutput(asked)}` : '',
     ]
       .filter(Boolean)
       .join('\n'),

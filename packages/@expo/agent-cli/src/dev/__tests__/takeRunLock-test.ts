@@ -44,11 +44,12 @@ describe(takeRunLockAsync, () => {
   });
 
   const TAKES = [
-    ['at its start', startRunLockAsync],
+    ['at its start', startRunLockAsync, { phase: 'planning' }],
     [
       'before a step',
       (lock: RunLock, root: string, runOptions: DevOptions) =>
         takeRunLockAsync(lock, root, { ...planned, port: 8343 }, runOptions),
+      { phase: 'building', port: 8343 },
     ],
   ] as const;
 
@@ -68,7 +69,7 @@ describe(takeRunLockAsync, () => {
   // A run that plans answers, so the limit for a silent holder does not end the wait.
   it.each(TAKES)(
     `waits %s for a run that plans, and takes the address once that run ends`,
-    async (_when, takeAsync) => {
+    async (_when, takeAsync, answer) => {
       const projectRoot = makeTempProject();
       const planner = new RunLock(projectRoot);
       await startRunLockAsync(planner, projectRoot, options);
@@ -78,11 +79,7 @@ describe(takeRunLockAsync, () => {
       setTimeout(() => planner.apply({ type: 'run-ended' }), 600);
       await taken;
 
-      expect(await readDevRunAsync(projectRoot)).toEqual(
-        lock.state.phase === 'planning'
-          ? expect.objectContaining({ phase: 'planning' })
-          : expect.objectContaining({ port: 8343 })
-      );
+      expect(await readDevRunAsync(projectRoot)).toMatchObject(answer);
       lock.apply({ type: 'run-ended' });
     }
   );

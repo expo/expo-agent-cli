@@ -122,6 +122,7 @@ const host: NextActionHost = {
   bindsPlatform: () => true,
   childStartsSession: () => false,
   unreadableBindingFile: () => null,
+  runHasLog: () => true,
 };
 
 interface Row {
@@ -394,6 +395,13 @@ describe(chooseNextAction, () => {
       why: expect.stringMatching(/^This project's dev run \(pid 4242\) is starting: /),
     },
     {
+      name: 'names no log for a run in a terminal that plans',
+      facts: { ownLock: planningInfo({ pid: 4242 }) },
+      host: { runHasLog: () => false },
+      command: `${PROGRAM_PREFIX} status`,
+      why: expect.stringMatching(/^This project's dev run \(pid 4242\) is starting: .* This says /),
+    },
+    {
       name: 'shows the build of a run that builds before it serves',
       facts: { ownLock: lockInfo({ phase: 'building', pid: 4242, port: 8090 }) },
       command: `${PROGRAM_PREFIX} dev:logs`,
@@ -402,8 +410,11 @@ describe(chooseNextAction, () => {
       ),
     },
     {
-      name: 'waits for a dev server that reported no port yet',
-      facts: { devServer: stopped, ownLock: lockInfo({ portReported: false, pid: 4242 }) },
+      name: 'waits for an own dev server that does not answer',
+      facts: {
+        devServer: { ...stopped, run: { phase: 'starting', pid: 4242, url: stopped.url } },
+        ownLock: lockInfo({ pid: 4242 }),
+      },
       command: `${PROGRAM_PREFIX} status`,
       why: expect.stringMatching(
         /^This project's dev server is starting on port 8081 \(pid 4242\)\./

@@ -84,7 +84,7 @@ describe('dev server lock', () => {
       easPlatform: undefined,
       localOpenPlatform: undefined,
       easOpenFinished: undefined,
-      apps: undefined,
+      app: undefined,
       phase: undefined,
     } as unknown as DevServerLockInfo);
 

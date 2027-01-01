@@ -25,7 +25,7 @@ export function followsBuild(options: DevOptions, lock: DevServerLockInfo): bool
 }
 
 /** How the wait for the dev server of a run ended. `readyBy` is the deadline of the waits after it. */
-export type StartupWait = { readyBy: number } & (
+type StartupWait = { readyBy: number } & (
   | { kind: 'building' | 'serving'; lock: DevServerLockInfo }
   /** The followed run is not on the lock any more, or not on the port that the caller named. */
   | { kind: 'not-followed'; lock: DevServerLockInfo }

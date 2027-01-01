@@ -112,20 +112,18 @@ async function assertEasDeviceBackendAsync(projectRoot: string, options: DevOpti
  * Take the project's lock, then record the request: a run that comes second stops before both the
  * record and the device. A plan reads the lock instead, goes on, and stops in its port block.
  *
- * @returns the lock of another run: none, because this run holds it.
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
  */
 async function becomeProjectRunAsync(
   projectRoot: string,
   options: DevOptions,
   runLock: RunLock
-): Promise<null> {
+): Promise<void> {
   await startRunLockAsync(runLock, projectRoot, options);
   // From here this run is the project's dev run, so its output is the project's log.
   claimDetachedLog(projectRoot);
   await assertEasDeviceBackendAsync(projectRoot, options);
   recordLastDevRequest(projectRoot, options);
-  return null;
 }
 
 /** @returns the run of the plan, or null for `--plan`. */
@@ -141,10 +139,9 @@ async function planOrRunAsync(
     return null;
   }
 
-  const lock =
-    options.mode === 'plan'
-      ? await readDevServerLockAsync(projectRoot)
-      : await becomeProjectRunAsync(projectRoot, options, runLock);
+  if (options.mode === 'run') await becomeProjectRunAsync(projectRoot, options, runLock);
+  // The lock of another run: a run that got here holds the project's lock.
+  const lock = options.mode === 'plan' ? await readDevServerLockAsync(projectRoot) : null;
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
   const orphan = await findUntrackedDevServerAsync(projectRoot, lock, options);
 

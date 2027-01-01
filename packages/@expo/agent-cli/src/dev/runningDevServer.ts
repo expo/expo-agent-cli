@@ -30,7 +30,7 @@ import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { isDevServerStep } from './forwardedArgs';
 import { devPlanRequest } from './planRequest';
 import type { DevOptions } from './resolveOptions';
-import { RUN_PHASE, runningRow } from './runPhase';
+import { RUN_PHASE, runningRow, unansweredPhase } from './runPhase';
 
 /** This project's live dev-server lock, and what its run does. `rebuild` is `none` unless it serves. */
 export type RunningDevServer = {
@@ -67,7 +67,7 @@ export async function runningDevServerAsync(
   if (lock.phase !== 'serving') return { lock, phase: lock.phase, rebuild: 'none' };
   const probe = await probeBundlerAsync(lock.url, { projectRoot });
   if (!probe.answering || probe.projectRootMatched === false) {
-    return { lock, phase: 'starting', rebuild: 'none' };
+    return { lock, phase: unansweredPhase(lock.phase), rebuild: 'none' };
   }
   return {
     lock,
@@ -280,15 +280,11 @@ const HOLDER_POLL_MS = 250;
  */
 export async function waitForPlanningRunAsync(
   projectRoot: string,
-  {
-    silentMs,
-    deadline = Infinity,
-    print = true,
-  }: { silentMs: number; deadline?: number; print?: boolean }
+  { silentMs, deadline = Infinity }: { silentMs: number; deadline?: number }
 ): Promise<DevRunInfo | null> {
   const { address } = lockAddressFor(projectRoot);
   let answeredAt = Date.now();
-  let announced = !print;
+  let announced = false;
   for (;;) {
     const probe = await probeDevServerLockAsync(address);
     if (probe.status === 'gone') return null;
@@ -332,7 +328,7 @@ function lockNotTakenError(cause: Error): CommandError {
     [
       `The detached dev run could not take this project's dev-server lock (${cause.message}), so it started nothing.`,
       `Why: "${PROGRAM_PREFIX} dev:stop" finds a detached run by its lock only.`,
-      `How: make the .expo directory of this project writable, then run this command again. A dev run in a terminal needs no lock.`,
+      `How: let this command create that socket, which a sandbox can refuse, then run it again. A dev run in a terminal needs no lock.`,
     ].join('\n')
   );
 }

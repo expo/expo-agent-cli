@@ -158,7 +158,7 @@ export async function devDetachAsync(
   });
   try {
     for (;;) {
-      const running = await readRunBesideAsync(projectRoot, options, startedAt, printLogPath);
+      const running = await readRunBesideAsync(projectRoot, options, startedAt);
       const context: DetachContext = {
         projectRoot,
         options,
@@ -196,8 +196,7 @@ export async function devDetachAsync(
 async function readRunBesideAsync(
   projectRoot: string,
   options: DevOptions,
-  startedAt: number,
-  print: boolean
+  startedAt: number
 ): Promise<DevServerLockInfo | null> {
   const run = await waitForPlanningRunAsync(projectRoot, {
     silentMs: options.detachTimeoutMs,
@@ -205,15 +204,11 @@ async function readRunBesideAsync(
       options.timeoutMs == null
         ? Date.now() + NATIVE_BUILD_TIMEOUT_MS
         : startedAt + options.timeoutMs,
-    print,
   });
   if (run?.phase === 'planning') {
-    throw stillStartingError(
-      run,
-      options,
-      Date.now() - startedAt,
-      options.deviceBackend === 'eas' || run.localOpenPlatform === options.platform
-    );
+    // A local run follows a build only, and nothing says yet whether this run builds.
+    const rerunFollows = options.deviceBackend === 'eas';
+    throw stillStartingError(run, options, Date.now() - startedAt, rerunFollows);
   }
   return run;
 }
@@ -543,8 +538,9 @@ async function reportServingChildAsync(
     open: options.open,
   };
   if (appWaitOf(options.waitReady, opens) == null) await openPlatformGraceAsync(context, lock, run);
-  await assertServingAsync(context, lock, run, ready);
   const spentMs = await checkBundleAsync(context, lock, opens, true);
+  // Checked after the bundle, whose first compile can outlast the run.
+  await assertServingAsync(context, lock, run, ready);
 
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   let eas = detachEas(projectRoot, options);
@@ -693,7 +689,7 @@ async function appWaitAsync(
     rerun: rerunDevCommand(context.options.platform, context.options.callerArgv),
     stillWanted: () => !run.hasExited(),
   });
-  if ('gone' in result) throw await goneAsync(context, run, lock, { answered: true });
+  if (!result) throw await goneAsync(context, run, lock, { answered: true });
   return result;
 }
 

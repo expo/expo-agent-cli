@@ -5,7 +5,7 @@
 import type { DevRunInfo, DevServerLockInfo } from '../devLock';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
-import { probedPhase, RUN_PHASE } from '../dev/runPhase';
+import { RUN_PHASE } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
@@ -111,6 +111,8 @@ export interface NextActionHost {
   bindsPlatform(platform: DevicePlatform): boolean;
   childStartsSession(lock: DevServerLockInfo, platform: NativePlatform): boolean;
   unreadableBindingFile(platform: DevicePlatform): string | null;
+  /** Whether the run writes the log that `dev:logs` reads. A run in a terminal does not. */
+  runHasLog(pid: number): boolean;
 }
 
 export interface NextActionFacts {
@@ -351,14 +353,16 @@ function servingLock(lock: DevRunInfo | null): DevServerLockInfo | null {
  * outranks every device step: each of them runs `dev`, which this run's lock refuses.
  */
 function unservedRunNext(
-  { ownLock, devServer }: NextActionFacts,
+  { ownLock, devServer, host }: NextActionFacts,
   devNext: NextActionStatus
 ): NextActionStatus | null {
   if (!ownLock) return null;
-  const phase = probedPhase(ownLock, devServer?.running !== false);
+  const phase = devServer?.run?.phase ?? ownLock.phase;
   if (phase === 'serving') return null;
   const row = RUN_PHASE[phase];
-  return { ...devNext, command: row.command, why: `${row.state(ownLock)}. ${row.does}` };
+  const prepares = phase === 'planning' || phase === 'building';
+  const { command, does } = prepares && !host.runHasLog(ownLock.pid) ? RUN_PHASE.starting : row;
+  return { ...devNext, command, why: `${row.state(ownLock)}. ${does}` };
 }
 
 /** The `dev` re-run that keeps the saved request's flags and the recovery port. */

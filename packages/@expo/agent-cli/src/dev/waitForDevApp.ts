@@ -65,8 +65,6 @@ export interface DevAppReport {
   waitedMs: number;
 }
 
-export type DevServerGone = { gone: 'exited' | 'not-answering' };
-
 export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
   if (!waitReady) return null;
   if (run.kind === 'reused') {
@@ -83,7 +81,7 @@ export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
 }
 
 /**
- * Waits on the scope that a runtime command with the run's flags reads.
+ * Waits on the scope that a runtime command with the run's flags reads. Null: the dev server is gone.
  *
  * @throws {CommandError} exit 22 when the app fails to attach or run a bundle, and exit 20 when the
  * run could not open it or it reports errors.
@@ -104,7 +102,7 @@ export async function waitForDevAppAsync(
     rerun: string;
     stillWanted: () => boolean;
   }
-): Promise<DevAppReport | DevServerGone> {
+): Promise<DevAppReport | null> {
   const startedAt = Date.now();
   const targetSelection = await resolveScopeAsync({
     projectRoot,
@@ -133,19 +131,19 @@ export async function waitForDevAppAsync(
       staleTargetIds,
     });
   }
-  if (!stillWanted()) return { gone: 'exited' };
+  if (!stillWanted()) return null;
   const waitedMs = Date.now() - startedAt;
   switch (wait.kind) {
     case 'loaded': {
       const errors = await readStartupErrorsAsync(wait.target, targetSelection);
-      if (!stillWanted()) return { gone: 'exited' };
+      if (!stillWanted()) return null;
       reportStartupErrors(errors, lock, opened.platform);
       return { attached: true, loaded: wait.loaded, waitedMs: Date.now() - startedAt };
     }
     case 'abandoned':
-      return { gone: 'exited' };
+      return null;
     case 'not-attached':
-      if (!wait.devServerAnswered) return { gone: 'not-answering' };
+      if (!wait.devServerAnswered) return null;
       if (failedOpen) throw appNotOpenedError(lock, opened, failedOpen, rerun);
       throw devAppWaitError(wait, { lock, opened, waitedMs });
     case 'not-loaded':
@@ -167,8 +165,7 @@ function watchOpen(
   void (async () => {
     while (!stopped && result == null) {
       const run = await readDevServerLockAsync(projectRoot);
-      if (run?.pid === pid)
-        result = run.apps.find((app) => app.platform === platform)?.open ?? null;
+      if (run?.pid === pid && run.app?.platform === platform) result = run.app.open;
       await new Promise((resolve) => setTimeout(resolve, OPEN_POLL_MS).unref());
     }
   })();
@@ -186,7 +183,8 @@ function watchOpen(
  * Ask the dev server for the bundle that the app, or the web page, will load. A bundle that still
  * does not compile after {@link BROKEN_BUNDLE_RECHECK_MS} ends the wait: nothing can load it.
  *
- * @throws {CommandError} `DEV_BUNDLE_FAILED`, exit 20, with the bundler's own error.
+ * @throws {CommandError} `DEV_BUNDLE_FAILED`, exit 20, with the bundler's own error. For a web page
+ * that gets no bundle in time, `DEV_DETACH_NOT_READY`, exit 22: no app wait comes after this one.
  */
 export async function assertAppBundleAsync(
   projectRoot: string,
@@ -194,7 +192,8 @@ export async function assertAppBundleAsync(
   { on, platform, byRun }: { on: AppPlace['on']; platform: BundleCheckPlatform; byRun: boolean },
   { timeoutMs, rerun }: { timeoutMs: number; rerun: string }
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
   const checkAsync = (budgetMs: number) =>
     checkEntryBundleAsync(lock.url, { platform, timeoutMs: budgetMs, projectRoot });
   let check = await checkAsync(timeoutMs);
@@ -204,7 +203,11 @@ export async function assertAppBundleAsync(
     check = await checkAsync(Math.max(APP_READ_MIN_MS, deadline - Date.now()));
   }
   const failure = check.error;
-  if (failure == null) return;
+  if (failure == null) {
+    if (platform === 'web' && check.outcome === 'timeout')
+      throw pageNotReadyError(lock, Date.now() - startedAt);
+    return;
+  }
   const where = [failure.filename, failure.lineNumber, failure.column]
     .filter((part) => part != null)
     .join(':');
@@ -237,6 +240,22 @@ export async function assertAppBundleAsync(
     column: failure.column,
   };
   throw error;
+}
+
+function pageNotReadyError(lock: DevServerLockInfo, waitedMs: number): CommandError {
+  const smoke = smokeCommand('web');
+  const error = new CommandError(
+    'DEV_DETACH_NOT_READY',
+    [
+      `The dev server is up on ${lock.url} (pid ${lock.pid}), and the web bundle of this project did not compile within ${waitedMs} ms.`,
+      `Why: --wait-ready waits for the bundle that the page loads. The dev server still runs.`,
+      `How: run "${smoke}", which waits for the bundle and checks the page. "${PROGRAM_PREFIX} dev:logs" shows what the bundler does. "${PROGRAM_PREFIX} dev:stop" stops the run.`,
+    ].join('\n')
+  );
+  error.exitCode = EXIT_OUTCOME_TIMEOUT;
+  error.suggestedCommand = smoke;
+  error.data = { url: lock.url, pid: lock.pid, platform: 'web', waitedMs };
+  return error;
 }
 
 function reportStartupErrors(

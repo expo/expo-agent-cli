@@ -33,7 +33,7 @@ export type PublishOutcome =
 const SETTLED: PublishOutcome = { status: 'settled' };
 
 /** What a run knows about itself before it holds its lock. */
-export interface RunIntent {
+interface RunIntent {
   localOpenPlatform?: DevRunInfo['localOpenPlatform'];
   easPlatform?: DevRunInfo['easPlatform'];
   /** The port the caller named with `--port`. */
@@ -54,7 +54,7 @@ export class RunLock {
   #step: DevBuildStep | undefined;
   #planningStep: DevPlanningStep = 'project';
   #plan: StartPlan | undefined;
-  #apps: DevRunApp[] = [];
+  #app: DevRunApp | null = null;
   #state: RunState = { phase: 'unlocked', easOpen: 'none' };
   #handle: DevServerLockHandle | null = null;
 
@@ -79,14 +79,11 @@ export class RunLock {
 
   /** The `published` event. Takes the lock first when the run holds none. */
   async publishAsync(published: Published): Promise<PublishOutcome> {
-    const held = this.#handle != null;
     const outcome = await this.#takeAsync(published);
     if (outcome.status === 'failed') {
       Log.warn(
         `Could not publish the dev server port for this project (${outcome.error.message}). The dev server is unaffected; other ${PROGRAM_NAME} commands may have to scan for its port. Pass --dev-server-url to name it instead.`
       );
-    } else if (!held && outcome.status === 'settled' && this.#handle) {
-      this.#reportServer(published);
     }
     return outcome;
   }
@@ -140,11 +137,7 @@ export class RunLock {
   }
 
   #setApp(platform: DevRunApp['platform'], change: Partial<DevRunApp>): void {
-    const app = this.#apps.find((entry) => entry.platform === platform);
-    this.#apps = [
-      ...this.#apps.filter((entry) => entry !== app),
-      { device: null, open: null, ...app, platform, ...change },
-    ];
+    this.#app = { device: null, open: null, ...this.#app, platform, ...change };
     this.#answer();
   }
 
@@ -161,7 +154,7 @@ export class RunLock {
       easPlatform: this.#intent.easPlatform ?? null,
       localOpenPlatform: this.#intent.localOpenPlatform ?? null,
       easOpenFinished: state.easOpen === 'returned',
-      apps: this.#apps,
+      app: this.#app,
       ...(this.#plan ? { plan: this.#plan } : {}),
     };
     if (state.phase === 'planning') {
@@ -200,7 +193,7 @@ export class RunLock {
       return;
     }
     this.#state = next;
-    if (runEvent.type === 'foreign-port' && !namesServer(next) && next.phase !== 'released') {
+    if (runEvent.type === 'foreign-port' && next.phase !== 'released') {
       // The only port left to name is another project's dev server, and publishing it would
       // point every command of this project at that project.
       event('dev_lock_skipped', {
@@ -210,7 +203,7 @@ export class RunLock {
     }
     if (holdsLock(next)) {
       this.#answer();
-      if (from.phase === 'planning' && runEvent.type === 'published') this.#reportServer(runEvent);
+      if (!namesServer(from) && runEvent.type === 'published') this.#reportServer(runEvent);
       return;
     }
     this.#handle?.release();

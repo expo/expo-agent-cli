@@ -307,7 +307,7 @@ async function openAppForRunAsync(
           report.booted ? ' it booted' : ''
         }.`
       );
-      return { opened: true, sessionId: null };
+      return { opened: true };
     }
     reason = report.reason ?? 'no reason was given';
   } catch (error: unknown) {

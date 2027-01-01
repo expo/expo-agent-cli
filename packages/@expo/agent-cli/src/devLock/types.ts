@@ -25,8 +25,8 @@ interface DevRunFacts {
   easOpenFinished: boolean;
   /** The plan the run announced. Absent before that, and for a lock held by an older CLI. */
   plan?: StartPlan;
-  /** What the run did on each platform, one entry for each. Empty for a lock held by an older CLI. */
-  apps: DevRunApp[];
+  /** Null before the run has a device or an open, and for a lock held by an older CLI. */
+  app: DevRunApp | null;
 }
 
 /**
@@ -85,7 +85,7 @@ export interface DevServerLockInfo extends DevRunFacts {
 /** The run that holds the lock, in any phase. */
 export type DevRunInfo = PlanningRunInfo | DevServerLockInfo;
 
-/** What a run did on one platform. */
+/** What a run did for the app on its one platform. */
 export interface DevRunApp {
   platform: 'ios' | 'android';
   /** How the run got its local device; null when it has none (`--eas`). */
@@ -94,11 +94,11 @@ export interface DevRunApp {
   open: DevAppOpenResult | null;
 }
 
-/** `sessionId` is the EAS session that was up when the open returned, or null. */
-export type DevAppOpenResult = { opened: true; sessionId: string | null } | FailedAppOpen;
+export type DevAppOpenResult = { opened: true } | FailedAppOpen;
 
 export interface FailedAppOpen {
   opened: false;
+  /** The EAS session that was up when the open returned, or null. */
   sessionId: string | null;
   reason: string;
 }
