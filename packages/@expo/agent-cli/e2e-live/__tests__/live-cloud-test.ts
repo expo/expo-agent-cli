@@ -901,15 +901,8 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
         '--duration',
         '500ms',
       ]);
-      const { error } = parseJson(during);
-      // Printed, because EAS keeps no artifact and this is the only record of what a real app does.
-      console.log(
-        `runtime:errors on a blocked app: exit ${during.exitCode} ${JSON.stringify(error)}`
-      );
-      if (during.exitCode !== 0) {
-        expectExit(during, 22);
-        expect(error.code).toBe('APP_NOT_ANSWERING');
-      }
+      expectExit(during, 22);
+      expect(parseJson(during).error.code).toBe('APP_NOT_ANSWERING');
 
       const back = await command('eval-unblocked-cloud', [
         'runtime:eval',
