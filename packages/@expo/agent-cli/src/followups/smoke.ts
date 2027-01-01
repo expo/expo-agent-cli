@@ -3,12 +3,14 @@
 
 import { shellWord } from '../utils/shellLine';
 import { PROGRAM_PREFIX } from '../programName';
+import type { RouteShown } from '../navigate/showRoute';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { ExpoGoPlace, SmokeAppMismatchKind } from '../smoke/contract';
 import { reconnectEasDevCommand } from '../smoke/suggest';
 import { nativeCrashFollowUps } from './runtime';
 import { brokenBundleFollowUps } from './smokeBundle';
 import { expoGoIncompatibleFollowUps } from './smokeExpoGo';
+import { notShownFollowUps } from './smokeScreen';
 import { localDeviceRestartFollowUp, staleBuildFollowUps } from './smokeStaleBuild';
 import { capFollowUps, type FollowUp } from './types';
 
@@ -23,6 +25,8 @@ export interface SmokeFollowUpInput {
   bundle: Pick<BundleCheckResult, 'outcome' | 'error'> | null;
   appsConnected: number | null;
   runtimeSupported: boolean | null;
+  /** What the app shows, when that is not the screen under test. */
+  notShown?: RouteShown | null;
   /** Records with their own stack (llp/0005 §The smoke gate). */
   failing: number;
   nativeCrash?: boolean;
@@ -260,12 +264,16 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
         ? [
             {
               id: 'screenshot',
-              command: `open ${input.screenshotPath}`,
+              command: `open ${shellWord(input.screenshotPath)}`,
               why: 'What the screen looked like while the window was open.',
             },
           ]
         : []),
     ]);
+  }
+
+  if (input.notShown) {
+    return capFollowUps([...deviceBack, ...notShownFollowUps(input.notShown, input)]);
   }
 
   // A pass: what this gate cannot see (llp/0010 §The fourth).
@@ -280,7 +288,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
   if (input.screenshotPath) {
     passed.push({
       id: 'screenshot',
-      command: `open ${input.screenshotPath}`,
+      command: `open ${shellWord(input.screenshotPath)}`,
       why: 'The picture of the screen this run took, which is the half of "does it work" that no exit code answers.',
     });
   } else if (input.outcome !== 'passed') {

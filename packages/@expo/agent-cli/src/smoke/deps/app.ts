@@ -7,18 +7,18 @@ import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoa
 import { NO_BUNDLE_STATES } from '../../runtime/appLoadedText';
 import { CdpClient, isMethodNotFoundError } from '../../runtime/cdpClient';
 import { probeDevServerAsync } from '../../runtime/devServer';
-import { FOCUSED_SCREEN_EXPRESSION } from '../../runtime/interact/expression';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
 import { CdpRuntimeErrorCollector } from '../../runtime/runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
+import { readShownScreenAsync } from '../../runtime/shownScreen';
 import type { TargetSelection } from '../../runtime/targetSelection';
 import { waitForAppConnectionAsync } from '../../runtime/waitReady';
 import { CommandError } from '../../utils/errors';
 import { firstLine } from '../../utils/text';
 import type { ExpoGoPlace, SmokeAppFit, SmokeDeps } from '../contract';
-import { FOCUSED_SCREEN_TIMEOUT_MS } from '../timeouts';
+import { SCREEN_READ_TIMEOUT_MS } from '../timeouts';
 import { expoGoVersionMismatch } from './device';
 import { sessionAppMismatchAsync } from './sessionFit';
 import type { SmokeDepsContext } from './shared';
@@ -213,7 +213,8 @@ async function evaluate(
       observation: app && { ...app, answeredAt: Date.now() },
       unsupported: false,
       reason: null,
-      readFocusedScreen: () => readFocusedScreen(answered),
+      readShownScreen: () =>
+        readShownScreenAsync((expression) => evaluateOrNothing(answered, expression)),
     };
   } catch (error: unknown) {
     // Expo Go Android: no CDP debugger, so the error window will report nothing either.
@@ -235,15 +236,15 @@ async function evaluate(
 }
 
 /** The client keeps the target that it chose, so this needs no second selection. */
-async function readFocusedScreen(client: CdpClient): Promise<string | null> {
+async function evaluateOrNothing(client: CdpClient, expression: string): Promise<unknown> {
   try {
-    const { value } = await client.evaluateAsync(FOCUSED_SCREEN_EXPRESSION, {
+    const { value } = await client.evaluateAsync(expression, {
       awaitPromise: false,
-      timeoutMs: FOCUSED_SCREEN_TIMEOUT_MS,
+      timeoutMs: SCREEN_READ_TIMEOUT_MS,
     });
-    return typeof value === 'string' ? value : null;
+    return value;
   } catch {
-    return null;
+    return undefined;
   }
 }
 

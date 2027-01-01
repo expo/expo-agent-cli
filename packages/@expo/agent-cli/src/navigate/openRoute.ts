@@ -24,7 +24,9 @@ import {
   type LoadedAppWait,
 } from '../runtime/appLoaded';
 import { stopAppOnDeviceAsync } from '../runtime/appProcess';
-import { scopedAppReaderAsync, type LoadedAppWaiter } from '../runtime/scopedAppReader';
+import { scopedAppReaderAsync, type ScopedApp } from '../runtime/scopedAppReader';
+import { readShownScreenAsync } from '../runtime/shownScreen';
+import { CommandError } from '../utils/errors';
 import { reverseLoopbackPortAsync, type ReverseResult } from './adbReverse';
 import { serverOfLink } from './connectUrl';
 import { isFullUrlRoute, openUrlOnDeviceAsync } from './deepLink';
@@ -43,6 +45,7 @@ import {
   type ResolvedRoute,
   type RouteUrlOptions,
 } from './routeResolution';
+import { notAsked, showRouteAsync, type RouteShown } from './showRoute';
 
 export interface OpenAppOptions extends Omit<RouteUrlOptions, 'route'> {
   /**
@@ -72,6 +75,12 @@ export interface OpenRouteOptions extends OpenAppOptions {
    * process, so a listed app is not the app of this open.
    */
   appReplaced?: boolean;
+  /**
+   * The caller reloads the app now, so this open waits for that app and never stops or loads it.
+   *
+   * @throws {CommandError} `NO_APP_CONNECTED` when no loaded app can take the route.
+   */
+  reloading?: boolean;
 }
 
 /** One link that went to a device, and what the device tool said. */
@@ -121,6 +130,8 @@ export interface OpenRouteResult
   routeSent: boolean;
   /** Whether an app of this platform was seen to attach afterwards. */
   attach: AttachCheck;
+  /** What the app showed after the route link. */
+  shown: RouteShown;
 }
 
 /**
@@ -297,8 +308,9 @@ function loadUrlOf(resolved: ResolvedRoute, platform: NavigatePlatform): string 
  * one link, and two cold apps can take the route link: Expo Go, whose link names the server, and a
  * build with no dev launcher, which finds the server itself.
  */
-function loadsFirst(open: ResolvedOpen, budgetMs: number): boolean {
-  return !open.attached && (budgetMs > 0 || (open.usesDevClient && !open.resolved.isExpoGo));
+function loadsFirst(open: ResolvedOpen, { confirmAttachMs = 0, reloading }: OpenRouteOptions) {
+  if (open.attached || reloading) return false;
+  return confirmAttachMs > 0 || (open.usesDevClient && !open.resolved.isExpoGo);
 }
 
 /**
@@ -324,12 +336,12 @@ export interface AppLoad {
   loadAsync(): Promise<SentLink>;
 }
 
-/** Prepare to load the app again, for a caller that stops it in between. */
+/** Prepare to load the app again, for a caller that stops it in between and can name a `route`. */
 export async function prepareAppLoadAsync(
   projectRoot: string,
-  options: OpenAppOptions
+  { route, ...options }: OpenAppOptions & { route: string | null }
 ): Promise<AppLoad> {
-  const { open } = await resolveOpenAsync(projectRoot, { ...options, route: '/' });
+  const { open } = await resolveOpenAsync(projectRoot, { ...options, route: route ?? '/' });
   refuseUnreachableServer(open, open.loadUrl);
   return {
     device: open.device,
@@ -360,17 +372,26 @@ export async function openRouteAsync(
   });
   const { device, resolved } = open;
   const budgetMs = options.confirmAttachMs ?? 0;
-  const loads = loadsFirst(open, budgetMs);
+  const loads = loadsFirst(open, options);
   refuseUnreachableServer(open, loads ? open.loadUrl : resolved.url);
-  const reverse = await reverseForAsync(
+  let reverse = await reverseForAsync(
     device,
     // The load link of a development build holds the server in a parameter, so name the server.
     loads && open.loadUrl !== resolved.url ? resolved.devServerUrl : resolved.url
   );
-  const waiter = reads.waiter(reverse?.ok === true);
-  const { load, last, attach } =
+  const app = reads.app(reverse?.ok === true);
+  const { load, last, attach, shown } =
     budgetMs > 0
-      ? await openAndWaitAsync(open, { route: options.route, budgetMs, waiter })
+      ? await openAndWaitAsync(open, {
+          ...options,
+          loads,
+          budgetMs,
+          app,
+          prepareLateLoadAsync: async () => {
+            refuseUnreachableServer(open, open.loadUrl);
+            reverse = await reverseForAsync(device, resolved.devServerUrl);
+          },
+        })
       : await openWithNoWaitAsync(open, loads);
 
   const opened: OpenRouteResult = {
@@ -386,6 +407,7 @@ export async function openRouteAsync(
         : null,
     routeSent: last.exitCode === 0 && (last.url === resolved.url || isFirstScreen(options.route)),
     attach,
+    shown,
     adbPath: device.adb?.bin ?? null,
     deviceBackend: device.backend,
     platform: device.platform,
@@ -405,6 +427,7 @@ export async function openRouteAsync(
     reversedPort: opened.reverse?.port ?? null,
     attached: opened.attach.confirmed,
     appLoaded: opened.attach.loaded,
+    routeShown: opened.shown.shown,
     launchUrl: opened.launch?.url ?? null,
   });
   return opened;
@@ -422,6 +445,7 @@ interface OpenRun {
   /** The last link of the run. */
   last: SentLink;
   attach: AttachCheck;
+  shown: RouteShown;
 }
 
 /** Send one link and look at nothing. */
@@ -431,6 +455,7 @@ async function openWithNoWaitAsync(open: ResolvedOpen, loads: boolean): Promise<
     load,
     last: load ?? (await sendLinkAsync(open, open.resolved.url)),
     attach: uncheckedAttach('this run did not wait for the app to attach'),
+    shown: notAsked('this run did not wait for the app'),
   };
 }
 
@@ -450,7 +475,20 @@ export const SECOND_LOAD_MS = 30_000;
 /** Load the app when it is not attached, then send the route link to the loaded app. */
 async function openAndWaitAsync(
   open: ResolvedOpen,
-  { route, budgetMs, waiter }: { route: string | null; budgetMs: number; waiter: LoadedAppWaiter }
+  {
+    route,
+    reloading = false,
+    loads,
+    budgetMs,
+    app,
+    prepareLateLoadAsync,
+  }: Pick<OpenRouteOptions, 'route' | 'reloading'> & {
+    loads: boolean;
+    budgetMs: number;
+    app: ScopedApp;
+    /** The checks that a first load link had before this run opened anything. */
+    prepareLateLoadAsync: () => Promise<void>;
+  }
 ): Promise<OpenRun> {
   const { device, resolved } = open;
   const needsRouteLink = open.loadUrl !== resolved.url;
@@ -460,15 +498,18 @@ async function openAndWaitAsync(
 
   let waitedMs = 0;
   let wait = { kind: 'not-attached', devServerAnswered: false } as LoadedAppWait;
+  let isWaitOver = false;
   const isAttached = () => loadedAppWaitTargets(wait) > 0;
   /** Wait until the app is loaded, or until the waits of this open took `limitMs` together. */
   const waitUntilAsync = async (limitMs: number): Promise<void> => {
-    if (wait.kind === 'loaded') return;
+    if (isWaitOver) return;
     const startedAt = Date.now();
-    const next = await waiter(startedAt + Math.max(0, limitMs - waitedMs), {
-      settleUnreadable: load != null && needsRouteLink,
-    });
+    const deadline = startedAt + Math.max(0, limitMs - waitedMs);
+    const settleUnreadable = route != null && (reloading || load != null);
+    const next = await app.waitAsync(deadline, { settleUnreadable });
     waitedMs += Date.now() - startedAt;
+    // An app that did not answer before the deadline can be busy, so the next wait asks it again.
+    isWaitOver = next.kind === 'loaded' && Date.now() < deadline;
     // An app that an earlier wait saw stays the answer: a gap in the list must not stop that app.
     if (loadedAppWaitTargets(next) > 0 || !isAttached()) wait = next;
   };
@@ -476,9 +517,10 @@ async function openAndWaitAsync(
     load,
     last: link,
     attach: uncheckedAttach('the device refused the deep link, so nothing was opened to wait for'),
+    shown: notAsked('the device refused the link'),
   });
 
-  if (!open.attached) {
+  if (loads) {
     load = await sendLoadLinkAsync(open);
     if (load.exitCode !== 0) return refusedBy(load);
   }
@@ -496,26 +538,49 @@ async function openAndWaitAsync(
   }
   await waitUntilAsync(budgetMs);
   const firstLoad = load;
-  if (!isAttached() && device.platform === 'android') {
+  if (!loads && !reloading && wait.kind !== 'loaded') await prepareLateLoadAsync();
+  if (!reloading && !isAttached() && device.platform === 'android') {
     const again = await restartAsync(open);
     recovery = again.recovery;
     load = again.link ?? load;
   }
-  if (wait.kind !== 'loaded' && load == null) {
+  if (!reloading && wait.kind !== 'loaded' && load == null) {
     load = await sendLoadLinkAsync(open);
     if (load.exitCode !== 0) return refusedBy(load);
   }
   if (load !== firstLoad) await waitUntilAsync(budgetMs + Math.min(budgetMs, SECOND_LOAD_MS));
 
   const attach = attachCheckOf(open, { wait, waitedMs, recovery, alert });
+  const sent = load != null && (!needsRouteLink || route == null) ? load : null;
   // An app can run and never attach. A route link that names the dev server loads that app too, so it
   // is safe to send. The route link of a development build would be lost in the dev launcher.
   const canTakeRoute =
     wait.kind === 'loaded' || (!isAttached() && serverOfLink(resolved.url) != null);
-  if (load != null && (!canTakeRoute || !needsRouteLink || route == null)) {
-    return { load, last: load, attach };
+  if (reloading && !canTakeRoute) {
+    throw new CommandError('NO_APP_CONNECTED', attach.reason ?? 'the app is not loaded');
   }
-  return { load, last: await sendLinkAsync(open, resolved.url), attach };
+  if (load != null && !canTakeRoute) {
+    return { load, last: load, attach, shown: notAsked('the app is not loaded') };
+  }
+  const sendAsync = () => sendLinkAsync(open, resolved.url);
+  if (route == null || isFullUrlRoute(route) || loadedAppWaitLoaded(wait) !== true) {
+    const reason =
+      route == null
+        ? 'no route was named'
+        : isFullUrlRoute(route)
+          ? 'the route is a full URL'
+          : isAttached()
+            ? 'the app has no debugger that answers'
+            : 'no app is connected to the dev server';
+    return { load, last: sent ?? (await sendAsync()), attach, shown: notAsked(reason) };
+  }
+  const { link, shown } = await showRouteAsync({
+    route,
+    sent,
+    sendAsync,
+    readAsync: () => readShownScreenAsync(app.evaluateAsync),
+  });
+  return { load, last: link, attach, shown };
 }
 
 /**

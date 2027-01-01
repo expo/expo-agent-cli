@@ -208,7 +208,7 @@ describe(`${runSmokePhasesAsync.name} and the code on disk`, () => {
   });
 
   // A reload resets the app to its initial route, and the error window must be of the new session.
-  it(`reloads and settles before it opens the route and reads the runtime`, async () => {
+  it(`waits for the runtime of the reload before it opens the route`, async () => {
     const order: string[] = [];
     const step =
       <T>(name: string, answer: T) =>
@@ -228,7 +228,37 @@ describe(`${runSmokePhasesAsync.name} and the code on disk`, () => {
       options({ route: '/notes' })
     );
 
-    expect(order).toEqual(['reload', 'settle', 'route', 'evaluate', 'errors', 'screenshot']);
+    expect(order).toEqual([
+      'reload',
+      'settle',
+      'evaluate',
+      'route',
+      'evaluate',
+      'errors',
+      'screenshot',
+    ]);
+  });
+
+  it(`asks a runtime that gives no answer before the route, and keeps --timeout`, async () => {
+    let now = 0;
+    let isOpened = false;
+    await runSmokePhasesAsync(
+      deps({
+        now: () => now,
+        reloadApp: async () => reloaded(),
+        evaluate: async () => {
+          now += isOpened ? 0 : 1_000;
+          return { ok: isOpened, unsupported: false, reason: null };
+        },
+        openRoute: async (route) => {
+          isOpened = true;
+          return opened({ route });
+        },
+      }),
+      options({ route: '/notes', timeoutMs: 2_000 })
+    );
+
+    expect(now).toBe(2_000);
   });
 
   // @ref ../timeouts §APP_SETTLE_MS — an app that is coming up re-registers its debugger targets.

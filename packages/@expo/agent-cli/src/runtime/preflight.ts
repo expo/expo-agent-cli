@@ -40,7 +40,7 @@ import type { NavigatePlatform } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
 import { hostPlatform } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
-import { readAppLoadedAsync } from './appLoaded';
+import { probeAppLoadedAsync } from './appLoaded';
 import { emptyRuntimeWarning } from './appLoadedText';
 import type { CdpTarget } from './cdpClient';
 import {
@@ -396,7 +396,7 @@ async function noBundleAtDeadlineAsync(
   deadline: number
 ): Promise<number | null> {
   let firstNoBundleAt: number | null = null;
-  while ((await readAppLoadedAsync(read, deadline)) === false) {
+  while ((await probeAppLoadedAsync(read, deadline)).loaded === false) {
     const now = Date.now();
     firstNoBundleAt ??= now;
     if (now >= deadline) return now - firstNoBundleAt;

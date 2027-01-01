@@ -89,6 +89,7 @@ export function createPhaseWalk(
     deviceBackend: null,
     runtimeSupported: null,
     focusedScreen: null,
+    shown: null,
     reload: noReload(),
     appMismatch: null,
     appMismatchKind: null,

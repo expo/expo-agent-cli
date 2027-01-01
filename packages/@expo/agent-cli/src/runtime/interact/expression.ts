@@ -1,6 +1,6 @@
 // @ref llp/0018-interaction-commands.rfc.md
-// The expressions that `runtime:tree`, `runtime:tap`, `runtime:type` and `smoke` send to the app, as
-// source.
+// The expressions that `runtime:tree`, `runtime:tap`, `runtime:type`, `runtime:reload`, `navigate`
+// and `smoke` send to the app, as source.
 //
 // Every rule of this feature lives here rather than in TypeScript, because the fiber tree only
 // exists inside the app: one `Runtime.evaluate` walks it, decides, and answers with a value. The
@@ -134,7 +134,10 @@ const PRELUDE = `
   }
 
   var roots = [];
-  hook.getFiberRoots(1).forEach(function (r) { roots.push(r); });
+  // SDK 54 with react-native-gesture-handler also has the legacy renderer, which can be the first.
+  hook.renderers.forEach(function (renderer, id) {
+    hook.getFiberRoots(id).forEach(function (r) { roots.push(r); });
+  });
 
   /** Pre-order walk of the subtree under one fiber. Siblings of that fiber are not visited. */
   function walkSubtree(fiber, visit) {
@@ -497,10 +500,95 @@ function literal(value: string | number | boolean | null): string {
   return JSON.stringify(value);
 }
 
-/** The name of the focused screen, or null. `{supported: false}` when the app has no hook. */
-export const FOCUSED_SCREEN_EXPRESSION = `(function () {${PRELUDE}
-  walkAll(function () {});
-  return focusedScreen;
+/** How long an app can take to mount its router after its bundle starts. */
+const APP_STARTS_MS = 5_000;
+
+/**
+ * What the app shows, as JSON text: its views, its focused screen, and the route of Expo Router.
+ *
+ * Expo Router has no documented interface for a remote client to read the route. So the expression
+ * finds the React context that holds it, by the shape of its value. From SDK 58 the value is the
+ * route itself. From SDK 53 to 57 it is a store that returns the route. SDK 52 has no such context.
+ *
+ * An app that starts can have no React tree and no router yet, so it is not `other` then.
+ *
+ * @see ../shownScreen — which reads the answer.
+ */
+export const SHOWN_SCREEN_EXPRESSION = `(function () {
+  var answer = (function () {${PRELUDE}
+  function isRoute(v) {
+    return !!v && typeof v.pathname === 'string' && Array.isArray(v.segments);
+  }
+  /** Expo Router gives its route node to each layout and to each screen. A screen has no children. */
+  function isNode(name, props) {
+    var v = props.value;
+    return !!v && typeof v.contextKey === 'string' && Array.isArray(v.children);
+  }
+  function isScreenNode(name, props) {
+    return isNode(name, props) && props.value.children.length === 0;
+  }
+  /** React Native draws its error screen in a root of its own, and Android keeps that root. */
+  function isLogBox(name, props) {
+    return props.internal_excludeLogBox === true;
+  }
+  function isInside(f, test) {
+    for (var p = f['return']; p; p = p['return']) {
+      if (test(nameOf(p), propsOf(p) || {})) return true;
+    }
+    return false;
+  }
+  var route = null;
+  var ready = true;
+  var hasNode = false;
+  var hasView = false;
+  var rendered = 'nothing';
+  walkAll(function (f, d, unfocused) {
+    if (isHost(f)) {
+      if (unfocused || rendered === 'screen') return;
+      hasView = hasView || !isInside(f, isLogBox);
+      if (isInside(f, isNode)) rendered = isInside(f, isScreenNode) ? 'screen' : 'layout';
+      return;
+    }
+    var props = propsOf(f) || {};
+    hasNode = hasNode || isNode(nameOf(f), props);
+    var value = props.value;
+    if (!value || typeof value !== 'object') return;
+    if (typeof value.enqueue === 'function' && typeof value.dequeue === 'function') {
+      // The routing queue of SDK 58 and later. The provider below it says that a link is in work.
+      var pending = f.child && propsOf(f.child);
+      if (pending && pending.value === true) ready = false;
+    }
+    if (route) return;
+    if (isRoute(value)) {
+      route = value;
+    } else if (typeof value.getRouteInfo === 'function' && value.navigationRef) {
+      route = value.getRouteInfo();
+      ready = value.navigationRef.isReady() === true;
+    }
+  });
+  // A router that takes links has a node. Without one, this code does not know that router.
+  var isKnown = isRoute(route) && (hasNode || !ready);
+  var answer = {
+    shows: isKnown ? 'route' : hasView ? 'other' : 'nothing',
+    focused: focusedScreen,
+    bundleStart: g.__BUNDLE_START_TIME__
+  };
+  if (isKnown) {
+    answer.pathname = route.pathname;
+    answer.href = route.pathnameWithParams || route.pathname;
+    answer.unmatched = route.segments.indexOf('+not-found') >= 0;
+    answer.ready = ready;
+    answer.rendered = rendered;
+  }
+  return answer;
+  })();
+  // The same clock as the one that Metro reads at the start of the bundle.
+  var age = (globalThis.nativePerformanceNow || Date.now)() - globalThis.__BUNDLE_START_TIME__;
+  var isStarting = typeof globalThis.__r !== 'function' || age < ${APP_STARTS_MS};
+  if (isStarting && answer.shows !== 'route' && answer.shows !== 'nothing') {
+    answer.shows = 'starting';
+  }
+  return JSON.stringify(answer);
 })()`;
 
 export interface TreeExpressionOptions {

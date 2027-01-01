@@ -6,6 +6,8 @@ import { lastDevSession, readLastDevRequest } from '../dev/lastRequest';
 import { event } from '../events';
 import { buildSmokeFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import * as Log from '../log';
+import { explainRouteMissing } from '../navigate/routeShownText';
+import { isRouteMissing, type RouteShown } from '../navigate/showRoute';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
@@ -24,6 +26,7 @@ import type { SmokeOptions } from './resolveOptions';
 import { isFailingRecord } from './results';
 import type { SmokeEnvironmentJson } from './types';
 import type { OutcomeExitCode } from '../exitCodes';
+import { shellLine } from '../utils/shellLine';
 
 /** @ref llp/0035-one-device-per-worktree.rfc.md §Lifecycle smoke */
 export function cleanupLeft(environment: SmokeEnvironmentJson): {
@@ -80,7 +83,7 @@ export async function smokeAsync(
   reportFollowUps('smoke', followups, { json: options.json });
 
   if (run.outcome !== 'passed') {
-    Log.error(explainOutcome(run, options));
+    Log.error(explainOutcome(run, options, argv));
   }
   return smokeExitCode(run.outcome);
 }
@@ -101,6 +104,7 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
     argv,
     appsConnected: run.appsConnected,
     runtimeSupported: run.runtimeSupported,
+    notShown: screenNotUnderTest(run),
     failing: run.errors.filter(isFailingRecord).length,
     nativeCrash: run.errors.some((record) => record.source === 'native-crash'),
     screenshotTaken: run.screenshot.ok,
@@ -122,8 +126,13 @@ function buildFollowUps(projectRoot: string, run: SmokeRun, options: SmokeOption
   });
 }
 
+/** @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows */
+function screenNotUnderTest({ route, shown }: SmokeRun): RouteShown | null {
+  return shown != null && isRouteMissing(route, shown) ? shown : null;
+}
+
 // Built from the first phase that was not `ok`: the rest followed from it.
-function explainOutcome(run: SmokeRun, options: SmokeOptions): string {
+function explainOutcome(run: SmokeRun, options: SmokeOptions, argv: string[]): string {
   const nativeFailure = run.errors.some((record) => record.source === 'native-crash');
   const culprit = nativeFailure
     ? run.phases.find((phase) => phase.id === 'errors')
@@ -137,14 +146,15 @@ function explainOutcome(run: SmokeRun, options: SmokeOptions): string {
     'no phase reported a reason, which is a bug in this command.';
   const how = nativeFailure
     ? 'Read the exception and stack in the native crash record, then rerun the gate after fixing the crash.'
-    : explainNextStep(run, culprit, options);
+    : explainNextStep(run, culprit, options, argv);
   return [what, `Why: ${why}`, `How: ${how}`].join('\n');
 }
 
 function explainNextStep(
   run: SmokeRun,
   culprit: SmokeRun['phases'][number] | undefined,
-  options: SmokeOptions
+  options: SmokeOptions,
+  argv: string[]
 ): string {
   if (run.outcome === 'failed') {
     return `Read the phase list above: every phase before the one that failed did answer, so the failure is about what that phase asked and nothing later. The "Suggested next:" line is the command that acts on it.`;
@@ -176,6 +186,16 @@ function explainNextStep(
   if (run.appMismatch != null) {
     // @ref llp/0009 §the no-useless-re-run rule.
     return `${notAFailure} The app that answered cannot run this project at all, so looking again reads the same wrong runtime — the development build is what has to exist first.`;
+  }
+  const { serverStopped, deviceReleased } = cleanupLeft(run.environment);
+  const notShown = screenNotUnderTest(run);
+  if (notShown != null && !serverStopped && !deviceReleased) {
+    return explainRouteMissing(notShown, {
+      platform: options.platform,
+      cloud: run.deviceBackend === 'cloud',
+      devServerUrl: options.devServerUrl,
+      again: `${PROGRAM_PREFIX} ${shellLine(['smoke', ...argv])}`,
+    }).how;
   }
   if (run.runtimeSupported === false) {
     return `${notAFailure} This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.`;

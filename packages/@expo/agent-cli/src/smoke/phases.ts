@@ -39,6 +39,7 @@ import { bundlerReadyStep, bundleStep } from './walk/bundle';
 import { prepareDeviceStep } from './walk/device';
 import { devServerStep } from './walk/devServer';
 import { reloadStep, routeStep, runtimeAndErrorsStep } from './walk/reads';
+import { screenStep } from './walk/screen';
 import { createPhaseWalk, type WalkRun } from './walk/walk';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -225,16 +226,20 @@ async function runPhasesAsync(
   const routed = await routeStep(walk);
   if ('stop' in routed) return routed.stop;
   const { runtime, collected } = await runtimeAndErrorsStep(walk);
+  await screenStep(walk, runtime);
 
-  // `passed` needs a readable runtime, a window of the code on disk (@ref ./walk/reads §reloadStep)
-  // and an app that fits. An error the app reported wins over all of them.
+  // `passed` needs a readable runtime, a window of the code on disk (@ref ./walk/reads §reloadStep),
+  // an app that fits, and the screen under test. An error the app reported wins over all of them.
   const threw = collected.records.some(isFailingRecord);
   const sessionKnown = walk.report.reload.disposition !== 'unproved';
-  // @ref llp/0005 §Expo Go is only a target for a project that fits in it
-  const appFitsProject = appFit.appMismatch == null;
+  // @ref llp/0005 §Expo Go is only a target for a project that fits in it, and §The screen that
+  // the app shows. These two rows hold the findings.
+  const isAppUnderTest = walk.phases.every(
+    ({ id, status }) => (id !== 'app' && id !== 'route') || status !== 'inconclusive'
+  );
   const outcome = threw
     ? 'failed'
-    : runtime.ok && collected.ok && sessionKnown && appFitsProject
+    : runtime.ok && collected.ok && sessionKnown && isAppUnderTest
       ? 'passed'
       : 'inconclusive';
 

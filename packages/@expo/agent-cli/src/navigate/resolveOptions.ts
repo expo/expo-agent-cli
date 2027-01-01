@@ -76,7 +76,7 @@ export interface NavigateOptions {
 
 /**
  * How long one open waits for the app to load. The slowest cold load in the live suite took 46.5 s.
- * With the second load, the open has to end before 120 s, because agent shells stop a command there.
+ * With the second load, the two waits take 105 s. Agent shells stop a command at 120 s.
  */
 export const DEFAULT_ATTACH_TIMEOUT_MS = 75_000;
 

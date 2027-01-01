@@ -306,7 +306,7 @@ function isDynamicRoute(route: string): boolean {
  * Group segments come off because both spellings address the same screen — `/(tabs)/explore` and
  * `/explore` — and the table stores the visible one.
  */
-function normalizeRequestedRoute(requested: string): string {
+export function normalizeRequestedRoute(requested: string): string {
   const withoutQuery = requested.split('#')[0]!.split('?')[0]!;
   const decoded = safeDecode(withoutQuery);
   const segments = decoded

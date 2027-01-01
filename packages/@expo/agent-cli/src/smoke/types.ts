@@ -137,6 +137,14 @@ export interface SmokeResultJson {
    * `runtime:tree`. Two screens can have one name. Null when no screen could be read.
    */
   focusedScreen: string | null;
+  /**
+   * Whether the app shows `route`. Null without `--route`, and when the app cannot tell. False for an
+   * app with no view, also without `--route`. The `route` or the `app` row says why.
+   * @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
+   */
+  routeShown: boolean | null;
+  /** The route that the app shows, with its query, or null when the app did not tell one. */
+  screen: string | null;
   reload: SmokeReloadJson;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §Expo Go is only a target for a project that fits in it */
   appMismatch: string | null;

@@ -1,6 +1,6 @@
 # Navigate
 
-A user opens a route of the app on the device. `navigate <route>` checks the route against the project's routes, opens the link in the development build on the device bound to the project, and waits for the app to attach to the dev server.
+A user opens a route of the app on the device. `navigate <route>` checks the route against the project's routes, opens the link in the development build on the device bound to the project, waits for the app to attach to the dev server, and asks the app which screen it shows.
 
 ## Sub-features
 
@@ -24,7 +24,7 @@ Preconditions:
 
 - **Open.** Open the root route. Run `node $V run --label navigate-open-$PF -- navigate / --$PF --json`. Exit code `0`. The object has `attached: true`, `routeCheck.matched: "/"`, and `connect[0].target: "dev-build"`; its `target` sentence names `development build (dev.expo.easexample)`. The `command` starts with `xcrun simctl openurl` on iOS. On Android it is the full path of `adb`, then `-s emulator-… shell am start`.
 - **Second view.** Wait for the first screen. Run `node $V run --until "EAS Example home" --timeout 240 -- runtime:tree --all --$PF`. The untrusted block has `screen=index`.
-- **Other route.** Open the second screen. Run `node $V run --label navigate-route-$PF -- navigate /explore --$PF`. Exit code `0`. Then run `node $V run --until "EAS Example explore" -- runtime:tree --all --$PF`. It matches, with `screen=explore`.
+- **Other route.** Open the second screen. Run `node $V run --label navigate-route-$PF -- navigate /explore --$PF --json`. Exit code `0`, with `routeShown: true` and `screen: "/explore"`. Then run `node $V run --until "EAS Example explore" -- runtime:tree --all --$PF`. It matches, with `screen=explore`.
 - **Unknown route.** Open a route that has no file. Run `node $V run --label navigate-unknown-$PF -- navigate /nope --$PF`. Exit code `1`. stderr has `"/nope" is not a route of this project, so nothing was opened on $PF.` and lists `/, /_sitemap, /explore`.
 - **Unbound platform.** With only the Android emulator bound, run `node $V run --label navigate-unbound -- navigate / --ios`. Exit code `20`, with `error.code: "NO_BOUND_DEVICE"` under `--json`. stderr has `No ios device is bound to this worktree.`, or `The lease on the bound ios device expired.` when an earlier iOS binding expired. Run this one only while no iOS device is bound: before the first `dev --ios`, or after its lease expired.
 
@@ -34,4 +34,4 @@ Preconditions:
 - An Expo Go on the same device that is connected to the dev server becomes the target: `navigate --json` then reports `expo-go` and opens an `exp://` link. Check the target in every `navigate-open` proof.
 - `dev --wait-ready` opens the app itself: `status` reports `1 app connected` right after `dev-start`, before any `navigate`.
 - `--no-route-check` opens any link. A proof of `navigate-unknown` must not pass it.
-- The `screen=` value in `runtime:tree` is the proof of the route. The `navigate` exit code alone proves only that the link opened.
+- `routeShown: true` is the proof of the route: the command asked the app. With `routeShown: null` the exit code `0` proves only that the link opened, and `routeShownReason` says why.

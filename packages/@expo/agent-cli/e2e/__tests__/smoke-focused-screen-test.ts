@@ -1,6 +1,6 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §The smoke gate
-// `smoke` names the screen it checked. A screen that it cannot read never changes the verdict.
-import { buildFiber, routerScreen } from '../../src/runtime/interact/__tests__/fiberTree';
+// `smoke` names the focused screen of an app that has no path to read.
+import { devToolsHook, routerScreen } from '../../src/runtime/interact/__tests__/fiberTree';
 import { appRuntime, expoGoRuntimeTarget } from '../runtimeTargetFixtures';
 import { executeAgentCliAsync, setupFixtureAsync, stubExpoEnv } from '../utils';
 import { NO_ANSWER, startStubDevServerAsync } from '../stubDevServer';
@@ -11,24 +11,26 @@ const HOOK = '__REACT_DEVTOOLS_GLOBAL_HOOK__';
 const WINDOW_PROBE = '1';
 
 const tabs = (focused: string) =>
-  buildFiber(
+  devToolsHook([
     routerScreen(
       'SceneView',
       '(tabs)',
       true,
-      ['index', 'explore'].map((name) => routerScreen('Screen', name, name === focused))
-    )
-  );
+      ['index', 'explore'].map((name) =>
+        routerScreen('Screen', name, name === focused, [{ name: 'RCTView' }])
+      )
+    ),
+  ]);
 
-/** An app on `index` that goes to `explore` when the error window opens, as a redirect does. */
-function redirectingApp() {
-  let current = tabs('index');
-  const { evaluate } = appRuntime({
-    __r() {},
-    [HOOK]: { getFiberRoots: () => new Set([{ current }]) },
-  });
+/** An app on `index` that reloads on `explore` when the error window opens. */
+function reloadingApp() {
+  const globals: Record<string, unknown> = { __r() {}, [HOOK]: tabs('index') };
+  const { evaluate } = appRuntime(globals);
   return (expression: string) => {
-    if (expression === WINDOW_PROBE) current = tabs('explore');
+    if (expression === WINDOW_PROBE) {
+      globals[HOOK] = tabs('explore');
+      globals.__BUNDLE_START_TIME__ ??= Date.now();
+    }
     return evaluate(expression);
   };
 }
@@ -39,14 +41,8 @@ it.concurrent.each([
   {
     name: 'names the screen that has the focus after the window',
     platform: 'ios' as const,
-    evaluate: redirectingApp(),
+    evaluate: reloadingApp(),
     focusedScreen: 'explore',
-  },
-  {
-    name: 'passes when the app has no React hook',
-    platform: 'ios' as const,
-    evaluate: appWithoutHook,
-    focusedScreen: null,
   },
   {
     name: 'passes when the app never answers the screen read',

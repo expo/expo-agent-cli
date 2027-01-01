@@ -2,6 +2,8 @@ import chalk from 'chalk';
 import { cloudExecCommand } from '../../device/cloudSimulator';
 import * as Log from '../../log';
 import { navigateCommand } from '../../navigate/resolveOptions';
+import { describeRouteShown, explainRouteMissing } from '../../navigate/routeShownText';
+import type { RouteShown } from '../../navigate/showRoute';
 import { type NativePlatform, type PlanPlatform } from '../../plan/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import { smokeCommand, statedSmokePlatform } from '../../smoke/suggest';
@@ -48,7 +50,8 @@ function explainCloudRelaunchRefusal(report: ReloadResultJson): string[] {
 export function printHumanReport(
   report: ReloadResultJson,
   options: ReloadOptions,
-  observed: boolean
+  observed: boolean,
+  shown: RouteShown
 ): void {
   const lines = [
     chalk`{bold Reloaded} ${report.reloaded ? chalk.green('yes') : chalk.red('no')}${
@@ -147,11 +150,8 @@ export function printHumanReport(
     lines.push(
       chalk`{bold Route} ${report.route}${report.url ? chalk`{dim  · ${report.url}}` : ''}`
     );
-  } else if (report.reloaded) {
-    lines.push(
-      chalk`{bold Route} The current route may reset on reload. Use --route <path> to reopen a specific screen.`
-    );
   }
+  if (report.reloaded) lines.push(chalk`{bold Screen} ${screenLine(report, shown)}`);
   for (const attempt of report.attempts) {
     lines.push(chalk`{dim  ${attempt.method}: ${attempt.reason}}`);
   }
@@ -264,6 +264,38 @@ function explainBrokenBundle(error: ReloadResultJson['bundle']['error']): string
     ),
     'Fix the reported build error and run this command again. The dev server rebuilds on save.',
     'Pass --no-bundle-check to reload the currently served bundle anyway.',
+  ].join('\n');
+}
+
+/** The `Screen` line: what the app shows now, and what it showed before when that is another one. */
+function screenLine({ route, screenBefore }: ReloadResultJson, shown: RouteShown): string {
+  if (shown.screen == null && shown.shown == null) {
+    const hint = route == null ? ' · a reload can change it, so --route <path> opens one' : '';
+    return chalk.dim(`not confirmed · ${shown.reason}${hint}`);
+  }
+  if (route != null || shown.screen == null) return describeRouteShown(shown);
+  const isOther = screenBefore != null && screenBefore !== shown.screen;
+  return `${JSON.stringify(shown.screen)}${isOther ? ` · before the reload: ${JSON.stringify(screenBefore)}` : ''}`;
+}
+
+/** The what / why / how for a reload that worked, and an app that does not show what it must. */
+export function explainRouteNotShown(
+  shown: RouteShown,
+  report: ReloadResultJson,
+  options: ReloadOptions
+): string {
+  const cloud = options.cloud ? 'required' : 'off';
+  const again = navigateCommand({ ...options, route: options.route ?? '/', cloud });
+  const { why, how } = explainRouteMissing(shown, {
+    platform: report.platform ?? options.platform,
+    cloud: options.cloud,
+    devServerUrl: options.devServerUrl,
+    again,
+  });
+  return [
+    chalk.red(`The app was reloaded, and ${describeRouteShown(shown)}.`),
+    `Why: ${why}`,
+    `How: ${how}`,
   ].join('\n');
 }
 

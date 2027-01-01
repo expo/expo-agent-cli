@@ -5,6 +5,7 @@
 import { screenshotLine } from '../device/screenshot';
 import type { DeviceBackend } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
+import { shellLine } from '../utils/shellLine';
 import { capFollowUps, type FollowUp } from './types';
 
 export interface ReloadFollowUpInput {
@@ -30,8 +31,18 @@ export interface ReloadFollowUpInput {
   deviceId: string | null;
   /** Route the reload landed on, or null when it resumed where it was. */
   route: string | null;
+  /** The route of the app before and after the reload. App text, or null when the app told none. */
+  screenBefore?: string | null;
+  screen?: string | null;
+  /** The dev server that the caller named, or null when this command found it. */
+  devServerUrl?: string | null;
   /** The `adb` that was run, so the screenshot line is a command this machine can run (F49). */
   adbPath?: string;
+}
+
+/** The app wrote this text, so only the characters of a URL go into a command. */
+function isPlainRoute(screen: string | null): screen is string {
+  return screen != null && /^\/[\w\-./%~+=&?,:@()[\]]*$/.test(screen);
 }
 
 /**
@@ -46,9 +57,13 @@ export function buildReloadFollowUps({
   platform,
   deviceId,
   route,
+  screenBefore = null,
+  screen = null,
+  devServerUrl = null,
   adbPath = 'adb',
 }: ReloadFollowUpInput): FollowUp[] {
-  const flag = platform == null ? '' : ` --${platform}`;
+  const server = devServerUrl == null ? '' : ` ${shellLine(['--dev-server-url', devServerUrl])}`;
+  const flag = `${platform == null ? '' : ` --${platform}`}${server}`;
   const on = backend ?? (platform === 'android' ? 'local-android' : 'local-ios');
   const followups: FollowUp[] = [
     {
@@ -68,7 +83,15 @@ export function buildReloadFollowUps({
     });
   }
 
-  if (route == null) {
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
+  const lost = screenBefore !== screen && isPlainRoute(screenBefore) ? screenBefore : null;
+  if (route == null && lost != null && screen != null) {
+    followups.unshift({
+      id: 'navigate-back',
+      command: `${PROGRAM_PREFIX} ${shellLine(['navigate', lost])}${flag}${on === 'cloud' ? ' --eas' : ''}`,
+      why: 'The reload put the app on another screen. This opens the screen that it showed before.',
+    });
+  } else if (route == null && screen !== '/') {
     followups.push({
       id: 'navigate',
       // The backend the reload used, carried on: `navigate /` without it looks for a device on

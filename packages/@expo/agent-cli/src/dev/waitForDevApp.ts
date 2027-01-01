@@ -101,7 +101,7 @@ export async function waitForDevAppAsync(
   });
   const reader = await scopedAppReaderAsync(lock.url, targetSelection, projectRoot);
   // The child ran `adb reverse` for a local Android open; an EAS session has no adb.
-  const waitAsync = reader.waiter(opened.on === 'local' && opened.platform === 'android');
+  const { waitAsync } = reader.app(opened.on === 'local' && opened.platform === 'android');
   const wait = await waitAsync(startedAt + budgetMs, {
     stillWanted,
     staleTargetIds: opened.staleTargetIds,

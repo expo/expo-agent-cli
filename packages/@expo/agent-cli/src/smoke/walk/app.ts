@@ -22,7 +22,7 @@ export async function appStep(walk: PhaseWalk, ready: DeviceReady): Promise<Step
     value: { connection, refused, pendingRoute },
     phase,
   } = await walk.record('app', () => openAppAsync(walk, ready), {
-    bootstrap: () => walk.app.openedByThisRun && walk.coldEnvironment(),
+    bootstrap: () => walk.app.opened != null && walk.coldEnvironment(),
   });
 
   const { appsConnected, skippedApps } = connection;

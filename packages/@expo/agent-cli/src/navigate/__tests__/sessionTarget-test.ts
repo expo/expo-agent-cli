@@ -7,7 +7,7 @@ import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import { openUrlOnCloudSimulatorAsync } from '../../device/cloudSimulator';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
 import { mockDevServer } from '../../runtime/__tests__/fakeDevServer';
-import { landOnRouteAsync } from '../../runtime/reload/reloadAsync';
+import { landOnRouteAsync } from '../../runtime/reload/screen';
 import { resolveDeviceAsync, type NavigateDevice } from '../device';
 import { openRouteAsync } from '../openRoute';
 import { resolveRouteUrlAsync } from '../routeResolution';

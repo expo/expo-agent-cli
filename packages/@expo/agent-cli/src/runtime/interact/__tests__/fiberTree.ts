@@ -106,18 +106,91 @@ export function routerScreen(
   };
 }
 
+/** A screen of Expo Router, or a layout when it names the routes `below` it, in its route node. */
+export function routeNode(
+  name: string,
+  children: FiberSpec[] = [{ name: 'RCTView' }],
+  below: string[] = []
+): FiberSpec {
+  return {
+    name: 'RouteNode.Provider',
+    props: { value: { contextKey: `./${name}.tsx`, route: name, children: below } },
+    children,
+  };
+}
+
+/** The root of an Expo Router app, as each SDK keeps its route. */
+export function routerRoot({
+  sdk = 58,
+  href = '/',
+  segments = [],
+  ready = true,
+  children = [routeNode('_layout', [routeNode('index')], ['index'])],
+}: {
+  /** SDK 52 has no context with the route. From SDK 53 a store has it, and from SDK 58 the value. */
+  sdk?: 52 | 53 | 58;
+  href?: string;
+  segments?: string[];
+  ready?: boolean;
+  children?: FiberSpec[];
+} = {}): FiberSpec {
+  const route = { pathname: href.split('?')[0], pathnameWithParams: href, segments, params: {} };
+  const context = (value: unknown, below: FiberSpec[]): FiberSpec => ({
+    name: 'Context.Provider',
+    props: { value } as Record<string, unknown>,
+    children: below,
+  });
+  // The safe area is a view of the router itself.
+  const safeArea = [{ name: 'RCTSafeAreaView', children }];
+  const inner =
+    sdk === 52
+      ? safeArea
+      : sdk === 53
+        ? [
+            context(
+              { getRouteInfo: () => route, navigationRef: { isReady: () => ready } },
+              safeArea
+            ),
+          ]
+        : [context({ enqueue() {}, dequeue() {} }, [context(!ready, [context(route, safeArea)])])];
+  return { name: 'ExpoRoot', children: inner };
+}
+
+/** The root that React Native draws its error screen in. Android keeps it after an error. */
+export const logBoxRoot: FiberSpec = {
+  name: 'AppContainer',
+  props: { internal_excludeLogBox: true },
+  children: [{ name: 'RCTView', children: [{ name: 'RCTText' }] }],
+};
+
+/** A DevTools hook over the root trees of each renderer. React numbers the renderers from 1. */
+export function devToolsHook(...renderers: FiberSpec[][]) {
+  const roots = new Map(
+    renderers.map((trees, i) => [
+      i + 1,
+      new Set(trees.map((tree) => ({ current: buildFiber(tree) }))),
+    ])
+  );
+  return {
+    renderers: new Map(renderers.map((_, i) => [i + 1, {}])),
+    getFiberRoots: (rendererId: number) => roots.get(rendererId) ?? new Set(),
+  };
+}
+
+/** Install a fake DevTools hook over the root trees of one renderer. */
+export function installHook(...trees: FiberSpec[]): () => void {
+  return installRenderers(trees);
+}
+
 /**
- * Install a fake DevTools hook over one or more root trees, and take it away again.
+ * Install a fake DevTools hook over the root trees of each renderer, and take it away again.
  *
  * @returns the restore callback, to be run in `afterEach`.
  */
-export function installHook(...trees: FiberSpec[]): () => void {
+export function installRenderers(...renderers: FiberSpec[][]): () => void {
   const global = globalThis as Record<string, unknown>;
   const previous = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-  const roots = trees.map((tree) => ({ current: buildFiber(tree) }));
-  global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-    getFiberRoots: (rendererId: number) => (rendererId === 1 ? new Set(roots) : new Set()),
-  };
+  global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = devToolsHook(...renderers);
   return () => {
     if (previous === undefined) {
       delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
