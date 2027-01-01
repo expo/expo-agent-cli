@@ -109,7 +109,7 @@ export function noAppConnectedError({
       // Not "press i in the dev server's terminal": a dev server this CLI started with --detach has
       // no terminal to press a key in, and a driving agent has no keyboard for one that has
       // [friction run 5, F48-5]. `navigate` is the command that does the same thing.
-      `How: ${reachTheAppLadder({ state: 'no-app', cloud, platform })} If the app was mid-reload, running this command again is the whole recovery.`,
+      `How: ${reachTheAppLadder({ state: 'no-app', cloud, platform })} If the app was mid-reload, running this command again is the whole recovery.${debuggerTargets > 0 ? ` "${PROGRAM_PREFIX} dev:logs" shows a bundle that failed, which also keeps an app from starting.` : ''}`,
     ].join('\n')
   );
   // 22 rather than 1: the CLI worked and could not *conclude*, which is what this band is for.

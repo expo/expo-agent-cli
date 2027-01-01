@@ -63,9 +63,9 @@ describe(startRuntimeFixture, () => {
     try {
       fixture = await startRuntimeFixture(root, 'bundler-error');
       const unavailable = await exec(root, ['runtime:errors']);
-      expect(unavailable.exitCode).toBe(1);
-      expect(JSON.parse(unavailable.stdout).error.suggestedCommand).toBe(
-        'npx @expo/agent-cli dev:logs'
+      expect(unavailable.exitCode).toBe(22);
+      expect(JSON.parse(unavailable.stdout).error.message).toContain(
+        '"npx @expo/agent-cli dev:logs"'
       );
       const logs = await exec(root, ['dev:logs']);
       expect(logs.exitCode, logs.stderr).toBe(0);
