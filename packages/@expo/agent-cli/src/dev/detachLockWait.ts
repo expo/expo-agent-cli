@@ -3,6 +3,7 @@ import { readDevRunAsync, type DevRunInfo, type DevServerLockInfo } from '../dev
 import { PORT_WATCH_TIMEOUT_MS } from '../devLock/port';
 import { sharedBuildTimeoutError } from '../localBuilds/lock';
 import { env } from '../utils/env';
+import { NATIVE_BUILD_TIMEOUT_MS } from '../utils/nativeBuild';
 import { stillStartingError, type WatchedRun } from './detachHealth';
 import type { DevOptions } from './resolveOptions';
 
@@ -36,7 +37,7 @@ export type StartupWait = { readyBy: number } & (
  * Wait until the run names a dev server that serves, or, without `--wait-ready`, until it says that
  * it builds. The lock says what the run does, so only a run that says nothing has a short deadline.
  *
- * - While the run plans or builds, the deadline is the build budget. Each such answer moves
+ * - The plan and the build have a budget each, from the first such answer. Each such answer moves
  *   `readyBy`, so a long start leaves the dev server its full wait. With `--timeout`, `readyBy` is
  *   the one deadline.
  * - An own child that never answered has no deadline: it takes the lock or it exits. Before that
@@ -63,8 +64,11 @@ export async function waitForDetachedStartupAsync(
     see: (run: DevRunInfo) => void;
   }
 ): Promise<StartupWait> {
-  const buildTimeoutMs = options.timeoutMs == null ? env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS : null;
-  let startBy: number | null = null;
+  const budgetMs = {
+    planning: NATIVE_BUILD_TIMEOUT_MS,
+    building: env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS,
+  };
+  const startBy: { planning?: number; building?: number } = {};
   let last: DevRunInfo | null = null;
   for (;;) {
     const answer = await readDevRunAsync(projectRoot);
@@ -77,9 +81,10 @@ export async function waitForDetachedStartupAsync(
       last = current;
       see(current);
     }
-    const starting = current?.phase === 'planning' || current?.phase === 'building';
-    if (starting && buildTimeoutMs != null) {
-      startBy ??= Date.now() + buildTimeoutMs;
+    const starting =
+      current?.phase === 'planning' || current?.phase === 'building' ? current.phase : null;
+    if (starting && options.timeoutMs == null) {
+      startBy[starting] ??= Date.now() + budgetMs[starting];
       readyBy = Date.now() + options.detachTimeoutMs;
     }
     // Check the exit after the read: a run that ended in the same instant still answered.
@@ -99,7 +104,7 @@ export async function waitForDetachedStartupAsync(
       }
     }
     const neverAnswered = last == null && follows == null;
-    const deadline = neverAnswered ? Infinity : starting && startBy != null ? startBy : readyBy;
+    const deadline = neverAnswered ? Infinity : ((starting && startBy[starting]) ?? readyBy);
     if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
       if (current?.phase === 'serving') return { kind: 'serving', lock: current, readyBy };
       if (current?.phase === 'building' && !options.waitReady) {

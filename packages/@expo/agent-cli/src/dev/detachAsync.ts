@@ -13,6 +13,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
+import { NATIVE_BUILD_TIMEOUT_MS } from '../utils/nativeBuild';
 import { currentTunnelUrlAsync } from './advertisedUrl';
 import {
   childStartsSessionSync,
@@ -202,7 +203,7 @@ async function readRunBesideAsync(
     silentMs: options.detachTimeoutMs,
     deadline:
       options.timeoutMs == null
-        ? Date.now() + env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS
+        ? Date.now() + NATIVE_BUILD_TIMEOUT_MS
         : startedAt + options.timeoutMs,
     print,
   });

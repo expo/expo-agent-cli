@@ -275,11 +275,12 @@ The lock proves the wrapper is alive; only an HTTP probe of its URL proves the d
 
 **The parent reads the lock, and guesses nothing.** The lock of the child says what the run does, so the parent has a short clock only for a dev server that serves and does not answer.
 
-| The child's lock says  | The parent waits                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| nothing yet            | until the child takes the lock or ends. `dev:stop` cannot find the child before that, so the parent does not leave it                                           |
-| `planning`, `building` | 30 min, the size of a cold native build (`AGENT_CLI_DETACH_BUILD_TIMEOUT_MS` overrides it)                                                                      |
-| `serving`              | with `--wait-ready`, 120 s from the last `planning` or `building` answer, until `/status` answers for this project (`AGENT_CLI_DETACH_TIMEOUT_MS` overrides it) |
+| The child's lock says | The parent waits                                                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| nothing yet           | until the child takes the lock or ends. `dev:stop` cannot find the child before that, so the parent does not leave it                                           |
+| `planning`            | 30 min from the first such answer                                                                                                                               |
+| `building`            | 30 min from the first such answer, the size of a cold native build (`AGENT_CLI_DETACH_BUILD_TIMEOUT_MS` overrides it)                                           |
+| `serving`             | with `--wait-ready`, 120 s from the last `planning` or `building` answer, until `/status` answers for this project (`AGENT_CLI_DETACH_TIMEOUT_MS` overrides it) |
 
 A port change moves the wait to the new URL within the same budget, and another project's answer never ends it. Without `--wait-ready`, `ready` is `null`. Tests: `detachAsync-test.ts` ("the wait for the dev server").
 

@@ -293,6 +293,23 @@ describe('the wait for the dev server', () => {
     );
   });
 
+  it('counts AGENT_CLI_DETACH_BUILD_TIMEOUT_MS from the start of the build', async () => {
+    vi.stubEnv('AGENT_CLI_DETACH_BUILD_TIMEOUT_MS', '60000');
+    vi.mocked(spawn).mockReset();
+    onSpawnOnce(() => {
+      answer = planning;
+      answerAt(300_000, building);
+    });
+
+    try {
+      expect(await detach()).toMatchObject({ code: 'DEV_DETACH_STILL_BUILDING', exitCode: 22 });
+      expect(Date.now()).toBeGreaterThan(359_000);
+      expect(Date.now()).toBeLessThanOrEqual(361_000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each([
     ['planning', planning, 'DEV_DETACH_STILL_PLANNING', 'reading the project'],
     [
