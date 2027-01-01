@@ -214,6 +214,8 @@ const manifestPath = path.join(root, 'package.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 manifest.dependencies['fake-module-with-skills'] = '1.0.0';
 fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+// npm writes this file when it completes an install.
+fs.writeFileSync(path.join(root, 'node_modules/.package-lock.json'), '{}');
 `
     );
     await installStubBinAsync(path.join(projectRoot, 'node_modules/.bin'), 'expo', installStub);
