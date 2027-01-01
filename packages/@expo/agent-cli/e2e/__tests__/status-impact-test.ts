@@ -1,7 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
 //
 // `status`: whether the installed build still matches the project — the impact headline, the
-// change detail, and the fingerprint cache.
+// change detail, and how often the fingerprint is measured.
 // The tests run it through the CLI it is published as, against the fixture matrix in
 // `e2e/fixtures/README.md`. Shared helpers live in `statusFixtures.ts`.
 
@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  clearStubFingerprintInvocations,
   executeAgentCliAsync,
   lastBuildFilePath,
   readStubExpoInvocations,
@@ -538,13 +537,9 @@ describe('@expo/agent-cli status', () => {
     });
   });
 
-  // @ref llp/0023-fingerprint-caching.rfc.md
-  //
-  // The whole subject is a number of subprocesses. A memo hit, a cache hit and a recomputation all
-  // print the same hash, so the stub `fingerprint` bin's invocation log is what these assert on —
-  // and the report line beside it, because an answer from a record must say so (llp/0021).
-  describe('the fingerprint cache', () => {
-    /** How many times the fingerprint CLI was spawned, and with which platforms. */
+  // @ref llp/0023-fingerprint-caching.rfc.md §The decision
+  describe('the fingerprint', () => {
+    /** The platform of each run of the fingerprint CLI. */
     function spawns(projectRoot: string): string[] {
       return readStubFingerprintInvocations(projectRoot).map((invocation) => {
         const index = invocation.args.indexOf('--platform');
@@ -552,262 +547,29 @@ describe('@expo/agent-cli status', () => {
       });
     }
 
-    it('computes one fingerprint on a first default run', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
+    it('is computed once for the project and once per platform that EAS is asked about', async () => {
+      const unlinked = await setupAsync('dev-client-fresh-app');
+      await reportInAsync(unlinked);
+      expect(spawns(unlinked)).toEqual(['all']);
 
-      const report = await reportInAsync(projectRoot);
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-      expect(report.freshness?.hashSource.source).toBe('computed');
-      expect(report.freshness?.hashSource.revalidatedAgainst).toBeNull();
+      const linked = await setupAsync('dev-client-fresh-app');
+      await linkFixtureToEasAsync(linked);
+      await reportInAsync(linked);
+      // A build is made for one platform, so the lookup needs a hash per platform.
+      expect(spawns(linked).sort()).toEqual(['all', 'android', 'ios']);
     });
 
-    it('computes three fingerprints: the project, then one per platform', async () => {
+    // A dynamic config can read an environment variable, so a moved hash can leave no trace on disk.
+    it('is computed again on the next run, with nothing changed on disk', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
-      await linkFixtureToEasAsync(projectRoot);
+      const before = await reportInAsync(projectRoot);
+      expect(before.freshness?.hash).toBe(FIXTURE_FINGERPRINT_HASH);
 
-      await reportInAsync(projectRoot, []);
+      const moved = 'aaaabbbbccccddddeeeeffff0000111122223333';
+      const after = await reportInAsync(projectRoot, [], { STUB_FINGERPRINT_HASH: moved });
 
-      // The cost this wave is about. The project hash answers freshness; the EAS build lookup needs
-      // a per-platform hash, because a build is made for one platform (`src/status/easBuilds.ts`).
-      expect(spawns(projectRoot).sort()).toEqual(['all', 'android', 'ios']);
-    });
-
-    it('spawns nothing on the next run and says the answer came from a record', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot, []);
-      clearStubFingerprintInvocations(projectRoot);
-
-      const report = await reportInAsync(projectRoot, []);
-
-      expect(spawns(projectRoot)).toEqual([]);
-      expect(report.freshness?.hash).toBe(FIXTURE_FINGERPRINT_HASH);
-      expect(report.freshness?.hashSource.source).toBe('cache');
-      expect(report.freshness!.hashSource.revalidatedAgainst!).toBeGreaterThan(0);
-      expect(report.freshness?.hashSource.computedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-      // Never silent about what the revalidation could not cover.
-      expect(report.freshness!.hashSource.caveats.join('\n')).toMatch(/node_modules/);
-    });
-
-    it('says so in the human report too, with the count and the way out', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-
-      const result = await executeAgentCliAsync(projectRoot, [
-        'status',
-        '--dev-server-url',
-        await getUnusedDevServerUrlAsync(),
-      ]);
-
-      expect(result.exitCode).toBe(0);
-      // The kind of check, the count, and the age — the three facts that make a cached answer
-      // weighable rather than merely disclosed (llp/0023 §The report says where the answer came from).
-      expect(result.stdout).toMatch(
-        /from cache, revalidated by mtime\+size of \d+ files?, cached \d+[smh]/
-      );
-      expect(result.stdout).toContain('--no-fingerprint-cache');
-      // Never a stronger claim than the check that ran.
-      expect(result.stdout).not.toMatch(/content hash|sha256/i);
-    });
-
-    it('recomputes after the app config is touched', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      const configPath = path.join(projectRoot, 'app.json');
-      const config = JSON.parse(await fs.promises.readFile(configPath, 'utf8'));
-      config.expo.orientation = 'landscape';
-      await fs.promises.writeFile(configPath, JSON.stringify(config));
-
-      const report = await reportInAsync(projectRoot);
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-      expect(report.freshness?.hashSource.source).toBe('computed');
-    });
-
-    it('recomputes after a lockfile appears', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      // A sentinel the project did not have. A key that *gained* an entry is a miss, because a
-      // project that grew a lockfile changed what its node_modules is a function of.
-      await fs.promises.writeFile(
-        path.join(projectRoot, 'package-lock.json'),
-        '{"lockfileVersion":3}'
-      );
-
-      await reportInAsync(projectRoot);
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-    });
-
-    it('recomputes after a local native module is added', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      const androidDir = path.join(projectRoot, 'modules', 'foo', 'android');
-      await fs.promises.mkdir(androidDir, { recursive: true });
-      await fs.promises.writeFile(path.join(androidDir, 'build.gradle'), '');
-
-      const report = await reportInAsync(projectRoot);
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-      expect(report.freshness?.hashSource.source).toBe('computed');
-    });
-
-    it('still answers from the record after a file no sentinel names is touched', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      // JavaScript is not a fingerprint source, and the whole point of the pinned set is that a
-      // change to it costs nothing.
-      await fs.promises.writeFile(path.join(projectRoot, 'index.js'), '// edited\n');
-
-      const report = await reportInAsync(projectRoot);
-
-      expect(spawns(projectRoot)).toEqual([]);
-      expect(report.freshness?.hashSource.source).toBe('cache');
-    });
-
-    it('recomputes after the fingerprint CLI is upgraded', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      // A hash from another version of the tool is not comparable with this one
-      // (llp/0001 §Constraints item 5), so the entry is dropped rather than believed.
-      const manifestPath = path.join(
-        projectRoot,
-        'node_modules',
-        '@expo',
-        'fingerprint',
-        'package.json'
-      );
-      const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
-      manifest.version = '0.21.0';
-      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
-
-      const report = await reportInAsync(projectRoot);
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-      expect(report.freshness?.hashSource.source).toBe('computed');
-    });
-
-    it('recomputes when --no-fingerprint-cache is passed', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      const report = await reportInAsync(projectRoot, ['--no-fingerprint-cache']);
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-      expect(report.freshness?.hashSource.source).toBe('computed');
-    });
-
-    it('recomputes when AGENT_CLI_NO_FINGERPRINT_CACHE is set', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await reportInAsync(projectRoot);
-      clearStubFingerprintInvocations(projectRoot);
-
-      // The variable is for the paths that have no flag of their own — a probe inside another
-      // command — so it has to work on the ones that do as well.
-      const report = await reportInAsync(projectRoot, [], { AGENT_CLI_NO_FINGERPRINT_CACHE: '1' });
-
-      expect(spawns(projectRoot)).toEqual(['all']);
-      expect(report.freshness?.hashSource.source).toBe('computed');
-    });
-
-    it('writes the record under .expo, keyed per platform', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      await linkFixtureToEasAsync(projectRoot);
-
-      await reportInAsync(projectRoot, []);
-
-      const record = JSON.parse(
-        await fs.promises.readFile(
-          path.join(projectRoot, '.expo', 'agent-cli-fingerprint.json'),
-          'utf8'
-        )
-      );
-      expect(Object.keys(record.entries).sort()).toEqual([
-        'all|default',
-        'android|default',
-        'ios|default',
-      ]);
-      expect(Object.keys(record.entries['all|default'].keyManifest.files)).toEqual(
-        expect.arrayContaining(['package.json', 'app.json', '.gitignore'])
-      );
-    });
-
-    // @ref llp/0023-fingerprint-caching.rfc.md §The native directories are not pinned
-    //
-    // `ios/` and `android/` are outside the key [decided, 2026-08-27], and bare projects are
-    // cached like any other. So a nested native edit is **not** seen here, and the record's
-    // ten-minute expiry is the whole of what catches it. These cases assert that as intended
-    // behaviour, through the published CLI, so the day the TTL or the key changes the tests say
-    // which one moved.
-    describe('a project with committed native directories', () => {
-      /** `dev-client-fresh-app` plus native directories: a fixture with both is not committed. */
-      async function setupBareAsync(): Promise<string> {
-        const projectRoot = await setupAsync('dev-client-fresh-app');
-        await fs.promises.mkdir(path.join(projectRoot, 'ios', 'App'), { recursive: true });
-        await fs.promises.writeFile(
-          path.join(projectRoot, 'ios', 'App', 'AppDelegate.swift'),
-          'import UIKit\n'
-        );
-        return projectRoot;
-      }
-
-      it('answers from the record when the native tree is unchanged', async () => {
-        const projectRoot = await setupBareAsync();
-        await reportInAsync(projectRoot);
-        clearStubFingerprintInvocations(projectRoot);
-
-        const report = await reportInAsync(projectRoot);
-
-        expect(spawns(projectRoot)).toEqual([]);
-        expect(report.freshness?.hashSource.source).toBe('cache');
-      });
-
-      it('does not see a nested native edit, and says the expiry is what covers it', async () => {
-        const projectRoot = await setupBareAsync();
-        await reportInAsync(projectRoot);
-        clearStubFingerprintInvocations(projectRoot);
-
-        await fs.promises.writeFile(
-          path.join(projectRoot, 'ios', 'App', 'AppDelegate.swift'),
-          'import UIKit\n// a native change no lockfile records\n'
-        );
-
-        const report = await reportInAsync(projectRoot);
-
-        // A hit, on purpose. The honest half is that the report names the gap rather than hiding it.
-        expect(spawns(projectRoot)).toEqual([]);
-        expect(report.freshness?.hashSource.source).toBe('cache');
-        expect(report.freshness!.hashSource.caveats.join('\n')).toMatch(/ios\/ and android\//);
-      });
-
-      it('costs a bare project nothing to revalidate, however large its native tree', async () => {
-        const projectRoot = await setupBareAsync();
-        await reportInAsync(projectRoot);
-        clearStubFingerprintInvocations(projectRoot);
-
-        // Nothing under `ios/` is stat-ed, so a Pods tree — tens of thousands of files on a real
-        // project — is neither read nor a reason to recompute. That is the saving the decision to
-        // leave the native directories out of the key buys, and its cost is the case above.
-        await fs.promises.mkdir(path.join(projectRoot, 'ios', 'Pods'), { recursive: true });
-        await fs.promises.writeFile(
-          path.join(projectRoot, 'ios', 'Pods', 'Manifest.lock'),
-          'PODS: []\n'
-        );
-
-        expect((await reportInAsync(projectRoot)).freshness?.hashSource.source).toBe('cache');
-        expect(spawns(projectRoot)).toEqual([]);
-      });
+      expect(after.freshness?.hash).toBe(moved);
+      expect(after.freshness?.hashSource.source).toBe('computed');
     });
   });
 });

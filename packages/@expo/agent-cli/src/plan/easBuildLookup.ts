@@ -17,7 +17,7 @@ import { resolveEasCli } from '../utils/easCli';
 import type { NativePlatform, PlanEasBuild } from './types';
 
 export interface EasBuildLookupOptions {
-  /** Whether the per-platform fingerprint may come out of the project's `.expo` record. */
+  /** `false` for `--no-fingerprint-cache`, which has no effect on a fingerprint (llp/0023). */
   fingerprintCache?: boolean;
   timeoutMs?: number;
 }

@@ -63,7 +63,7 @@ What the CLI does:
 - [[0011-impact-and-freshness]]: what a change costs, and whether it can ship over the air.
 - [[0012-build-explain]]: deterministic triage of a native build log.
 - [[0018-interaction-commands]]: driving the app by testID.
-- [[0023-fingerprint-caching]]: paying for one fingerprint instead of three.
+- [[0023-fingerprint-caching]]: one fingerprint per command, and why no record on disk answers for it.
 - [[0029-feedback]]: feedback submission with the standalone CLI's request contract.
 - [[0030-local-docs]]: local Expo documentation, SDK selection, and search.
 

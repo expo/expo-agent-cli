@@ -79,9 +79,7 @@ export interface ProjectState {
    * strips before it prints the probe, because it is tens of thousands of bytes and a report
    * about freshness has nothing to say about any of them.
    *
-   * The provenance fields ride along whole (llp/0023): a `--json` reader gets the same `source`,
-   * `revalidatedAgainst` and `computedAt` the printed report says, so nothing has to infer whether
-   * the hash was measured or revalidated.
+   * `source` rides along (llp/0023), so a `--json` reader sees that the hash was measured.
    */
   fingerprint: Omit<FingerprintResult, 'sources'> & { sources?: FingerprintSource[] | null };
 }

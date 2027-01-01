@@ -228,8 +228,8 @@ describe(printStatusAsync, () => {
   });
 });
 
-// The early fingerprints write the cache entry the next run reads, and the exit closes their pipes,
-// so the command waits for them. The report does not: it is printed while they still run.
+// The exit closes the pipes of the early fingerprints, so the command waits for them. The report
+// does not: it is printed while they still run.
 describe('status early fingerprints', () => {
   it('prints the report first, and settles only after the fingerprints finish', async () => {
     vi.mocked(platformsToFingerprintEarly).mockReturnValueOnce(['ios']);

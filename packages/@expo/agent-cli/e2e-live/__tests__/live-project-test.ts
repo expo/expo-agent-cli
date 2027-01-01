@@ -25,9 +25,8 @@
 //  - **The `--check` report has two shapes and only one of them is single-line** (F130).
 //  - **`bundledNativeModules.json` is real**, so `expo-haptics` is a `native-module` whose action is
 //    `reload` — the row that made the follow-up's "Only JavaScript changed" a contradiction (F134).
-//  - **The fingerprint cache is invalidated by an install without anybody dropping it**, because
-//    `package.json` and the lockfile are pinned sentinels ([[0023-fingerprint-caching]] §What
-//    invalidates an answer). Asserted here rather than assumed.
+//  - **An install of a native package moves the fingerprint that the next `status` reports**
+//    ([[0023-fingerprint-caching]] §The contracts), with the real `@expo/fingerprint`.
 //  - **No published Expo module ships `skills/*/SKILL.md`**, so the discovery this suite exercises
 //    is over a skill written into `node_modules` the way a module author would ship one. That
 //    finding is asserted too, because it is the feature's reach.
@@ -109,11 +108,11 @@ describeLive('live-project', gate)(
       return JSON.parse(fs.readFileSync(path.join(projectRoot, 'app.json'), 'utf8'));
     }
 
-    /** The `freshness.hashSource` of a `status --json` run, which says cache or computed. */
-    async function hashSourceAsync(label: string): Promise<any> {
+    /** The `freshness` of a `status --json` run. */
+    async function freshnessAsync(label: string): Promise<any> {
       const result = await runLiveAsync(run, projectRoot, ['status', '--json'], { label });
       expectExit(result, 0);
-      return parseJson(result).freshness.hashSource;
+      return parseJson(result).freshness;
     }
 
     // --- install, actually adding packages ---------------------------------------------------------
@@ -155,18 +154,10 @@ describeLive('live-project', gate)(
         expect(manifest.dependencies['expo-haptics']).toBeTruthy();
       });
 
-      // The invalidation row of llp/0023 §What invalidates an answer, measured rather than reasoned
-      // about: nothing drops the record on an install, and nothing has to — `package.json` and the
-      // lockfile are pinned, so the key misses by itself.
-      it('leaves the fingerprint record in place and misses its key anyway', async () => {
-        const cold = await hashSourceAsync('status-cold');
-        expect(cold.source).toBe('computed');
-        const warm = await hashSourceAsync('status-warm');
-        expect(warm.source).toBe('cache');
-        expect(warm.revalidatedAgainst).toBeGreaterThan(0);
-
-        const recordPath = path.join(projectRoot, '.expo', 'agent-cli-fingerprint.json');
-        expect(fs.existsSync(recordPath)).toBe(true);
+      // @ref llp/0023-fingerprint-caching.rfc.md §The contracts
+      it('moves the fingerprint of the next status', async () => {
+        const before = await freshnessAsync('status-before-install');
+        expect(before.hash).toBeTruthy();
 
         const installed = await runLiveAsync(
           run,
@@ -176,11 +167,10 @@ describeLive('live-project', gate)(
         );
         expectExit(installed, 0);
 
-        // The record is still there — `install` does not call `clearFingerprintMemo`, unlike `dev`
-        // after a plan step — and the next read misses it, because two pinned files moved.
-        expect(fs.existsSync(recordPath)).toBe(true);
-        const after = await hashSourceAsync('status-after-install');
-        expect(after.source).toBe('computed');
+        const after = await freshnessAsync('status-after-install');
+        expect(after.hash).toBeTruthy();
+        expect(after.hash).not.toBe(before.hash);
+        expect(after.hashSource.source).toBe('computed');
       });
 
       // Only a real `expo install` rewrites the caller's `app.json`, and the classifier's

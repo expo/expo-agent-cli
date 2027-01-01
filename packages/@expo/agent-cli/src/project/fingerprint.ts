@@ -8,7 +8,6 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { env } from '../utils/env';
 import { USE_PROCESS_GROUP } from '../utils/processGroup';
 import { resolveProjectBin } from '../utils/projectBin';
 import { assertSubprocessDeadline, trackSubprocessDeadline } from '../utils/subprocessDeadline';
@@ -45,46 +44,20 @@ export interface FingerprintResult {
   sources: FingerprintSource[] | null;
   error?: string;
   /**
-   * Where this answer came from.
+   * `computed`: this process ran the fingerprint CLI for this answer.
    *
-   * @ref llp/0021-honest-reports.rfc.md — a cached hash must never be reported as a measurement.
-   * `computed` is a `fingerprint:generate` this run made; `cache` is the project's own
-   * `.expo/agent-cli-fingerprint.json` record, revalidated against the files below.
+   * @ref llp/0023-fingerprint-caching.rfc.md §The decision
+   * Nothing sets `cache` or the five fields below. They keep the shape of `freshness.hashSource` in
+   * `status --json`, which `src/status/sections.ts` reads from here.
    */
   source?: 'computed' | 'cache';
-  /**
-   * Whether this exact answer was already in hand, from an earlier call in *this* process.
-   *
-   * Not a third `source`: a memo hit of a computed answer is still that computation, and of a
-   * cached one still that record. It says only that no work was repeated.
-   */
-  memoized?: boolean;
-  /**
-   * How many pinned files a `cache` answer was revalidated against. Absent otherwise.
-   *
-   * The number a report prints, and the reason a reader can weigh the answer: "revalidated by
-   * mtime+size of 6 files" is a checkable claim in a way "cached" is not.
-   */
   revalidatedAgainst?: number;
-  /**
-   * What kind of check that was — `mtime+size`. Absent otherwise.
-   *
-   * Carried rather than assumed by the formatter, so the report can never describe a stronger check
-   * than the one that ran (llp/0021).
-   */
   keyKind?: string;
-  /** When a `cache` answer was originally computed. Absent otherwise. */
   computedAt?: string;
-  /**
-   * How old a `cache` answer was when it was believed, in milliseconds. Absent otherwise.
-   *
-   * Printed as an age rather than left to the reader to subtract, because the age is the *whole*
-   * bound on what the pinned files cannot see — a native edit, or an edit that preserved a file's
-   * size and timestamp (llp/0023 §The TTL is the risk bound).
-   */
   ageMs?: number;
-  /** What the revalidation could not cover. Empty or absent when nothing was cached. */
   cacheCaveats?: string[];
+  /** Whether an earlier call in this process already asked for this answer. */
+  memoized?: boolean;
 }
 
 /** Bin name `@expo/fingerprint` installs, per its `package.json` `bin` field. */
@@ -94,11 +67,10 @@ const BIN_NAME = 'fingerprint';
  * Command of the fingerprint CLI installed for the project.
  *
  * The walk of `src/utils/projectBin.ts`, so a workspace package finds the copy its own install
- * hoisted (F113, wave 28) — the same layout `resolveFingerprintCliVersion` already walks for the
- * cache record (llp/0023 §The key is a stamp). Still no `npx` fallback: `npx @expo/fingerprint`
- * would download an arbitrary version, and a hash from another version is not comparable with the
- * project's own hashes. An ancestor's `node_modules` is not that — it is where this project's
- * dependencies live.
+ * hoisted (F113, wave 28) — the same layout `resolveFingerprintCliVersion` walks. Still no `npx`
+ * fallback: `npx @expo/fingerprint` would download an arbitrary version, and a hash from another
+ * version is not comparable with the project's own hashes. An ancestor's `node_modules` is not that
+ * — it is where this project's dependencies live.
  */
 export function resolveFingerprintCli(projectRoot: string): string | null {
   return resolveProjectBin(projectRoot, BIN_NAME);
@@ -124,24 +96,20 @@ export interface GenerateFingerprintOptions {
    */
   preset?: string;
   /**
-   * Whether this call may be answered out of a cache. Defaults to true.
-   *
-   * False is what `--no-fingerprint-cache` and `AGENT_CLI_NO_FINGERPRINT_CACHE` set: the caller wants
-   * a measurement, and neither the in-process memo nor the cross-run record may answer it. Such a
-   * run still *writes* the record, because what it computed is the truest thing to put there.
+   * No effect: every answer is a measurement of this process. `--no-fingerprint-cache` still arrives
+   * here from `src/status/` and `src/dev/`.
    */
   cache?: boolean;
 }
 
 /**
- * One fingerprint per key per process, keyed by project, platform, preset and whether a cache was
- * allowed.
+ * One fingerprint per project, platform and preset in each process.
  *
  * The **promise** is stored, not the result: the probe, the freshness section and the EAS build
  * lookup all start at once, so two callers racing for the same key must join one subprocess rather
- * than start two — the lesson F93 taught at the eas-cli boundary, applied here.
+ * than start two.
  *
- * @ref llp/0023-fingerprint-caching.rfc.md §Layer 1: one fingerprint per key per process
+ * @ref llp/0023-fingerprint-caching.rfc.md §The contracts
  */
 const memo = new Map<string, Promise<FingerprintResult>>();
 
@@ -166,11 +134,6 @@ export function clearFingerprintMemo(projectRoot?: string): void {
 /**
  * Hash the native surface of a project with its own `@expo/fingerprint` CLI.
  *
- * Answered, in order, from this process's memo, from the project's `.expo` record when the files
- * that record was revalidated against are unchanged, and otherwise by spawning the CLI. Which of
- * the three answered rides along on the result, because a cached hash reported as a measurement is
- * the one thing this must not do (llp/0021).
- *
  * Never throws and never rejects: a missing or failing fingerprint CLI is a probe result, not an
  * error, because the rest of the project state is still usable without a hash.
  */
@@ -178,71 +141,26 @@ export function generateFingerprintAsync(
   projectRoot: string,
   options: GenerateFingerprintOptions = {}
 ): Promise<FingerprintResult> {
-  // The environment variable is the answer for every path that has no flag of its own — the probe
-  // inside `agents:setup`, an `impact` comparison — and a flag, when there is one, overrules it.
-  const cacheAllowed = options.cache ?? !env.AGENT_CLI_NO_FINGERPRINT_CACHE;
-  const key = [
-    projectRoot,
-    options.platform ?? 'all',
-    options.preset ?? 'default',
-    cacheAllowed ? 'cache' : 'nocache',
-  ].join('\u0000');
+  const key = [projectRoot, options.platform ?? 'all', options.preset ?? 'default'].join('\u0000');
 
   const pending = memo.get(key);
   if (pending) {
     return pending.then((result) => ({ ...result, memoized: true }));
   }
 
-  const work = resolveFingerprintAsync(projectRoot, options, cacheAllowed);
+  const work = computeFingerprintAsync(projectRoot, options);
   memo.set(key, work);
   return work;
 }
 
-/** The three rungs, in cost order: the record, then the subprocess. */
-async function resolveFingerprintAsync(
+async function computeFingerprintAsync(
   projectRoot: string,
-  options: GenerateFingerprintOptions,
-  cacheAllowed: boolean
+  options: GenerateFingerprintOptions
 ): Promise<FingerprintResult> {
   const command = resolveFingerprintCli(projectRoot);
   if (!command) {
     return { hash: null, sources: null, error: FINGERPRINT_CLI_MISSING };
   }
-
-  // Loaded here rather than at the top of the file: `resolveFingerprintCli` above is the cheap
-  // answer for a project without the CLI, and it must not pay for the cache's own module.
-  const { readFingerprintCacheAsync, resolveFingerprintCliVersion, writeFingerprintCacheAsync } =
-    require('./fingerprintCache') as typeof import('./fingerprintCache');
-  const { buildFingerprintKeyManifestAsync } =
-    require('./fingerprintKeys') as typeof import('./fingerprintKeys');
-
-  // A project whose `@expo/fingerprint` version cannot be read is not cached at all: the version is
-  // what makes two hashes comparable (llp/0001 §Constraints item 5), and an entry that cannot name
-  // it could only be believed by guessing.
-  const cliVersion = resolveFingerprintCliVersion(projectRoot);
-  const manifest = cliVersion ? await buildFingerprintKeyManifestAsync(projectRoot) : null;
-
-  if (cacheAllowed && manifest) {
-    const hit = await readFingerprintCacheAsync(projectRoot, {
-      platform: options.platform,
-      preset: options.preset,
-      cliVersion,
-      manifest,
-    });
-    if (hit) {
-      return {
-        hash: hit.hash,
-        sources: hit.sources,
-        source: 'cache',
-        revalidatedAgainst: hit.revalidatedAgainst,
-        keyKind: hit.keyKind,
-        computedAt: hit.computedAt,
-        ageMs: hit.ageMs,
-        cacheCaveats: hit.uncovered,
-      };
-    }
-  }
-
   const result = await runFingerprintAsync(
     command,
     projectRoot,
@@ -250,18 +168,6 @@ async function resolveFingerprintAsync(
   );
   if (result.error) {
     debugEvent('fingerprint_failed', { command, error: result.error });
-  }
-  // Written even by a `cache: false` run: a measurement is the truest thing this record can hold,
-  // and the flag is about what a caller will *accept*, not about what the project may remember.
-  if (manifest && result.hash) {
-    await writeFingerprintCacheAsync(projectRoot, {
-      platform: options.platform,
-      preset: options.preset,
-      cliVersion,
-      hash: result.hash,
-      sources: result.sources,
-      manifest,
-    });
   }
   return { ...result, source: 'computed' };
 }

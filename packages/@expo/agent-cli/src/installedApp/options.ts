@@ -16,7 +16,7 @@ export interface InstalledAppOptions {
   device: string | null;
   /** The application id to look for instead of the project's own. */
   appId: string | null;
-  /** `false` for `--no-fingerprint-cache`; undefined leaves the environment variable to decide. */
+  /** `false` for `--no-fingerprint-cache`, which has no effect on a fingerprint (llp/0023). */
   fingerprintCache: boolean | undefined;
   /** How long a physical iOS device gets to report its fingerprint once the app was launched. */
   timeoutMs: number;

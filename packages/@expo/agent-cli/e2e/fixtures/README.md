@@ -90,25 +90,15 @@ probe finds no `fingerprint` bin and reports `fingerprint.hash === null` without
 what the tests assert.
 
 The stub prints one fixed hash, and `.expo/agent-cli-last-build.json` in that fixture records the
-same hash — that pair is what makes the project look freshly built. Two environment variables let a
+same hash — that pair is what makes the project look freshly built. Three environment variables let a
 test steer it without editing the fixture: `STUB_FINGERPRINT_HASH` prints a different hash, which
-simulates a changed native surface, and `STUB_FINGERPRINT_EXIT_CODE` makes the tool fail.
+simulates a changed native surface, `STUB_FINGERPRINT_HASH_FROM_PROJECT` hashes the project's own
+files, `ios/` and `android/` included, and `STUB_FINGERPRINT_EXIT_CODE` makes the tool fail.
 
 **It also records every invocation**, one JSON line in `stub-fingerprint-invocations.jsonl`, read
-with `readStubFingerprintInvocations()`. That log is the only way to observe the fingerprint caching
-of `llp/0023` from outside: a memo hit, a cache hit and a recomputation all print the same hash and
-differ only in how many subprocesses ran.
-
-**`STUB_FINGERPRINT_HASH` is not a way to move the fingerprint of a cached project.** An environment
-variable is not a file, and the cross-run cache is revalidated against files — so a run that only
-sets it is answered out of `.expo/agent-cli-fingerprint.json` with the old hash. A test that needs the
-hash to move has to change something the pinned set covers as well, `app.json` being the smallest,
-which is also how a real project moves its hash.
-
-**And it has to change that file's _length_.** The cache pins each file by size and modification
-time, and both an in-memory filesystem and a fast disk can write twice inside one millisecond — so a
-rewrite of the same length moves neither half of the key, and a test that relies on it passes or
-fails by luck. Two flaky tests were found this way. Adding a field to `app.json` is the usual fix.
+with `readStubFingerprintInvocations()`. That log is the only way to count the measurements of one
+command (`llp/0023`): a joined run prints the same hash as a second one, and differs only in how many
+subprocesses ran.
 
 `node_modules/.bin/fingerprint` is not committed. `installStubFingerprintAsync()` in `../utils.ts`
 writes the shims into the temporary copy, the same way the stub `expo` bin is installed, so the

@@ -62,16 +62,6 @@ class Env {
   }
 
   /**
-   * Compute every fingerprint from scratch: never answer one out of the project's `.expo` record.
-   * `--no-fingerprint-cache` does the same for one run of the commands that take it.
-   *
-   * For the case the record cannot cover on its own — a dynamic `app.config.js` whose answer
-   * depends on an environment variable or another file, which is the same bytes with a different
-   * result. The in-process memo is unaffected: it holds this run's own measurement.
-   *
-   * @see llp/0023-fingerprint-caching.rfc.md §What the stamps miss
-   */
-  /**
    * Never sync the Expo docs on its own: not in `agents:setup` or `new`, not after an install, and
    * not in the background of a stale `docs:search`. `docs:sync` and a first search still download.
    *
@@ -79,10 +69,6 @@ class Env {
    */
   get AGENT_CLI_NO_DOCS_SYNC() {
     return boolish('AGENT_CLI_NO_DOCS_SYNC', false);
-  }
-
-  get AGENT_CLI_NO_FINGERPRINT_CACHE() {
-    return boolish('AGENT_CLI_NO_FINGERPRINT_CACHE', false);
   }
 
   /**

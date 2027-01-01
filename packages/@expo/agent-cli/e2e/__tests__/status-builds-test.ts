@@ -454,17 +454,6 @@ describe('@expo/agent-cli status', () => {
         STUB_EAS_BUILD_LIST: JSON.stringify([FINISHED_BUILD]),
       });
 
-      // Two changes, and both are the point. `STUB_FINGERPRINT_HASH` is what makes the stub print a
-      // different hash, and `app.json` is what makes the *fingerprint* cache recompute at all: an
-      // environment variable is not a file, so a run that only set it would be answered out of
-      // `.expo/agent-cli-fingerprint.json` with the old hash and this section's cache would still
-      // match (llp/0023 §What invalidates an answer). A real project moves its hash by changing a
-      // file, which is what the second line stands in for.
-      const configPath = path.join(projectRoot, 'app.json');
-      const config = JSON.parse(await fs.promises.readFile(configPath, 'utf8'));
-      config.expo.orientation = 'landscape';
-      await fs.promises.writeFile(configPath, JSON.stringify(config));
-
       const report = await reportInAsync(projectRoot, [], {
         STUB_FINGERPRINT_HASH: 'aaaabbbbccccddddeeeeffff0000111122223333',
       });

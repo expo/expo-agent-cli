@@ -49,7 +49,7 @@ export async function confirmSharedBuildFingerprintAsync(
   expected: string | null
 ): Promise<void> {
   clearFingerprintMemo(projectRoot);
-  const { hash } = await generateFingerprintAsync(projectRoot, { cache: false });
+  const { hash } = await generateFingerprintAsync(projectRoot);
   if (hash === expected) return;
   const error = new CommandError(
     'SHARED_BUILD_FINGERPRINT_CHANGED',
@@ -75,7 +75,7 @@ export async function saveSharedBuildAsync(
     // Prebuild, dependency installation or an edit during the run can move the fingerprint.
     // Publishing under the input hash would tell other worktrees the wrong binary matches.
     clearFingerprintMemo(projectRoot);
-    const current = await generateFingerprintAsync(projectRoot, { cache: false });
+    const current = await generateFingerprintAsync(projectRoot);
     if (current.hash !== hash) {
       Log.progress(
         'Build not shared because the native fingerprint changed or could not be verified.'

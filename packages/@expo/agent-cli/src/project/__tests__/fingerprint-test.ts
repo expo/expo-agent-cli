@@ -1,5 +1,4 @@
 import { spawn } from 'child_process';
-import { EventEmitter } from 'events';
 import { vol } from 'memfs';
 import path from 'path';
 
@@ -163,7 +162,7 @@ describe(generateFingerprintAsync, () => {
   });
 });
 
-// @ref llp/0023-fingerprint-caching.rfc.md §Layer 1: one fingerprint per key per process
+// @ref llp/0023-fingerprint-caching.rfc.md §The contracts
 describe('the in-process memo', () => {
   it(`should spawn once for two sequential calls with the same key`, async () => {
     writeFingerprintBin();
@@ -229,19 +228,6 @@ describe('the in-process memo', () => {
     expect(spawn).toHaveBeenCalledTimes(2);
   });
 
-  it(`should never answer a caller that asked for no cache out of the memo of one that did`, async () => {
-    writeFingerprintBin();
-    const child = mockSpawnChild();
-
-    const cached = generateFingerprintAsync(projectRoot);
-    const fresh = generateFingerprintAsync(projectRoot, { cache: false });
-    child.stdout.emit('data', JSON.stringify({ hash: 'abc123', sources: [] }));
-    child.emit('close', 0, null);
-    await Promise.all([cached, fresh]);
-
-    expect(spawn).toHaveBeenCalledTimes(2);
-  });
-
   it(`should spawn again after the memo is cleared`, async () => {
     writeFingerprintBin();
     const first = mockSpawnChild();
@@ -260,128 +246,6 @@ describe('the in-process memo', () => {
     second.emit('close', 0, null);
 
     await expect(again).resolves.toMatchObject({ hash: 'def456' });
-    expect(spawn).toHaveBeenCalledTimes(2);
-  });
-});
-
-// @ref llp/0023-fingerprint-caching.rfc.md §Layer 2: the cross-run cache
-describe('the cross-run cache', () => {
-  /** A project complete enough to be cached: sentinels to pin, and a CLI version to key on. */
-  function writeCacheableProject() {
-    writeFingerprintBin();
-    vol.fromJSON({
-      [`${projectRoot}/package.json`]: '{"name":"app"}',
-      [`${projectRoot}/package-lock.json`]: '{"lockfileVersion":3}',
-      [`${projectRoot}/app.json`]: '{"expo":{"name":"app"}}',
-      [`${projectRoot}/node_modules/@expo/fingerprint/package.json`]: '{"version":"0.20.10"}',
-    });
-  }
-
-  /**
-   * Answer every spawn with `hash`, whenever it happens.
-   *
-   * The generate now reads the pinned files before it spawns, so a test that emitted on the child
-   * up front would be feeding a subprocess that does not exist yet. This answers on the spawn
-   * itself, which is also what a real subprocess does.
-   */
-  function answerSpawnsWith(hash: string, { exitCode = 0 } = {}) {
-    vi.mocked(spawn).mockImplementation((() => {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new EventEmitter(),
-        stderr: new EventEmitter(),
-      });
-      setImmediate(() => {
-        if (exitCode === 0) {
-          child.stdout.emit('data', JSON.stringify({ hash, sources: [{ type: 'file' }] }));
-        } else {
-          child.stderr.emit('data', 'boom\n');
-        }
-        child.emit('close', exitCode, null);
-      });
-      return child;
-    }) as any);
-  }
-
-  /** Run one generate against a stubbed subprocess that prints `hash`. */
-  function generateAsync(
-    hash: string,
-    options: Parameters<typeof generateFingerprintAsync>[1] = {}
-  ) {
-    answerSpawnsWith(hash);
-    return generateFingerprintAsync(projectRoot, options);
-  }
-
-  it(`should serve the next process out of the record it wrote`, async () => {
-    writeCacheableProject();
-    await expect(generateAsync('abc123')).resolves.toMatchObject({
-      source: 'computed',
-    });
-    expect(spawn).toHaveBeenCalledTimes(1);
-
-    clearFingerprintMemo();
-    const cached = await generateFingerprintAsync(projectRoot);
-
-    expect(cached).toMatchObject({
-      hash: 'abc123',
-      source: 'cache',
-      revalidatedAgainst: expect.any(Number),
-    });
-    expect(cached.revalidatedAgainst).toBeGreaterThan(0);
-    expect(cached.sources).toEqual([{ type: 'file' }]);
-    expect(spawn).toHaveBeenCalledTimes(1);
-  });
-
-  it(`should recompute after a lockfile changes`, async () => {
-    writeCacheableProject();
-    await generateAsync('abc123');
-    clearFingerprintMemo();
-
-    // A different length, so the stamp moves on the size alone: the key is size and modification
-    // time, and an in-memory filesystem can write twice inside one millisecond.
-    vol.writeFileSync(`${projectRoot}/package-lock.json`, '{"lockfileVersion":4,"packages":{}}');
-    await expect(generateAsync('def456')).resolves.toMatchObject({
-      hash: 'def456',
-      source: 'computed',
-    });
-    expect(spawn).toHaveBeenCalledTimes(2);
-  });
-
-  it(`should not be read when the caller asked for no cache`, async () => {
-    writeCacheableProject();
-    await generateAsync('abc123');
-    clearFingerprintMemo();
-
-    await expect(generateAsync('def456', { cache: false })).resolves.toMatchObject({
-      hash: 'def456',
-      source: 'computed',
-    });
-    expect(spawn).toHaveBeenCalledTimes(2);
-  });
-
-  it(`should not be written by a run that failed`, async () => {
-    writeCacheableProject();
-    answerSpawnsWith('never printed', { exitCode: 1 });
-    await expect(generateFingerprintAsync(projectRoot)).resolves.toMatchObject({
-      hash: null,
-    });
-
-    clearFingerprintMemo();
-    await expect(generateAsync('abc123')).resolves.toMatchObject({
-      source: 'computed',
-    });
-    expect(spawn).toHaveBeenCalledTimes(2);
-  });
-
-  it(`should be skipped whole for a project with no fingerprint CLI version to key on`, async () => {
-    writeFingerprintBin();
-    vol.fromJSON({ [`${projectRoot}/package.json`]: '{"name":"app"}' });
-
-    await generateAsync('abc123');
-    clearFingerprintMemo();
-
-    await expect(generateAsync('def456')).resolves.toMatchObject({
-      hash: 'def456',
-    });
     expect(spawn).toHaveBeenCalledTimes(2);
   });
 });
