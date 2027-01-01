@@ -41,18 +41,3 @@ export function parseDeploymentUrl(output: string): string | null {
   const matches = text.match(HOSTING_URL);
   return matches?.length ? trimUrl(matches[matches.length - 1]!) : null;
 }
-
-/**
- * The last lines of a captured run.
- *
- * This travels in the `--json` payload: when a URL could not be parsed, the agent still sees what
- * the tool actually said, and does not have to re-run a deploy to find out.
- */
-export function outputTail(output: string, maxLines: number): string {
-  return stripVTControlCharacters(output)
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
-    .slice(-maxLines)
-    .join('\n');
-}

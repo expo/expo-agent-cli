@@ -1,4 +1,4 @@
-import { outputTail, parseDeploymentUrl } from '../parseOutput';
+import { parseDeploymentUrl } from '../parseOutput';
 
 describe(parseDeploymentUrl, () => {
   it(`should read a labelled deployment URL`, () => {
@@ -39,19 +39,5 @@ describe(parseDeploymentUrl, () => {
   it(`should return null when the output holds no hosting URL`, () => {
     expect(parseDeploymentUrl('Deployment failed.')).toBeNull();
     expect(parseDeploymentUrl('See https://expo.dev/projects/my-app for details')).toBeNull();
-  });
-});
-
-describe(outputTail, () => {
-  it(`should keep the last lines, which hold the result`, () => {
-    expect(outputTail('one\ntwo\nthree\nfour\n', 2)).toBe('three\nfour');
-  });
-
-  it(`should drop the color codes and the blank lines of a terminal`, () => {
-    expect(outputTail('\u001b[32mdone\u001b[0m\n\n\n', 2)).toBe('done');
-  });
-
-  it(`should return an empty string for no output`, () => {
-    expect(outputTail('', 5)).toBe('');
   });
 });

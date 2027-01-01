@@ -34,6 +34,7 @@ import { CommandError } from '../utils/errors';
 import { spawnExpoAsync } from '../utils/expoCli';
 import { toPosixPath } from '../utils/filePath';
 import { spawnSubprocessAsync, type CapturedOutput } from '../utils/subprocess';
+import { outputTail } from '../utils/text';
 import {
   looksLikeWrapperCrash,
   runnerCrashReason,
@@ -44,7 +45,7 @@ import { classifyEasFailure, type EasFailureCause } from '../utils/easFailure';
 import { debugEvent, event } from './events';
 import { launchProjectAsync } from './launchAsync';
 import { resolveCreateLaunchCli } from './launchCli';
-import { outputTail, parseDeploymentUrl } from './parseOutput';
+import { parseDeploymentUrl } from './parseOutput';
 import type { DeployOptions } from './resolveOptions';
 import type { DeployReport, DeployTarget, WebDeployResult } from './types';
 import { easCommandPrefix } from '../utils/easCli';

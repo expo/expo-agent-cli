@@ -1,5 +1,4 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
-import { outputTail } from '../config/introspectAsync';
 import { deviceIdOf, type AcquireResult } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import type { RunLock } from '../devLock';
@@ -36,6 +35,7 @@ import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
 import { spawnSubprocessAsync, type SubprocessOutput } from '../utils/subprocess';
+import { outputTail } from '../utils/text';
 import {
   looksLikeWrapperCrash,
   wrapperCrashDetail,

@@ -5,12 +5,12 @@
 
 import { stripVTControlCharacters } from 'util';
 
-import { outputTail } from '../deploy/parseOutput';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
 import { resolvePackageRunner } from '../utils/packageRunner';
 import { resolveProjectBin } from '../utils/projectBin';
 import { spawnSubprocessAsync } from '../utils/subprocess';
+import { outputTail } from '../utils/text';
 import { parseDoctorOutput } from './parseDoctorOutput';
 import type { DoctorReport } from './types';
 
