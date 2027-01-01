@@ -4,14 +4,24 @@ import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
 
 import type { DevServerLockInfo } from '../../devLock';
+import { readRebuildNeedAsync } from '../../plan/rebuildNeed';
+import { resolveStartPlanAsync } from '../../plan/resolveAsync';
+import { createProjectState } from '../../project/__tests__/projectStateFixture';
+import { probeProjectStateAsync } from '../../project/probe';
+import type { DevOptions } from '../resolveOptions';
 import {
   devServerRunningError,
   devServerRunningReason,
+  devServerRunningStopAsync,
   runningDevServerAsync,
   type RunningDevServer,
 } from '../runningDevServer';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import type { RebuildNeed } from '../../plan/types';
+
+vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn() }));
+vi.mock('../../plan/resolveAsync', () => ({ resolveStartPlanAsync: vi.fn() }));
+vi.mock('../../plan/rebuildNeed', () => ({ readRebuildNeedAsync: vi.fn() }));
 
 const projectRoot = '/workspace/apps/my-app';
 
@@ -106,6 +116,35 @@ describe(runningDevServerAsync, () => {
       phase: 'serving',
       ...answer,
     });
+  });
+
+  // Each step takes 15 s. One limit of 20 s over both made a slow machine suggest `smoke` in each run.
+  it('gives the plan and the device their whole time limit after a slow fingerprint', async () => {
+    const after15s = <T>(value: T) =>
+      new Promise<T>((resolve) => setTimeout(() => resolve(value), 15_000));
+    const lock = lockOn(await serveStatusAsync(projectRoot));
+    vi.stubEnv('AGENT_CLI_NO_DEVICE', '1');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const probing = new Promise<void>((started) =>
+        vi.mocked(probeProjectStateAsync).mockImplementation(() => {
+          started();
+          return after15s(createProjectState());
+        })
+      );
+      vi.mocked(resolveStartPlanAsync).mockResolvedValue({ plan: {} } as any);
+      vi.mocked(readRebuildNeedAsync).mockImplementation(() => after15s('likely' as const));
+      const options = { platform: 'ios', callerArgv: [] } as unknown as DevOptions;
+
+      const stop = devServerRunningStopAsync(projectRoot, lock, options);
+      await probing;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect((await stop).suggestedCommand).toMatch(/dev:stop && .* dev --ios/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it(`is starting when another project's Metro answers on the lock's port`, async () => {

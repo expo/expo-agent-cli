@@ -1,14 +1,10 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
 import { easBuildLocation, localBuildLocation } from '../../toolchain/planLocation';
 import type { BuildBackendChoice } from '../../toolchain/selectBackend';
-import { vol } from 'memfs';
-
 import { checkInstalledAppAsync } from '../../installedApp/installedAppAsync';
-import { generateFingerprintAsync, type FingerprintResult } from '../../project/fingerprint';
 import { readRebuildNeedAsync, rebuildNeed, sessionRebuildNeed } from '../rebuildNeed';
 
 vi.mock('../../installedApp/installedAppAsync', () => ({ checkInstalledAppAsync: vi.fn() }));
-vi.mock('../../project/fingerprint', () => ({ generateFingerprintAsync: vi.fn() }));
 
 const builds = { buildLocation: localBuildLocation('ios', null) };
 const serves = { buildLocation: null };
@@ -84,29 +80,3 @@ it.each([
     expect(await readRebuildNeedAsync('/project', 'ios', chosenEas, { deviceBackend })).toBe(need);
   }
 );
-
-it('gives the device its whole time limit after a slow fingerprint', async () => {
-  vi.stubEnv('AGENT_CLI_NO_DEVICE', '');
-  vol.fromJSON({
-    '/project/app.json': JSON.stringify({ expo: { ios: { bundleIdentifier: 'com.example.app' } } }),
-    '/project/node_modules/expo-constants/package.json': JSON.stringify({ version: '59.0.1' }),
-  });
-  vi.useFakeTimers();
-  try {
-    const fingerprint = new Promise<FingerprintResult>((resolve) =>
-      setTimeout(() => resolve({ hash: 'abc', sources: [] }), 60_000)
-    );
-    vi.mocked(generateFingerprintAsync).mockReturnValue(fingerprint);
-    vi.mocked(checkInstalledAppAsync).mockImplementation(async () => {
-      await fingerprint;
-      return { platforms: { ios: { status: 'rebuild-required' } } } as any;
-    });
-
-    const need = readRebuildNeedAsync('/project', 'ios', builds);
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(await need).toBe('proven');
-  } finally {
-    vi.useRealTimers();
-  }
-});

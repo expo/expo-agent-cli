@@ -40,7 +40,10 @@ export type RunningDevServer = {
   unread?: string;
 };
 
-/** For the fingerprint, and again for the plan and the device: a stalled one must not hold the refusal. */
+/**
+ * For the project fingerprint, and again for the plan and the device: a stalled one must not hold the
+ * refusal. Longer than the limit of the installed check, which leaves the answer to the plan.
+ */
 const REBUILD_READ_TIMEOUT_MS = 20_000;
 
 /**

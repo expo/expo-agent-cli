@@ -43,13 +43,13 @@ One or two seconds is less than the cost of one wrong `fresh`. The place to make
 
 ## The contracts
 
-| Rule                                                                                                 | Enforced by                                                                                                  |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| An edit in a checked-in `ios/` or `android/` makes the next `status` and `dev` say stale             | `e2e/__tests__/dev-test.ts`, "the plan after the project changes"                                            |
-| Each run measures again, also when no file changed                                                   | `e2e/__tests__/status-impact-test.ts`, "the fingerprint"                                                     |
-| One process measures each platform once, and callers at the same moment share the run                | `e2e/__tests__/status-impact-test.ts`; `src/project/__tests__/fingerprint-test.ts`                           |
-| `status` measures a platform after the project: the EAS record keeps its hash under the project hash | `src/status/__tests__/statusAsync-test.ts`, "status platform fingerprints"                                   |
-| A time limit for EAS or for a device does not include a fingerprint                                  | `src/status/__tests__/easBuilds-test.ts` and `statusAsync-test.ts`; `src/plan/__tests__/rebuildNeed-test.ts` |
+| Rule                                                                                                 | Enforced by                                                                          |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| An edit in a checked-in `ios/` or `android/` makes the next `status` and `dev` say stale             | `e2e/__tests__/dev-test.ts`, "the plan after the project changes"                    |
+| Each run measures again, also when no file changed                                                   | `e2e/__tests__/status-impact-test.ts`, "the fingerprint"                             |
+| One process measures each platform once, and callers at the same moment share the run                | `e2e/__tests__/status-impact-test.ts`; `src/project/__tests__/fingerprint-test.ts`   |
+| `status` measures a platform after the project: the EAS record keeps its hash under the project hash | `src/status/__tests__/statusAsync-test.ts`, "status platform fingerprints"           |
+| A time limit of `status` for EAS or for a device does not include a fingerprint                      | `src/status/__tests__/easBuilds-test.ts`; `src/status/__tests__/statusAsync-test.ts` |
 
 ### What invalidates an answer
 

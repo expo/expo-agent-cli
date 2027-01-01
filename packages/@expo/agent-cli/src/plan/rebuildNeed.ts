@@ -4,7 +4,6 @@ import { devicesDisabled } from '../deviceBinding';
 import type { SessionApp } from '../deviceBinding/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
 import { checkInstalledAppAsync, type CheckStatus } from '../installedApp/installedAppAsync';
-import { measureComparedFingerprintsAsync } from '../installedApp/projectFingerprints';
 import type { PlanStep, StartPlan } from '../project/types';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import type { DeviceBackend, NativePlatform, PlanPlatform, RebuildNeed } from './types';
@@ -52,7 +51,6 @@ export async function readInstalledVerdictAsync(
 ): Promise<CheckStatus | null> {
   if (devicesDisabled()) return null;
   try {
-    await measureComparedFingerprintsAsync(projectRoot, [platform], { cache: fingerprintCache });
     const report = await withSubprocessDeadlineAsync(
       INSTALLED_READ_TIMEOUT_MS,
       'The installed-app check did not finish.',

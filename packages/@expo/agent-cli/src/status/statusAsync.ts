@@ -28,8 +28,6 @@ import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 import { buildStatusFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { ImpactClass } from '../impact/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
-import { hostPlatforms } from '../installedApp/options';
-import { measureComparedFingerprintsAsync } from '../installedApp/projectFingerprints';
 import { previewLocalBuildAsync } from '../localBuilds/plan';
 import { readLocalBuildStatusAsync } from '../localBuilds/status';
 import { findBuildAsync, type LocalBuildKey } from '../localBuilds/store';
@@ -64,7 +62,11 @@ import {
   resolveOtaSafetyAsync,
 } from './freshness';
 import { formatStatusReport } from './format';
-import { readInstalledStatusAsync, withCloudSessions } from './installed';
+import {
+  measureInstalledFingerprintsAsync,
+  readInstalledStatusAsync,
+  withCloudSessions,
+} from './installed';
 import {
   chooseNextAction,
   cloudBindings,
@@ -275,9 +277,7 @@ export async function collectStatusReportAsync(
   const installedFingerprints = projectRead.then(() =>
     readsDevices
       ? attemptAsync(() =>
-          measureComparedFingerprintsAsync(projectRoot, hostPlatforms(), {
-            cache: options.fingerprintCache,
-          })
+          measureInstalledFingerprintsAsync(projectRoot, { cache: options.fingerprintCache })
         )
       : null
   );
