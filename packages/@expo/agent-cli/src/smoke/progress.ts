@@ -60,12 +60,15 @@ function phaseSentence(
 // A function: the plan that knows the install kind is resolved lazily, after this is built.
 interface SmokeProgressContext {
   installKind: () => 'expo-go' | 'native-build' | null;
+  /** The live EAS session that this worktree has beside the local device this run reads, or null. */
+  sessionBeside?: () => { id: string; command: string } | null;
 }
 
 export function buildSmokeProgress(
   options: SmokeOptions,
   context: SmokeProgressContext = { installKind: () => null }
 ): SmokeProgress {
+  let sessionNamed = false;
   return (phase, budgetMs) => {
     event('smoke_phase', { phase, platform: options.platform, budgetMs });
     const bounded = budgetMs != null && budgetMs >= BUDGET_WORTH_SAYING_MS;
@@ -73,6 +76,15 @@ export function buildSmokeProgress(
     Log.progress(
       chalk.dim(`… ${phaseSentence(phase, options, budgetMs != null, context)}${bound}`)
     );
+    // Both phases run only when the local device has no app, and each can take minutes.
+    const waitsForDevice = phase === 'boot-device' || (phase === 'app' && budgetMs != null);
+    const session = waitsForDevice && !sessionNamed ? context.sessionBeside?.() : null;
+    if (session) {
+      sessionNamed = true;
+      Log.progress(
+        `This run reads the local device. To check the app on this worktree's EAS Simulator session ${session.id}, run "${session.command}".${options.bootstrap ? ' If that session ended, the command can start a new one.' : ''}`
+      );
+    }
   };
 }
 

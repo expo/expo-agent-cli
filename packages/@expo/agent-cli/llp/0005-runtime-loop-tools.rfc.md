@@ -734,6 +734,7 @@ The line names the current wait; the final report gives each result. The wording
 - **The question, not the code.** `bundle` says "Checking that this project's own code compiles for ios".
 - **A budget only where the walk knows one**, and only when it is 5 s or more: `(up to 2m)`. `start-dev-server` gives none, because the plan and the dev run's lock pick the start or the build budget ([[0021-honest-reports]] §The rules).
 - **Two lines for `app`**: the short look, then, only when the run opens the app, the attach wait with its budget.
+- **The EAS session beside a local device.** When the run waits for its local device or for the app on it, and this worktree also has a live session of that platform, one line names the session id and the caller's own command with `--eas`. The line says that the command can start a new session, because the run does not ask EAS whether the session still runs. The device choice does not change ([[0035-one-device-per-worktree]] §Readers). Test: `smoke-target-selection-test` "names the EAS session before it waits", which also runs the named command.
 
 A row written without running a phase prints no line: a `route` the `app` phase already opened, or a skipped or declined `reload`.
 

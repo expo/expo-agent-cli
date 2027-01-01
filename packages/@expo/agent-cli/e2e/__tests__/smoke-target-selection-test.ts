@@ -5,10 +5,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { appRuntime, bindOtherWorktreeAsync, runtimeTarget } from '../runtimeTargetFixtures';
-import { writeCloudBindingAsync } from '../stubEas';
+import {
+  installStubEasAsync,
+  writeCloudBindingAsync,
+  writeCloudSessionFileAsync,
+} from '../stubEas';
 import { executeAgentCliAsync, expoHomeOf, setupFixtureAsync } from '../utils';
 import { startStubDevServerAsync } from '../stubDevServer';
-import { bindingFixture, BOOTED_SIMULATOR, installStubXcrunAsync } from './installedAppStubs';
+import {
+  bindingFixture,
+  BOOTED_SIMULATOR,
+  installStubAdbAsync,
+  installStubXcrunAsync,
+} from './installedAppStubs';
 import { attachArgs } from './smokeFixtures';
 
 const CLONE = { udid: 'SIM-CLONE', name: 'agent-cli c4ed0a60', state: 'Booted' } as const;
@@ -58,6 +67,84 @@ it.skipIf(process.platform !== 'darwin').each([
     await server.close();
   }
 });
+
+// @ref llp/0035-one-device-per-worktree.rfc.md §Readers
+// The local device of the worktree comes first, also when only the session's app is connected.
+for (const platform of ['ios', 'android'] as const) {
+  it.skipIf(platform === 'ios' && process.platform !== 'darwin')(
+    `smoke --${platform} names the EAS session before it waits on the local device, and that command passes`,
+    async () => {
+      const { appId, sessionName, localName } = {
+        ios: {
+          appId: 'host.exp.Exponent',
+          sessionName: 'iPhone 17',
+          localName: BOOTED_SIMULATOR.name,
+        },
+        android: {
+          appId: 'host.exp.exponent',
+          sessionName: 'sdk_gphone64_x86_64 - 15 - API 35',
+          localName: 'sdk_gphone64_arm64 - 15 - API 35',
+        },
+      }[platform];
+      const root = await fs.promises.realpath(await setupFixtureAsync('go-app'));
+      await installStubXcrunAsync(root, { simulators: [BOOTED_SIMULATOR] });
+      const simulatorBinding = await bindingFixture(root, BOOTED_SIMULATOR.udid);
+      if (platform === 'android') await fs.promises.rm(simulatorBinding);
+      const adb = await installStubAdbAsync(root, 'dev.example.app', {
+        attached: platform === 'android',
+        bound: platform === 'android',
+      });
+      await installStubEasAsync(root);
+      await writeCloudSessionFileAsync(root, 'session');
+      await writeCloudBindingAsync(expoHomeOf(root), root, {
+        id: 'session',
+        platform,
+      });
+      const local = runtimeTarget('on-local', { appId, deviceName: localName });
+      const targets = [runtimeTarget('on-session', { appId, deviceName: sessionName })];
+      const server = await startStubDevServerAsync({
+        projectRoot: root,
+        targets: () => targets,
+        inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+      });
+      const runAsync = (args: string[]) =>
+        executeAgentCliAsync(root, args, {
+          reject: false,
+          env: {
+            ...adb.env,
+            AGENT_CLI_NO_DEVICE: '0',
+            STUB_SIM_ID: 'session',
+            STUB_SIM_PLATFORM: platform.toUpperCase(),
+          },
+        });
+      const smoke = ['smoke', `--${platform}`, ...attachArgs(server.url), '--no-start', '--json'];
+      try {
+        const alone = await runAsync([...smoke, '--timeout', '4s']);
+        expect(alone.exitCode, alone.all).toBe(22);
+        const hint = alone.stderr.match(
+          /EAS Simulator session session\b.*"npx @expo\/agent-cli (.+)"/
+        );
+        expect(hint, alone.all).not.toBeNull();
+        expect(hint!.index).toBeLessThan(alone.stderr.indexOf('could not decide'));
+
+        const followed = await runAsync(hint![1]!.split(' '));
+        expect(followed.exitCode, followed.all).toBe(0);
+        expect(JSON.parse(followed.stdout)).toMatchObject({ appsConnected: 1 });
+
+        targets.push(local);
+        const beside = await runAsync([...smoke, '--timeout', '20s']);
+        expect(beside.exitCode, beside.all).toBe(0);
+        expect(JSON.parse(beside.stdout)).toMatchObject({
+          appsConnected: 1,
+          reload: { targetOutcomes: [{ targetId: 'on-local' }] },
+        });
+        expect(beside.stderr).not.toContain('smoke --');
+      } finally {
+        await server.close();
+      }
+    }
+  );
+}
 
 // The skipped app is on iOS, so an Android bundle served after `Page.reload` is this app's proof.
 it('smoke takes an Android bundle as proof when Page.reload kept the context beside an iOS app', async () => {
