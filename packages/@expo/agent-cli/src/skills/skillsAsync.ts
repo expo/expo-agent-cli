@@ -22,7 +22,7 @@ import {
 } from './agents';
 import { discoverSkillsAsync } from './discovery';
 import { debugEvent } from './events';
-import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from './linking';
+import { cleanSkillLinksAsync, syncSkillLinksAsync } from './linking';
 import type {
   DiscoveredSkill,
   SkillJson,
@@ -87,9 +87,6 @@ export async function syncSkillsAsync(projectRoot: string, options: SkillsOption
     uniqueSkillsDirs(agents),
     { dryRun: options.dryRun }
   );
-  await updateGitIgnoreAsync(projectRoot, uniqueSkillsDirs(getAllAgents()), {
-    dryRun: options.dryRun,
-  });
 
   if (!options.dryRun && options.updateAgentsMd !== false) {
     await refreshProjectInstructionsAsync(projectRoot, skills);
@@ -254,13 +251,12 @@ export async function cleanSkillsAsync(
   projectRoot: string,
   options: Pick<SkillsOptions, 'dryRun'> & Partial<SkillsOptions>
 ): Promise<void> {
-  // Only symlinks into node_modules count as managed, so cleaning every known
+  // Only links that this CLI made count as managed, so cleaning every known
   // agent directory is safe, even for agents the user never selected.
   const skillsDirs = uniqueSkillsDirs(getAllAgents());
   const { pruned } = await cleanSkillLinksAsync(projectRoot, skillsDirs, {
     dryRun: options.dryRun,
   });
-  await updateGitIgnoreAsync(projectRoot, skillsDirs, { dryRun: options.dryRun });
 
   if (options.json) {
     const report: SkillsCleanJson = {
@@ -311,9 +307,6 @@ export async function autoSyncSkillsAsync(
       uniqueSkillsDirs(agents),
       packageNames ? { prune: false } : {}
     );
-    if (created.length || pruned.length) {
-      await updateGitIgnoreAsync(projectRoot, uniqueSkillsDirs(getAllAgents()), {});
-    }
     await refreshProjectInstructionsAsync(projectRoot, allSkills);
     // The caller may own stdout, e.g. it prints one JSON object (`--json`), and a line about
     // linked skills in the middle of that object is what makes it unparseable.

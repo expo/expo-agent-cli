@@ -51,3 +51,15 @@ it('cleans up after a failed synchronous rename', () => {
 
   expect(fs.readdirSync(dir)).toEqual(['record.json']);
 });
+
+it('tries again when Windows refuses the rename, because another process has the file open', async () => {
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(
+    Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+  );
+
+  await writeFileAtomicAsync(file, 'replacement');
+
+  expect(fs.readFileSync(file, 'utf8')).toBe('replacement');
+  expect(fs.readdirSync(dir)).toEqual(['record.json']);
+});

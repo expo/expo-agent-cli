@@ -1,10 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { executeAgentCliAsync, readProjectFile, setupFixtureAsync } from '../utils';
+import { executeAgentCliAsync, isSkillLinked, readProjectFile, setupFixtureAsync } from '../utils';
 
 const CLAUDE_SKILLS_DIR = path.join('.claude', 'skills');
 const AGENTS_SKILLS_DIR = path.join('.agents', 'skills');
+const SHIPPED_SKILL = 'node_modules/fake-module-with-skills/skills/usage';
 
 describe('@expo/agent-cli skills', () => {
   let projectRoot: string;
@@ -17,7 +19,7 @@ describe('@expo/agent-cli skills', () => {
     await fs.promises.mkdir(path.join(projectRoot, '.claude'), { recursive: true });
     await executeAgentCliAsync(projectRoot, ['skills:sync', '--json']);
     const link = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage');
-    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
     const cache = path.join(projectRoot, '.expo/agent-skill-links.json');
     expect(fs.existsSync(cache)).toBe(false);
 
@@ -27,12 +29,11 @@ describe('@expo/agent-cli skills', () => {
 
     const dryRun = await executeAgentCliAsync(projectRoot, ['skills:sync', '--dry-run', '--json']);
     expect(JSON.parse(dryRun.stdout).removed).toContain(path.join(CLAUDE_SKILLS_DIR, 'usage'));
-    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(link, { throwIfNoEntry: false })).toBeDefined();
 
     const result = await executeAgentCliAsync(projectRoot, ['skills:sync', '--json']);
     expect(JSON.parse(result.stdout).removed).toContain(path.join(CLAUDE_SKILLS_DIR, 'usage'));
     expect(() => fs.lstatSync(link)).toThrow();
-    expect(readProjectFile(projectRoot, '.gitignore')).not.toContain('.claude/skills/usage');
     expect(fs.existsSync(cache)).toBe(false);
   });
 
@@ -63,11 +64,8 @@ describe('@expo/agent-cli skills', () => {
     expect(example).toBeDefined();
     const result = await executeAgentCliAsync(projectRoot, example!.split(' '), { reject: false });
     expect(result.exitCode, result.all).toBe(0);
-    // Resolve Windows short/long profile paths consistently, as in the sync tests below.
-    const realpath = fs.realpathSync.native ?? fs.realpathSync;
-    expect(realpath(path.join(projectRoot, '.claude/skills/usage'))).toBe(
-      realpath(path.join(projectRoot, 'node_modules/fake-module-with-skills/skills/usage'))
-    );
+    const link = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage');
+    expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
   });
 
   it('reports the discovered skill with `skills:list`', async () => {
@@ -144,17 +142,71 @@ describe('@expo/agent-cli skills', () => {
       expect(result.stdout).toContain(`+ ${linkPath(CLAUDE_SKILLS_DIR)}`);
 
       const link = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage');
-      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
-      // The link resolves into the package that ships the skill.
-      expect(fs.readFileSync(path.join(link, 'SKILL.md'), 'utf8')).toContain(
-        'Body of usage skill.'
+      expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
+    });
+
+    it('replaces the junction of an older version on Windows', async () => {
+      const link = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage');
+      const shipped = path.join(projectRoot, SHIPPED_SKILL);
+      await fs.promises.mkdir(path.dirname(link), { recursive: true });
+      await fs.promises.symlink(shipped, link, 'junction');
+
+      await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code']);
+
+      expect(isSkillLinked(link, shipped)).toBe(true);
+    });
+
+    it('makes the same links when three syncs run at the same time', async () => {
+      const args = ['skills:sync', '--agent', 'claude-code', '--agent', 'grok', '--json'];
+      const skillsDirs = [CLAUDE_SKILLS_DIR, '.grok/skills'].map((dir) =>
+        path.join(projectRoot, dir)
       );
-      const realpath = fs.realpathSync.native ?? fs.realpathSync;
-      expect(realpath(link)).toBe(
-        realpath(
-          path.join(projectRoot, 'node_modules', 'fake-module-with-skills', 'skills', 'usage')
-        )
-      );
+
+      // A conflict of two syncs shows only in some rounds.
+      for (let round = 0; round < 5; round++) {
+        for (const dir of skillsDirs) fs.rmSync(dir, { recursive: true, force: true });
+        const results = await Promise.all(
+          [1, 2, 3].map(() => executeAgentCliAsync(projectRoot, args, { reject: false }))
+        );
+
+        for (const result of results) {
+          expect(result.exitCode, result.all).toBe(0);
+          expect(JSON.parse(result.stdout).skipped).toEqual([]);
+        }
+        for (const dir of skillsDirs) {
+          const link = path.join(dir, 'usage');
+          expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
+        }
+      }
+    });
+
+    // Git on Windows checks a link out as a text file.
+    it.skipIf(process.platform === 'win32')(
+      'makes the directory that a committed `.claude/skills` link names, also below a linked `.claude`',
+      async () => {
+        await fs.promises.mkdir(path.join(projectRoot, 'tools/claude'), { recursive: true });
+        await fs.promises.symlink('tools/claude', path.join(projectRoot, '.claude'));
+        await fs.promises.symlink(
+          '../agents/skills',
+          path.join(projectRoot, 'tools/claude/skills')
+        );
+
+        await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code']);
+
+        const link = path.join(projectRoot, 'tools/agents/skills/usage');
+        expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
+      }
+    );
+
+    // This is what git makes of a committed link when it cannot make one.
+    it('links skills when the directory of another agent is a text file', async () => {
+      await fs.promises.mkdir(path.join(projectRoot, '.claude'));
+      await fs.promises.writeFile(path.join(projectRoot, CLAUDE_SKILLS_DIR), '../.agents/skills');
+
+      await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'codex']);
+
+      const link = path.join(projectRoot, '.agents/skills/usage');
+      expect(isSkillLinked(link, path.join(projectRoot, SHIPPED_SKILL))).toBe(true);
     });
 
     // F131 [live, wave 31]: the guard that refuses to replace a directory the user created worked,
@@ -281,14 +333,101 @@ describe('@expo/agent-cli skills', () => {
       expect(result.stdout).toContain('npx @expo/agent-cli skills:list');
     });
 
-    it('maintains a generated .gitignore block', async () => {
-      await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code']);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], {
+        cwd: projectRoot,
+        encoding: 'utf8',
+      });
+    const status = () => git('status', '--porcelain', '--untracked-files=all');
 
-      const gitIgnore = readProjectFile(projectRoot, '.gitignore');
-      expect(gitIgnore).toContain('# @generated expo skills start');
-      expect(gitIgnore).toContain('.claude/skills/usage');
-      expect(gitIgnore).toContain('# @generated expo skills end');
+    // The links belong to one checkout. The project's `.gitignore` belongs to the team, and the
+    // native fingerprint hashes it, so a sync that writes it makes a fresh build stale.
+    it('keeps the links out of git and leaves the .gitignore of the project alone', async () => {
+      // The block of an older CLI in a Windows checkout, with a row for an agent this run has not.
+      const gitIgnore = [
+        readProjectFile(projectRoot, '.gitignore'),
+        'node_modules/',
+        '.expo-home/',
+        '# @generated expo skills start',
+        '.grok/skills/other',
+        '# @generated expo skills end',
+        '',
+      ]
+        .join('\n')
+        .replace(/\r?\n/g, '\r\n');
+      await fs.promises.writeFile(path.join(projectRoot, '.gitignore'), gitIgnore);
+      await fs.promises.mkdir(path.join(projectRoot, '.claude'));
+      git('init', '-q');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'project');
+
+      await executeAgentCliAsync(projectRoot, ['install', 'fake-module-with-skills', '--json']);
+      expect(fs.existsSync(path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage'))).toBe(true);
+      expect(status()).toBe('');
+      await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'grok', '--json']);
+      expect(fs.existsSync(path.join(projectRoot, '.grok/skills/usage'))).toBe(true);
+      expect(status()).toBe('');
+
+      const own = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'my-own-skill');
+      await fs.promises.mkdir(own);
+      await fs.promises.writeFile(path.join(own, 'SKILL.md'), '# mine\n');
+      await executeAgentCliAsync(projectRoot, ['skills:clean', '--json']);
+      expect(status()).toBe('?? .claude/skills/my-own-skill/SKILL.md\n');
+      expect(fs.readdirSync(path.join(projectRoot, CLAUDE_SKILLS_DIR))).toEqual(['my-own-skill']);
+      expect(readProjectFile(projectRoot, '.gitignore')).toBe(gitIgnore);
     });
+
+    it('owns the link to a skill of a workspace package', async () => {
+      const shipped = path.join(projectRoot, 'node_modules/fake-module-with-skills');
+      await fs.promises.mkdir(path.join(projectRoot, 'packages'));
+      await fs.promises.rename(shipped, path.join(projectRoot, 'packages/mine'));
+      await fs.promises.symlink(path.join(projectRoot, 'packages/mine'), shipped, 'junction');
+      await fs.promises.writeFile(path.join(projectRoot, '.gitignore'), 'node_modules\n.expo*\n');
+      git('init', '-q');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'project');
+      const sync = async () =>
+        JSON.parse(
+          (
+            await executeAgentCliAsync(projectRoot, [
+              'skills:sync',
+              '--agent',
+              'claude-code',
+              '--json',
+            ])
+          ).stdout
+        );
+
+      expect(await sync()).toMatchObject({ linked: [linkPath(CLAUDE_SKILLS_DIR)], skipped: [] });
+      expect(await sync()).toMatchObject({ linked: [], skipped: [] });
+      expect(status()).toBe('');
+
+      await fs.promises.rm(path.join(projectRoot, 'packages/mine/skills'), { recursive: true });
+      expect(await sync()).toMatchObject({ removed: [linkPath(CLAUDE_SKILLS_DIR)] });
+    });
+
+    // A copy on Windows ignores itself, whatever the ignore file of the user says.
+    it.skipIf(process.platform === 'win32')(
+      'names the lines to add to an ignore file of the user, until git ignores the links',
+      async () => {
+        const own = path.join(projectRoot, CLAUDE_SKILLS_DIR, '.gitignore');
+        await fs.promises.mkdir(path.dirname(own), { recursive: true });
+        await fs.promises.writeFile(own, 'drafts/\n');
+        git('init', '-q');
+        const sync = async () =>
+          (await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code']))
+            .stderr;
+
+        for (const run of ['the sync that adds the link', 'the next sync']) {
+          expect(await sync(), run).toContain('Add these lines to it: /usage');
+        }
+        await fs.promises.appendFile(own, '/usage\n');
+
+        expect(await sync()).not.toContain('.gitignore');
+        expect(await fs.promises.readFile(own, 'utf8')).toBe('drafts/\n/usage\n');
+        expect(status()).not.toContain('.claude/skills/usage');
+      }
+    );
 
     it('caches the explicit agent selection', async () => {
       await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code']);
@@ -326,8 +465,7 @@ describe('@expo/agent-cli skills', () => {
       ]);
 
       expect(result.stdout).toContain('[dry-run]');
-      expect(fs.existsSync(path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage'))).toBe(false);
-      expect(readProjectFile(projectRoot, '.gitignore')).not.toContain('.claude/skills/usage');
+      expect(fs.existsSync(path.join(projectRoot, CLAUDE_SKILLS_DIR))).toBe(false);
     });
 
     it('prunes the link of a removed skill', async () => {
@@ -345,30 +483,12 @@ describe('@expo/agent-cli skills', () => {
 
       expect(result.stdout).toContain(`- ${linkPath(CLAUDE_SKILLS_DIR)}`);
       expect(fs.existsSync(path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage'))).toBe(false);
-      expect(readProjectFile(projectRoot, '.gitignore')).not.toContain('.claude/skills/usage');
     });
   });
 
   describe('clean', () => {
     beforeEach(async () => {
       await executeAgentCliAsync(projectRoot, ['skills:sync', '--agent', 'claude-code']);
-    });
-
-    it('removes the managed links and their .gitignore entries', async () => {
-      const result = await executeAgentCliAsync(projectRoot, ['skills:clean']);
-
-      expect(result.exitCode).toBe(0);
-      expect(fs.existsSync(path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage'))).toBe(false);
-      expect(readProjectFile(projectRoot, '.gitignore')).not.toContain('.claude/skills/usage');
-    });
-
-    it('keeps skills the user owns', async () => {
-      const userSkill = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'my-own-skill');
-      await fs.promises.mkdir(userSkill, { recursive: true });
-
-      await executeAgentCliAsync(projectRoot, ['skills:clean']);
-
-      expect(fs.existsSync(userSkill)).toBe(true);
     });
 
     it('changes nothing with `--dry-run`', async () => {

@@ -5,7 +5,7 @@
 **Systems:** `src/skills/`; SDK packages in `packages/`
 **Author:** Kudo (drafted with Tuft agent)
 **Date:** 2026-08-20
-**Revised:** 2026-09-16
+**Revised:** 2026-12-31
 **Related:** [[0001-agentic-cli-on-expo-cli]]
 
 ## Summary
@@ -32,11 +32,38 @@ Successful named-package installs sync only those packages without pruning; bare
 
 The initial implementation shipped before its producers: ten packages checked at that time had no `skills/*/SKILL.md`. That is no longer the current state. A fresh `default@sdk-58` app installs `expo-sqlite@58.0.3`, which contains `skills/expo-sqlite/SKILL.md` and a `references/` directory. The published CLI discovers and prints that skill during install, but its former saved-selection gate prevented linking in a fresh project. [observed, 2026-09-16]
 
-Packages that ship no skills still produce an empty discovery result. Skills are discovered through autolinking, linked as relative directory symlinks, listed, printed, pruned, and cleaned.
+Packages that ship no skills still produce an empty discovery result. Skills are discovered through autolinking, linked, listed, printed, pruned, and cleaned.
 
 ## Skipped, not silent
 
 A skill the sync could not link (a directory the user created holds the name, or two packages claim the same link name) is a `skipped` list, carrying the reason (`occupied` or `duplicate-name`) and, for a name clash, the package that kept the name. A report that lists what a command did and omits what it could not do is a report of a run with nothing left over ([[0021-honest-reports]]).
+
+## Links and git
+
+A skill link is state of one checkout: it exists where the packages are installed and an agent is in use. A file that the team commits cannot hold that state, because each checkout writes a different list. The project's `.gitignore` is also an input of the native fingerprint, so a row that a sync adds there makes a fresh build stale.
+
+On macOS and Linux a link is a symlink to `node_modules/<package>/skills/<name>`. On Windows it is a copy of that directory, because a link there can make `eas build` fail:
+
+- EAS CLI reads no ignore file in a directory that starts with a dot, so `.claude/skills` goes into the build archive. [observed, eas-cli 28.5.0]
+- It packs the project with `fs.cp`, which makes a symbolic link from a junction. Windows refuses that link with `EPERM` without Developer Mode. [Node 20 to 26 and libuv source]
+- A symlink in the archive is harmless on the other platforms. The builder unpacks it with `tar`, and `npm install` gives it its target. [observed]
+
+| Rule                                                                                                                                                            | Test                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| No command changes the project's `.gitignore`. A block of an older CLI version stays until a person deletes it.                                                 | `e2e/__tests__/skills-test.ts` (real git case)                                                   |
+| Each agent directory with managed links has its own `.gitignore`, which lists those links and itself. It goes with the last link.                               | `e2e/__tests__/skills-test.ts` (real git case), `src/skills/__tests__/linking-test.ts`           |
+| A `.gitignore` that the user wrote in that directory stays as it is. A sync names the lines to add while git shows a link there.                                | `e2e/__tests__/skills-test.ts` (ignore file of the user)                                         |
+| On Windows a sync makes copies, and it replaces each junction to the same skill, which an older version made. A copy has the files of the package after a sync. | `src/skills/__tests__/linking-test.ts` (a copy), each e2e test that checks a link                |
+| An entry of the user stays. This includes a user's own symbolic link to the same skill, and a skill that started as a copy of ours.                             | `src/skills/__tests__/linking-test.ts`                                                           |
+| Syncs that run at the same time end with the same links.                                                                                                        | `e2e/__tests__/skills-test.ts` (three syncs), `src/skills/__tests__/linking-test.ts` (two syncs) |
+
+Rejected:
+
+- `.git/info/exclude`. All worktrees of a repository share it, so a row for one worktree hides a user's own skill in another one. It also gives no protection before `git init`.
+- One fixed row in the project's `.gitignore`. Each project that syncs without setup stays without it. No pattern works for both readers: `.claude/skills/*` with `!.claude/skills/*/` keeps a user's own skill for git, but EAS CLI drops that skill from the archive.
+- A copy on each platform. It is only as new as the last sync, and `prettier --check .` fails on it: Prettier skips a symlink, and it reads no nested ignore file. [observed, prettier 3]
+
+The Windows copy can go when EAS CLI reads ignore files in directories that start with a dot.
 
 ## Instruction skill index
 

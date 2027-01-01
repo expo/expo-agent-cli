@@ -12,7 +12,12 @@ function mockResolutions(packages: ({ name: string; path: string } | null)[]) {
     if (pkg == null) {
       resolutions[`missing-${index}`] = undefined;
     } else {
-      resolutions[pkg.name] = { name: pkg.name, version: '1.0.0', path: pkg.path };
+      resolutions[pkg.name] = {
+        name: pkg.name,
+        version: '1.0.0',
+        path: pkg.path,
+        originPath: pkg.path,
+      };
     }
   }
   vi.mocked(requireAutolinking).mockReturnValue({
@@ -45,6 +50,7 @@ describe('discoverSkillsAsync', () => {
       {
         name: 'my-skill',
         path: path.resolve('/project/node_modules/foo/skills/my-skill'),
+        installedPath: path.normalize('/project/node_modules/foo/skills/my-skill'),
         packageName: 'foo',
         linkName: 'my-skill',
         title: 'My Skill',
@@ -181,6 +187,7 @@ describe('discoverSkillsAsync', () => {
       {
         name: 'my-skill',
         path: path.resolve('/project/node_modules/foo/skills/my-skill'),
+        installedPath: path.normalize('/project/node_modules/foo/skills/my-skill'),
         packageName: 'foo',
         linkName: 'my-skill',
       },

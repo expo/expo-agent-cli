@@ -627,6 +627,13 @@ export async function writeAgentSelectionAsync(
   await fs.promises.writeFile(filePath, JSON.stringify({ agents: agentIds }, null, 2));
 }
 
+/** Whether a skill is linked: with a symlink, and on Windows with a copy, which `eas build` can pack. */
+export function isSkillLinked(link: string, skillDir: string): boolean {
+  const read = (dir: string) => fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+  const isSymlink = fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink();
+  return isSymlink === (process.platform !== 'win32') && read(link) === read(skillDir);
+}
+
 /** Read a project file, or return `null` when it does not exist. */
 export function readProjectFile(projectRoot: string, ...segments: string[]): string | null {
   const filePath = path.join(projectRoot, ...segments);

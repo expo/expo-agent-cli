@@ -9,7 +9,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { executeAgentCliAsync, fixturesDir, getTemporaryPath, installStubBinAsync } from '../utils';
+import {
+  executeAgentCliAsync,
+  fixturesDir,
+  getTemporaryPath,
+  installStubBinAsync,
+  isSkillLinked,
+} from '../utils';
 
 /** The shape `new --json` prints, per `src/new/newAsync.ts`. */
 type NewProjectReport = {
@@ -222,15 +228,12 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest));
       installed: true,
       skillPackages: ['fake-module-with-skills'],
     });
-    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
-    const realpath = fs.realpathSync.native ?? fs.realpathSync;
-    expect(realpath(link)).toBe(realpath(path.join(source, 'skills/usage')));
-    expect(fs.readFileSync(path.join(link, 'SKILL.md'), 'utf8')).toContain('Body of usage skill.');
+    expect(isSkillLinked(link, path.join(source, 'skills/usage'))).toBe(true);
     expect(fs.readFileSync(path.join(link, 'references/guide.md'), 'utf8')).toBe(
       '# Package reference'
     );
-    expect(fs.readFileSync(path.join(projectRoot, '.gitignore'), 'utf8')).toContain(
-      '.agents/skills/usage'
+    expect(fs.readFileSync(path.join(projectRoot, '.agents/skills/.gitignore'), 'utf8')).toContain(
+      '/usage'
     );
     const instructions = fs.readFileSync(path.join(projectRoot, 'AGENTS.md'), 'utf8');
     expect(instructions).toContain('| fake-module-with-skills | usage |');

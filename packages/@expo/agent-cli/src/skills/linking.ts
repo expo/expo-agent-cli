@@ -2,13 +2,20 @@ import fs from 'fs';
 import path from 'path';
 
 import { Log } from '../log';
-import { directoryExistsAsync, ensureDirectoryAsync } from '../utils/dir';
-import { toPosixPath } from '../utils/filePath';
+import { writeFileAtomicAsync } from '../utils/atomicWrite';
+import { directoryExistsAsync, ensureDirectoryAsync, maybeRealpathSync } from '../utils/dir';
+import { spawnCaptureAsync } from '../utils/spawnCapture';
+import { getAllAgents } from './agents';
+import {
+  copySkillAsync,
+  type EntryOwner,
+  GENERATED_HEADER,
+  isCopyOfAsync,
+  needsSkillCopies,
+  readDirectoryOwnerAsync,
+} from './copying';
 import { debugEvent } from './events';
 import type { DiscoveredSkill, SkippedSkillLink } from './types';
-
-const GIT_IGNORE_START = '# @generated expo skills start';
-const GIT_IGNORE_END = '# @generated expo skills end';
 
 interface WriteOptions {
   /** Compute the changes and report them without touching the file system. */
@@ -22,6 +29,7 @@ interface SyncOptions extends WriteOptions {
 
 /**
  * Link every discovered skill into every agent directory and remove links that are no longer wanted.
+ * A link is a symlink, and on Windows a copy of the skill (see `copying.ts`).
  *
  * The third list is as load-bearing as the other two. A skill can be *wanted and not linked* — a
  * name the user already owns, or a name two packages both ship — and until F131 [live, wave 31]
@@ -45,16 +53,16 @@ export async function syncSkillLinksAsync(
     const agentDirPath = path.join(projectRoot, agentDir);
 
     if (wanted.length && !options.dryRun) {
-      await ensureDirectoryAsync(agentDirPath);
+      await ensureAgentDirAsync(agentDirPath);
     }
-
-    const linked = new Set<string>();
 
     for (const skill of wanted) {
       const linkPath = path.join(agentDirPath, skill.linkName);
-      const stats = await lstatAsync(linkPath);
 
-      if (stats && !(await isManagedLinkAsync(linkPath))) {
+      if (
+        (await readOwnerAsync(linkPath)) === 'theirs' &&
+        !(await resolvesToAsync(linkPath, skill))
+      ) {
         const link = path.relative(projectRoot, linkPath);
         Log.warn(
           `Skipped the "${skill.name}" skill from ${skill.packageName} because ${link} already exists and was not created by Expo. Remove or rename it, then run the command again.`
@@ -68,36 +76,33 @@ export async function syncSkillLinksAsync(
         continue;
       }
 
-      linked.add(skill.linkName);
-
-      if (stats && (await isLinkedToAsync(linkPath, skill.path))) {
+      if (await isUpToDateAsync(linkPath, skill)) {
         continue;
       }
 
       if (!options.dryRun) {
-        if (stats) {
-          await fs.promises.unlink(linkPath);
-        }
-        await createSymlinkAsync(skill.path, linkPath);
+        await createLinkAsync(linkPath, skill);
       }
       created.push(path.relative(projectRoot, linkPath));
     }
 
-    if (options.prune === false) {
-      continue;
+    if (options.prune !== false) {
+      // A managed link that no package needs is stale, e.g. the package was uninstalled.
+      for (const linkName of await listManagedLinksAsync(agentDirPath)) {
+        if (wanted.some((skill) => skill.linkName === linkName)) {
+          continue;
+        }
+        const linkPath = path.join(agentDirPath, linkName);
+        if (!options.dryRun) {
+          await removeLinkAsync(linkPath);
+        }
+        pruned.push(path.relative(projectRoot, linkPath));
+      }
     }
+  }
 
-    // Managed links we did not just create are stale, e.g. the package was uninstalled.
-    for (const linkName of await listManagedLinksAsync(agentDirPath)) {
-      if (linked.has(linkName)) {
-        continue;
-      }
-      const linkPath = path.join(agentDirPath, linkName);
-      if (!options.dryRun) {
-        await fs.promises.unlink(linkPath);
-      }
-      pruned.push(path.relative(projectRoot, linkPath));
-    }
+  if (!options.dryRun) {
+    await ignoreManagedLinksAsync(projectRoot);
   }
 
   return { created, pruned, skipped };
@@ -117,69 +122,76 @@ export async function cleanSkillLinksAsync(
     for (const linkName of await listManagedLinksAsync(agentDirPath)) {
       const linkPath = path.join(agentDirPath, linkName);
       if (!options.dryRun) {
-        await fs.promises.unlink(linkPath);
+        await removeLinkAsync(linkPath);
       }
       pruned.push(path.relative(projectRoot, linkPath));
     }
+  }
+
+  if (!options.dryRun) {
+    await ignoreManagedLinksAsync(projectRoot);
   }
 
   return { pruned };
 }
 
 /**
- * Maintain a generated `.gitignore` block listing the managed links, since no
- * single pattern matches links named after their skill. Returns true on change.
+ * Keep the managed links out of git, with a `.gitignore` beside them that also ignores itself. This
+ * covers every agent directory: a link of an agent that is not selected any more can still be there.
+ *
+ * @ref llp/0003-knowledge-tools-and-skills.rfc.md §Links and git
  */
-export async function updateGitIgnoreAsync(
+async function ignoreManagedLinksAsync(projectRoot: string): Promise<void> {
+  for (const agentDir of new Set(getAllAgents().map((agent) => agent.skillsDir))) {
+    const filePath = path.join(projectRoot, agentDir, '.gitignore');
+    const contents = await fs.promises.readFile(filePath, 'utf8').catch(() => null);
+    const linkNames = (await listManagedLinksAsync(path.join(projectRoot, agentDir))).sort();
+
+    if (contents != null && !contents.startsWith(GENERATED_HEADER)) {
+      const shown = await listLinksShownByGitAsync(projectRoot, agentDir, linkNames);
+      if (shown.length) {
+        Log.warn(
+          `Git shows skill links of this checkout, and ${agentDir}/.gitignore was not created by Expo, so it stays as it is. Add these lines to it: ${shown.map((linkName) => `/${linkName}`).join(' ')}`
+        );
+      }
+      continue;
+    }
+
+    if (!linkNames.length) {
+      if (contents != null) {
+        await fs.promises.rm(filePath, { force: true });
+      }
+      continue;
+    }
+    const next = [
+      `${GENERATED_HEADER}: the skill links of this checkout. Do not edit: a sync writes it again.`,
+      '/.gitignore',
+      ...linkNames.map((linkName) => `/${linkName}`),
+      '',
+    ].join('\n');
+    if (next !== contents) {
+      await writeFileAtomicAsync(filePath, next);
+    }
+  }
+}
+
+/** The links that git neither tracks nor ignores. None when git cannot answer. */
+async function listLinksShownByGitAsync(
   projectRoot: string,
-  agentDirs: string[],
-  options: WriteOptions = {}
-): Promise<boolean> {
-  const links: string[] = [];
-  for (const agentDir of agentDirs) {
-    for (const linkName of await listManagedLinksAsync(path.join(projectRoot, agentDir))) {
-      links.push(toPosixPath(path.join(agentDir, linkName)));
-    }
+  agentDir: string,
+  linkNames: string[]
+): Promise<string[]> {
+  if (!linkNames.length) {
+    return [];
   }
-  links.sort();
-
-  const gitIgnorePath = path.join(projectRoot, '.gitignore');
-  const contents = await fs.promises.readFile(gitIgnorePath, 'utf8').catch(() => null);
-  if (contents == null && !links.length) {
-    return false;
-  }
-
-  const lines = contents?.length ? contents.split('\n') : [];
-  const blockLines = links.length ? [GIT_IGNORE_START, ...links, GIT_IGNORE_END] : [];
-  const start = lines.indexOf(GIT_IGNORE_START);
-
-  let nextLines: string[];
-  if (start >= 0) {
-    const end = lines.indexOf(GIT_IGNORE_END, start);
-    nextLines = [...lines];
-    nextLines.splice(start, (end >= 0 ? end : lines.length - 1) - start + 1, ...blockLines);
-  } else if (blockLines.length) {
-    nextLines = [...lines];
-    while (nextLines.at(-1) === '') {
-      nextLines.pop();
-    }
-    nextLines.push(...blockLines);
-  } else {
-    nextLines = lines;
-  }
-
-  let next = nextLines.join('\n');
-  if (next.length && !next.endsWith('\n')) {
-    next += '\n';
-  }
-  if (next === (contents ?? '')) {
-    return false;
-  }
-
-  if (!options.dryRun) {
-    await fs.promises.writeFile(gitIgnorePath, next);
-  }
-  return true;
+  const links = linkNames.map((linkName) => `${agentDir}/${linkName}`);
+  const { stdout } = await spawnCaptureAsync(
+    'git',
+    ['ls-files', '--others', '--exclude-standard', '-z', '--', ...links],
+    { cwd: projectRoot, timeoutMs: 3_000 }
+  );
+  const shown = new Set(stdout.split('\0'));
+  return linkNames.filter((_, i) => shown.has(links[i]!));
 }
 
 /** Deduplicate same-named skills from different packages, the first package in sorted order wins. */
@@ -221,39 +233,100 @@ async function listManagedLinksAsync(agentDirPath: string): Promise<string[]> {
 
   const names: string[] = [];
   for (const name of await fs.promises.readdir(agentDirPath)) {
-    if (await isManagedLinkAsync(path.join(agentDirPath, name))) {
+    if ((await readOwnerAsync(path.join(agentDirPath, name))) === 'ours') {
       names.push(name);
     }
   }
   return names;
 }
 
-/** A managed entry is a symlink into node_modules, even when its target no longer exists. */
-async function isManagedLinkAsync(linkPath: string): Promise<boolean> {
-  if (!(await lstatAsync(linkPath))?.isSymbolicLink()) {
-    return false;
-  }
+async function readOwnerAsync(linkPath: string): Promise<EntryOwner> {
+  // One call, because another sync can remove the link after an `lstat`.
   const target = await fs.promises.readlink(linkPath).catch(() => null);
-  if (target == null) {
-    return false;
+  if (target != null) {
+    // A link into node_modules is ours, even when its target is gone.
+    const resolved = path.resolve(path.dirname(linkPath), target);
+    return resolved.split(path.sep).includes('node_modules') ? 'ours' : 'theirs';
   }
-  const resolved = path.resolve(path.dirname(linkPath), target);
-  return resolved.split(path.sep).includes('node_modules');
+  const stats = await lstatAsync(linkPath);
+  if (!stats) {
+    return 'none';
+  }
+  return stats.isDirectory() ? await readDirectoryOwnerAsync(linkPath) : 'theirs';
 }
 
-async function createSymlinkAsync(skillPath: string, linkPath: string): Promise<void> {
-  // Relative targets survive moving the project. Windows turns them absolute,
-  // since junctions are the only directory link that needs no admin rights.
-  const target = path.relative(path.dirname(linkPath), skillPath);
-  await fs.promises.symlink(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+/** Whether the entry gives the agent this skill. An own link of the user to the skill does too. */
+async function isUpToDateAsync(linkPath: string, skill: DiscoveredSkill): Promise<boolean> {
+  if (needsSkillCopies()) {
+    const target = await fs.promises.readlink(linkPath).catch(() => null);
+    if (target == null) {
+      return await isCopyOfAsync(linkPath, skill.path);
+    }
+    // An absolute target is a junction. A symbolic link on Windows comes from git, so it stays.
+    if (path.isAbsolute(target)) {
+      return false;
+    }
+  }
+  return await resolvesToAsync(linkPath, skill);
 }
 
-async function isLinkedToAsync(linkPath: string, skillPath: string): Promise<boolean> {
-  const target = await fs.promises.readlink(linkPath).catch(() => null);
-  if (target == null) {
-    return false;
+async function resolvesToAsync(linkPath: string, skill: DiscoveredSkill): Promise<boolean> {
+  const realPath = maybeRealpathSync(linkPath);
+  return realPath != null && realPath === maybeRealpathSync(skill.path);
+}
+
+/**
+ * Another sync can change the same entry between two steps of this one. Each sync wants the same
+ * result, so after an error look again: the link can be right, or its place can be free.
+ */
+async function createLinkAsync(linkPath: string, skill: DiscoveredSkill): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (!(await isUpToDateAsync(linkPath, skill))) {
+        await (needsSkillCopies() ? createCopyAsync : createSymlinkAsync)(linkPath, skill);
+      }
+      return;
+    } catch (error) {
+      if (attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   }
-  return path.resolve(path.dirname(linkPath), target) === path.resolve(skillPath);
+}
+
+async function createCopyAsync(linkPath: string, skill: DiscoveredSkill): Promise<void> {
+  if ((await lstatAsync(linkPath))?.isSymbolicLink()) {
+    await fs.promises.unlink(linkPath);
+  }
+  await copySkillAsync(skill.path, linkPath);
+}
+
+async function createSymlinkAsync(linkPath: string, skill: DiscoveredSkill): Promise<void> {
+  if ((await readOwnerAsync(linkPath)) === 'ours') {
+    await removeLinkAsync(linkPath);
+  }
+  // A relative target survives a move of the project. The agent directory can itself be a link.
+  const from = await fs.promises.realpath(path.dirname(linkPath));
+  await fs.promises.symlink(path.relative(from, skill.installedPath), linkPath);
+}
+
+async function removeLinkAsync(linkPath: string): Promise<void> {
+  if ((await lstatAsync(linkPath))?.isDirectory()) {
+    await fs.promises.rm(linkPath, { recursive: true, force: true });
+    return;
+  }
+  await fs.promises.unlink(linkPath).catch((error) => {
+    // Another sync removed it first.
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+/** `mkdir -p`, also when `.claude` or `.claude/skills` is a committed link to a missing directory. */
+async function ensureAgentDirAsync(agentDirPath: string): Promise<void> {
+  for (const dir of [path.dirname(agentDirPath), agentDirPath]) {
+    const target = await fs.promises.readlink(dir).catch(() => null);
+    const parent = await fs.promises.realpath(path.dirname(dir));
+    await ensureDirectoryAsync(path.resolve(parent, target ?? path.basename(dir)));
+  }
 }
 
 async function lstatAsync(filePath: string): Promise<fs.Stats | null> {
