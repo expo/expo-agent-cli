@@ -5,6 +5,7 @@ import {
   collectOutput,
   executeAgentCliAsync,
   fixturesDir,
+  isSkillLinked,
   killAsync,
   readDevLockAsync,
   readStubExpoInvocations,
@@ -172,10 +173,8 @@ describe('@expo/agent-cli install', () => {
     ]);
 
     expect(JSON.parse(result.stdout).installed).toBe(true);
-    expect(fs.lstatSync(skillLink).isSymbolicLink()).toBe(true);
-    expect(fs.readFileSync(path.join(skillLink, 'SKILL.md'), 'utf8')).toContain(
-      'Body of usage skill.'
-    );
+    const shipped = path.join(projectRoot, 'node_modules/fake-module-with-skills/skills/usage');
+    expect(isSkillLinked(skillLink, shipped)).toBe(true);
     expect(fs.existsSync(cache)).toBe(false);
   });
 

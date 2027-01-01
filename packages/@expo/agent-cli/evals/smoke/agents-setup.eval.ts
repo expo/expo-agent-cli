@@ -4,7 +4,7 @@ import { expect } from 'vitest';
 
 import { agentEval, setupProject } from '../harness/cli';
 import { jsonReports } from '../harness/results';
-import { packageRoot, snapshot } from '../harness/workspace';
+import { snapshot } from '../harness/workspace';
 
 agentEval(
   import.meta.url,
@@ -45,18 +45,8 @@ agentEval(
         fs.realpathSync(path.join(output.root, 'node_modules/fake-module-with-skills/skills/usage'))
       );
       const after = snapshot(output.root);
-      // Skill linking intentionally appends its managed ignore block. Preserve every original
-      // byte and require exactly that addition rather than rejecting a successful setup.
-      const originalIgnore = fs.readFileSync(
-        path.join(packageRoot, 'evals/fixtures/claude-skills-app/.gitignore'),
-        'utf8'
-      );
-      expect(fs.readFileSync(path.join(output.root, '.gitignore'), 'utf8')).toBe(
-        originalIgnore +
-          '# @generated expo skills start\n.claude/skills/usage\n# @generated expo skills end\n'
-      );
       for (const [file, hash] of Object.entries(output.before)) {
-        if (file !== '.gitignore') expect(after[file], `preserves ${file}`).toBe(hash);
+        expect(after[file], `preserves ${file}`).toBe(hash);
       }
       expect(
         output.commands

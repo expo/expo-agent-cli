@@ -11,6 +11,7 @@ const skill: DiscoveredSkill = {
   name: 'usage',
   linkName: 'usage',
   path: '/app/node_modules/expo-sqlite/skills/usage',
+  installedPath: '/app/node_modules/expo-sqlite/skills/usage',
 };
 
 beforeEach(() => {

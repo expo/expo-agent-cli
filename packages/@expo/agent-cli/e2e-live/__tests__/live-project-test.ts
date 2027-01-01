@@ -549,7 +549,7 @@ export default function Session() {
         expect(skills[0].linkedIn).toEqual([]);
       });
 
-      it('links it as a relative symlink and lists it in .gitignore', async () => {
+      it('links it as a relative symlink, with an ignore file beside it', async () => {
         const result = await runLiveAsync(
           run,
           projectRoot,
@@ -567,8 +567,8 @@ export default function Session() {
         // Relative, so the project survives being moved.
         expect(path.isAbsolute(fs.readlinkSync(link))).toBe(false);
         expect(fs.readFileSync(path.join(link, 'SKILL.md'), 'utf8')).toContain('impactAsync');
-        expect(fs.readFileSync(path.join(projectRoot, '.gitignore'), 'utf8')).toContain(
-          '.claude/skills/expo-haptics'
+        expect(fs.readFileSync(path.join(path.dirname(link), '.gitignore'), 'utf8')).toContain(
+          '/expo-haptics'
         );
       });
 
@@ -670,10 +670,8 @@ export default function Session() {
           path.join('.claude', 'skills', 'expo-clipboard')
         );
         expect(fs.existsSync(own)).toBe(true);
-        // The generated block goes with the last link, so a clean leaves no stale entries behind.
-        expect(fs.readFileSync(path.join(projectRoot, '.gitignore'), 'utf8')).not.toContain(
-          '@generated expo skills start'
-        );
+        // The ignore file goes with the last link, so a clean leaves only the user's file behind.
+        expect(fs.readdirSync(path.dirname(own))).toEqual(['MY-OWN-NOTES.md']);
       });
 
       // The name guard on a real filesystem, where a symlink escape is a real one rather than a

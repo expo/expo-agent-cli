@@ -12,7 +12,7 @@ import {
   resolveAgentsAsync,
 } from '../agents';
 import { discoverSkillsAsync } from '../discovery';
-import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from '../linking';
+import { cleanSkillLinksAsync, syncSkillLinksAsync } from '../linking';
 import {
   autoSyncSkillsAsync,
   cleanSkillsAsync,
@@ -39,7 +39,6 @@ vi.mock('../agents', () => ({
 vi.mock('../linking', () => ({
   syncSkillLinksAsync: vi.fn(),
   cleanSkillLinksAsync: vi.fn(),
-  updateGitIgnoreAsync: vi.fn(),
 }));
 
 const claudeAgent: SkillsAgent = {
@@ -61,6 +60,7 @@ const codexCliAgent: SkillsAgent = {
 const testSkill: DiscoveredSkill = {
   name: 'my-skill',
   path: '/root/node_modules/@acme/tool/skills/my-skill',
+  installedPath: '/root/node_modules/@acme/tool/skills/my-skill',
   packageName: '@acme/tool',
   linkName: 'my-skill',
 };
@@ -133,28 +133,6 @@ describe('syncSkillsAsync', () => {
     await syncSkillsAsync('/root', { agents: [], dryRun: false });
 
     expect(persistAgentSelectionAsync).not.toHaveBeenCalled();
-  });
-
-  it('should refresh the gitignore block for all known agent directories', async () => {
-    vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
-    vi.mocked(resolveAgentsAsync).mockResolvedValueOnce({
-      agents: [claudeAgent],
-      source: 'cache',
-    });
-    vi.mocked(getAllAgents).mockReturnValueOnce([claudeAgent, cursorAgent]);
-    vi.mocked(syncSkillLinksAsync).mockResolvedValueOnce({
-      created: ['x'],
-      pruned: [],
-      skipped: [],
-    });
-
-    await syncSkillsAsync('/root', { agents: [], dryRun: false });
-
-    expect(updateGitIgnoreAsync).toHaveBeenCalledWith(
-      '/root',
-      ['.claude/skills', '.agents/skills'],
-      { dryRun: false }
-    );
   });
 
   it('should not persist agent selection during a dry run', async () => {
@@ -378,6 +356,7 @@ describe('showSkillsAsync', () => {
     const secondSkill: DiscoveredSkill = {
       name: 'second-skill',
       path: '/root/node_modules/@acme/tool/skills/second-skill',
+      installedPath: '/root/node_modules/@acme/tool/skills/second-skill',
       packageName: '@acme/tool',
       linkName: 'second-skill',
     };
@@ -633,7 +612,6 @@ describe('autoSyncSkillsAsync', () => {
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [], ['.agents/skills'], {
       prune: false,
     });
-    expect(updateGitIgnoreAsync).not.toHaveBeenCalled();
   });
 
   it('should warn instead of failing when agent detection fails', async () => {
@@ -667,6 +645,7 @@ describe('autoSyncSkillsAsync', () => {
     const otherSkill: DiscoveredSkill = {
       name: 'other-skill',
       path: '/root/node_modules/other/skills/other-skill',
+      installedPath: '/root/node_modules/other/skills/other-skill',
       packageName: 'other',
       linkName: 'other-skill',
     };
@@ -726,6 +705,7 @@ describe('printSkillsForAgentAsync', () => {
     const skill = (packageName: string, name: string): DiscoveredSkill => ({
       name,
       path: `/root/node_modules/${packageName}/skills/${name}`,
+      installedPath: `/root/node_modules/${packageName}/skills/${name}`,
       packageName,
       linkName: name,
     });

@@ -149,6 +149,10 @@ describe('the flags this CLI writes onto a command line', () => {
     // `-q  src/project/nativeCode.ts` is `git check-ignore -q`, which tells a gitignored prebuild
     // directory from one that was `git add -f`'d. Git, not an Expo CLI.
     //
+    // The `src/skills/linking.ts` rows are `git ls-files --others --exclude-standard -z`, which lists
+    // the skill links that git neither tracks nor ignores [observed — 2027-01-01, git 2.54 on macOS:
+    // `e2e/__tests__/skills-test.ts` runs it with and without a rule for the link].
+    //
     // `--template` and `--example` in `src/new/createExpo.ts` were verified outside this repo
     // [observed — live, 2026-09-16: `npx --yes create-expo@latest <dir> --yes --no-install`
     // with `--template blank-typescript` and `--example with-router` both scaffolded and exited 0].
@@ -175,6 +179,7 @@ describe('the flags this CLI writes onto a command line', () => {
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
+          "--  src/skills/linking.ts",
           "--cached  src/patch/patchPackage.ts",
           "--check  src/patch/patchPackage.ts",
           "--detach  src/smoke/deps/startArgs.ts",
@@ -183,6 +188,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--edit-dir  src/patch/backends.ts",
           "--edit-dir  src/patch/backends.ts",
           "--example  src/new/createExpo.ts",
+          "--exclude-standard  src/skills/linking.ts",
           "--headless  src/smoke/webBrowser.ts",
           "--help  src/cli.ts",
           "--help  src/patch/backends.ts",
@@ -214,6 +220,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--noEmit  src/typecheck/checkAsync.ts",
           "--non-interactive  src/deploy/deployAsync.ts",
           "--numstat  src/patch/upstream.ts",
+          "--others  src/skills/linking.ts",
           "--pack-destination  src/patch/patchPackage.ts",
           "--platform  src/deploy/deployAsync.ts",
           "--platform  src/project/fingerprint.ts",
@@ -283,6 +290,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "-version  src/toolchain/detect.ts",
           "-xzf  src/patch/patchPackage.ts",
           "-z  src/patch/upstream.ts",
+          "-z  src/skills/linking.ts",
         ]
       `);
   });

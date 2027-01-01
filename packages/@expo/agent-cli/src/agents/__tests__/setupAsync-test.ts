@@ -28,6 +28,7 @@ const claudeCode = { id: 'claude-code', displayName: 'Claude Code', skillsDir: '
 const usageSkill: DiscoveredSkill = {
   name: 'usage',
   path: '/project/node_modules/fake-module-with-skills/skills/usage',
+  installedPath: '/project/node_modules/fake-module-with-skills/skills/usage',
   packageName: 'fake-module-with-skills',
   linkName: 'usage',
 };

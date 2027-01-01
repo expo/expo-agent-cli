@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import { requireAutolinking } from '../utils/autolinking';
+import { requireAutolinking, type DependencyResolution } from '../utils/autolinking';
 import { isPathInside, maybeRealpathSync } from '../utils/dir';
 import { debugEvent } from './events';
 import type { DiscoveredSkill } from './types';
@@ -26,7 +26,7 @@ export async function discoverSkillsAsync(projectRoot: string): Promise<Discover
 
   const skills = await Promise.all(
     Object.values(resolutions).map((resolution) =>
-      resolution ? findPackageSkillsAsync(resolution.name, resolution.path) : []
+      resolution ? findPackageSkillsAsync(resolution) : []
     )
   );
 
@@ -68,10 +68,11 @@ export function parseSkillFrontmatter(contents: string): { title?: string; descr
   return {};
 }
 
-async function findPackageSkillsAsync(
-  packageName: string,
-  packagePath: string
-): Promise<DiscoveredSkill[]> {
+async function findPackageSkillsAsync({
+  name: packageName,
+  path: packagePath,
+  originPath,
+}: DependencyResolution): Promise<DiscoveredSkill[]> {
   const packageRoot = maybeRealpathSync(packagePath) ?? packagePath;
   const skillsRoot = path.join(packageRoot, SKILLS_DIR_NAME);
 
@@ -110,6 +111,7 @@ async function findPackageSkillsAsync(
     skills.push({
       name,
       path: skillPath,
+      installedPath: path.join(originPath, SKILLS_DIR_NAME, name),
       packageName,
       linkName: name,
       ...parseSkillFrontmatter(contents),

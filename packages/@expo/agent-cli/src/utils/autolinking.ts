@@ -5,7 +5,10 @@ import path from 'path';
 export interface DependencyResolution {
   name: string;
   version: string;
+  /** The real path of the package. */
   path: string;
+  /** The `node_modules/<package>` path that led to it. */
+  originPath: string;
   [prop: string]: unknown;
 }
 

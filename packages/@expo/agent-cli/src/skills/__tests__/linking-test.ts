@@ -4,7 +4,7 @@ import path from 'path';
 
 import { Log } from '../../log';
 import { toPosixPath } from '../../utils/filePath';
-import { cleanSkillLinksAsync, syncSkillLinksAsync, updateGitIgnoreAsync } from '../linking';
+import { cleanSkillLinksAsync, syncSkillLinksAsync } from '../linking';
 import type { DiscoveredSkill } from '../types';
 import type { MockInstance } from 'vitest';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -29,6 +29,7 @@ const inProject = (...segments: string[]) => path.join(projectRoot, ...segments)
 const uiSkill: DiscoveredSkill = {
   name: 'expo-ui',
   path: '/project/node_modules/@expo/ui/skills/expo-ui',
+  installedPath: '/project/node_modules/@expo/ui/skills/expo-ui',
   packageName: '@expo/ui',
   linkName: 'expo-ui',
 };
@@ -36,6 +37,7 @@ const uiSkill: DiscoveredSkill = {
 const routerSkill: DiscoveredSkill = {
   name: 'routing',
   path: '/project/node_modules/expo-router/skills/routing',
+  installedPath: '/project/node_modules/expo-router/skills/routing',
   packageName: 'expo-router',
   linkName: 'routing',
 };
@@ -67,7 +69,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe(syncSkillLinksAsync, () => {
+// A link is a symlink, and on Windows a copy. Each rule holds for both.
+describe.each(['darwin', 'win32'] as const)('syncSkillLinksAsync on %s', (platform) => {
+  beforeEach(() => mockPlatform(platform));
+
   it('should create a link named after the skill in every agent directory', async () => {
     const results = await syncSkillLinksAsync(
       projectRoot,
@@ -84,29 +89,9 @@ describe(syncSkillLinksAsync, () => {
     expect(results.pruned).toEqual([]);
 
     for (const link of results.created) {
-      expect(vol.lstatSync(inProject(link)).isSymbolicLink()).toBe(true);
+      expect(vol.lstatSync(inProject(link)).isSymbolicLink()).toBe(platform !== 'win32');
+      expect(vol.existsSync(inProject(link, 'SKILL.md'))).toBe(true);
     }
-  });
-
-  it('should point links at a relative target', async () => {
-    await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
-
-    expect(symlinkSpy.mock.calls[0]![0]).toBe(
-      path.join('..', '..', 'node_modules', '@expo', 'ui', 'skills', 'expo-ui')
-    );
-    expect(symlinkSpy.mock.calls[0]![1]).toBe(inProject('.claude', 'skills', 'expo-ui'));
-    expect(vol.readFileSync('/project/.claude/skills/expo-ui/SKILL.md', 'utf8')).toBe('# expo-ui');
-  });
-
-  it('should create a directory link on posix and a junction on windows', async () => {
-    mockPlatform('darwin');
-    await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
-    expect(symlinkSpy.mock.calls[0]![2]).toBe('dir');
-
-    vol.reset();
-    mockPlatform('win32');
-    await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
-    expect(symlinkSpy.mock.calls[1]![2]).toBe('junction');
   });
 
   it('should link only the first package when two skills share a name', async () => {
@@ -114,6 +99,7 @@ describe(syncSkillLinksAsync, () => {
     const duplicate: DiscoveredSkill = {
       name: 'expo-ui',
       path: '/project/node_modules/other/skills/expo-ui',
+      installedPath: '/project/node_modules/other/skills/expo-ui',
       packageName: 'other',
       linkName: 'expo-ui',
     };
@@ -254,6 +240,32 @@ describe(syncSkillLinksAsync, () => {
     );
   });
 
+  // Each step starts the second sync later, so it meets the first one in each of its states.
+  it.each([
+    ['no link', null],
+    ['the link of an older version', uiSkill.path],
+    ['a link to a removed package', '/project/node_modules/old/skills/expo-ui'],
+  ])('should link each skill when two syncs start at the same time from %s', async (_, target) => {
+    const sync = () => syncSkillLinksAsync(projectRoot, [uiSkill, routerSkill], ['.claude/skills']);
+    for (let steps = 0; steps < 60; steps++) {
+      vol.rmSync('/project/.claude', { recursive: true, force: true });
+      vol.mkdirSync('/project/.claude/skills', { recursive: true });
+      if (target) vol.symlinkSync(target, '/project/.claude/skills/expo-ui');
+      const first = sync();
+      for (let i = 0; i < steps; i++) await new Promise(setImmediate);
+      const results = await Promise.all([first, sync()]);
+
+      const after = `after ${steps} steps`;
+      expect(
+        results.flatMap((result) => [...result.skipped, ...result.pruned]),
+        after
+      ).toEqual([]);
+      for (const name of ['expo-ui', 'routing']) {
+        expect(vol.existsSync(`/project/.claude/skills/${name}/SKILL.md`), after).toBe(true);
+      }
+    }
+  });
+
   it('should not create an agent directory when there are no skills', async () => {
     const results = await syncSkillLinksAsync(projectRoot, [], ['.claude/skills']);
 
@@ -272,6 +284,122 @@ describe(syncSkillLinksAsync, () => {
     expect(asPosix(results.created)).toEqual(['.claude/skills/expo-ui']);
     expect(asPosix(results.pruned)).toEqual(['.claude/skills/routing']);
     expect(vol.toJSON()).toEqual(before);
+  });
+});
+
+describe('a symlink', () => {
+  beforeEach(() => mockPlatform('darwin'));
+
+  it('should keep a link of the user to the same skill', async () => {
+    const skillPath = '/project/packages/mine/skills/mine';
+    vol.fromJSON({ [`${skillPath}/SKILL.md`]: '# mine', '/project/.claude/skills/own.md': '' });
+    vol.symlinkSync(skillPath, '/project/.claude/skills/mine');
+    const skill = { ...uiSkill, name: 'mine', linkName: 'mine', path: skillPath };
+
+    const results = await syncSkillLinksAsync(projectRoot, [skill], ['.claude/skills']);
+
+    expect(results).toEqual({ created: [], pruned: [], skipped: [] });
+    expect(vol.readlinkSync('/project/.claude/skills/mine')).toBe(skillPath);
+  });
+
+  it('should have a relative target through node_modules', async () => {
+    const skillPath = '/project/packages/mine/skills/mine';
+    vol.fromJSON({ [`${skillPath}/SKILL.md`]: '# mine' });
+    vol.symlinkSync('/project/packages/mine', '/project/node_modules/mine');
+    const installedPath = '/project/node_modules/mine/skills/mine';
+    const skill = {
+      name: 'mine',
+      linkName: 'mine',
+      packageName: 'mine',
+      path: skillPath,
+      installedPath,
+    };
+
+    await syncSkillLinksAsync(projectRoot, [skill], ['.claude/skills']);
+
+    expect(symlinkSpy.mock.calls[0]).toEqual([
+      path.join('..', '..', 'node_modules', 'mine', 'skills', 'mine'),
+      inProject('.claude', 'skills', 'mine'),
+    ]);
+  });
+});
+
+describe('a copy', () => {
+  beforeEach(() => mockPlatform('win32'));
+  const copy = '/project/.claude/skills/expo-ui';
+  const sync = () => syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
+  const files = () =>
+    Object.fromEntries(
+      Object.entries(vol.toJSON(copy)).map(([file, contents]) => [
+        toPosixPath(path.relative(copy, file)),
+        contents,
+      ])
+    );
+
+  it('should follow the files of the package', async () => {
+    vol.fromJSON({ [`${uiSkill.path}/references/old.md`]: 'old' });
+    await sync();
+    expect(files()).toMatchObject({ 'SKILL.md': '# expo-ui', 'references/old.md': 'old' });
+
+    vol.unlinkSync(`${uiSkill.path}/references/old.md`);
+    vol.fromJSON({ [`${uiSkill.path}/SKILL.md`]: '# v2', [`${uiSkill.path}/a/new.md`]: 'new' });
+    expect((await sync()).created).toHaveLength(1);
+
+    expect(files()).toMatchObject({ 'SKILL.md': '# v2', 'a/new.md': 'new' });
+    expect(files()).not.toHaveProperty(['references/old.md']);
+    expect((await sync()).created).toEqual([]);
+  });
+
+  it('should replace the junction of an older version, also to a workspace package', async () => {
+    const workspaceSkill = { ...uiSkill, path: '/project/packages/ui/skills/expo-ui' };
+    vol.fromJSON({ [`${workspaceSkill.path}/SKILL.md`]: '# expo-ui' });
+    for (const skill of [uiSkill, workspaceSkill]) {
+      vol.rmSync(copy, { recursive: true, force: true });
+      vol.mkdirSync(path.dirname(copy), { recursive: true });
+      vol.symlinkSync(skill.path, copy, 'junction');
+
+      const results = await syncSkillLinksAsync(projectRoot, [skill], ['.claude/skills']);
+
+      expect(results.created).toHaveLength(1);
+      expect(vol.lstatSync(copy).isSymbolicLink()).toBe(false);
+      expect(vol.readFileSync(`${skill.path}/SKILL.md`, 'utf8')).toBe('# expo-ui');
+    }
+  });
+
+  it('should not replace a symbolic link that git made', async () => {
+    vol.mkdirSync(path.dirname(copy), { recursive: true });
+    vol.symlinkSync(uiSkill.path, copy);
+    // memfs stores an absolute target, which is what a junction has.
+    const target = path.join('..', '..', 'node_modules', '@expo', 'ui', 'skills', 'expo-ui');
+    vi.spyOn(fs.promises, 'readlink').mockResolvedValue(target);
+
+    expect((await sync()).created).toEqual([]);
+
+    expect(vol.lstatSync(copy).isSymbolicLink()).toBe(true);
+  });
+
+  it('should keep a skill that the user made from a copy', async () => {
+    await sync();
+    const own = inProject('.claude', 'skills', 'my-ui');
+    vol.fromJSON({ 'SKILL.md': '# mine', '.gitignore': files()['.gitignore']! }, own);
+
+    expect((await sync()).pruned).toEqual([]);
+
+    expect(vol.readFileSync(path.join(own, 'SKILL.md'), 'utf8')).toBe('# mine');
+  });
+
+  it('should follow a file that becomes a directory, and back', async () => {
+    const shapes: Record<string, string>[] = [
+      { examples: 'a' },
+      { 'examples/web/a.md': 'b' },
+      { examples: 'c' },
+    ];
+    for (const shape of shapes) {
+      vol.rmSync(`${uiSkill.path}/examples`, { recursive: true, force: true });
+      vol.fromJSON(shape, uiSkill.path);
+      await sync();
+      expect(files()).toMatchObject(shape);
+    }
   });
 });
 
@@ -330,115 +458,31 @@ describe(cleanSkillLinksAsync, () => {
   });
 });
 
-describe(updateGitIgnoreAsync, () => {
-  const agentDirs = ['.claude/skills', '.agents/skills'];
+describe('the .gitignore beside the managed links', () => {
+  const ignoreFile = '/project/.claude/skills/.gitignore';
 
-  it('should append a generated block listing the managed links', async () => {
-    vol.fromJSON({ '.gitignore': 'node_modules/\n' }, projectRoot);
+  it('should list the managed links of its own directory and itself', async () => {
+    vol.fromJSON({ '.claude/skills/mine/SKILL.md': '# mine' }, projectRoot);
     await syncSkillLinksAsync(projectRoot, [uiSkill, routerSkill], ['.claude/skills']);
+    expect(ignoredBy(ignoreFile)).toEqual(['/.gitignore', '/expo-ui', '/routing']);
 
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
-
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(
-      [
-        'node_modules/',
-        '# @generated expo skills start',
-        '.claude/skills/expo-ui',
-        '.claude/skills/routing',
-        '# @generated expo skills end',
-        '',
-      ].join('\n')
-    );
-  });
-
-  it('should create the file when there is no .gitignore', async () => {
     await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
-
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
-
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(
-      [
-        '# @generated expo skills start',
-        '.claude/skills/expo-ui',
-        '# @generated expo skills end',
-        '',
-      ].join('\n')
-    );
+    expect(ignoredBy(ignoreFile)).toEqual(['/.gitignore', '/expo-ui']);
   });
 
-  it('should rewrite an outdated block in place', async () => {
-    vol.fromJSON(
-      {
-        '.gitignore': [
-          'node_modules/',
-          '# @generated expo skills start',
-          '.claude/skills/removed-skill',
-          '# @generated expo skills end',
-          'build/',
-          '',
-        ].join('\n'),
-      },
-      projectRoot
-    );
+  it('should come back for a link that a sync does not change, also of another agent', async () => {
     await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
+    vol.unlinkSync(ignoreFile);
 
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
+    await syncSkillLinksAsync(projectRoot, [uiSkill], ['.agents/skills']);
 
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(
-      [
-        'node_modules/',
-        '# @generated expo skills start',
-        '.claude/skills/expo-ui',
-        '# @generated expo skills end',
-        'build/',
-        '',
-      ].join('\n')
-    );
-  });
-
-  it('should remove the block when no managed links remain', async () => {
-    vol.fromJSON(
-      {
-        '.gitignore': [
-          'node_modules/',
-          '# @generated expo skills start',
-          '.claude/skills/expo-ui',
-          '# @generated expo skills end',
-          '',
-        ].join('\n'),
-      },
-      projectRoot
-    );
-
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(true);
-
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe('node_modules/\n');
-  });
-
-  it('should not create a .gitignore when there are no managed links', async () => {
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(false);
-
-    expect(vol.existsSync('/project/.gitignore')).toBe(false);
-  });
-
-  it('should return false when the block is already up to date', async () => {
-    await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
-    await updateGitIgnoreAsync(projectRoot, agentDirs);
-    const before = vol.readFileSync('/project/.gitignore', 'utf8');
-
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs)).resolves.toBe(false);
-
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe(before);
-  });
-
-  it('should report the change without writing when dryRun is true', async () => {
-    vol.fromJSON({ '.gitignore': 'node_modules/\n' }, projectRoot);
-    await syncSkillLinksAsync(projectRoot, [uiSkill], ['.claude/skills']);
-
-    await expect(updateGitIgnoreAsync(projectRoot, agentDirs, { dryRun: true })).resolves.toBe(
-      true
-    );
-
-    expect(vol.readFileSync('/project/.gitignore', 'utf8')).toBe('node_modules/\n');
+    expect(ignoredBy(ignoreFile)).toEqual(['/.gitignore', '/expo-ui']);
   });
 });
+
+/** The patterns of an ignore file, without its comments. */
+function ignoredBy(file: string): string[] {
+  return (vol.readFileSync(file, 'utf8') as string)
+    .split('\n')
+    .filter((line) => line && !line.startsWith('#'));
+}

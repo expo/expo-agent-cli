@@ -25,6 +25,7 @@ const skills: DiscoveredSkill[] = ['one', 'two'].map((name) => ({
   linkName: name,
   packageName: `expo-${name}`,
   path: `/app/node_modules/expo-${name}/skills/${name}`,
+  installedPath: `/app/node_modules/expo-${name}/skills/${name}`,
 }));
 
 beforeEach(() => {

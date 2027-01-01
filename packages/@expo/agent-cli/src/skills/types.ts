@@ -3,6 +3,11 @@ export interface DiscoveredSkill {
   name: string;
   /** Absolute path to the skill directory inside the source package. */
   path: string;
+  /**
+   * The same directory through `node_modules/<package>`. It differs from `path` for a workspace
+   * package and in a pnpm store.
+   */
+  installedPath: string;
   /** Name of the npm package that ships the skill. */
   packageName: string;
   /**
