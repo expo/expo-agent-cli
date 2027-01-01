@@ -1,7 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md
-// Detecting native code from files on disk, for both the Expo Go check and the post-install
-// impact classifier. Autolinking would give a more precise answer, but it runs project code and
-// needs the packages to be linkable; these signals only need the files of the package.
+// Detecting native code from files on disk, for the Expo Go check, and for the post-install impact
+// classifier when the SDK does not export its autolinking. Autolinking gives a more precise answer,
+// but it runs project code; these signals only need the files of the package.
 import fs from 'fs';
 import path from 'path';
 

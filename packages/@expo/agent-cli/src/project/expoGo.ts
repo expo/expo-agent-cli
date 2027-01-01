@@ -10,6 +10,7 @@ import path from 'path';
 
 import { readAppConfigPlugins } from './appConfig';
 import { dumpCoversSdk, isExpoGoConfigPlugin, isExpoGoNativeModule } from './expoGoModules';
+import { requiredPeersOf, type PackageManifest } from './linkedModules';
 import {
   describeNativeCode,
   hasNativeCode,
@@ -27,12 +28,6 @@ import {
 } from './nodeModules';
 import type { RunTarget } from '../settings/types';
 import type { ExpoGoCompatibility, ExpoGoIncompatibility, ProjectState } from './types';
-
-/** The dependency fields of a manifest that autolinking follows. */
-interface DependencyManifest extends ProjectPackageJson {
-  peerDependencies?: Record<string, string>;
-  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
-}
 
 /**
  * Check whether a project can run in Expo Go, and why not.
@@ -136,13 +131,13 @@ async function listUnbundledPackagesAsync(
     else await visitDependenciesAsync(root);
   };
   const visitDependenciesAsync = async (root: string): Promise<void> => {
-    const manifest = await readJsonFileAsync<DependencyManifest>(path.join(root, 'package.json'));
+    const manifest = await readJsonFileAsync<ProjectPackageJson & PackageManifest>(
+      path.join(root, 'package.json')
+    );
     const names = [
       ...Object.keys(manifest?.dependencies ?? {}),
       ...Object.keys((root === projectRoot && manifest?.devDependencies) || {}),
-      ...Object.keys(manifest?.peerDependencies ?? {}).filter(
-        (name) => !manifest?.peerDependenciesMeta?.[name]?.optional
-      ),
+      ...requiredPeersOf(manifest),
     ];
     await Promise.all(
       names.map(async (name) => visitAsync(name, await resolvePackageRootAsync(root, name)))

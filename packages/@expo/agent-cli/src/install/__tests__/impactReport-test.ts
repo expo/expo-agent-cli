@@ -14,8 +14,13 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
     packageName: 'expo-camera',
     impact: 'native-module',
     expoGoBundled: false,
-    action: 'prebuild-and-build',
-    reasons: ['ships an ios/ directory'],
+    action: 'native-build',
+    platforms: ['ios', 'android'],
+    nativeModules: ['expo-camera'],
+    configPlugin: null,
+    isDev: false,
+    missingPeers: [],
+    homepage: null,
     ...overrides,
   };
 }
@@ -24,7 +29,7 @@ describe(reportInstallImpactAsync, () => {
   it(`should classify the installed packages and print one line each`, async () => {
     vi.mocked(classifyInstallImpactAsync).mockResolvedValue([
       report(),
-      report({ packageName: 'zod', impact: 'js-only', action: 'reload', reasons: ['no native'] }),
+      report({ packageName: 'zod', impact: 'js-only', action: 'reload', nativeModules: [] }),
     ]);
 
     await reportInstallImpactAsync(projectRoot, ['expo-camera', 'zod']);
@@ -35,31 +40,46 @@ describe(reportInstallImpactAsync, () => {
     expect(lines.filter((line) => line.includes('zod'))).toHaveLength(1);
   });
 
-  it(`should explain the action of every classification`, async () => {
-    vi.mocked(classifyInstallImpactAsync).mockResolvedValue([
-      report({ packageName: 'a', action: 'prebuild-and-build' }),
-      report({ packageName: 'b', action: 'native-sync' }),
-      report({ packageName: 'c', action: 'reload' }),
-      report({ packageName: 'd', action: 'none' }),
-    ]);
-
-    await reportInstallImpactAsync(projectRoot, ['a', 'b', 'c', 'd']);
-
-    const text = printed(Log.log);
-    expect(text).toContain('prebuild');
-    expect(text).toContain('pod install');
-    expect(text).toContain('reload the app');
-    expect(text).toContain('nothing has to rerun');
-  });
-
-  it(`should print the reasons of a classification`, async () => {
-    vi.mocked(classifyInstallImpactAsync).mockResolvedValue([
-      report({ reasons: ['ships an ios/ directory'] }),
-    ]);
+  const homepage = 'https://docs.expo.dev/sdk/camera/';
+  it.each<[string, Partial<InstallImpactReport>, string]>([
+    [
+      'a module that Expo Go has',
+      { action: 'reload' },
+      'native module that Expo Go has or does not need: reload',
+    ],
+    ['the SDK in Expo Go', { packageName: 'expo', action: 'restart' }, 'start the app again'],
+    ['a module of one platform', { platforms: ['android'] }, 'the Android app needs a build'],
+    [
+      'a plugin that a build applies',
+      { impact: 'config-plugin', nativeModules: [], configPlugin: 'declared' },
+      'the app needs a build that applies it',
+    ],
+    [
+      'a plugin that no build applies',
+      { impact: 'config-plugin', action: 'reload', configPlugin: 'not-applied', homepage },
+      `add it to "plugins" in the app config: ${homepage}`,
+    ],
+    [
+      'a plugin in a bare project',
+      { configPlugin: 'bare-project' },
+      'because ios/ and android/ are in the repository',
+    ],
+    [
+      'a plugin when the app config has an error',
+      { impact: 'config-plugin', configPlugin: 'unknown', homepage },
+      `The app config could not be evaluated, so nothing shows if a build applies it: ${homepage}`,
+    ],
+    [
+      'a required package that is missing',
+      { missingPeers: ['expo-asset', 'expo-file-system'] },
+      'packages that are not in package.json: expo-asset, expo-file-system.',
+    ],
+  ])(`should describe %s`, async (_name, overrides, text) => {
+    vi.mocked(classifyInstallImpactAsync).mockResolvedValue([report(overrides)]);
 
     await reportInstallImpactAsync(projectRoot, ['expo-camera']);
 
-    expect(printed(Log.log)).toContain('ships an ios/ directory');
+    expect(printed(Log.log)).toContain(text);
   });
 
   it(`should print nothing when there is nothing to classify`, async () => {

@@ -31,7 +31,12 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
     impact: 'js-only',
     expoGoBundled: false,
     action: 'reload',
-    reasons: [],
+    platforms: [],
+    nativeModules: [],
+    configPlugin: null,
+    isDev: false,
+    missingPeers: [],
+    homepage: null,
     ...overrides,
   };
 }
@@ -263,7 +268,7 @@ describe(installAsync, () => {
         report({
           packageName: 'react-native-fancy',
           impact: 'native-module',
-          action: 'prebuild-and-build',
+          action: 'native-build',
         }),
       ]);
 

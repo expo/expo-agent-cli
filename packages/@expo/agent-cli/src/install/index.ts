@@ -12,7 +12,7 @@ export const installHelp: CommandHelp = {
     `--json              Print the result as JSON`,
     `--no-agent-skills   Skip linking agent skills from the installed packages`,
     `--no-skill-context  Skip printing installed skills for a detected coding agent`,
-    `--no-impact         Skip the report of what must rerun after the install`,
+    `--no-impact         Skip the report of what the app needs after the install`,
     `--no-followups      Skip the "Suggested next:" section of suggested follow-up commands`,
     `-h, --help          Usage info`,
   ],

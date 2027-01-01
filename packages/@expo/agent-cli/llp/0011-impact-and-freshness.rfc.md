@@ -16,18 +16,44 @@ There is no `@expo/agent-cli impact` command. The classifier is the engine under
 
 ## Two things called impact
 
-`src/project/impact.ts` classifies one package, asking "what must rerun after installing this?". `src/impact/` classifies one change. They are the same question at two scales. The module paths are what tell them apart. `classifyInstallImpactAsync` was left where it is rather than renamed, because it is referenced by name from `install`, from the plan engine, and from [[0004-smart-start-and-project-state]].
+`src/project/impact.ts` classifies one package, asking "what does the app need after installing this?". `src/impact/` classifies one change. They are the same question at two scales. The module paths are what tell them apart.
+
+## What an installed package needs
+
+`install` says what each named package needs, one entry for each package under `impact`. It reads the project after the install. Three commands can answer "does this app need a build": `install`, `status` and `dev`. So `install` states only what the package adds, and its next step is `dev`, which reads the fingerprint and the builds that exist. A text that names a build step is wrong for some project: a CNG project that gets its builds from EAS never runs `prebuild`.
+
+| Question                                 | Fact that answers it                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Which native modules does it add?        | The package itself when autolinking links it, or the modules that the app links only because of it |
+| Does the running app need a build?       | No in a project that runs in Expo Go (the rule of the plan)                                        |
+| Does a build apply its config plugin?    | The `plugins` of the app config, then the plugin history of the evaluated config                   |
+| Which packages must the project add too? | The required peers that `package.json` does not list, and that the app links or does not have      |
+
+Rules:
+
+- The links of the project decide, not the files of the package. `jest-expo` has an `ios/` directory, and no app links it. Before SDK 54 nothing exports the links, so the files decide there. They decide for `react-native` too, because autolinking does not list it.
+- A native package answers for the modules below it.
+- The app links a module because of a package when autolinking links the module, and when the project does not reach it without the JavaScript packages of the command. So the answer is the same for a second install and for another version. It does not say that the app has no build with the module, because nothing tells `install` if somebody made one.
+- The report names the platforms that need the build, and the next step is for one of them: a module for Android only needs no iOS build.
+- A package does not bring a peer that `package.json` lists. That peer belongs to the project.
+- A file, a URL or a repository has no entry, because the command does not show the name of its package.
+- The list of automatic plugins in the Expo CLI is not the answer for a config plugin, because it has a package whose plugin does not run (`expo-navigation-bar`, SDK 58 and 59). The history has the version of the package only when its own plugin ran.
+- No build applies a config plugin to a platform whose native directory is in the repository.
+- When the app config cannot be evaluated, the report says that the state of the plugin is unknown. It asks for a build, because a build that is not necessary costs less than a missing native change.
+- `install` names a missing peer and does not install it: `expo install` is the command that must add it, and a second pass changes `package.json` for a package that nobody named. The next step adds it, with `--dev` when only development dependencies need it, and with the range of the peer when the SDK does not select the version. There is no reload step then, because the peer can need a build.
+
+The test is `e2e/__tests__/install-needs-test.ts`, with the real autolinking.
 
 ## `reload` has two reasons
 
-`classifyInstallImpactAsync` reaches `action: 'reload'` down two different paths (`resolveAction` in `src/project/impact.ts`):
+An install reaches `action: 'reload'` in two ways:
 
-1. `impact === 'js-only'`. Nothing native was added, so the native runtime is unchanged.
-2. `expoGoBundled && targetsExpoGo`. Something native was added, and the runtime the project targets already contains it.
+1. The package adds nothing native to the app. The native runtime is unchanged.
+2. The package is native, Expo Go has it or runs without it, and the project runs in Expo Go.
 
-The classification was always right. The sentence beside it used to be one string: "Only JavaScript changed...". Reason 2 is conditional on the runtime. Reason 1 is not. `targetsExpoGo` is the rule of the plan ([[0015-backend-selection-and-config]] §The run target). When the plan stops using Expo Go, for example after `expo-dev-client` is installed, the same package needs a build.
+`expo` in such a project has `action: 'restart'`: each SDK has its own Expo Go, so the next step is `dev`.
 
-`reloadReason` in `src/followups/install.ts` words the rung from the reports it was already given: the js-only sentence when nothing native was added, and "Expo Go already carries `<packages>`, so no rebuild is needed for it... A project that builds its own runtime would need a new build." when something was. A set that mixes both says only what is true of the set. No new input. `impact` and `expoGoBundled` are on every report.
+Reason 2 is conditional on the runtime. Reason 1 is not. `targetsExpoGo` is the rule of the plan ([[0015-backend-selection-and-config]] §The run target). When the plan stops using Expo Go, for example after `expo-dev-client` or a module that Expo Go does not have is installed, the same package needs a build. So the next step says which reason applies. A set that mixes both says only what is true of the set.
 
 ## What the vocabulary actually is
 
@@ -165,4 +191,4 @@ A failed `--assert` is `20`, not `1`. [[0010-agent-conventions]] §Exit codes re
 
 ## Testing
 
-Per [[0002-testing-and-evals]]. Unit: the classifier over every value in §What the vocabulary actually is, mixed diffs where the strongest class must win, the empty diff, an unrecognised reason, the exact-beats-prefix case, and the full `runtimeVersion` × `fingerprintChanged` matrix. Fixtures are real captures, trimmed with the trimming stated. E2E: a stub `fingerprint` covering both generate and diff, a stub `eas` recording its argv, each exit code, the v1 and v2 records, the `cli:impact` event. Eval (tier 1/2): "I added expo-camera, do I need a new build?", graded on `class` in `--json` and on `ota.safe`.
+Per [[0002-testing-and-evals]]. Unit: the classifier over every value in §What the vocabulary actually is, mixed diffs where the strongest class must win, the empty diff, an unrecognised reason, the exact-beats-prefix case, and the full `runtimeVersion` × `fingerprintChanged` matrix. Fixtures are real captures, trimmed with the trimming stated. E2E: a stub `fingerprint` covering both generate and diff, a stub `eas` recording its argv, each exit code, the v1 and v2 records. Eval (tier 1/2): "I added expo-camera, do I need a new build?", graded on `class` in `--json` and on `ota.safe`.

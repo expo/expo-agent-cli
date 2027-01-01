@@ -137,7 +137,7 @@ A step's `reason` describes the step, not the goal: it is what a driving agent r
 
 Config plugins use the same answer and also the catalog, optimistically for `expo-build-properties`. `custom-native-code` is a checked-in native directory. It makes the project not `compatible`, and it does not rule Expo Go out ([[0005-runtime-loop-tools]] §Expo Go is only a target for a project that fits in it). A local module (`./modules`, or `expo.autolinking.nativeModulesDir`) is `unbundled-native-module`, also when it has no `package.json`. A module whose `expo-module.config.json` names only `web` or `devtools` is JavaScript (unit `expoGo-test.ts`). Recapture with `scripts/capture-expo-go-modules.mjs --expo <expo/expo>`.
 
-**Post-install impact.** After `npx expo install <pkg>`, a JS-only package keeps the dev server; a config plugin or native module under CNG needs a prebuild and a new development build; checked-in native directories need a pod install or Gradle sync (`src/project/impact.ts`). The working-tree change classifier is [[0011-impact-and-freshness]].
+**Post-install impact.** After an install, `install` says what each named package needs from the app: a reload, or a build with the package. It names no build step, because the plan of `dev` decides how the app gets that build. The rules are in [[0011-impact-and-freshness]] §What an installed package needs.
 
 ## Status
 

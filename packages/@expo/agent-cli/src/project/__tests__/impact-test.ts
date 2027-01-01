@@ -63,27 +63,9 @@ afterEach(() => {
 });
 
 describe(classifyInstallImpactAsync, () => {
-  it(`should classify a package without native code as js-only`, async () => {
+  it(`should classify a native module in a CNG project as a module that needs a build`, async () => {
     writeProject({
-      files: {
-        [`${projectRoot}/node_modules/zod/package.json`]: '{"name":"zod"}',
-        [`${projectRoot}/node_modules/zod/index.js`]: '',
-      },
-    });
-
-    await expect(classifyInstallImpactAsync(projectRoot, ['zod'])).resolves.toEqual([
-      {
-        packageName: 'zod',
-        impact: 'js-only',
-        expoGoBundled: false,
-        action: 'reload',
-        reasons: [expect.any(String)],
-      },
-    ]);
-  });
-
-  it(`should classify a native module in a CNG project as prebuild-and-build`, async () => {
-    writeProject({
+      dependencies: { expo: '54.0.0', 'react-native-fancy': '1.0.0' },
       files: {
         [`${projectRoot}/node_modules/react-native-fancy/package.json`]: '{}',
         [`${projectRoot}/node_modules/react-native-fancy/ios/Fancy.m`]: '',
@@ -96,22 +78,8 @@ describe(classifyInstallImpactAsync, () => {
       packageName: 'react-native-fancy',
       impact: 'native-module',
       expoGoBundled: false,
-      action: 'prebuild-and-build',
+      action: 'native-build',
     });
-  });
-
-  it(`should classify a native module in a bare project as native-sync`, async () => {
-    writeProject({
-      nativeDirs: true,
-      files: {
-        [`${projectRoot}/node_modules/react-native-fancy/package.json`]: '{}',
-        [`${projectRoot}/node_modules/react-native-fancy/android/build.gradle`]: '',
-      },
-    });
-
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['react-native-fancy']);
-
-    expect(report).toMatchObject({ impact: 'native-module', action: 'native-sync' });
   });
 
   it(`should classify a native module by its expo-module.config.json`, async () => {
@@ -125,7 +93,6 @@ describe(classifyInstallImpactAsync, () => {
     const [report] = await classifyInstallImpactAsync(projectRoot, ['my-module']);
 
     expect(report).toMatchObject({ impact: 'native-module' });
-    expect(report?.reasons.join(' ')).toContain('expo-module.config.json');
   });
 
   it(`should classify a native module by its podspec`, async () => {
@@ -139,73 +106,29 @@ describe(classifyInstallImpactAsync, () => {
     const [report] = await classifyInstallImpactAsync(projectRoot, ['rn-legacy']);
 
     expect(report).toMatchObject({ impact: 'native-module' });
-    expect(report?.reasons.join(' ')).toContain('podspec');
-  });
-
-  it(`should classify a package shipping app.plugin.js as a config plugin`, async () => {
-    writeProject({
-      files: {
-        [`${projectRoot}/node_modules/plugin-only/package.json`]: '{}',
-        [`${projectRoot}/node_modules/plugin-only/app.plugin.js`]: '',
-      },
-    });
-
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['plugin-only']);
-
-    expect(report).toMatchObject({ impact: 'config-plugin', action: 'prebuild-and-build' });
-  });
-
-  it(`should classify a package listed in the app config plugins as a config plugin`, async () => {
-    writeProject({
-      files: {
-        [`${projectRoot}/app.json`]: JSON.stringify({ expo: { plugins: ['listed-plugin'] } }),
-        [`${projectRoot}/node_modules/listed-plugin/package.json`]: '{}',
-        [`${projectRoot}/node_modules/listed-plugin/index.js`]: '',
-      },
-    });
-
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['listed-plugin']);
-
-    expect(report).toMatchObject({ impact: 'config-plugin' });
-  });
-
-  it(`should prefer native-module for a package that is both, keeping both reasons`, async () => {
-    writeProject({
-      files: {
-        [`${projectRoot}/node_modules/both/package.json`]: '{}',
-        [`${projectRoot}/node_modules/both/ios/Both.swift`]: '',
-        [`${projectRoot}/node_modules/both/app.plugin.js`]: '',
-      },
-    });
-
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['both']);
-
-    expect(report?.impact).toBe('native-module');
-    expect(report?.reasons.join(' ')).toContain('ios');
-    expect(report?.reasons.join(' ')).toContain('app.plugin.js');
   });
 
   // @ref llp/0015-backend-selection-and-config.rfc.md §The run target
   it.each([
     ['a project without expo-dev-client', {}, 'reload'],
-    ['a project with expo-dev-client', { dependencies: DEV_CLIENT }, 'prebuild-and-build'],
+    ['a project with expo-dev-client', { dependencies: DEV_CLIENT }, 'native-build'],
     [
       'a project with expo-dev-client and the target expo-go',
       { dependencies: DEV_CLIENT, target: 'expo-go' },
       'reload',
     ],
-    ['a project with the target dev-build', { target: 'dev-build' }, 'prebuild-and-build'],
-    ['a bare project', { nativeDirs: true }, 'native-sync'],
+    ['a project with the target dev-build', { target: 'dev-build' }, 'native-build'],
+    ['a bare project', { nativeDirs: true }, 'native-build'],
     ['a bare project with the target expo-go', { nativeDirs: true, target: 'expo-go' }, 'reload'],
     [
       'a project that Expo Go is ruled out for, with the target expo-go',
       { dependencies: DEV_CLIENT, target: 'expo-go', hasUnbundled: true },
-      'prebuild-and-build',
+      'native-build',
     ],
     [
       'a bare project that Expo Go is ruled out for, with the target expo-go',
       { nativeDirs: true, target: 'expo-go', hasUnbundled: true },
-      'native-sync',
+      'native-build',
     ],
   ] as const)(`should tell what a bundled module needs in %s`, async (_name, project, action) => {
     writeProject({
@@ -244,6 +167,7 @@ describe(classifyInstallImpactAsync, () => {
 
   it(`should require a build for a catalog package that Expo Go leaves out`, async () => {
     writeProject({
+      dependencies: { expo: '54.0.0', 'expo-observe': '~54.0.0' },
       bundled: { 'expo-observe': '~54.0.0' },
       target: 'expo-go',
       files: {
@@ -254,36 +178,70 @@ describe(classifyInstallImpactAsync, () => {
 
     const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-observe']);
 
-    expect(report).toMatchObject({ expoGoBundled: false, action: 'prebuild-and-build' });
+    expect(report).toMatchObject({ expoGoBundled: false, action: 'native-build' });
   });
 
-  it(`should strip the version range from a package spec`, async () => {
+  // `status` says that this project cannot run in Expo Go, so the app needs its own build.
+  it(`should require a build for a bundled module in a project that Expo Go cannot run`, async () => {
     writeProject({
-      bundled: { '@shopify/react-native-skia': '~54.0.0' },
+      dependencies: { expo: '54.0.0', 'react-native-fancy': '1.0.0' },
+      bundled: { 'expo-camera': '~54.0.0' },
       files: {
-        [`${projectRoot}/node_modules/@shopify/react-native-skia/package.json`]: '{}',
-        [`${projectRoot}/node_modules/@shopify/react-native-skia/ios/UI.swift`]: '',
+        [`${projectRoot}/node_modules/react-native-fancy/package.json`]: '{}',
+        [`${projectRoot}/node_modules/react-native-fancy/ios/Fancy.m`]: '',
+        [`${projectRoot}/node_modules/expo-camera/package.json`]: '{}',
+        [`${projectRoot}/node_modules/expo-camera/ios/Camera.swift`]: '',
       },
     });
 
-    const [report] = await classifyInstallImpactAsync(projectRoot, [
-      '@shopify/react-native-skia@~54.0.0',
-    ]);
+    const [report] = await classifyInstallImpactAsync(projectRoot, ['expo-camera']);
 
-    expect(report).toMatchObject({
-      packageName: '@shopify/react-native-skia',
-      impact: 'native-module',
-      expoGoBundled: true,
-    });
+    expect(report).toMatchObject({ expoGoBundled: true, action: 'native-build' });
   });
 
-  it(`should classify a package that is not installed as js-only`, async () => {
-    writeProject({});
+  it.each(['@shopify/react-native-skia@~54.0.0', '@shopify/react-native-skia@file:./skia.tgz'])(
+    `should read the package name of %s`,
+    async (spec) => {
+      writeProject({
+        bundled: { '@shopify/react-native-skia': '~54.0.0' },
+        files: {
+          [`${projectRoot}/node_modules/@shopify/react-native-skia/package.json`]: '{}',
+          [`${projectRoot}/node_modules/@shopify/react-native-skia/ios/Skia.mm`]: '',
+        },
+      });
 
-    const [report] = await classifyInstallImpactAsync(projectRoot, ['ghost']);
+      const [report] = await classifyInstallImpactAsync(projectRoot, [spec]);
 
-    expect(report).toMatchObject({ packageName: 'ghost', impact: 'js-only', action: 'reload' });
-    expect(report?.reasons.join(' ')).toContain('node_modules');
+      expect(report).toMatchObject({
+        packageName: '@shopify/react-native-skia',
+        impact: 'native-module',
+        expoGoBundled: true,
+      });
+    }
+  );
+
+  // `node_modules/../native-lib` is a folder too, and a lookup of it finds no native code.
+  it(`should say nothing about a folder`, async () => {
+    writeProject({ files: { '/native-lib/package.json': '{}', '/native-lib/ios/Lib.swift': '' } });
+
+    await expect(classifyInstallImpactAsync(projectRoot, ['../native-lib'])).resolves.toEqual([]);
+  });
+
+  // No autolinking answers in this project, so the files of the peer show that it is native.
+  it(`should name a native peer before SDK 54`, async () => {
+    writeProject({
+      files: {
+        [`${projectRoot}/node_modules/lib/package.json`]:
+          '{"peerDependencies":{"native-peer":"*","js-peer":"*"}}',
+        [`${projectRoot}/node_modules/native-peer/package.json`]: '{}',
+        [`${projectRoot}/node_modules/native-peer/ios/Peer.swift`]: '',
+        [`${projectRoot}/node_modules/js-peer/package.json`]: '{}',
+      },
+    });
+
+    const [report] = await classifyInstallImpactAsync(projectRoot, ['lib']);
+
+    expect(report!.missingPeers).toEqual(['native-peer']);
   });
 
   it(`should classify every requested package, in order`, async () => {
@@ -310,7 +268,7 @@ describe(classifyInstallImpactAsync, () => {
 
   it(`should still classify when expo is not installed`, async () => {
     vol.fromJSON({
-      [`${projectRoot}/package.json`]: '{"name":"app"}',
+      [`${projectRoot}/package.json`]: '{"dependencies":{"react-native-fancy":"1.0.0"}}',
       [`${projectRoot}/node_modules/react-native-fancy/package.json`]: '{}',
       [`${projectRoot}/node_modules/react-native-fancy/ios/Fancy.m`]: '',
     });
@@ -320,7 +278,7 @@ describe(classifyInstallImpactAsync, () => {
     expect(report).toMatchObject({
       impact: 'native-module',
       expoGoBundled: false,
-      action: 'prebuild-and-build',
+      action: 'native-build',
     });
   });
 });
