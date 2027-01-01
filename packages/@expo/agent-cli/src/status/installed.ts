@@ -5,10 +5,8 @@ import { describeUnboundSimulators } from '../installedApp/describeUnbound';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { InspectState } from '../deviceBinding/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
-import { readFingerprintEmbedSupport } from '../installedApp/embedSupport';
 import { checkInstalledAppAsync, type PlatformCheck } from '../installedApp/installedAppAsync';
 import { hostPlatforms, type InstalledAppPlatform } from '../installedApp/options';
-import { readConfiguredAppId } from '../runtime/appId';
 import type { InstalledPlatformStatus, InstalledStatus } from './types';
 
 export interface InstalledStatusOptions {
@@ -22,16 +20,6 @@ export interface InstalledStatusOptions {
   timeoutMs?: number;
   /** Overrides the host platform detection, for tests. */
   hostPlatform?: string;
-}
-
-/**
- * The platforms whose fingerprint {@link readInstalledStatusAsync} compares with a device. The check
- * answers for the others without one: no build embeds a fingerprint, or the project names no app id.
- */
-export function installedPlatformsToFingerprint(projectRoot: string): InstalledAppPlatform[] {
-  return readFingerprintEmbedSupport(projectRoot).supported
-    ? hostPlatforms().filter((platform) => readConfiguredAppId(projectRoot, platform) != null)
-    : [];
 }
 
 /**

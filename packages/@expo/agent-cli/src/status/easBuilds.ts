@@ -11,7 +11,7 @@
 //    2026-08-26]. Asking EAS therefore costs a *second* fingerprint run before the network call.
 // 2. **The network call is not instant.** `eas build:list --fingerprint-hash …` measured
 //    1.10–1.33 s over five live runs, hit and miss alike, against a warm CLI [observed — same
-//    session]. `status` measures ~65 ms.
+//    session].
 //
 // So the **cache is read first**, and it is exact rather than approximate: the whole-project hash
 // *dominates* the per-platform ones — `--platform` filters the same source list, so an unchanged
@@ -111,12 +111,9 @@ export interface EasBuildsOptions {
   /** Overrides {@link EAS_BUILD_LOOKUP_TIMEOUT_MS}, for tests. */
   timeoutMs?: number;
   /**
-   * Whether the per-platform fingerprint below, and this section's own record, may come out of the
-   * project's `.expo` record.
+   * `false` for `--no-fingerprint-cache`: refuse the remembered EAS answer, and ask again.
    *
-   * @see llp/0023-fingerprint-caching.rfc.md — this is the section that pays for *two* of the three
-   * fingerprints a `status` computes. A caller who refused that cache wants a measurement, so the
-   * remembered EAS answer is refused too.
+   * @ref llp/0023-fingerprint-caching.rfc.md §Every consumer can turn it off
    */
   fingerprintCache?: boolean;
   /** The EAS project link from the app config. Null when the project could not be read. */
@@ -169,22 +166,6 @@ export function simulatorBuildFromBuilds(
     : undefined;
 }
 
-/**
- * The platforms whose fingerprint the lookup will compute: signed in, linked, and no record entry
- * that answers for this project hash. `status` starts these early; it must not start one the lookup
- * would never wait for, since an unawaited fingerprint run still holds the process open.
- */
-export function platformsToFingerprintEarly(
-  projectRoot: string,
-  options: Pick<EasBuildsOptions, 'auth' | 'easProject' | 'fingerprintCache' | 'projectHash'>
-): NativePlatform[] {
-  if (options.auth?.loggedIn === false || !mayAskEas(options.easProject)) {
-    return [];
-  }
-  const record = options.fingerprintCache === false ? {} : readEasBuildsRecord(projectRoot);
-  return PLATFORMS.filter((platform) => !recordAnswers(record[platform], options.projectHash));
-}
-
 /** Whether a record entry answers for this project hash, the same test the lookup applies. */
 function recordAnswers(cached: CachedEntry | undefined, projectHash: string | null): boolean {
   if (!cached || !projectHash || cached.projectHash !== projectHash) {
@@ -195,10 +176,6 @@ function recordAnswers(cached: CachedEntry | undefined, projectHash: string | nu
   }
   const age = ageOf(cached.checkedAt);
   return age != null && age <= EAS_NONE_CACHE_TTL_MS;
-}
-
-function mayAskEas(easProject: EasProjectLink | null | undefined): boolean {
-  return !easProject || easProject.kind === 'linked' || easProject.kind === 'unknown';
 }
 
 async function readPlatformAsync(

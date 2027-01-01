@@ -6,7 +6,6 @@ import * as devLock from '../../devLock';
 import * as localDevice from '../../device/localDevice';
 import * as deviceBinding from '../../deviceBinding';
 import { event } from '../../events';
-import { EXIT_OK } from '../../exitCodes';
 import * as network from '../../followups/network';
 import { lookUpBuildPlatformAsync } from '../../impact/buildCache';
 import { compareWithEasBuildAsync } from '../../impact/compare';
@@ -25,7 +24,7 @@ import { probeTargetLivenessAsync } from '../../runtime/targetLiveness';
 import { waitForBundlerReadyAsync } from '../../runtime/waitReady';
 import { getPersistedAgentIdsAsync } from '../../skills/agents';
 import { discoverSkillsAsync } from '../../skills/discovery';
-import { platformsToFingerprintEarly } from '../easBuilds';
+import { readEasBuildsStatusAsync } from '../easBuilds';
 import { readInstalledStatusAsync } from '../installed';
 import { collectStatusReportAsync, printStatusAsync } from '../statusAsync';
 import { createProjectState } from '../../project/__tests__/projectStateFixture';
@@ -57,7 +56,6 @@ vi.mock('../../skills/discovery', () => ({ discoverSkillsAsync: vi.fn(async () =
 vi.mock('../easBuilds', async () => ({
   ...((await vi.importActual('../easBuilds')) as object),
   readEasBuildsStatusAsync: vi.fn(async () => ({ askedEas: false, platforms: [] })),
-  platformsToFingerprintEarly: vi.fn(() => []),
 }));
 vi.mock('../../project/fingerprint', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../project/fingerprint')>()),
@@ -228,23 +226,45 @@ describe(printStatusAsync, () => {
   });
 });
 
-describe('status early fingerprints', () => {
-  it('start beside the project probe, and spend nothing of the time limit for the devices', async () => {
+describe('status platform fingerprints', () => {
+  beforeEach(() => {
     vol.fromJSON({
       '/project/app.json': JSON.stringify({ expo: { android: { package: 'com.example.app' } } }),
       '/project/node_modules/expo-constants/package.json': JSON.stringify({ version: '59.0.1' }),
     });
+  });
+  afterEach(() => {
+    vi.mocked(generateFingerprintAsync).mockReset();
+  });
+
+  // The EAS record keeps a platform hash under the project hash: an older one there stays wrong.
+  it('are never older than the project fingerprint', async () => {
+    let native = 'before the edit';
+    vi.mocked(generateFingerprintAsync).mockImplementation(async () => ({
+      hash: native,
+      sources: [],
+    }));
+    vi.mocked(probeProjectStateAsync).mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      native = 'after the edit';
+      return createProjectState();
+    });
+
+    await collectStatusReportAsync(projectRoot, options);
+
+    const measured = vi.mocked(generateFingerprintAsync).mock.results.map(({ value }) => value);
+    expect(await Promise.all(measured)).toContainEqual({ hash: 'after the edit', sources: [] });
+    expect(await Promise.all(measured)).not.toContainEqual({
+      hash: 'before the edit',
+      sources: [],
+    });
+  });
+
+  it('spend nothing of the time limit for the devices', async () => {
     const fingerprint = new Promise<FingerprintResult>((resolve) =>
       setTimeout(() => resolve({ hash: 'abc', sources: [] }), 100)
     );
-    let start!: () => void;
-    const started = new Promise<void>((resolve) => (start = resolve));
-    vi.mocked(generateFingerprintAsync).mockImplementation(() => {
-      start();
-      return fingerprint;
-    });
-    // The probe ends only after the first platform fingerprint started.
-    vi.mocked(probeProjectStateAsync).mockReturnValue(started.then(() => createProjectState()));
+    vi.mocked(generateFingerprintAsync).mockReturnValue(fingerprint);
     vi.mocked(readInstalledStatusAsync).mockImplementationOnce(async () => {
       await fingerprint;
       return { outcome: 'up-to-date', platforms: [] };
@@ -256,17 +276,22 @@ describe('status early fingerprints', () => {
     });
 
     expect(report.installed?.outcome).toBe('up-to-date');
-    vi.mocked(generateFingerprintAsync).mockReset();
   });
+});
 
-  it('are best effort: a failed start does not fail a printed report', async () => {
-    vi.mocked(platformsToFingerprintEarly).mockImplementationOnce(() => {
-      throw new Error('no platforms');
-    });
-
-    await expect(printStatusAsync(projectRoot, { ...options, json: true })).resolves.toBe(EXIT_OK);
-    expect(Log.log).toHaveBeenCalledTimes(1);
+it('status asks EAS beside the slower probes', async () => {
+  let ask!: () => void;
+  const asked = new Promise<void>((resolve) => (ask = resolve));
+  vi.mocked(readEasBuildsStatusAsync).mockImplementationOnce(async () => {
+    ask();
+    return { askedEas: true, platforms: [] };
   });
+  // The skills section ends only after EAS was asked.
+  vi.mocked(discoverSkillsAsync).mockImplementationOnce(() => asked.then(() => []));
+
+  const { report } = await collectStatusReportAsync(projectRoot, options);
+
+  expect(report.builds?.askedEas).toBe(true);
 });
 
 describe(collectStatusReportAsync, () => {

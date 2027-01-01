@@ -24,7 +24,7 @@ import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
-import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
+import { extendSubprocessDeadline, withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { WAITS_BESIDE_PLANNING_RUN } from './childVerdict';
 import { isDevServerStep } from './forwardedArgs';
 import { devPlanRequest } from './planRequest';
@@ -40,7 +40,7 @@ export type RunningDevServer = {
   unread?: string;
 };
 
-/** The fingerprint, the plan and the device read together: a stalled one must not hold the refusal. */
+/** For the fingerprint, and again for the plan and the device: a stalled one must not hold the refusal. */
 const REBUILD_READ_TIMEOUT_MS = 20_000;
 
 /**
@@ -109,6 +109,7 @@ export async function devServerRunningStopAsync(
       const state = await probeProjectStateAsync(projectRoot, {
         fingerprintCache: options.fingerprintCache,
       });
+      extendSubprocessDeadline(REBUILD_READ_TIMEOUT_MS);
       const { plan } = await resolveStartPlanAsync(
         projectRoot,
         state,

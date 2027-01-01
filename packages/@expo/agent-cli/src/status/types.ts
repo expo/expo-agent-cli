@@ -169,33 +169,21 @@ export interface FreshnessComparison {
  * Where a fingerprint hash came from.
  *
  * @ref llp/0023-fingerprint-caching.rfc.md §The report says where the answer came from
- * @ref llp/0021-honest-reports.rfc.md
- * A hash read off the project's own record is not a measurement of the project now, and a report
- * that printed the two the same way would be claiming a fresh reading it did not take. So the
- * source rides along with the hash, and a cached one carries the count that makes it checkable.
+ * No fingerprint has a record, so only `source` says something. The other fields keep the shape of
+ * the JSON for a reader that depends on them.
  */
 export interface FingerprintHashSource {
-  /** `computed` for a `fingerprint:generate` this run made, `cache` for the `.expo` record. */
+  /** `computed` for a `fingerprint:generate` of this run, null without a fingerprint tool. */
   source: 'computed' | 'cache' | null;
-  /** How many pinned files a `cache` answer was revalidated against. Null otherwise. */
+  /** Always null. */
   revalidatedAgainst: number | null;
-  /**
-   * What kind of check revalidated a `cache` answer — `mtime+size`. Null otherwise.
-   *
-   * Reported, not implied: the check is a stamp comparison and not a content hash, and a reader
-   * weighing the answer needs to know which (llp/0023 §The key is a stamp, not a hash).
-   */
+  /** Always null. */
   keyKind: string | null;
-  /** When a `cache` answer was originally computed. Null otherwise. */
+  /** Always null. */
   computedAt: string | null;
-  /**
-   * How old a `cache` answer was when it was believed, in milliseconds. Null otherwise.
-   *
-   * The bound on everything the stamps cannot see, so it belongs in the report rather than in the
-   * reader's head.
-   */
+  /** Always null. */
   ageMs: number | null;
-  /** What the revalidation could not cover. Empty when nothing was cached. */
+  /** Always empty. */
   caveats: string[];
 }
 

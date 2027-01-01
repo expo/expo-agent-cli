@@ -28,6 +28,8 @@ import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
 import { buildStatusFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { ImpactClass } from '../impact/types';
 import { DEFAULT_RESPONSE_TIMEOUT_MS } from '../installedApp/fingerprintCheckProtocol';
+import { hostPlatforms } from '../installedApp/options';
+import { measureComparedFingerprintsAsync } from '../installedApp/projectFingerprints';
 import { previewLocalBuildAsync } from '../localBuilds/plan';
 import { readLocalBuildStatusAsync } from '../localBuilds/status';
 import { findBuildAsync, type LocalBuildKey } from '../localBuilds/store';
@@ -38,7 +40,6 @@ import { readAuthPreflightAsync } from '../needsHuman/preflight';
 import { readLastBuildRecord, type LastBuildRecord } from '../plan/lastBuild';
 import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
 import { readEasProject } from '../project/appConfig';
-import { generateFingerprintAsync } from '../project/fingerprint';
 import { readProjectPackageJsonAsync } from '../project/nodeModules';
 import { probeProjectStateAsync } from '../project/probe';
 import type { ProjectState, StartPlan } from '../project/types';
@@ -54,7 +55,6 @@ import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { buildAssertStatus } from './assert';
 import {
   easBuildLookupTimeoutMs,
-  platformsToFingerprintEarly,
   readEasBuildsStatusAsync,
   simulatorBuildFromBuilds,
 } from './easBuilds';
@@ -64,11 +64,7 @@ import {
   resolveOtaSafetyAsync,
 } from './freshness';
 import { formatStatusReport } from './format';
-import {
-  installedPlatformsToFingerprint,
-  readInstalledStatusAsync,
-  withCloudSessions,
-} from './installed';
+import { readInstalledStatusAsync, withCloudSessions } from './installed';
 import {
   chooseNextAction,
   cloudBindings,
@@ -271,29 +267,28 @@ export async function collectStatusReportAsync(
   const easProject = readEasProject(projectRoot);
   const projectRead = attemptAsync(() => readProjectAsync(projectRoot, options));
   const authRead = attemptAsync<AuthStatus>(() => readAuthPreflightAsync(projectRoot));
-  // Start each platform fingerprint as soon as it is known that a section below needs it. The section
-  // joins the run (llp/0023 §The contracts), and a start that fails here fails again there.
-  const startFingerprintsAsync = (choose: () => NativePlatform[]) =>
-    attemptAsync(() =>
-      Promise.all(
-        choose().map((platform) =>
-          generateFingerprintAsync(projectRoot, { platform, cache: options.fingerprintCache })
-        )
-      )
-    );
   // `AGENT_CLI_NO_DEVICE` is the switch `dev` uses, so a stubbed harness never hits a real device.
   const readsDevices = process.env.AGENT_CLI_NO_DEVICE !== '1';
-  const installedFingerprints = startFingerprintsAsync(() =>
-    readsDevices ? installedPlatformsToFingerprint(projectRoot) : []
+  // @ref llp/0023-fingerprint-caching.rfc.md §The contracts
+  // Both reads measure platform fingerprints, so both start after the project fingerprint is in, and
+  // beside the slower probes. The plan and the builds section share the one EAS lookup.
+  const installedFingerprints = projectRead.then(() =>
+    readsDevices
+      ? attemptAsync(() =>
+          measureComparedFingerprintsAsync(projectRoot, hostPlatforms(), {
+            cache: options.fingerprintCache,
+          })
+        )
+      : null
   );
-  void Promise.all([projectRead, authRead]).then(([project, auth]) =>
-    startFingerprintsAsync(() =>
-      platformsToFingerprintEarly(projectRoot, {
+  const buildsRead = Promise.all([projectRead, authRead]).then(([project, auth]) =>
+    attemptAsync<BuildsStatus>(() =>
+      readEasBuildsStatusAsync(projectRoot, {
         auth: 'value' in auth ? auth.value : null,
-        easProject,
-        fingerprintCache: options.fingerprintCache,
-        // Tells a record entry for an older native surface from a usable one.
         projectHash: 'value' in project ? project.value.state.fingerprint.hash : null,
+        timeoutMs: options.buildLookupTimeoutMs,
+        fingerprintCache: options.fingerprintCache,
+        easProject,
       })
     )
   );
@@ -349,20 +344,6 @@ export async function collectStatusReportAsync(
   }
   // The device line alone keeps `gone` rows.
   const sessions = cloudBindings(bindings);
-
-  // One EAS lookup per run, shared by the plan below and the builds section, so the plan gets the
-  // section's record, auth gate and link gate instead of a lookup of its own on every run.
-  let buildsRead: Promise<Attempt<BuildsStatus>> | null = null;
-  const readBuildsOnceAsync = () =>
-    (buildsRead ??= attemptAsync(() =>
-      readEasBuildsStatusAsync(projectRoot, {
-        auth: 'value' in auth ? auth.value : null,
-        projectHash: report.freshness?.hash ?? null,
-        timeoutMs: options.buildLookupTimeoutMs,
-        fingerprintCache: options.fingerprintCache,
-        easProject,
-      })
-    ));
 
   // Read before the project section, because `next` depends on it: a dev server that is already
   // serving this project changes what the useful next command is (see `buildNextActionStatus`).
@@ -451,7 +432,7 @@ export async function collectStatusReportAsync(
       { ...options, platform },
       request,
       deviceBackend,
-      readBuildsOnceAsync
+      () => buildsRead
     );
     if (report.devServer && (await leftByKilledRunAsync(projectRoot, ownLock, report.devServer))) {
       report.devServer.ownerEnded = true;
@@ -512,13 +493,9 @@ export async function collectStatusReportAsync(
   }
 
   // @ref llp/0011-impact-and-freshness.rfc.md §The build-cache lookup
-  // Last, and after the parallel block rather than in it, because it consumes two of its answers:
-  // the project's fingerprint is the cache key, and the auth answer is what keeps a signed-out
-  // machine from being asked the same question twice.
-  //
   // These three are independent of each other, so they run together.
   const [builds, ota, installed] = await Promise.all([
-    readBuildsOnceAsync(),
+    buildsRead,
     report.freshness
       ? attemptAsync(() => resolveOtaSafetyAsync(projectRoot, report.freshness!))
       : Promise.resolve(null),

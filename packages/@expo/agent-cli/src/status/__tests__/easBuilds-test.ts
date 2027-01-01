@@ -13,7 +13,6 @@ import { resolveEasCli } from '../../utils/easCli';
 import {
   dropEasNoneEntry,
   EAS_BUILDS_FILE_NAME,
-  platformsToFingerprintEarly,
   readEasBuildsRecord,
   readEasBuildsStatusAsync,
   simulatorBuildFromBuilds,
@@ -396,45 +395,6 @@ describe(dropEasNoneEntry, () => {
     const record = readEasBuildsRecord(projectRoot);
     expect(record.ios).toBeUndefined();
     expect(record.android?.build?.id).toBe(BUILD.id);
-  });
-});
-
-describe(platformsToFingerprintEarly, () => {
-  const linked = { kind: 'linked', projectId: 'proj-1', source: 'app.json' } as const;
-  const early = (options: Partial<Parameters<typeof platformsToFingerprintEarly>[1]> = {}) =>
-    platformsToFingerprintEarly(projectRoot, {
-      auth: signedIn,
-      easProject: linked,
-      projectHash: PROJECT_HASH,
-      ...options,
-    });
-
-  it(`should name both platforms for a linked, signed-in project with no record`, () => {
-    expect(early()).toEqual(['ios', 'android']);
-  });
-
-  it(`should name none when the lookup will not run`, () => {
-    const signedOut: AuthStatus = { loggedIn: false, user: null, source: 'eas whoami' };
-    expect(early({ auth: signedOut })).toEqual([]);
-    expect(early({ easProject: { kind: 'unlinked', source: 'app.json' } })).toEqual([]);
-  });
-
-  it(`should skip a platform the record answers`, () => {
-    writeCache({ projectHash: PROJECT_HASH, fingerprintHash: IOS_HASH, build: BUILD });
-
-    expect(early()).toEqual(['android']);
-  });
-
-  it(`should name a platform whose record answers an older project hash`, () => {
-    writeCache({ projectHash: PROJECT_HASH, fingerprintHash: IOS_HASH, build: BUILD });
-
-    expect(early({ projectHash: 'a-newer-native-surface' })).toEqual(['ios', 'android']);
-  });
-
-  it(`should name every platform when the project hash is unknown`, () => {
-    writeCache({ projectHash: PROJECT_HASH, fingerprintHash: IOS_HASH, build: BUILD });
-
-    expect(early({ projectHash: null })).toEqual(['ios', 'android']);
   });
 });
 
