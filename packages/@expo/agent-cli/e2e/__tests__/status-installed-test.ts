@@ -3,7 +3,8 @@
 // The `installed` section of `status`, across the process boundary. A stub `adb` serves a
 // fixture APK byte range by byte range, the way a device answers `exec-out dd`, and the stub
 // `fingerprint` names the project's hash. The two agree, then they do not, then the app is not
-// installed. `status` reports all three and still exits 0, because only `--assert` gates it.
+// installed. `status` reports all three and still exits 0, because only `--assert` gates it. The
+// last group builds with `dev` first, and asks `status` about the app that this build became.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -14,9 +15,14 @@ import {
   executeAgentCliAsync,
   expoHomeOf,
   freePortAsync,
+  holdDevLockAsync,
+  installStubJdkAsync,
   installStubFingerprintAsync,
+  installStubPackageAsync,
   killAsync,
   lastBuildFilePath,
+  readStubExpoInvocations,
+  saveRunAsync,
   setupFixtureAsync,
   spawnAgentCli,
   waitForAsync,
@@ -34,6 +40,7 @@ import {
   SIMULATOR_UDID,
   installStubAdbAsync,
   installStubXcrunAsync,
+  stubSimulatorAppPath,
 } from './installedAppStubs';
 
 const ANDROID_APP_ID = 'com.example.installedapp';
@@ -60,6 +67,8 @@ async function setAppIdsAsync(projectRoot: string): Promise<void> {
   appJson.expo.scheme = 'installedapp';
   await fs.promises.writeFile(appJsonPath, JSON.stringify(appJson, null, 2));
 }
+
+const LOCAL_DEV = 'npx @expo/agent-cli dev --android --local --detach --wait-ready';
 
 type Report = {
   installed: {
@@ -114,6 +123,7 @@ describe('@expo/agent-cli status, the installed section', () => {
   });
 
   it('prints the rebuild command under the installed line when the hashes differ', async () => {
+    await saveRunAsync(projectRoot);
     const result = await executeAgentCliAsync(projectRoot, ['status'], {
       env: { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' },
     });
@@ -122,30 +132,42 @@ describe('@expo/agent-cli status, the installed section', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toMatch(/^installed\s+rebuild required/m);
     expect(result.stdout).toContain(`android: rebuild-required (${EMULATOR_NAME})`);
-    expect(result.stdout).toContain('npx expo run:android');
+    expect(result.stdout).not.toContain('npx expo run:');
+    const commands = result.stdout.match(/npx @expo\/agent-cli dev --android.*?--wait-ready/g);
+    expect(new Set(commands)).toEqual(new Set([LOCAL_DEV]));
   });
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §What the answer is
-  it('carries both hashes and the rebuild command in JSON when they differ', async () => {
-    const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
-      env: { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' },
-    });
+  it.each([
+    ['--local', {}, LOCAL_DEV],
+    // These two open another app, so they cannot replace the development build on this device.
+    ['--eas', { buildBackend: 'eas' }, 'npx expo run:android'],
+    ['--go', { runTarget: 'expo-go' }, 'npx expo run:android'],
+  ] as const)(
+    'carries both hashes and the rebuild command in JSON, after dev %s',
+    async (_flag, saved, command) => {
+      await saveRunAsync(projectRoot, saved);
+      const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+        env: { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' },
+      });
 
-    const report: Report = JSON.parse(result.stdout);
-    expect(report.installed?.outcome).toBe('rebuild-required');
-    expect(platformRow(report, 'android')).toMatchObject({
-      status: 'rebuild-required',
-      reason: 'hash-mismatch',
-      installedHash: EMBEDDED_HASH,
-      currentHash: 'something-else',
-      commands: ['npx expo run:android'],
-      recommendation: expect.stringContaining('Rebuild the app'),
-    });
-  });
+      const report: Report = JSON.parse(result.stdout);
+      expect(report.installed?.outcome).toBe('rebuild-required');
+      expect(platformRow(report, 'android')).toMatchObject({
+        status: 'rebuild-required',
+        reason: 'hash-mismatch',
+        installedHash: EMBEDDED_HASH,
+        currentHash: 'something-else',
+        commands: [command],
+        recommendation: expect.stringContaining('Rebuild the app'),
+      });
+    }
+  );
 
   // A build whose file is not the JSON `expo-constants` writes: a release build, a build from
   // before the embed, or a rebundled one. The reader answers "no fingerprint", never an error.
   it('reports unknown with a rebuild when the installed app embeds no readable fingerprint', async () => {
+    await saveRunAsync(projectRoot);
     const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
       env: {
         ...WITH_DEVICES,
@@ -160,7 +182,7 @@ describe('@expo/agent-cli status, the installed section', () => {
     expect(platformRow(report, 'android')).toMatchObject({
       status: 'unknown',
       reason: 'no-embedded-fingerprint',
-      commands: ['npx expo run:android'],
+      commands: [LOCAL_DEV],
       recommendation: expect.stringContaining('release build'),
     });
   });
@@ -230,6 +252,7 @@ describe('@expo/agent-cli status, the installed section', () => {
   });
 
   it('reports unknown when the app is not installed', async () => {
+    await saveRunAsync(projectRoot);
     const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
       env: {
         ...WITH_DEVICES,
@@ -245,7 +268,7 @@ describe('@expo/agent-cli status, the installed section', () => {
     expect(platformRow(report, 'android')).toMatchObject({
       status: 'unknown',
       reason: 'app-not-installed',
-      commands: ['npx expo run:android'],
+      commands: [LOCAL_DEV],
     });
   });
 
@@ -427,17 +450,7 @@ describe('@expo/agent-cli status, the installed section', () => {
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
   it('names the stop and then dev as next when the app beside the own server is stale', async () => {
     const port = await freePortAsync();
-    // A saved `--local`: a host that cannot build would take the EAS route, which no next names.
-    await fs.promises.writeFile(
-      path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
-      JSON.stringify({
-        version: 1,
-        platform: 'android',
-        port,
-        buildBackend: 'local',
-        runTarget: null,
-      })
-    );
+    await saveRunAsync(projectRoot, { port });
     const env = { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' };
     const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
       env: { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '30000' },
@@ -478,6 +491,48 @@ describe('@expo/agent-cli status, the installed section', () => {
         SIMULATOR_UDID,
         IOS_APP_ID,
       ]);
+    });
+
+    it('gives each platform that needs a build its own dev command', async () => {
+      await installStubXcrunAsync(projectRoot, { booted: { fingerprint: EMBEDDED_HASH } });
+      await saveRunAsync(projectRoot, { port: 8099 });
+      const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+        env: { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' },
+      });
+
+      const report: Report = JSON.parse(result.stdout);
+      expect(platformRow(report, 'android')?.commands).toEqual([
+        LOCAL_DEV.replace('--local', '--local --port 8099'),
+      ]);
+      // The saved run names Android, so its flags are not for iOS.
+      expect(platformRow(report, 'ios')?.commands).toEqual([
+        expect.stringMatching(/^npx @expo\/agent-cli dev --ios( --eas)? --detach --wait-ready$/),
+      ]);
+
+      // A run that builds refuses another `dev`, so `next` names the wait and the rows no command.
+      const release = await holdDevLockAsync(projectRoot, {
+        url: 'http://127.0.0.1:1',
+        port: 1,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        projectRoot,
+        phase: 'building',
+      });
+      try {
+        const during = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+          env: { ...WITH_DEVICES, ...adb.env, STUB_FINGERPRINT_HASH: 'something-else' },
+        });
+        const building = JSON.parse(during.stdout);
+        expect(building.next.command).toBe('npx @expo/agent-cli dev:logs');
+        for (const platform of ['android', 'ios']) {
+          expect(platformRow(building, platform)).toMatchObject({
+            status: 'rebuild-required',
+            commands: [],
+          });
+        }
+      } finally {
+        release();
+      }
     });
 
     it('reads --device as the one simulator to ask, by name', async () => {
@@ -569,6 +624,186 @@ describe('@expo/agent-cli status, the installed section', () => {
         reason: 'no-embedded-fingerprint',
         deviceName: PHONE_NAME,
       });
+    });
+  });
+});
+
+// @ref llp/0004-smart-start-and-project-state.rfc.md §The recorded build on the device
+// `dev` binds an iOS simulator on macOS only.
+describe.each(
+  (['android', 'ios'] as const).filter((name) => name !== 'ios' || process.platform === 'darwin')
+)('@expo/agent-cli status, after dev --%s built the app', (platform) => {
+  let projectRoot: string;
+  let env: Record<string, string>;
+
+  beforeEach(async () => {
+    projectRoot = await setupFixtureAsync('dev-client-fresh-app');
+    await installStubFingerprintAsync(projectRoot);
+    await fs.promises.rm(lastBuildFilePath(projectRoot));
+    const adb = await installStubAdbAsync(projectRoot, ANDROID_APP_ID, {
+      attached: platform === 'android',
+    });
+    // The hash in the app is never the hash of this project, as in an Xcode build with no `node`.
+    await installStubXcrunAsync(
+      projectRoot,
+      platform === 'ios' ? { booted: { fingerprint: 'incomplete' } } : {}
+    );
+    env = {
+      ...WITH_DEVICES,
+      ...adb.env,
+      JAVA_HOME: await installStubJdkAsync(projectRoot),
+      STUB_FINGERPRINT_HASH_FROM_PROJECT: '1',
+    };
+  });
+
+  /** Run `dev`, and write files while prebuild runs and while the native build runs. */
+  async function devAsync(
+    during: { prebuild?: () => Promise<unknown>; run?: () => Promise<unknown> } = {}
+  ) {
+    const gates = await fs.promises.mkdtemp(path.join(projectRoot, 'build-gates-'));
+    const artifact = path.join(gates, platform === 'ios' ? 'Built.app' : 'built.apk');
+    await fs.promises.writeFile(artifact, 'artifact');
+    const child = spawnAgentCli(projectRoot, ['dev', `--${platform}`, '--local'], {
+      env: { ...env, STUB_EXPO_BUILD_GATES: gates, STUB_EXPO_BUILD_ARTIFACT: artifact },
+    });
+    const exited = waitForExitAsync(child, collectOutput(child));
+    for (const [gate, command] of [
+      ['prebuild', 'prebuild'],
+      ['run', `run:${platform}`],
+    ] as const) {
+      expect(
+        await waitForAsync(
+          () => readStubExpoInvocations(projectRoot).some(({ args }) => args[0] === command),
+          30_000
+        )
+      ).toBe(true);
+      await during[gate]?.();
+      fs.writeFileSync(path.join(gates, gate), '');
+    }
+    const result = await exited;
+    expect(result.exitCode, result.all).toBe(0);
+  }
+
+  async function statusAsync(more: Record<string, string> = {}) {
+    const result = await executeAgentCliAsync(projectRoot, ['status', '--json'], {
+      env: { ...env, ...more },
+    });
+    const report = JSON.parse(result.stdout);
+    return {
+      freshness: report.freshness.platforms.find((row: any) => row.platform === platform),
+      installed: platformRow(report, platform)!,
+      hash: report.freshness.hash,
+      next: report.next,
+    };
+  }
+
+  async function planAsync(): Promise<string[]> {
+    const args = ['dev', `--${platform}`, '--local', '--plan', '--json'];
+    const { stdout } = await executeAgentCliAsync(projectRoot, args, { env });
+    return JSON.parse(stdout).steps.map(({ id }: { id: string }) => id);
+  }
+
+  const addNativeModuleAsync = () =>
+    installStubPackageAsync(projectRoot, 'expo-observe', '~57.0.19');
+
+  // `expo prebuild` writes the app id into a config that has none.
+  it('calls the app up to date, also when prebuild wrote the app config', async () => {
+    await devAsync({ prebuild: () => setAppIdsAsync(projectRoot) });
+
+    const { freshness, installed, hash } = await statusAsync();
+    expect(freshness).toMatchObject({ state: 'fresh' });
+    expect(installed).toMatchObject({
+      status: 'up-to-date',
+      reason: 'hash-match',
+      installedHash: hash,
+      currentHash: hash,
+      commands: [],
+    });
+    expect(await planAsync()).toEqual(['start']);
+    // A worktree with no record of its own installs the same build from the shared store.
+    await fs.promises.rm(lastBuildFilePath(projectRoot));
+    expect(await planAsync()).toEqual(['install-stored-build', 'start']);
+  });
+
+  // @ref llp/0011-impact-and-freshness.rfc.md §The record has to hold the sources
+  it('builds again after an edit of its own native code, and not of the other platform', async () => {
+    await setAppIdsAsync(projectRoot);
+    await devAsync();
+    const editAsync = async (name: string) => {
+      const directory = path.join(projectRoot, 'modules', 'greeter', name);
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.writeFile(path.join(directory, 'source'), 'class Greeter {}');
+    };
+
+    await editAsync(platform === 'ios' ? 'android' : 'ios');
+    const other = await statusAsync();
+    expect(other.freshness).toMatchObject({ state: 'fresh', impact: { class: 'js-only' } });
+    expect(other.installed).toMatchObject({ status: 'up-to-date', commands: [] });
+    expect(await planAsync()).toEqual(['start']);
+
+    await editAsync(platform);
+    const own = await statusAsync();
+    expect(own.freshness).toMatchObject({ state: 'stale' });
+    expect(own.installed).toMatchObject({
+      status: 'rebuild-required',
+      recommendation: expect.stringContaining(`modules/greeter/${platform}`),
+    });
+    expect(await planAsync()).toContain('run');
+  });
+
+  // The app can be without an edit that came during the compile.
+  it('calls the app stale after an edit during the compile, and names one command that mends it', async () => {
+    await setAppIdsAsync(projectRoot);
+    await devAsync({ run: addNativeModuleAsync });
+
+    const stale = await statusAsync();
+    expect(stale.freshness).toMatchObject({ state: 'stale' });
+    expect(stale.installed).toMatchObject({
+      status: 'rebuild-required',
+      reason: 'hash-mismatch',
+      currentHash: stale.hash,
+      recommendation: expect.stringContaining('expo-observe'),
+      commands: [stale.next.command],
+    });
+    expect(stale.next.command).toBe(
+      `npx @expo/agent-cli dev --${platform} --local --detach --wait-ready`
+    );
+
+    try {
+      await executeAgentCliAsync(projectRoot, stale.next.command.split(' ').slice(2), {
+        env: {
+          ...env,
+          AGENT_CLI_DEV_APP_WAIT_MS: '100',
+          STUB_EXPO_LISTEN: '1',
+          STUB_EXPO_DELAY_MS: '60000',
+        },
+        reject: false,
+      });
+      const mended = await statusAsync();
+      expect(mended.freshness).toMatchObject({ state: 'fresh' });
+      expect(mended.installed).toMatchObject({ status: 'up-to-date', commands: [] });
+    } finally {
+      await executeAgentCliAsync(projectRoot, ['dev:stop'], { env, reject: false });
+    }
+  });
+
+  // Another tool can replace the app. The record then says nothing about the app on the device.
+  it('does not use the record for an app that something else installed', async () => {
+    await setAppIdsAsync(projectRoot);
+    await devAsync();
+    expect((await statusAsync()).installed).toMatchObject({ status: 'up-to-date' });
+
+    if (platform === 'ios') {
+      await fs.promises.writeFile(path.join(stubSimulatorAppPath(projectRoot), 'Info.plist'), '');
+    }
+    const replaced = await statusAsync({ STUB_ADB_INSTALL_ID: 'another' });
+    expect(replaced.freshness).toMatchObject({ state: 'fresh' });
+    // `dev` has the build on record, so it would not install it again.
+    expect(replaced.installed).toMatchObject({
+      status: 'rebuild-required',
+      reason: 'hash-mismatch',
+      installedHash: platform === 'ios' ? 'incomplete' : EMBEDDED_HASH,
+      commands: [`npx expo run:${platform}`],
     });
   });
 });

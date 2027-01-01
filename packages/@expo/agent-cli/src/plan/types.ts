@@ -182,8 +182,9 @@ export interface PlanEasBuild {
 /**
  * Whether the app on the device must be built again. `proven`: the installed app carries another
  * fingerprint. `likely`: the plan builds, and the device could not say what it has.
- * `stored`: the plan can install a stored copy instead of compiling. `other-app`: nothing is built,
- * and the running server is for the other app, Expo Go or a development build.
+ * `stored`: the plan can install a stored copy instead of compiling. `missing`: the recorded build is
+ * current, and the device does not have the app. `other-app`: nothing is built, and the running
+ * server is for the other app, Expo Go or a development build.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
  */

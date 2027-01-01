@@ -1,10 +1,8 @@
 // @ref llp/0011-impact-and-freshness.rfc.md §The three comparisons
-// Where the two fingerprints being compared come from. One function per mode, each answering the
-// same shape, so `impactAsync` orchestrates without knowing which mode ran.
+// The comparison with an EAS build, `status --build <id>`. `fromRecord.ts` compares with the last
+// build that this CLI recorded.
 
-import { readLastBuildRecord } from '../plan/lastBuild';
-import { PROGRAM_NAME } from '../programName';
-import { diffFingerprintsAsync, generateFingerprintAsync } from '../project/fingerprint';
+import { diffFingerprintsAsync } from '../project/fingerprint';
 import type { FingerprintDiffItem, FingerprintSource } from '../project/fingerprint';
 import { easCliArgs, easCliLabel, type EasCli } from '../utils/easCli';
 import { spawnSubprocessAsync } from '../utils/subprocess';
@@ -13,7 +11,7 @@ import { looksLikeWrapperCrash, runnerCrashDetail, runnerNoiseReason } from '../
 import type { ComparisonSide } from './types';
 import { easCommandPrefix } from '../utils/easCli';
 
-/** What every comparison mode answers with. */
+/** What the comparison answers with. */
 export interface Comparison {
   base: ComparisonSide;
   head: ComparisonSide;
@@ -21,8 +19,7 @@ export interface Comparison {
    * The diff, or `null` when it could not be produced.
    *
    * `null` with `fingerprintChanged` set is a real state: `eas fingerprint:compare` can say the
-   * hashes differ without this CLI being able to read its item list, and a recorded build from
-   * before the v2 record has a hash and no sources.
+   * hashes differ without this CLI being able to read its item list.
    */
   items: FingerprintDiffItem[] | null;
   /** `null` when neither a diff nor a pair of hashes decided it. */
@@ -31,137 +28,6 @@ export interface Comparison {
   caveats: string[];
   /** Why there is no answer at all. Null when there is one. */
   error: string | null;
-}
-
-/**
- * Compare the working tree against what `@expo/agent-cli` recorded after its last native build.
- *
- * The default mode, and the one that answers the question an agent asks most: I changed some
- * files, do I need to build again?
- */
-export async function compareWithLastBuildAsync(
-  projectRoot: string,
-  platform: 'ios' | 'android',
-  { preset, fingerprintCache }: { preset?: string; fingerprintCache?: boolean } = {}
-): Promise<Comparison> {
-  const recorded = readLastBuildRecord(projectRoot)[platform];
-  const head = await generateFingerprintAsync(projectRoot, {
-    platform,
-    preset,
-    cache: fingerprintCache,
-  });
-
-  const headSide: ComparisonSide = { label: 'working tree', hash: head.hash };
-  const baseSide: ComparisonSide = {
-    label: `last build recorded by ${PROGRAM_NAME}`,
-    hash: recorded?.hash ?? null,
-  };
-
-  if (!head.hash) {
-    return {
-      base: baseSide,
-      head: headSide,
-      items: null,
-      fingerprintChanged: null,
-      caveats: [],
-      error: describeGenerateFailure(head.error, platform, preset),
-    };
-  }
-
-  if (!recorded) {
-    return {
-      base: baseSide,
-      head: headSide,
-      items: null,
-      // Nothing recorded is not "unchanged". `@expo/agent-cli dev` writes the record after a native build
-      // it ran; a build made by EAS, by Xcode, or by another machine leaves nothing here.
-      fingerprintChanged: null,
-      caveats: [
-        `No build is recorded for ${platform}, so there is nothing to compare against. "${PROGRAM_NAME} dev --${platform}" writes this record after a native build it runs; for a cloud build, compare against it directly with --build <id>.`,
-      ],
-      error: null,
-    };
-  }
-
-  const changed = recorded.hash !== head.hash;
-
-  if (!recorded.sources) {
-    return {
-      base: baseSide,
-      head: headSide,
-      items: null,
-      fingerprintChanged: changed,
-      caveats: [
-        `The recorded build stored only a hash, so this can say whether the native surface changed and not what changed. The next build recorded by this CLI stores the whole fingerprint.`,
-      ],
-      error: null,
-    };
-  }
-
-  if (!head.sources) {
-    return {
-      base: baseSide,
-      head: headSide,
-      items: null,
-      fingerprintChanged: changed,
-      caveats: [
-        `The fingerprint CLI returned a hash with no sources, so this can say whether the native surface changed and not what changed.`,
-      ],
-      error: null,
-    };
-  }
-
-  const diff = await diffFingerprintsAsync(
-    projectRoot,
-    { hash: recorded.hash, sources: recorded.sources },
-    { hash: head.hash, sources: head.sources }
-  );
-  if (!diff.items) {
-    return {
-      base: baseSide,
-      head: headSide,
-      items: null,
-      fingerprintChanged: changed,
-      caveats: diff.error ? [diff.error] : [],
-      error: null,
-    };
-  }
-
-  return {
-    base: baseSide,
-    head: headSide,
-    items: diff.items,
-    fingerprintChanged: changed,
-    caveats: [],
-    error: null,
-  };
-}
-
-/**
- * Why the working tree could not be fingerprinted, in the caller's terms.
- *
- * One case gets its own sentence, because the generic one sends the reader to the wrong place:
- * `--preset` reached the published `@expo/fingerprint` only after 0.20.9, so a project on the
- * version the registry serves today rejects the flag outright [observed — 2026-08-24, a real SDK
- * 57 project: `unknown or unexpected option: --preset`]. The command does not pass it unasked for
- * exactly this reason; a caller who *did* ask needs to be told it is their CLI's age and not their
- * project.
- */
-export function describeGenerateFailure(
-  error: string | undefined,
-  platform: string,
-  preset: string | undefined
-): string {
-  const reason =
-    error ?? `The fingerprint of the working tree could not be computed for ${platform}.`;
-  if (preset && /unknown or unexpected option: --preset/.test(reason)) {
-    return [
-      `The @expo/fingerprint CLI installed in this project does not accept --preset.`,
-      `Why: the flag was added to the CLI after the version this project has, so it rejected it: ${reason}`,
-      `How: drop --preset — without it the CLI applies its own default and the comparison still works — or upgrade the project's @expo/fingerprint.`,
-    ].join('\n');
-  }
-  return reason;
 }
 
 /**

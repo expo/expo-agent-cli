@@ -13,7 +13,7 @@ A worktree can lack a build record even though the same machine just built its n
 | A build for this fingerprint is in progress | Waits, then checks the store again. A timeout exits 22 and a retry follows the running build. |
 | No usable artifact                          | Builds normally. The successful run publishes a complete copy for peers.                      |
 
-Artifacts live in `~/.expo/agent-cli/local-builds-v1/<platform>-<fingerprint>/` by default. To force a local rebuild, stop all runs using that fingerprint, move the matching artifact directory outside the store, and move the worktree’s `.expo/agent-cli-last-build.json` aside. This resets the worktree record for both platforms. Check `dev --plan` before starting. Expo CLI’s own configured build cache can still supply an artifact.
+Artifacts live in `~/.expo/agent-cli/local-builds-v1/<platform>-<fingerprint>/` by default. The fingerprint is the one of the project that the build compiled, the same as in the worktree's build record. To force a local rebuild, stop all runs using that fingerprint, move the matching artifact directory outside the store, and move the worktree’s `.expo/agent-cli-last-build.json` aside. This resets the worktree record for both platforms. Check `dev --plan` before starting. Expo CLI’s own configured build cache can still supply an artifact.
 
 A lock records the owner’s PID and process start time when available. A reused PID cannot keep a previous process’s lock alive when the start times differ. The store tests cover both recovery and exclusion of a live owner.
 

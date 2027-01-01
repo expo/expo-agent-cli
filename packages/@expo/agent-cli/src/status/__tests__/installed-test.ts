@@ -16,7 +16,6 @@ beforeEach(() => {
         status: 'up-to-date',
         reason: 'hash-match',
         recommendation: 'The app matches the project.',
-        commands: [],
         device: { name: 'iPhone 17', identifier: 'UDID-1' },
         installedHash: 'h',
         currentHash: 'h',

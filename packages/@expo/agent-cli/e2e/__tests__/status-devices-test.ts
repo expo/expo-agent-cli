@@ -664,10 +664,11 @@ describe('@expo/agent-cli status', () => {
 
     // The lock names the port this worktree's dev server holds now; a saved request names the one
     // it asked for last time. The lock is probed, never trusted: a silent port is not `running`.
+    // With no saved port, nobody typed one, so `next` has none.
     it.each([
-      { saved: true, flags: '--android --local --go' },
-      { saved: false, flags: `--${process.platform === 'darwin' ? 'ios' : 'android'}` },
-    ])('names the port of a silent held lock (saved request: $saved)', async ({ saved, flags }) => {
+      { saved: true, next: '--android --local --go --port <own> --detach --wait-ready' },
+      { saved: false, next: process.platform === 'darwin' ? '--ios' : '--android' },
+    ])('names the port of a silent held lock (saved request: $saved)', async ({ saved, next }) => {
       const projectRoot = await setupAsync('go-app');
       const ownUrl = await getUnusedDevServerUrlAsync();
       const ownPort = Number(new URL(ownUrl).port);
@@ -699,7 +700,7 @@ describe('@expo/agent-cli status', () => {
         const report: StatusReport = JSON.parse(result.stdout);
         expect(report.devServer).toMatchObject({ url: ownUrl, running: false, source: 'lock' });
         expect(report.next?.command).toBe(
-          `npx @expo/agent-cli dev ${flags} --port ${ownPort} --detach --wait-ready`
+          `npx @expo/agent-cli dev ${next.replace('<own>', String(ownPort))}`
         );
       } finally {
         releaseLock();

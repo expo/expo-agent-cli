@@ -77,7 +77,10 @@ export async function readInstalledVerdictAsync(
   }
 }
 
-/** Asks the device only when the plan builds, and never for EAS: no local device has that app. */
+/**
+ * Asks the device only when the plan builds or installs, and never for EAS: no local device has
+ * that app.
+ */
 export async function readRebuildNeedAsync(
   projectRoot: string,
   platform: PlanPlatform,

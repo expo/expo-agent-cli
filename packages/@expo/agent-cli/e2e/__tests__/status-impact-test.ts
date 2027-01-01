@@ -93,7 +93,7 @@ describe('@expo/agent-cli status', () => {
     const NATIVE_MODULE = {
       type: 'dir',
       filePath: 'node_modules/react-native-mmkv',
-      reasons: ['rncoreAutolinkingIos'],
+      reasons: ['rncoreAutolinkingIos', 'rncoreAutolinkingAndroid'],
       hash: 'aabb',
     };
     const APP_CONFIG = {
@@ -211,7 +211,7 @@ describe('@expo/agent-cli status', () => {
     const NATIVE_MODULE = {
       type: 'dir',
       filePath: 'node_modules/react-native-mmkv',
-      reasons: ['rncoreAutolinkingIos'],
+      reasons: ['rncoreAutolinkingIos', 'rncoreAutolinkingAndroid'],
       hash: 'aabb',
     };
 

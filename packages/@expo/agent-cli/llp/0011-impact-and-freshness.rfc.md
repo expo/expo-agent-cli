@@ -46,6 +46,7 @@ Every reason maps to `needs-native-build`. The nuance lives one level down. A fi
 Four details:
 
 - The strongest class wins. A diff holding one autolinked module and forty config edits needs a native build.
+- The reasons have one order: native modules, config plugins and patches, the app config, the native project, then the rest. A new module also moves the app config and `.gitignore`, and the first reason is the one that a report prints.
 - A reason this CLI has never heard of is `unknown`, and `unknown` costs a build. Reporting an unrecognised source as free is the one answer a caller cannot recover from.
 - The prefix families are matched after the exact table, and exact wins. `expoConfigPlugins` starts with `expoConfig`, whose family is `app-config`, so a prefix-first matcher would report every config-plugin change as a config edit. Prefixes exist because `package:<name>` and `packageJson:<key>` grow without this table.
 - A `changed` item is classified from its `afterSource`. The reasons of a source that is still there are what it is there for now.
@@ -71,19 +72,21 @@ Two limits, both reported:
 
 ## The record has to hold the sources
 
-`.expo/agent-cli-last-build.json` stores the whole `{sources, hash}` per platform. A bare hash answers "is the last build stale" and nothing else. `fingerprint:diff` needs both sides' `sources` to say what changed.
+`.expo/agent-cli-last-build.json` stores the whole `{sources, hash}` per platform, and the install that the build became ([[0004-smart-start-and-project-state]] §The recorded build on the device). A bare hash answers "is the last build stale" and nothing else. `fingerprint:diff` needs both sides' `sources` to say what changed.
+
+**One platform compares only its own sources.** The record and the probe hold the fingerprint of both platforms. An edit under `android/`, or in a module that only Android links, does not make the iOS build stale. Each source says in its `reasons` which platform it is for; a source that names no platform counts for both. So the app config counts for both, also when only its `android` key changed: `@expo/fingerprint` hashes it as one source. Without the sources of both sides, the two hashes decide.
 
 The read is backwards compatible. A bare string reads as `{hash, sources: null}`. A comparison against such a record still reports whether the surface changed, with a caveat saying it cannot report what. Reading normalizes, so recording one platform rewrites the other's entry in the v2 spelling.
 
 A two-platform record is about 56 KB. No gzip, no subset, no second file. A project where this grows unreasonably loses a comparison and never a command. The record is advisory.
 
-`status --json` explicitly drops the sources to keep the report small. Its freshness section is a hash comparison, and its slow answers (the fingerprints and the EAS lookup) come from the records under `.expo` while they still hold.
+`status --json` explicitly drops the sources to keep the report small. Its freshness section compares the two source lists in memory, and its slow answers (the fingerprints and the EAS lookup) come from the records under `.expo` while they still hold.
 
 The same sources are also in the fingerprint cache ([[0023-fingerprint-caching]]), as `{hash, sources}` per key. A warm run that kept only the hash would keep the freshness verdict and lose the diff.
 
 ## The three comparisons
 
-**`last-build` (default).** Fingerprint the working tree per platform, diff against the record. The question an agent asks most.
+**`last-build` (default).** Fingerprint the working tree once, and compare it with the record per platform (§The record has to hold the sources). The question an agent asks most.
 
 **`eas-build` (`--build <id>`).** `eas fingerprint:compare --build-id <id> --json --non-interactive`. This is server ground truth and needs no local record. It runs once per command, not once per platform. `eas fingerprint:compare` takes no platform. A build was made for exactly one platform. `PlatformImpact.platform` is nullable. `null` means the comparison was not per-platform. `--platform ios --build <id>` fills it in, because then the caller said so.
 

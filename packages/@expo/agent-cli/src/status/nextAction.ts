@@ -82,7 +82,7 @@ export interface NextTargetFacts {
   isPortHeldAsync(port: number): Promise<boolean>;
 }
 
-/** The platform `next` is for, and the local port a re-run of `dev` keeps. */
+/** The platform `next` is for, and the local port a re-run of `dev` keeps when the caller typed one. */
 export async function resolveNextTargetAsync({
   platform: named,
   devServerUrl,
@@ -100,8 +100,9 @@ export async function resolveNextTargetAsync({
     ownServer?.easPlatform ??
     request?.platform ??
     (boundPlatforms.length === 1 ? boundPlatforms[0]! : resolveDefaultPlatform(state));
+  const typedPort = request?.port ?? null;
   const requestedPort =
-    devServerUrl != null ? localPortOf(devServerUrl) : (ownServer?.port ?? request?.port ?? null);
+    devServerUrl != null ? localPortOf(devServerUrl) : typedPort && (ownServer?.port ?? typedPort);
   if (requestedPort == null) return { platform, recoveryPort: null };
   // `dev` refuses a `--port` that something else holds. The lock names its port before Metro binds
   // it, so another project's server can answer there.
@@ -244,6 +245,16 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     };
   }
   return installFirst(state, next);
+}
+
+/**
+ * Whether the command of {@link chooseNextAction} installs an app. {@link installFirst} leaves the
+ * steps out, so this reads the steps without it.
+ */
+export function installsApp(facts: NextActionFacts): boolean {
+  const state = { ...facts.state, versionMismatches: [] };
+  const { steps } = chooseNextAction({ ...facts, state });
+  return steps.some(({ id, runsOn }) => runsOn != null || id === 'install-stored-build');
 }
 
 /**

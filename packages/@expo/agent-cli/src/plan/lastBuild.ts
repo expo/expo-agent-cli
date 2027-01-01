@@ -39,6 +39,14 @@ export interface LastBuildFingerprint {
    * that limit rather than guessing.
    */
   sources: FingerprintSource[] | null;
+  /** The install that the build became. Absent when the device did not tell. */
+  installed?: InstalledCopy;
+}
+
+/** One install of the app on one device. Each install gets another id from the device. */
+export interface InstalledCopy {
+  device: string;
+  id: string;
 }
 
 /** The whole record, per platform. */
@@ -91,13 +99,16 @@ function parseEntry(value: unknown): LastBuildFingerprint | null {
   if (value == null || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
-  const entry = value as { hash?: unknown; sources?: unknown };
+  const entry = value as { hash?: unknown; sources?: unknown; installed?: Partial<InstalledCopy> };
   if (typeof entry.hash !== 'string' || !entry.hash) {
     return null;
   }
   return {
     hash: entry.hash,
     sources: Array.isArray(entry.sources) ? (entry.sources as FingerprintSource[]) : null,
+    ...(typeof entry.installed?.device === 'string' && typeof entry.installed.id === 'string'
+      ? { installed: { device: entry.installed.device, id: entry.installed.id } }
+      : {}),
   };
 }
 

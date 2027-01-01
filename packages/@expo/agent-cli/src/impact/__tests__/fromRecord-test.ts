@@ -178,13 +178,77 @@ describe(classifyAgainstRecordedBuild, () => {
   });
 
   it(`should take the strongest class when several kinds moved at once`, () => {
-    const impact = classifyAgainstRecordedBuild('android', recorded('base', [appConfig('a')]), {
+    const impact = classifyAgainstRecordedBuild('ios', recorded('base', [appConfig('a')]), {
       hash: 'head',
       sources: [appConfig('changed'), nativeModule('b')],
     });
 
     expect(impact.class).toBe('needs-native-build');
     expect(impact.changedCount).toBe(2);
+  });
+
+  // The hash moved in each case, because it is over both platforms.
+  describe.each([
+    ['ios', 'android'],
+    ['android', 'ios'],
+  ] as const)('the sources of %s', (platform, other) => {
+    const linked = (name: 'ios' | 'android', hash: string): FingerprintSource => ({
+      type: 'dir',
+      filePath: `modules/greeter/${name}`,
+      reasons: [name === 'ios' ? 'expoAutolinkingIos' : 'expoAutolinkingAndroid'],
+      hash,
+    });
+    const bare = (name: string, hash: string | null): FingerprintSource => ({
+      type: 'dir',
+      filePath: name,
+      reasons: ['bareNativeDir'],
+      hash,
+    });
+    // Each icon of the real fingerprint has this one key, so a diff by identity sees the first.
+    const icon = (filePath: string, hash: string): FingerprintSource => ({
+      type: 'file',
+      filePath,
+      overrideHashKey: 'expoConfigExternalFile:contentsOnly',
+      reasons: ['expoConfigExternalFile'],
+      hash,
+    });
+    const both = {
+      ...nativeModule('b'),
+      reasons: ['expoAutolinkingIos', 'expoAutolinkingAndroid'],
+    };
+    const base = [
+      appConfig('a'),
+      icon('a.png', 'a'),
+      icon('b.png', 'a'),
+      linked(platform, 'a'),
+      linked(other, 'a'),
+    ];
+    const edit = (...edited: FingerprintSource[]) => [
+      ...base.filter(({ filePath }) => !edited.some((one) => one.filePath === filePath)),
+      ...edited,
+    ];
+
+    it.each([
+      ['a module of the other platform', edit(linked(other, 'b')), false],
+      ['the native directory of the other platform', edit(bare(other, 'b')), false],
+      ['a module of this platform', edit(linked(platform, 'b')), true],
+      ['the native directory of this platform', edit(bare(platform, 'b')), true],
+      ['a module of both platforms', edit(both), true],
+      ['the app config', edit(appConfig('b'), linked(other, 'b')), true],
+      ['the second icon', edit(icon('b.png', 'b'), linked(other, 'b')), true],
+      ['no source', base, true],
+    ])('answers for an edit of %s', (_name, sources, fingerprintChanged) => {
+      expect(
+        classifyAgainstRecordedBuild(platform, recorded('base', base), { hash: 'head', sources })
+      ).toMatchObject({ fingerprintChanged });
+    });
+
+    it('should not count a generated directory, which has no hash', () => {
+      const sources = edit(bare(platform, null), linked(other, 'b'));
+      expect(
+        classifyAgainstRecordedBuild(platform, recorded('base', base), { hash: 'head', sources })
+      ).toMatchObject({ fingerprintChanged: false, class: 'js-only', needsPrebuild: false });
+    });
   });
 
   describe('what it refuses to classify', () => {

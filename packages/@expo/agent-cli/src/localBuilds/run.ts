@@ -1,11 +1,18 @@
 import { Log } from '../log';
+import type { NativePlatform } from '../plan/types';
 import { clearFingerprintMemo, generateFingerprintAsync } from '../project/fingerprint';
 import { env } from '../utils/env';
 import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import { CommandError } from '../utils/errors';
 import { acquireBuildLockAsync, SHARED_BUILD_WAIT_LINE, tryBuildLock } from './lock';
 import { installedBuildPath } from './plan';
-import { findBuildAsync, pruneBuildStore, publishBuildAsync, type LocalBuildKey } from './store';
+import {
+  buildKey,
+  findBuildAsync,
+  pruneBuildStore,
+  publishBuildAsync,
+  type LocalBuildKey,
+} from './store';
 
 export async function openSharedBuildAsync(
   key: LocalBuildKey,
@@ -59,11 +66,14 @@ export async function confirmSharedBuildFingerprintAsync(
   throw error;
 }
 
+/** `hash` is the project that the build compiled. `heldKey` is the key that this run has locked. */
 export async function saveSharedBuildAsync(
   projectRoot: string,
-  platform: 'ios' | 'android',
-  hash: string | null,
-  key: LocalBuildKey,
+  {
+    platform,
+    hash,
+    heldKey,
+  }: { platform: NativePlatform; hash: string | null; heldKey: LocalBuildKey },
   output: string
 ): Promise<void> {
   const source = installedBuildPath(output, platform);
@@ -72,17 +82,25 @@ export async function saveSharedBuildAsync(
     return;
   }
   try {
-    // Prebuild, dependency installation or an edit during the run can move the fingerprint.
+    // An install of dependencies or an edit during the build can move the fingerprint.
     // Publishing under the input hash would tell other worktrees the wrong binary matches.
     clearFingerprintMemo(projectRoot);
     const current = await generateFingerprintAsync(projectRoot, { cache: false });
-    if (current.hash !== hash) {
+    const key = buildKey(platform, hash);
+    if (!key || current.hash !== hash) {
       Log.progress(
         'Build not shared because the native fingerprint changed or could not be verified.'
       );
       return;
     }
-    await publishBuildAsync(key, source);
+    // Prebuild can write the app id, and then the build has another key than the one this run holds.
+    const release = key === heldKey ? null : tryBuildLock(key);
+    if (key !== heldKey && !release) return;
+    try {
+      await publishBuildAsync(key, source);
+    } finally {
+      release?.();
+    }
   } catch {
     Log.warn('The development build installed successfully but could not be saved for reuse.');
   }

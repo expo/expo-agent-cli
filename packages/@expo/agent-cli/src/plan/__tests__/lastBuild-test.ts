@@ -72,6 +72,21 @@ describe(recordLastBuildFingerprint, () => {
     expect(fs.existsSync(projectRoot)).toBe(false);
   });
 
+  it('keeps the install that the build became, and drops one that it cannot read', () => {
+    vol.fromJSON({ '/project/package.json': '{}' });
+    const installed = { device: 'emulator-5554', id: '/data/app/~~a==/base.apk' };
+    recordLastBuildFingerprint(projectRoot, 'android', { hash: 'h', sources: [source], installed });
+    expect(readLastBuildRecord(projectRoot).android).toEqual({
+      hash: 'h',
+      sources: [source],
+      installed,
+    });
+
+    const record = { android: { hash: 'h', sources: null, installed: { device: 1 } } };
+    vol.fromJSON({ [lastBuildFile]: JSON.stringify(record) });
+    expect(readLastBuildRecord(projectRoot).android).toEqual({ hash: 'h', sources: null });
+  });
+
   it(`should create the record in the .expo directory`, () => {
     vol.fromJSON({ '/project/package.json': '{}' });
 

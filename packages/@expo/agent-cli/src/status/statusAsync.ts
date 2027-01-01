@@ -15,7 +15,6 @@ import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
 import { otherOwnerAsync } from '../dev/devPorts';
 import { acceptsConnectionAsync } from '../dev/portListener';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
-import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
 import { cloudStopCommand } from '../deviceBinding/cleanup';
 import { deletedWorktreeSessions } from '../deviceBinding/reap';
 import { unreadableBindingFiles } from '../deviceBinding/records';
@@ -37,15 +36,15 @@ import * as Log from '../log';
 import { PROGRAM_PREFIX } from '../programName';
 import { readProjectSchemeConfig } from '../navigate/deepLink';
 import { readAuthPreflightAsync } from '../needsHuman/preflight';
-import { readLastBuildRecord, type LastBuildRecord } from '../plan/lastBuild';
+import { readLastBuildRecord } from '../plan/lastBuild';
 import { NO_APP } from '../plan/noApp';
-import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
+import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { readEasProject } from '../project/appConfig';
 import { generateFingerprintAsync } from '../project/fingerprint';
 import { packageJsonErrorSync } from '../project/expoApp';
 import { readProjectPackageJsonAsync } from '../project/nodeModules';
 import { probeProjectStateAsync } from '../project/probe';
-import type { NoAppRule, ProjectProbe, ProjectState, StartPlan } from '../project/types';
+import type { NoAppRule, ProjectProbe } from '../project/types';
 import type { DevServerDiscovery } from '../runtime/devServer';
 import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { probeTargetLivenessAsync } from '../runtime/targetLiveness';
@@ -53,16 +52,11 @@ import { waitForBundlerReadyAsync } from '../runtime/waitReady';
 import { getAllAgents, getPersistedAgentIdsAsync } from '../skills/agents';
 import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
-import { resolveEasCli } from '../utils/easCli';
 import { raceWithTimeoutAsync } from '../utils/raceWithTimeout';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { buildAssertStatus } from './assert';
-import {
-  easBuildLookupTimeoutMs,
-  platformsToFingerprintEarly,
-  readEasBuildsStatusAsync,
-  simulatorBuildFromBuilds,
-} from './easBuilds';
+import { attemptPlanAsync, configuredDeviceBackend } from './devPlan';
+import { platformsToFingerprintEarly, readEasBuildsStatusAsync } from './easBuilds';
 import {
   refineFreshnessAsync,
   compareAgainstEasBuildAsync,
@@ -72,6 +66,7 @@ import { formatStatusReport } from './format';
 import { readInstalledStatusAsync, withCloudSessions } from './installed';
 import {
   chooseNextAction,
+  installsApp,
   cloudBindings,
   resolveNextTargetAsync,
   type NextActionFacts,
@@ -85,7 +80,6 @@ import {
   buildLocalDeviceStatus,
   buildProjectStatus,
   effectivePlatformFreshness,
-  resolveDefaultPlatform,
   type DevServerReadiness,
 } from './sections';
 import type {
@@ -126,6 +120,11 @@ export const DEV_SERVER_READY_PROBE_TIMEOUT_MS = 400;
  * an answer rather than the command its promptness.
  */
 export const DEVICE_PROBE_TIMEOUT_MS = 2500;
+
+/** The reasons of an installed row that a new install on that device mends. */
+const MENDED_BY_AN_INSTALL = ['hash-mismatch', 'app-not-installed', 'no-embedded-fingerprint'];
+/** The flags of a `dev` request that names a platform only. */
+const NO_REQUEST = { port: null, device: undefined, buildBackend: null, runTarget: null };
 
 /**
  * How long the `installed` section gets, for the per-platform fingerprint and every device read
@@ -351,7 +350,12 @@ export async function collectStatusReportAsync(
     errors,
   };
 
-  let nextFacts: Omit<NextActionFacts, 'installed'> | null = null;
+  type NextFacts = Omit<NextActionFacts, 'installed'>;
+  let nextFacts: NextFacts | null = null;
+  /** The facts of the next step for one platform, or for the one that this report implies. */
+  let factsForAsync:
+    | ((named: PlanPlatform | undefined, request: LastDevRequest | null) => Promise<NextFacts>)
+    | null = null;
   if ('error' in binding) errors.binding = binding.error;
   try {
     // Plain `dev:stop` reaps them and keeps this worktree's sessions, but it also reaches this
@@ -495,68 +499,71 @@ export async function collectStatusReportAsync(
     // scheme and the app target are the *project's* facts and the dev-server probe ran before them
     // (K7(c)).
     applyOpenUrls(report.devServer, state, devBuildSchemeSync(projectRoot), ownLock);
-    const { platform, recoveryPort } = await resolveNextTargetAsync({
-      platform: options.platform,
-      devServerUrl: options.devServerUrl,
-      ownLock,
-      request,
-      bindings,
-      devServer: report.devServer,
-      state,
-      isPortHeldAsync: async (port) =>
-        (await acceptsConnectionAsync(port)) ||
-        (await otherOwnerAsync(projectRoot, port, { runOnly: true })) != null,
-    });
-    // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend — where `dev` would put
-    // the app, read once: the plan reports it, and a device on EAS needs no local binding.
-    const deviceBackend = configuredDeviceBackend(projectRoot, request, platform);
     // Started together: a plan that serves waits for the device, and the builds need not.
     void readBuildsOnceAsync();
     void readInstalledOnceAsync();
-    const plan = await attemptPlanAsync(
-      projectRoot,
-      state,
-      record,
-      { ...options, platform },
-      request,
-      deviceBackend,
-      { readBuildsAsync: readBuildsOnceAsync, readInstalledAsync: readInstalledOnceAsync }
-    );
-    // Chosen after the installed read: a stale app beside a running server changes the next step.
-    nextFacts = {
-      state,
-      record,
-      platform,
-      recoveryPort,
-      devServer: report.devServer,
-      device: report.device,
-      bindings: 'value' in binding ? bindings : null,
-      ownLock,
-      request,
-      deviceBackend,
-      plan:
-        plan && platform !== 'web' && !devicesDisabled() && hostBindsPlatform(platform)
-          ? await previewLocalBuildAsync(
-              plan,
-              state,
-              {
-                platform,
-                deviceBackend,
-                buildBackend: request?.buildBackend ?? null,
-              },
-              findLocalBuild
-            )
-          : plan,
-      host: {
-        now: Date.now(),
-        devicesDisabled: devicesDisabled(),
-        bindsPlatform: hostBindsPlatform,
-        childStartsSession: (lock, lockPlatform) =>
-          childStartsSessionSync(projectRoot, lock, lockPlatform),
-        unreadableBindingFile: (bindingPlatform) =>
-          unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
-      },
+    factsForAsync = async (named, request) => {
+      const { platform, recoveryPort } = await resolveNextTargetAsync({
+        platform: named,
+        devServerUrl: options.devServerUrl,
+        ownLock,
+        request,
+        bindings,
+        devServer: report.devServer,
+        state,
+        isPortHeldAsync: async (port) =>
+          (await acceptsConnectionAsync(port)) ||
+          (await otherOwnerAsync(projectRoot, port, { runOnly: true })) != null,
+      });
+      // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend — where `dev` would put
+      // the app, read once: the plan reports it, and a device on EAS needs no local binding.
+      const deviceBackend = configuredDeviceBackend(projectRoot, request, platform);
+      const plan = await attemptPlanAsync(
+        projectRoot,
+        state,
+        record,
+        { ...options, platform },
+        request,
+        deviceBackend,
+        { readBuildsAsync: readBuildsOnceAsync, readInstalledAsync: readInstalledOnceAsync }
+      );
+      return {
+        state,
+        record,
+        platform,
+        recoveryPort,
+        devServer: report.devServer,
+        device: report.device,
+        bindings: 'value' in binding ? bindings : null,
+        ownLock,
+        request,
+        deviceBackend,
+        plan:
+          plan && platform !== 'web' && !devicesDisabled() && hostBindsPlatform(platform)
+            ? await previewLocalBuildAsync(
+                plan,
+                state,
+                {
+                  platform,
+                  deviceBackend,
+                  buildBackend: request?.buildBackend ?? null,
+                },
+                findLocalBuild
+              )
+            : plan,
+        host: {
+          now: Date.now(),
+          devicesDisabled: devicesDisabled(),
+          bindsPlatform: hostBindsPlatform,
+          childStartsSession: (lock, lockPlatform) =>
+            childStartsSessionSync(projectRoot, lock, lockPlatform),
+          unreadableBindingFile: (bindingPlatform) =>
+            unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
+        },
+      };
     };
+    // Chosen after the installed read: a stale app beside a running server changes the next step.
+    nextFacts = await factsForAsync(options.platform, request);
   }
 
   if ('value' in skills) {
@@ -602,6 +609,33 @@ export async function collectStatusReportAsync(
   if (nextFacts) {
     report.next = chooseNextAction({ ...nextFacts, installed: installedStatus ?? null });
   }
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
+  // A run that builds or finishes refuses another `dev`: `report.next` names the wait.
+  const runInProgress = ownLock != null && ownLock.phase !== 'serving';
+  for (const entry of report.installed?.platforms ?? []) {
+    if (!MENDED_BY_AN_INSTALL.includes(entry.reason) || runInProgress) continue;
+    const { platform } = entry;
+    const facts =
+      options.device || !factsForAsync
+        ? null
+        : nextFacts?.platform === platform
+          ? nextFacts
+          : await factsForAsync(
+              platform,
+              // The saved request names one platform, so its flags are not for the other one.
+              saved && (saved.platform === platform ? saved : { ...NO_REQUEST, platform })
+            );
+    // `dev` leaves this build as it is when it opens another app, or when the recorded build is current.
+    const rowFacts =
+      facts && facts.deviceBackend !== 'eas' && facts.request?.runTarget !== 'expo-go'
+        ? { ...facts, installed: entry.status }
+        : null;
+    entry.commands = [
+      rowFacts && installsApp(rowFacts)
+        ? chooseNextAction(rowFacts).command
+        : `npx expo run:${platform}`,
+    ];
+  }
 
   if (builds && 'value' in builds) {
     report.builds = builds.value;
@@ -645,93 +679,6 @@ export async function collectStatusReportAsync(
 function devBuildSchemeSync(projectRoot: string): string | null {
   const config = readProjectSchemeConfig(projectRoot);
   return config.scheme ?? (config.slug ? `exp+${config.slug}` : null);
-}
-
-/**
- * The plan `@expo/agent-cli dev` would make, or null when it could not be made.
- *
- * Null rather than a throw: `status` exits 0 by contract and reports what it could not read, and a
- * project whose `@expo/agent-cli` config is invalid should still get every other line of the report. The
- * fallback is the plan the project's own state implies, which is what `buildNextActionStatus`
- * makes of a null.
- */
-/** The device backend of the last `dev` request, then the config. A config that does not parse is reported elsewhere. */
-function configuredDeviceBackend(
-  projectRoot: string,
-  request: LastDevRequest | null,
-  platform: string
-): DeviceBackend {
-  const { readAgentCliSettings, resolveDeviceBackend } =
-    require('../settings') as typeof import('../settings');
-  try {
-    return resolveDeviceBackend(
-      request?.buildBackend ?? null,
-      readAgentCliSettings(projectRoot).settings,
-      platform
-    );
-  } catch {
-    return request?.buildBackend === 'eas' ? 'eas' : 'local';
-  }
-}
-
-async function attemptPlanAsync(
-  projectRoot: string,
-  state: ProjectState,
-  lastBuild: LastBuildRecord,
-  options: StatusOptions,
-  request: LastDevRequest | null,
-  deviceBackend: DeviceBackend,
-  {
-    readBuildsAsync,
-    readInstalledAsync,
-  }: {
-    readBuildsAsync: () => Promise<Attempt<BuildsStatus>>;
-    readInstalledAsync: () => Promise<Attempt<InstalledStatus> | null>;
-  }
-): Promise<StartPlan | null> {
-  const { resolveStartPlanAsync } =
-    require('../plan/resolveAsync') as typeof import('../plan/resolveAsync');
-  const platform = options.platform ?? resolveDefaultPlatform(state);
-  try {
-    return (
-      await resolveStartPlanAsync(projectRoot, state, {
-        platform,
-        requestedPlatform: platform,
-        lastBuild,
-        requestedBackend: request?.buildBackend,
-        requestedTarget: request?.runTarget,
-        deviceBackend,
-        probeAppPresence: async () => {
-          // `--device` reads another device than the bound one, which `dev` installs on.
-          const installed = options.device ? null : await readInstalledAsync();
-          const lost =
-            installed &&
-            'value' in installed &&
-            installed.value.platforms.some(
-              (entry) => entry.platform === platform && entry.reason === 'app-not-installed'
-            );
-          return { presence: lost ? 'missing' : 'unknown' };
-        },
-        lookUpEasBuild: async (root, platform) => {
-          const builds = await readBuildsAsync();
-          const reused = simulatorBuildFromBuilds(
-            'value' in builds ? builds.value : null,
-            platform
-          );
-          if (reused !== undefined) {
-            return reused;
-          }
-          // On the budget of status's own lookup (llp/0011 §The build-cache lookup).
-          return lookUpEasSimulatorBuildAsync(root, platform, {
-            fingerprintCache: options.fingerprintCache,
-            timeoutMs: options.buildLookupTimeoutMs ?? easBuildLookupTimeoutMs(resolveEasCli(root)),
-          });
-        },
-      })
-    ).plan;
-  } catch {
-    return null;
-  }
 }
 
 async function readProjectAsync(
@@ -922,7 +869,7 @@ function impactClassOf(report: StatusReport, platform: NativePlatform): ImpactCl
   );
 }
 
-type Attempt<T> = { value: T } | { error: string };
+export type Attempt<T> = { value: T } | { error: string };
 
 /** Run one section's gathering, turning a failure into the note that section prints. */
 async function attemptAsync<T>(work: () => Promise<T>): Promise<Attempt<T>> {

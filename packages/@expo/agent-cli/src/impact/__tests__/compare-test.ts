@@ -2,8 +2,7 @@ import recordedUnconfigured from '../../__fixtures__/eas/build-list-unconfigured
 import recordedList from '../../__fixtures__/eas/build-list.json';
 import recordedCompare from '../../__fixtures__/eas/fingerprint-compare.json';
 import { buildViewArgs, parseBuildView } from '../../utils/easBuildView';
-import { readLastBuildRecord } from '../../plan/lastBuild';
-import { diffFingerprintsAsync, generateFingerprintAsync } from '../../project/fingerprint';
+import { diffFingerprintsAsync } from '../../project/fingerprint';
 import type { FingerprintDiffItem } from '../../project/fingerprint';
 import { spawnSubprocessAsync } from '../../utils/subprocess';
 import {
@@ -14,21 +13,13 @@ import {
   runnerDownloadNote,
   parseCachedBuild,
 } from '../buildCache';
-import {
-  buildEasCompareArgs,
-  compareWithEasBuildAsync,
-  compareWithLastBuildAsync,
-  describeGenerateFailure,
-  parseEasCompare,
-} from '../compare';
+import { buildEasCompareArgs, compareWithEasBuildAsync, parseEasCompare } from '../compare';
 import realDiff from './fixtures/notesapp-ios-diff.json';
 
 vi.mock('../../utils/subprocess', () => ({ spawnSubprocessAsync: vi.fn() }));
 vi.mock('../../utils/pathLookup', () => ({ findExecutableOnPath: () => null }));
-vi.mock('../../plan/lastBuild', () => ({ readLastBuildRecord: vi.fn(() => ({})) }));
 vi.mock('../../project/fingerprint', async () => ({
   ...((await vi.importActual('../../project/fingerprint')) as object),
-  generateFingerprintAsync: vi.fn(),
   diffFingerprintsAsync: vi.fn(),
 }));
 
@@ -56,8 +47,6 @@ function mockSpawn(result: Partial<Awaited<ReturnType<typeof spawnSubprocessAsyn
   });
 }
 
-const source = { type: 'dir', filePath: 'node_modules/x', reasons: ['expoAutolinkingIos'] };
-
 it('describes a possible runner download without prescribing a project dependency', () => {
   expect(runnerDownloadNote(easCli)).toContain('may need to download');
   expect(runnerDownloadNote(easCli)).toContain('package registry');
@@ -67,100 +56,7 @@ it('describes a possible runner download without prescribing a project dependenc
 
 beforeEach(() => {
   vi.mocked(spawnSubprocessAsync).mockReset();
-  vi.mocked(readLastBuildRecord).mockReset().mockReturnValue({});
-  vi.mocked(generateFingerprintAsync).mockReset();
   vi.mocked(diffFingerprintsAsync).mockReset();
-});
-
-describe(compareWithLastBuildAsync, () => {
-  it(`should fingerprint the working tree for the platform and the preset asked for`, async () => {
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({ hash: 'head', sources: [source] });
-
-    await compareWithLastBuildAsync(projectRoot, 'ios', { preset: 'strict' });
-
-    expect(generateFingerprintAsync).toHaveBeenCalledWith(projectRoot, {
-      platform: 'ios',
-      preset: 'strict',
-    });
-  });
-
-  it(`should report an undecidable comparison when nothing is recorded`, async () => {
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({ hash: 'head', sources: [source] });
-
-    const result = await compareWithLastBuildAsync(projectRoot, 'ios');
-
-    // Nothing recorded is not "unchanged": a build made by EAS or by Xcode leaves no record here.
-    expect(result.fingerprintChanged).toBeNull();
-    expect(result.items).toBeNull();
-    expect(result.error).toBeNull();
-    expect(result.caveats[0]).toContain('No build is recorded');
-    expect(result.caveats[0]).toContain('--build');
-  });
-
-  it(`should report the fingerprint failure as an error, not as unchanged`, async () => {
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({
-      hash: null,
-      sources: null,
-      error: 'no fingerprint CLI',
-    });
-
-    const result = await compareWithLastBuildAsync(projectRoot, 'ios');
-
-    expect(result.error).toBe('no fingerprint CLI');
-    expect(result.fingerprintChanged).toBeNull();
-  });
-
-  it(`should say a v1 record can answer whether, and not what`, async () => {
-    vi.mocked(readLastBuildRecord).mockReturnValue({ ios: { hash: 'base', sources: null } });
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({ hash: 'head', sources: [source] });
-
-    const result = await compareWithLastBuildAsync(projectRoot, 'ios');
-
-    expect(result.fingerprintChanged).toBe(true);
-    expect(result.items).toBeNull();
-    expect(result.caveats[0]).toContain('only a hash');
-    expect(diffFingerprintsAsync).not.toHaveBeenCalled();
-  });
-
-  it(`should diff a v2 record against the head`, async () => {
-    vi.mocked(readLastBuildRecord).mockReturnValue({ ios: { hash: 'base', sources: [source] } });
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({ hash: 'head', sources: [source] });
-    vi.mocked(diffFingerprintsAsync).mockResolvedValue({ items: realDiff as any });
-
-    const result = await compareWithLastBuildAsync(projectRoot, 'ios');
-
-    expect(diffFingerprintsAsync).toHaveBeenCalledWith(
-      projectRoot,
-      { hash: 'base', sources: [source] },
-      { hash: 'head', sources: [source] }
-    );
-    expect(result.items).toHaveLength(3);
-    expect(result.fingerprintChanged).toBe(true);
-    expect(result.caveats).toEqual([]);
-  });
-
-  it(`should report an unchanged fingerprint with an empty diff`, async () => {
-    vi.mocked(readLastBuildRecord).mockReturnValue({ ios: { hash: 'same', sources: [source] } });
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({ hash: 'same', sources: [source] });
-    vi.mocked(diffFingerprintsAsync).mockResolvedValue({ items: [] });
-
-    const result = await compareWithLastBuildAsync(projectRoot, 'ios');
-
-    expect(result.fingerprintChanged).toBe(false);
-    expect(result.items).toEqual([]);
-  });
-
-  it(`should keep the hash answer when the diff itself failed`, async () => {
-    vi.mocked(readLastBuildRecord).mockReturnValue({ ios: { hash: 'base', sources: [source] } });
-    vi.mocked(generateFingerprintAsync).mockResolvedValue({ hash: 'head', sources: [source] });
-    vi.mocked(diffFingerprintsAsync).mockResolvedValue({ items: null, error: 'diff failed' });
-
-    const result = await compareWithLastBuildAsync(projectRoot, 'ios');
-
-    expect(result.fingerprintChanged).toBe(true);
-    expect(result.caveats).toEqual(['diff failed']);
-    expect(result.error).toBeNull();
-  });
 });
 
 describe(buildEasCompareArgs, () => {
@@ -701,41 +597,5 @@ describe(parseCachedBuild, () => {
     expect(parseCachedBuild(`Fetching builds…\n[{"id":"build-1"}]`)).toMatchObject({
       id: 'build-1',
     });
-  });
-});
-
-describe(describeGenerateFailure, () => {
-  it(`should pass an ordinary failure through`, () => {
-    expect(describeGenerateFailure('The fingerprint CLI failed: boom', 'ios', undefined)).toBe(
-      'The fingerprint CLI failed: boom'
-    );
-  });
-
-  it(`should say something when there was no message at all`, () => {
-    expect(describeGenerateFailure(undefined, 'android', undefined)).toContain('android');
-  });
-
-  it(`should name the CLI's age when it rejected a --preset the caller passed`, () => {
-    // The generic message sends the reader to look at their project; the cause is the version of
-    // @expo/fingerprint it has.
-    const result = describeGenerateFailure(
-      'The fingerprint CLI failed: unknown or unexpected option: --preset',
-      'ios',
-      'strict'
-    );
-
-    expect(result).toContain('does not accept --preset');
-    expect(result).toContain('drop --preset');
-  });
-
-  it(`should not claim that when no preset was passed`, () => {
-    // Only a caller who asked for a preset can be told to drop one.
-    expect(
-      describeGenerateFailure(
-        'The fingerprint CLI failed: unknown or unexpected option: --preset',
-        'ios',
-        undefined
-      )
-    ).not.toContain('drop --preset');
   });
 });

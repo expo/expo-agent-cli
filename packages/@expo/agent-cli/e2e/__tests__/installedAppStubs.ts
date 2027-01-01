@@ -208,7 +208,8 @@ export async function killBoundEmulatorsAsync(home: string): Promise<void> {
  * real tool's "not found" for any other; `STUB_ADB_OFFLINE=<serial>` makes it answer that serial
  * with the error a booting instance gets (@ref src/deviceBinding/emulator §getEmulatorStateAsync).
  * `sys.boot_completed` is `1`. The emulator has `appId`
- * installed, unless `STUB_ADB_INSTALLED=0`.
+ * installed, unless `STUB_ADB_INSTALLED=0`. `STUB_ADB_INSTALL_ID` changes the path of the app, as a
+ * new install does.
  *
  * `exec-out` receives the `dd` command as one argument, the way a device shell would, and the stub
  * slices the fixture APK on `skip=` and `count=`. `STUB_ADB_APK_FIXTURE=<path>` serves another
@@ -281,7 +282,7 @@ export async function installStubAdbAsync(
       `if (args.includes('emu')) { process.stdout.write('${EMULATOR_NAME}\\nOK\\n'); process.exit(0); }`,
       `if (args.includes('pm')) {`,
       `  if (!installed) { process.exit(1); }`,
-      `  process.stdout.write('package:/data/app/~~abc==/${appId}-def==/base.apk\\n');`,
+      `  process.stdout.write('package:/data/app/~~abc==/${appId}-' + (process.env.STUB_ADB_INSTALL_ID || 'def') + '==/base.apk\\n');`,
       `  process.exit(0);`,
       `}`,
       `if (args.includes('stat')) {`,
@@ -333,6 +334,11 @@ export async function installStubAdbAsync(
 /** Where the stub `xcrun` marks the app as running: `openurl` writes it, `terminate` removes it. */
 export function appStartedMarkerPath(root: string): string {
   return path.join(root, '.stub-app-started');
+}
+
+/** Where the stub `xcrun` says the simulator keeps the app. */
+export function stubSimulatorAppPath(root: string): string {
+  return path.join(root, '.stub-simulator', 'installedapp.app');
 }
 
 const STUB_RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-0';
@@ -388,13 +394,14 @@ export async function installStubXcrunAsync(
   } = {}
 ): Promise<{ binDir: string; calls: StubCalls }> {
   const recordPath = path.join(root, '.xcrun-calls.jsonl');
-  const container = path.join(root, '.stub-simulator', 'installedapp.app');
+  const container = stubSimulatorAppPath(root);
   if (booted) {
     await fs.promises.mkdir(path.join(container, 'EXConstants.bundle'), { recursive: true });
     await fs.promises.writeFile(
       path.join(container, 'EXConstants.bundle', 'app.fingerprint'),
       JSON.stringify({ hash: booted.fingerprint, fingerprintVersion: '0.20.0', sources: [] })
     );
+    await fs.promises.writeFile(path.join(container, 'Info.plist'), '');
   }
   const statePath = path.join(root, '.xcrun-simulators.json');
   const counterPath = path.join(root, '.xcrun-created-count');
