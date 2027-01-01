@@ -90,27 +90,68 @@ export function noAppConnectedError({
   retryMs = 0,
   cloud = false,
   platform,
+  debuggerTargets = 0,
 }: {
   devServerUrl: string;
   retryMs?: number;
   cloud?: boolean;
   platform?: NavigatePlatform;
+  /** The targets that the dev server lists, when no app is behind them. */
+  debuggerTargets?: number;
 }): CommandError {
   const error = new CommandError(
     'NO_APP_CONNECTED',
     [
-      `The Expo dev server at ${devServerUrl} is running, but no app is connected to it.`,
-      `Why: its debugger target list (${devServerUrl}/json/list) is empty${retryMs > 0 ? `, and it was still empty ${retryMs}ms later` : ''}, so there is no JavaScript runtime to talk to. Either no app has been opened on it, or one is re-registering — a reloading app is absent from that list for about half a second, which is the window this wait was for.`,
+      `The Expo dev server at ${devServerUrl} is running, but ${debuggerTargets > 0 ? 'this command reached no app on it' : 'no app is connected to it'}.`,
+      debuggerTargets > 0
+        ? `Why: its debugger target list (${devServerUrl}/json/list) names ${debuggerTargets} target${debuggerTargets === 1 ? '' : 's'}, and none of them gave a debugger connection to an app. An app that was closed can stay on that list, the launcher of a development build is not the app, and a slow dev server can open the connection too late.`
+        : `Why: its debugger target list (${devServerUrl}/json/list) is empty${retryMs > 0 ? `, and it was still empty ${retryMs}ms later` : ''}, so there is no JavaScript runtime to talk to. Either no app has been opened on it, or one is re-registering — a reloading app is absent from that list for about half a second, which is the window this wait was for.`,
       // Not "press i in the dev server's terminal": a dev server this CLI started with --detach has
       // no terminal to press a key in, and a driving agent has no keyboard for one that has
       // [friction run 5, F48-5]. `navigate` is the command that does the same thing.
-      `How: ${reachTheAppLadder({ state: 'no-app', cloud, platform })} If the app was mid-reload, running this command again is the whole recovery.`,
+      `How: ${reachTheAppLadder({ state: 'no-app', cloud, platform })} If the app was mid-reload, running this command again is the whole recovery.${debuggerTargets > 0 ? ` "${PROGRAM_PREFIX} dev:logs" shows a bundle that failed, which also keeps an app from starting.` : ''}`,
     ].join('\n')
   );
   // 22 rather than 1: the CLI worked and could not *conclude*, which is what this band is for.
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
   error.suggestedCommand = `${PROGRAM_PREFIX} navigate /${deviceFlags({ platform, cloud })}`;
-  return withData(error, { devServerUrl, devServerReachable: true, platform });
+  return withData(error, { devServerUrl, devServerReachable: true, debuggerTargets, platform });
+}
+
+/**
+ * An app is attached, and its JavaScript gave no answer.
+ *
+ * @ref llp/0005-runtime-loop-tools.rfc.md §One preflight for the runtime family. Exit 22: a paused or
+ * busy app can answer the same command later.
+ */
+export function appNotAnsweringError({
+  devServerUrl,
+  waitedMs,
+  sent,
+  cloud,
+  platform,
+  debuggerTargets,
+}: {
+  devServerUrl: string;
+  waitedMs: number;
+  /** The app got the expression of the command, and not only the question "are you there?". */
+  sent: boolean;
+  cloud: boolean;
+  platform?: NavigatePlatform;
+  debuggerTargets: number;
+}): CommandError {
+  const reload = `${PROGRAM_PREFIX} runtime:reload${deviceFlags({ platform, cloud })}`;
+  const error = new CommandError(
+    'APP_NOT_ANSWERING',
+    [
+      `The app is connected to ${devServerUrl}, but its JavaScript did not answer.`,
+      `Why: the debugger connection is open, and no answer came in ${waitedMs}ms. The app can be at a breakpoint, in a long or endless loop, or in the background.${sent ? ' The app got the expression, so it can still run.' : ''}`,
+      `How: resume the debugger, or bring the app to the front, then run this command again. A longer --timeout waits for a busy app, where the command has that option. If the app stays silent, "${reload}" starts its JavaScript again.`,
+    ].join('\n')
+  );
+  error.exitCode = EXIT_OUTCOME_TIMEOUT;
+  error.suggestedCommand = reload;
+  return withData(error, { devServerUrl, devServerReachable: true, debuggerTargets, platform });
 }
 
 /**

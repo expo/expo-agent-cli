@@ -143,16 +143,6 @@ describe('CdpClient.evaluateAsync', () => {
     expect(result.exceptionStack).toBe('  at foo (http://localhost:8081/index.bundle:12:5)');
   });
 
-  it(`should reject when the app does not answer in time`, async () => {
-    const client = createClient(() => {
-      // Never answer, to exercise the timeout path.
-    });
-
-    await expect(client.evaluateAsync('1', { timeoutMs: 20 })).rejects.toThrow(
-      /did not answer the Runtime.evaluate request within 20ms/
-    );
-  });
-
   it(`should name the caller's budget when the socket opened late`, async () => {
     class SlowOpenSocket extends MockWebSocket {
       emit(event: string | symbol, ...args: any[]): boolean {
@@ -168,7 +158,9 @@ describe('CdpClient.evaluateAsync', () => {
       createWebSocket: (url) => new SlowOpenSocket(url, () => {}) as unknown as WebSocketImpl,
     });
 
-    await expect(client.evaluateAsync('1', { timeoutMs: 40 })).rejects.toThrow(
+    const session = await client.openSessionAsync();
+
+    await expect(session.sendAsync('Runtime.evaluate', {}, 40)).rejects.toThrow(
       /did not answer the Runtime.evaluate request within 40ms/
     );
   });
@@ -487,36 +479,6 @@ describe('CdpClient.evaluateAsync, settling promises', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0].params.expression).not.toContain('__agentCliPromiseSlots');
   });
-
-  // `var x = 1` is a statement, which the wrapper's assignment cannot hold. It used to evaluate.
-  it(`should re-run the expression as written when the wrapper will not compile`, async () => {
-    const requests: any[] = [];
-    const client = createClient((request, socket) => {
-      requests.push(request);
-      const wrapped = String(request.params.expression).includes('__agentCliValue');
-      socket.emit(
-        'message',
-        JSON.stringify(
-          wrapped
-            ? {
-                id: request.id,
-                result: {
-                  result: { type: 'object' },
-                  exceptionDetails: LIVE.statementCompileFailure.result.exceptionDetails,
-                },
-              }
-            : { id: request.id, result: { result: { type: 'undefined' } } }
-        )
-      );
-    });
-
-    const result = await client.evaluateAsync('var x = 1');
-
-    expect(result.exceptionText).toBeUndefined();
-    expect(result.type).toBe('undefined');
-    expect(requests).toHaveLength(2);
-    expect(requests[1].params.expression).toBe('var x = 1');
-  });
 });
 
 describe(evaluateJsFromCdpAsync, () => {
@@ -562,8 +524,12 @@ type ProbeBehavior =
   | { kind: 'answers'; hidden?: boolean }
   /** The runtime answered the request with a JSON-RPC error. */
   | { kind: 'rpcError'; code: number }
-  /** The debugger connection never opened. */
-  | { kind: 'transportError' };
+  /** The debugger connection failed. */
+  | { kind: 'transportError' }
+  /** The debugger connection opened, and the runtime sent no answer. */
+  | { kind: 'silent' }
+  /** The dev server did not open the debugger connection, and did not refuse it. */
+  | { kind: 'neverOpens' };
 
 function target(overrides: Partial<CdpTarget>): CdpTarget {
   return {
@@ -581,7 +547,11 @@ function selectorWithProbes(behaviors: Record<string, ProbeBehavior>) {
       if (behavior?.kind === 'transportError') {
         return new FailingWebSocket() as unknown as WebSocketImpl;
       }
+      if (behavior?.kind === 'neverOpens') {
+        return Object.assign(new EventEmitter(), { close() {} }) as unknown as WebSocketImpl;
+      }
       return new MockWebSocket(url, (request, socket) => {
+        if (behavior?.kind === 'silent') return;
         if (behavior?.kind === 'rpcError') {
           socket.emit(
             'message',
@@ -683,6 +653,33 @@ describe(createDefaultTargetSelector, () => {
     const selector = selectorWithProbes({ 'ws://refusing': { kind: 'rpcError', code: -32000 } });
 
     await expect(selector([refusing])).resolves.toBeNull();
+  });
+
+  // The states need different next steps: wait for an app that is silent, or open an app.
+  it.each<[string, ProbeBehavior[], number | 'silent' | null]>([
+    ['the app that answered, beside a silent one', [{ kind: 'silent' }, { kind: 'answers' }], 1],
+    [
+      '"silent" beside an app that went',
+      [{ kind: 'silent' }, { kind: 'transportError' }],
+      'silent',
+    ],
+    ['null for a dev server that opens no connection', [{ kind: 'neverOpens' }], null],
+  ])(`should return %s`, async (_name, behaviors, expected) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const urls = behaviors.map((_, index) => `ws://${index}`);
+      const targets = urls.map((url) => target({ webSocketDebuggerUrl: url }));
+      const selector = selectorWithProbes(
+        Object.fromEntries(urls.map((url, i) => [url, behaviors[i]!]))
+      );
+
+      const choice = selector(targets);
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(await choice).toBe(typeof expected === 'number' ? targets[expected] : expected);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it(`should return null when every target is skipped`, async () => {

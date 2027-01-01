@@ -3,7 +3,7 @@ export const APP_PROBE_MS = 2_000;
 
 /**
  * Spent only by a run that opened the app. Before the runtime read too: a booting app's debugger
- * targets churn, and a read in that gap answers `No target found`.
+ * targets churn, and a read in that gap finds no app.
  */
 export const APP_SETTLE_MS = 4_000;
 

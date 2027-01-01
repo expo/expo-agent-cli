@@ -73,6 +73,7 @@ export async function runtimeEvalAsync(
   context: RuntimeContext = {}
 ): Promise<OutcomeExitCode> {
   const { expression, timeoutMs, awaitPromise, json } = options;
+  const startedAt = Date.now();
   // One preflight, one read of the target list (`./preflight`): the dev server, the app and the
   // device facts come back together, so the platform this command was told about is the platform
   // of the app it reads and the two steps cannot disagree about which app that is (F51).
@@ -87,7 +88,12 @@ export async function runtimeEvalAsync(
     context
   );
 
-  const client = new CdpClient({ metroUrl: devServerUrl, targetSelection, deviceInventory });
+  const client = new CdpClient({
+    metroUrl: devServerUrl,
+    targetSelection,
+    deviceInventory,
+    silentRetryMs: timeoutMs - (Date.now() - startedAt),
+  });
   let result: CdpEvaluateResult;
   try {
     result = await client.evaluateAsync(expression, {
@@ -318,7 +324,12 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     (error: unknown) => {
       if (
         !(error instanceof CommandError) ||
-        !['NO_APP_CONNECTED', 'APP_NOT_LOADED', 'RUNTIME_ERRORS_FAILED'].includes(error.code) ||
+        ![
+          'NO_APP_CONNECTED',
+          'APP_NOT_LOADED',
+          'APP_NOT_ANSWERING',
+          'RUNTIME_ERRORS_FAILED',
+        ].includes(error.code) ||
         typeof error.data?.devServerUrl !== 'string'
       ) {
         throw error;

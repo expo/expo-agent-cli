@@ -47,8 +47,9 @@ export async function evaluateInAppAsync(
 ): Promise<{ target: CdpTarget | null; answer: unknown; refused: boolean }> {
   let target: CdpTarget | null = null;
   try {
-    target = await createDefaultTargetSelector()([...targets]);
-    if (target == null) return { target, answer: undefined, refused: false };
+    const choice = await createDefaultTargetSelector()([...targets]);
+    if (choice == null || choice === 'silent') return { target, answer: undefined, refused: false };
+    target = choice;
     const left = deadline == null ? Infinity : deadline - Date.now();
     const answer = await evaluateJsFromCdpAsync(
       target.webSocketDebuggerUrl,

@@ -862,6 +862,58 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     );
   });
 
+  // A stub chooses the words of its errors, and when it answers. Only a real app shows what Hermes
+  // says for an error, and what its debugger does while JavaScript is blocked.
+  onListedApp(
+    'runtime:eval runs an expression one time, and says when no answer comes',
+    async () => {
+      const command = (label: string, args: string[]) =>
+        runLiveEasAsync(run, projectRoot, [...args, `--${CLOUD_PLATFORM}`, '--json'], {
+          label,
+          env: suiteEnv(),
+        });
+      const count = 'globalThis.__liveRuns = (globalThis.__liveRuns || 0) + 1';
+
+      const threw = await command('eval-throws-cloud', [
+        'runtime:eval',
+        `${count}, JSON.parse('{')`,
+      ]);
+      expectExit(threw, 20);
+      const statement = await command('eval-statement-cloud', [
+        'runtime:eval',
+        `var n = ${count}; n`,
+      ]);
+      expectExit(statement, 0);
+      expect(parseJson(statement).value, `${threw.all}\n${statement.all}`).toBe(2);
+
+      const block = '(function () { var end = Date.now() + 20000; while (Date.now() < end); })()';
+      const blocked = await command('eval-blocked-cloud', [
+        'runtime:eval',
+        block,
+        '--timeout',
+        '2s',
+      ]);
+      expectExit(blocked, 22);
+      expect(parseJson(blocked).error.code).toBe('APP_NOT_ANSWERING');
+
+      const during = await command('errors-blocked-cloud', [
+        'runtime:errors',
+        '--duration',
+        '500ms',
+      ]);
+      expectExit(during, 22);
+      expect(parseJson(during).error.code).toBe('APP_NOT_ANSWERING');
+
+      const back = await command('eval-unblocked-cloud', [
+        'runtime:eval',
+        '1 + 1',
+        '--timeout',
+        '30s',
+      ]);
+      expectExit(back, 0);
+    }
+  );
+
   it('runtime:reload --eas --route puts the app on the route it names', async () => {
     await waitForCloudPeersSettledAsync('before-reload-route');
 

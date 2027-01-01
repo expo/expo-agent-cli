@@ -87,7 +87,7 @@ export const runtimeTapHelp: CommandHelp = {
     `An invisible button is still tapped: no geometry, so one behind a modal reads as visible.`,
     `An app with no debugger cannot be tapped: use a development build.`,
     `Exit codes: 0 the handler was called · 20 nothing was called, or the app's handler threw,`,
-    `or the entry bundle does not compile · 1 the app could not be read at all.`,
+    `or the entry bundle does not compile · 22 no app, no bundle or no answer · 1 the app could not be read.`,
     `Run "${PROGRAM_PREFIX} runtime:tree" for the testIDs this screen carries.`,
   ],
 };

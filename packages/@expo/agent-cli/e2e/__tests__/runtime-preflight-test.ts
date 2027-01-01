@@ -31,7 +31,12 @@ import {
   setupFixtureAsync,
   stubExpoEnv,
 } from '../utils';
-import { startStubDevServerAsync, type StubDevServer } from '../stubDevServer';
+import {
+  NO_ANSWER,
+  startStubDevServerAsync,
+  type StubDevServer,
+  type StubDevServerOptions,
+} from '../stubDevServer';
 import {
   appStartedMarkerPath,
   installStubXcrunAsync as installStatefulXcrunAsync,
@@ -732,6 +737,137 @@ async function bindToSessionAsync(): Promise<string> {
   );
   return cloudBinding;
 }
+
+// @ref llp/0005-runtime-loop-tools.rfc.md §One preflight for the runtime family
+// The debugger socket of the app opens, and its JavaScript answers nothing: it is paused, blocked or
+// in the background.
+describe('a dev server whose app does not answer', () => {
+  const PLATFORMS = ['ios', 'android'] as const;
+  const loaded = () => appRuntime({ __r() {} });
+
+  async function runOnAsync(argv: readonly string[], options: StubDevServerOptions) {
+    const stub = await startStubDevServerAsync({ projectRoot, ...options });
+    try {
+      return await runAsync([...argv], stub.url);
+    } finally {
+      await stub.close();
+    }
+  }
+
+  it.concurrent.each(
+    NEEDS_AN_APP.flatMap(([name, argv]) =>
+      PLATFORMS.map((platform) => [name, platform, argv] as const)
+    )
+  )('%s says that the app is connected and did not answer (--%s)', async (_n, platform, argv) => {
+    const result = await runOnAsync([...argv, `--${platform}`], {
+      targets: [expoGoRuntimeTarget(platform)],
+      inspectorEvaluate: () => NO_ANSWER,
+    });
+
+    expect(result.exitCode, result.all).toBe(22);
+    const { error } = JSON.parse(result.stdout);
+    expect(error).toMatchObject({
+      code: 'APP_NOT_ANSWERING',
+      suggestedCommand: `npx @expo/agent-cli runtime:reload --${platform}`,
+      data: { debuggerTargets: 1, platform },
+    });
+    expect(error.message).toContain('is connected to');
+  });
+
+  it.concurrent.each(PLATFORMS)(
+    'the suggested reload makes a frozen app readable (--%s)',
+    async (platform) => {
+      const app = loaded();
+      const stub: StubDevServer = await startStubDevServerAsync({
+        projectRoot,
+        targets: [expoGoRuntimeTarget(platform)],
+        messagePeers: { 'socket#1': `role=${platform}` },
+        inspectorEvaluate: (expression) =>
+          stub.broadcasts() === 0 ? NO_ANSWER : app.evaluate(expression),
+      });
+      try {
+        const errors = ['runtime:errors', '--duration', '100ms', `--${platform}`];
+        const frozen = await runAsync(errors, stub.url);
+        const { suggestedCommand } = JSON.parse(frozen.stdout).error;
+        const reload = await runAsync(suggestedCommand.split(' ').slice(2), stub.url);
+        expect(reload.exitCode, reload.all).toBe(0);
+
+        const again = await runAsync(errors, stub.url);
+        expect(again.exitCode, again.all).toBe(0);
+      } finally {
+        await stub.close();
+      }
+    }
+  );
+
+  it.concurrent('runtime:eval waits for a busy app until --timeout', async () => {
+    const app = loaded();
+    let asked = 0;
+    const result = await runOnAsync(['runtime:eval', '1 + 1', '--timeout', '20s', '--ios'], {
+      targets: [expoGoRuntimeTarget('ios')],
+      inspectorEvaluate: (expression) => (++asked <= 3 ? NO_ANSWER : app.evaluate(expression)),
+    });
+
+    expect(result.exitCode, result.all).toBe(0);
+    expect(JSON.parse(result.stdout).value).toBe(2);
+  });
+
+  it.concurrent('runtime:eval says that an expression with no answer can still run', async () => {
+    const app = loaded();
+    const result = await runOnAsync(['runtime:eval', 'loop()', '--timeout', '300ms', '--ios'], {
+      targets: [expoGoRuntimeTarget('ios')],
+      inspectorEvaluate: (expression) =>
+        expression.includes('loop()') ? NO_ANSWER : app.evaluate(expression),
+    });
+
+    expect(result.exitCode, result.all).toBe(22);
+    const { error } = JSON.parse(result.stdout);
+    expect(error.code).toBe('APP_NOT_ANSWERING');
+    expect(error.message).toContain('can still run');
+  });
+
+  it.concurrent('smoke gives the same reason for its runtime phase', async () => {
+    const result = await runOnAsync(
+      ['smoke', '--no-reload', '--no-start', '--no-screenshot', '--window', '300ms', '--ios'],
+      { targets: [expoGoRuntimeTarget('ios')], inspectorEvaluate: () => NO_ANSWER }
+    );
+
+    expect(result.exitCode, result.all).toBe(22);
+    const { phases, coveredBy } = JSON.parse(result.stdout);
+    // An app that answers can name what covers it. This one is not read.
+    expect(coveredBy).toMatchObject({ kind: 'unknown', reason: 'this run did not read the app' });
+    expect(phases.find(({ id }: { id: string }) => id === 'runtime')).toMatchObject({
+      reason: expect.stringContaining('its JavaScript did not answer'),
+    });
+  });
+
+  // The dev server can list an app that was closed: nothing takes the debugger connection.
+  it.concurrent.each(NEEDS_AN_APP)(
+    '%s says that a closed app is not connected',
+    async (_n, argv) => {
+      const result = await runOnAsync([...argv, '--ios'], {
+        targets: [expoGoRuntimeTarget('ios')],
+        inspectorSocket: 'none',
+      });
+
+      expect(result.exitCode, result.all).toBe(22);
+      expect(JSON.parse(result.stdout).error).toMatchObject({
+        code: 'NO_APP_CONNECTED',
+        data: { debuggerTargets: 1 },
+      });
+    }
+  );
+
+  it.concurrent('runtime:eval does not wait --timeout for a closed app', async () => {
+    const startedAt = Date.now();
+    await runOnAsync(['runtime:eval', '1 + 1', '--timeout', '90s', '--ios'], {
+      targets: [expoGoRuntimeTarget('ios')],
+      inspectorSocket: 'none',
+    });
+
+    expect(Date.now() - startedAt).toBeLessThan(60_000);
+  });
+});
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
 describe('a dev server whose app reloads', () => {

@@ -73,20 +73,5 @@
         }
       }
     }
-  },
-  "statementCompileFailure": {
-    "$comment": "What Hermes answers when the wrapper holds a statement (`var __w3b = 41; __w3b + 1`). Not a SyntaxError, which is why the fallback matches this wording too.",
-    "id": 1,
-    "result": {
-      "result": { "type": "object", "subtype": "error" },
-      "exceptionDetails": {
-        "text": "Compiling JS failed: 2:25:invalid expression, sourceURL: ",
-        "exception": {
-          "type": "object",
-          "className": "Error",
-          "description": "Compiling JS failed: 2:25:invalid expression, sourceURL: "
-        }
-      }
-    }
   }
 }
