@@ -17,6 +17,8 @@ declare module '2g' {
      * @see llp/0005-runtime-loop-tools.rfc.md §Pointing an app at this dev server
      */
     'navigate:dev_launcher_opened': { url: string; exitCode: number };
+    /** An app was closed on an EAS session, to see whether a connected app leaves the list. */
+    'navigate:session_app': { appId: string; closed: boolean; left: number };
     /** The system dialog a cloud open raised, as it was read and as it was answered (S10). */
     'navigate:attach_alert': { found: boolean; accepted: boolean };
     'navigate:route_checked': {

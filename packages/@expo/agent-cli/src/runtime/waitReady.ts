@@ -28,6 +28,7 @@ import {
   type SkippedApp,
   type TargetSelection,
 } from './targetSelection';
+import { recordedSessionApps } from '../deviceBinding/sessionAppRecord';
 
 /** The body `GET /status` answers with once the bundler has finished. */
 export const PACKAGER_STATUS_READY = 'packager-status:running';
@@ -313,7 +314,8 @@ function listKey(targets: readonly Pick<CdpTarget, 'id'>[]): string {
  * so is an unknown answer of a tool or an Android app, at most once every
  * {@link INVENTORY_RETRY_MS}; the caller's inventory counts as the first read. A read that loses a
  * tool's answer keeps the facts that placed the last list, and leaves the list to be read again.
- * `deadline` is the end of the wait that reads.
+ * `deadline` is the end of the wait that reads. The recorded apps of EAS sessions are read on each
+ * poll, because an open can add one during the wait.
  */
 export function scopedListClassifier(
   targetSelection: TargetSelection,
@@ -345,6 +347,7 @@ export function scopedListClassifier(
         inventoryListKey = key;
       }
     }
+    deviceInventory = { ...deviceInventory, sessionApps: recordedSessionApps() };
     return classifyTargets(targets, targetSelection, deviceInventory);
   };
 }

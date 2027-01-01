@@ -1,7 +1,7 @@
 import type { CdpTarget } from '../cdpClient';
 import { resolveTargetSelectionAsync } from '../resolveTargetSelection';
 import { classifyTargets, scopeJson } from '../targetSelection';
-import { makeTargetSelection, makeDeviceInventory } from './targetSelectionFixtures';
+import { makeDeviceInventory, makeTarget, makeTargetSelection } from './targetSelectionFixtures';
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §Android — the EAS Simulator iOS session rule.
 // The target an EAS Simulator iOS session registers: the project's own app id, and the cloud
@@ -79,6 +79,28 @@ describe('classifyTargets on an EAS Simulator session', () => {
       otherPlatform: [],
       undetermined: [unclaimed],
     });
+  });
+});
+
+// @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
+describe('classifyTargets with a recorded app of an EAS session', () => {
+  const [recorded, other] = ['recorded', 'other'].map((id) =>
+    makeTarget({ id, deviceName: 'iPhone 17', reactNative: { logicalDeviceId: id } })
+  ) as [CdpTarget, CdpTarget];
+
+  it.each([
+    { scope: 'an unknown session', device: { backend: 'cloud', deviceId: null }, read: recorded },
+    { scope: 'another session', device: { backend: 'cloud', deviceId: 'sess-2' }, read: other },
+  ] as const)('reads one app and skips the other on $scope', ({ device, read }) => {
+    const classified = classifyTargets(
+      [recorded, other],
+      makeTargetSelection({ platform: { value: 'ios', by: 'flag' }, device }),
+      makeDeviceInventory({ sessionApps: [{ sessionId: 'sess-1', debuggerId: 'recorded' }] })
+    );
+    expect(classified.read).toEqual([read]);
+    expect(classified.skipped.map(({ target }) => target)).toEqual([
+      read === recorded ? other : recorded,
+    ]);
   });
 });
 

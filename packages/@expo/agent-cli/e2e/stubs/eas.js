@@ -78,6 +78,8 @@
 // - A start with `--open-url`, and an `open` verb of `simulator:exec`, write `stub-eas-app-opened`
 //   under the cwd, one line per open: the stub `expo` under STUB_EXPO_TARGETS_AFTER_EAS_OPEN lists
 //   its targets from then on
+// - A `close` verb writes `stub-expo-target-unlisted`, and an open removes it: the stub `expo` does
+//   not list the target STUB_EXPO_UNLIST_TARGET_ID in between
 // - STUB_SIM_START_EXIT / STUB_SIM_START_STDERR: a session that never became ready. Without
 //   `--json` the dotenv names the billed id, which the real command writes right after the create
 //   mutation (`commands/simulator/index.js` 276-281) and leaves after a failed wait; the session is
@@ -547,6 +549,7 @@ if (command === 'simulator' || command === 'simulator:start') {
 /** Say that an app was opened on the session: the stub `expo` lists its targets from then on. */
 function markAppOpened() {
   fs.appendFileSync(path.join(cwd, 'stub-eas-app-opened'), 'open\n');
+  fs.rmSync(path.join(cwd, 'stub-expo-target-unlisted'), { force: true });
 }
 
 /** Stop the session the argv or the dotenv names, the way `simulator:stop` does. */
@@ -609,6 +612,7 @@ if (command === 'simulator:exec') {
   // session 01a03d80, 2026-08-26]. It is the reason `wasRunning` is null on this backend, so the
   // stub has to say it rather than something more convenient.
   if (has('close')) {
+    fs.writeFileSync(path.join(cwd, 'stub-expo-target-unlisted'), '');
     printJson({ success: true, data: { session: 'default', message: 'Closed: default' } });
     process.exit(0);
   }

@@ -20,6 +20,7 @@
   "doctor-test.ts": 4309,
   "eas-preflight-test.ts": 1751,
   "eas-runner-test.ts": 6426,
+  "eas-session-app-test.ts": 30000,
   "eas-shim-test.ts": 3090,
   "error-envelope-test.ts": 1030,
   "feedback-interactive-test.ts": 3103,

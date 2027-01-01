@@ -3,10 +3,12 @@
 
 import { devicesDisabled, hostBindsPlatform } from '../deviceBinding';
 import { liveIosBindings } from '../deviceBinding/records';
+import { recordedSessionApps } from '../deviceBinding/sessionAppRecord';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { CdpTarget } from '../runtime/cdpClient';
 import {
   classifyTargets,
+  debuggerIdOf,
   readDeviceInventoryAsync,
   READ_EVERY_TARGET,
   skippedAppsOf,
@@ -21,7 +23,7 @@ export interface ConnectedAppOwners {
   localApps: string[];
   /** Device names of apps on a simulator another worktree bound. */
   otherWorktreeApps: string[];
-  /** How many apps run on this worktree's recorded EAS session: 0, or the one app left unplaced. */
+  /** How many apps run on this worktree's recorded EAS session: 0, or the one that its scope reads. */
   sessionApps: number;
   /** The apps no rule placed. */
   otherApps: number;
@@ -52,7 +54,8 @@ function scopeOf(inventory: DeviceInventory, bindings: readonly BindingSummary[]
  * Null when no app runs on a local simulator that is not this worktree's: nothing needs saying.
  *
  * A target is on this worktree's EAS session only when it is the one app the session's scope reads:
- * a physical device and another session's app look the same, so two or more stay unnamed.
+ * with no record, a physical device and another session's app look the same, so two or more stay
+ * unnamed.
  */
 export function classifyConnectedApps(
   liveTargets: readonly CdpTarget[],
@@ -73,7 +76,11 @@ export function classifyConnectedApps(
   // Another device, or another platform than the session's (an Android session beside a simulator).
   const notBoundHere = onBootedSimulator([
     ...skipped
-      .filter(({ classification }) => classification.group === 'other-device')
+      .filter(
+        ({ target, classification }) =>
+          classification.group === 'other-device' &&
+          !inventory.sessionApps.some((app) => app.debuggerId === debuggerIdOf(target))
+      )
       .map(({ target }) => target),
     ...otherPlatform.map(({ target }) => target),
   ]);
@@ -114,6 +121,7 @@ export async function readConnectedAppsAsync(
   const inventory = {
     ...(await readDeviceInventoryAsync(timeoutMs)),
     iosBindings: liveIosBindings(projectRoot),
+    sessionApps: recordedSessionApps(),
   };
   return classifyConnectedApps(liveTargets, inventory, await bindingRead.catch(() => []));
 }

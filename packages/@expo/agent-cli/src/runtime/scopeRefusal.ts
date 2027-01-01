@@ -149,32 +149,32 @@ export function appNotLoadedError({
 }
 
 /**
- * The failure for an EAS Simulator session with no platform flag whose app nothing places.
+ * The failure for an EAS session when apps are listed and none of them can be told to be its app.
  *
- * Two or more unclaimed apps leave no way to say which one is the session's, and a device tool that
- * gave no answer cannot show that an app is off this machine. The session's platform flag narrows
- * which tool has to answer.
+ * @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
  */
 function noSessionAppError(
   devServerUrl: string,
   unplaced: number,
-  skippedWhy: string
+  platform: NavigatePlatform | null,
+  scopeWhy: string
 ): CommandError {
   const apps = `${unplaced} app${unplaced === 1 ? '' : 's'}`;
+  const navigate = `${PROGRAM_PREFIX} navigate /${platform ? ` --${platform}` : ''} --eas`;
   const error = new CommandError(
     'NO_APP_CONNECTED',
     [
       `No app connected to the Expo dev server at ${devServerUrl} could be shown to be the EAS Simulator session's app.`,
-      `Why: its debugger target list names ${apps} that nothing on this machine places. One unclaimed app is the session's only when the local device tools answered and no other app is unclaimed.${skippedWhy}`,
-      `How: close the apps on this dev server that are not the session's, then run this command again. A platform flag ("--ios --eas" or "--android --eas") only chooses which device tool has to answer; it does not choose between two unclaimed apps.`,
+      `Why: ${apps} can be the session's, and the dev server does not say on which device an app runs. A device of this machine has the same name as the session's device, a local device tool gave no answer, or two apps are on devices that this machine does not know.${scopeWhy}`,
+      `How: open the app on the session with "${navigate}", then run this command again. That command closes the app on the session and opens it again, to learn which connected app is the session's.`,
     ].join('\n')
   );
-  error.suggestedCommand = `${PROGRAM_PREFIX} status --json`;
+  error.suggestedCommand = navigate;
   return withData(error, {
     devServerUrl,
     devServerReachable: true,
     debuggerTargets: unplaced,
-    platform: null,
+    platform,
   });
 }
 
@@ -203,8 +203,9 @@ export function emptyScopeError(
       ? ` This worktree is bound to ${describeSelectedDevice(targetSelection.device)}.`
       : '';
   const scopeWhy = `${skipped.length > 0 ? ` ${describeSkippedApps(skipped)}` : ''}${boundTo}`;
-  if (platform == null && classifiedTargets.undetermined.length > 0) {
-    return noSessionAppError(devServerUrl, classifiedTargets.undetermined.length, scopeWhy);
+  const unplaced = classifiedTargets.undetermined.length + skipped.length;
+  if (cloud && unplaced > 0) {
+    return noSessionAppError(devServerUrl, unplaced, platform ?? null, scopeWhy);
   }
   if (
     targetSelection.platform != null &&
@@ -217,7 +218,7 @@ export function emptyScopeError(
       scopeWhy
     );
   }
-  const navigate = `${PROGRAM_PREFIX} navigate / --${platform ?? hostPlatform()}${cloud ? ' --eas' : ''}`;
+  const navigate = `${PROGRAM_PREFIX} navigate / --${platform ?? hostPlatform()}`;
   const otherWorktreeOnly =
     skipped.length > 0 && skipped.every((app) => app.group === 'other-worktree');
   const error = new CommandError(
@@ -281,9 +282,7 @@ function noAppOnPlatformError(
       : [
           `No app connected to the Expo dev server at ${devServerUrl} could be shown to be running on ${platform}.`,
           `Why: its debugger target list names ${scoped.undetermined.length} app${scoped.undetermined.length === 1 ? '' : 's'}, and nothing in ${scoped.undetermined.length === 1 ? 'its target' : 'their targets'} says which platform ${scoped.undetermined.length === 1 ? 'it is' : 'they are'} on — the dev server does not label them, so this is read from the device name and the app id. A development build on a physical device can look like this.${scopeWhy}`,
-          cloud
-            ? `How: close the apps on this dev server that are not the EAS Simulator session's, then run this command again. --${platform} only chooses which device tool has to answer; it does not choose between two unclaimed apps.`
-            : `How: ${bound ? '' : `drop --${platform} to read the app that is connected, which is the honest command when only one is. Or `}connect the device where this machine's device tools can see it ("adb devices -l", "xcrun simctl list devices booted"), so its platform is recognised.`,
+          `How: ${bound ? '' : `drop --${platform} to read the app that is connected, which is the honest command when only one is. Or `}connect the device where this machine's device tools can see it ("adb devices -l", "xcrun simctl list devices booted"), so its platform is recognised.`,
         ].join('\n')
   );
   error.suggestedCommand =

@@ -8,8 +8,10 @@
 
 import type { BoundDevice } from '../deviceBinding/types';
 import { liveIosBindings, type LiveIosBinding } from '../deviceBinding/records';
+import { recordedSessionApps, type RecordedSessionApp } from '../deviceBinding/sessionAppRecord';
 import { SIMCTL_TIMEOUT_MS } from '../device/simulators';
 import type { NavigateDevice, NavigatePlatform } from '../navigate/device';
+import { isValidAppId } from './appId';
 import type { CdpTarget } from './cdpClient';
 import { onAndroidModel, platformOfTarget } from './targetPlatform';
 
@@ -21,19 +23,15 @@ import { onAndroidModel, platformOfTarget } from './targetPlatform';
 export type AndroidPlacement = 'bound' | 'other' | 'either' | 'app-silent' | 'adb-silent';
 
 /** One app on one device. A reload keeps it: the app gets a new target id, not a new device id. */
-export function androidAppKey({
-  id,
-  appId,
-  reactNative,
-}: Pick<CdpTarget, 'id' | 'appId' | 'reactNative'>): string {
-  return `${appId} ${reactNative?.logicalDeviceId ?? id}`;
+export function androidAppKey(target: Pick<CdpTarget, 'id' | 'appId' | 'reactNative'>): string {
+  return `${target.appId} ${debuggerIdOf(target) ?? target.id}`;
 }
 
 /** How long a read that decides alone asks a silent Android app again: it can load its bundle. */
 const BUSY_APP_MS = 10_000;
 const BUSY_APP_POLL_MS = 250;
 
-/** What this machine's device tools report. Facts only: no decision of this run is in here. */
+/** What this machine's device tools and records say. Facts only: no decision of this run is in here. */
 export interface DeviceInventory {
   /** Booted simulators of every runtime, as `xcrun simctl` reports them. */
   booted: { name: string; udid: string }[];
@@ -54,6 +52,8 @@ export interface DeviceInventory {
    * project root (a `navigate` wait) has no "this worktree", so it reads none.
    */
   iosBindings: LiveIosBinding[];
+  /** The apps that an open proved to be on an EAS session. */
+  sessionApps: RecordedSessionApp[];
 }
 
 /** Facts that know nothing, for a run that did not need to ask the device tools. */
@@ -63,6 +63,7 @@ export const EMPTY_DEVICE_INVENTORY: DeviceInventory = {
   androidDevices: null,
   androidPlacements: {},
   iosBindings: [],
+  sessionApps: [],
 };
 
 /** The device a run reads, independent of how it was resolved. */
@@ -282,12 +283,38 @@ function unprovenOffMachine(
   }
 }
 
+/**
+ * The id that the dev server knows a target's app and device by. It is a hash of the app id and an id
+ * that the device keeps, so it survives a restart of the app.
+ */
+export function debuggerIdOf(target: Pick<CdpTarget, 'reactNative'>): string | null {
+  return target.reactNative?.logicalDeviceId || null;
+}
+
+/** The EAS session that an open proved this target's app to be on, or null. */
+function recordedSessionOf(
+  target: Pick<CdpTarget, 'reactNative'>,
+  deviceInventory: DeviceInventory
+): string | null {
+  const debuggerId = debuggerIdOf(target);
+  return (
+    deviceInventory.sessionApps.find((app) => app.debuggerId === debuggerId)?.sessionId ?? null
+  );
+}
+
+function isOnSession(device: SelectedDevice, sessionId: string): boolean {
+  return device.backend === 'cloud' && (device.deviceId == null || device.deviceId === sessionId);
+}
+
+/** @param sessionAppListed the list holds an app that is proven to be on the scope's session. */
 function classifyTarget(
   target: CdpTarget,
   targetSelection: TargetSelection,
-  deviceInventory: DeviceInventory
+  deviceInventory: DeviceInventory,
+  sessionAppListed: boolean
 ): TargetClassification {
-  const projectRoots = otherWorktreesOf(target, deviceInventory);
+  const sessionId = recordedSessionOf(target, deviceInventory);
+  const projectRoots = sessionId == null ? otherWorktreesOf(target, deviceInventory) : null;
   if (projectRoots != null) {
     return { group: 'other-worktree', projectRoots };
   }
@@ -298,6 +325,11 @@ function classifyTarget(
     platform !== targetSelection.platform.value
   )
     return { group: 'other-platform', platform };
+  if (sessionId != null && targetSelection.device != null) {
+    return isOnSession(targetSelection.device, sessionId)
+      ? { group: 'read' }
+      : { group: 'other-device' };
+  }
   if (targetSelection.device?.backend === 'local-ios') {
     return target.deviceName === targetSelection.device.name
       ? { group: 'read' }
@@ -309,7 +341,9 @@ function classifyTarget(
   if (targetSelection.device?.backend === 'cloud') {
     // A cloud scope reads no target a local device tool claims. An app id says nothing about which
     // device runs it, so only an answered tool can show that no local device does.
-    if (claimedLocally(target, deviceInventory)) return { group: 'other-device' };
+    if (sessionAppListed || claimedLocally(target, deviceInventory)) {
+      return { group: 'other-device' };
+    }
     if (unprovenOffMachine(target, targetSelection, deviceInventory)) {
       return { group: 'undetermined' };
     }
@@ -369,7 +403,7 @@ export function androidModelTwins(
  *
  * One rule needs the whole list, so it lives here and not in `platformOfTarget`: on an EAS
  * Simulator session, with or without a platform flag, exactly one undetermined target is the
- * session's app. Its device name is the cloud simulator's model, which no local tool reports, and a
+ * session's app. Its device name is the cloud simulator's model, which no local tool reports here, and a
  * development build's app id is often the same on both platforms. The run named the session, or this
  * worktree bound it, so the one target nothing on this machine claims is its app, provided the
  * scope's device tools answered or this host cannot run them. A failed inspection cannot establish
@@ -377,6 +411,8 @@ export function androidModelTwins(
  * targets stay undetermined: nothing says which one is the session's. An Android
  * session needs no rule, because its device name shape places it. A target on another worktree's
  * simulator is skipped in every scope, so it never takes that slot.
+ *
+ * An app that an open proved to be on the session comes before these rules (`sessionAppRecord.ts`).
  */
 export function classifyTargets(
   targets: CdpTarget[],
@@ -389,8 +425,18 @@ export function classifyTargets(
     undetermined: [],
     skipped: [],
   };
+  const { device } = targetSelection;
+  const sessionAppListed = targets.some((target) => {
+    const sessionId = recordedSessionOf(target, deviceInventory);
+    return device != null && sessionId != null && isOnSession(device, sessionId);
+  });
   for (const target of targets) {
-    const classification = classifyTarget(target, targetSelection, deviceInventory);
+    const classification = classifyTarget(
+      target,
+      targetSelection,
+      deviceInventory,
+      sessionAppListed
+    );
     switch (classification.group) {
       case 'read':
         classifiedTargets.read.push(target);
@@ -425,6 +471,21 @@ export function classifyTargets(
     };
   }
   return classifiedTargets;
+}
+
+/**
+ * The apps that can be the EAS session's when the run reads none: a local device has the same name, a
+ * device tool gave no answer, or nothing places two apps. An open on the session can tell them apart (`navigate/sessionApp.ts`).
+ */
+export function possibleSessionApps({
+  read,
+  undetermined,
+  skipped,
+}: ClassifiedTargets): CdpTarget[] {
+  if (read.length > 0) return [];
+  return [...undetermined, ...skipped.map(({ target }) => target)].filter(
+    (target) => debuggerIdOf(target) != null && isValidAppId(target.appId)
+  );
 }
 
 /** Whether the device tools can change where these targets fall for this scope. */
@@ -464,6 +525,7 @@ export async function refreshDeviceInventoryAsync(
   const inventory = {
     ...(await readDeviceInventoryAsync(timeoutMs)),
     iosBindings: previous.iosBindings,
+    sessionApps: previous.sessionApps,
   };
   const twins = androidModelTwins(targetSelection, inventory);
   if (!twins) return inventory;
@@ -508,7 +570,7 @@ export async function deviceInventoryForSelectionAsync(
   { timeoutMs, needsApp = false }: { timeoutMs?: number; needsApp?: boolean } = {}
 ): Promise<DeviceInventory> {
   const iosBindings = projectRoot == null ? [] : liveIosBindings(projectRoot);
-  const start = { ...EMPTY_DEVICE_INVENTORY, iosBindings };
+  const start = { ...EMPTY_DEVICE_INVENTORY, iosBindings, sessionApps: recordedSessionApps() };
   const giveUpAt = Date.now() + (needsApp ? BUSY_APP_MS : 0);
   for (;;) {
     const read = await refreshDeviceInventoryAsync(targets, targetSelection, start, timeoutMs);

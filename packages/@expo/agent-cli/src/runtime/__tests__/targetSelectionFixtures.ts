@@ -12,6 +12,7 @@ export function makeDeviceInventory(overrides: Partial<DeviceInventory> = {}): D
     androidDevices: [],
     androidPlacements: {},
     iosBindings: [],
+    sessionApps: [],
     ...overrides,
   };
 }

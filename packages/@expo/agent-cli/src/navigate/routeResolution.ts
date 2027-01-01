@@ -226,7 +226,15 @@ export async function loadRouteFactsAsync(projectRoot: string, options: RouteUrl
   };
 }
 
-type RouteFacts = Awaited<ReturnType<typeof loadRouteFactsAsync>>;
+export type RouteFacts = Awaited<ReturnType<typeof loadRouteFactsAsync>>;
+
+/** Whether a device off this machine can load the app: the dev server has a tunnel or a public host. */
+export function isReachableOffMachine({ options, reach, devServer }: RouteFacts): boolean {
+  return (
+    currentTunnelHost(options, reach) != null ||
+    hostTypeOfDevServer(devServer.devServerUrl) === 'tunnel'
+  );
+}
 
 /** Finalize from project facts and only the targets the caller may read. No device or network I/O. */
 export function finalizeRouteUrl(

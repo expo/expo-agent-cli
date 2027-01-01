@@ -76,7 +76,8 @@ export interface NavigateOptions {
 
 /**
  * How long one open waits for the app to load. The slowest cold load in the live suite took 46.5 s.
- * With the second load, the two waits take 105 s. Agent shells stop a command at 120 s.
+ * With the second load, the two waits take 105 s. Agent shells stop a command at 120 s. On an EAS
+ * session, a learn step starts the waits again (llp/0005 §The app of an EAS session).
  */
 export const DEFAULT_ATTACH_TIMEOUT_MS = 75_000;
 
