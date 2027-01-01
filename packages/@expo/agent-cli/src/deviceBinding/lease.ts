@@ -53,8 +53,8 @@ function lastStateChange(udid: string): number {
 }
 
 /**
- * Only `dev` renews the lease, so a run that `start` or a person began is a use too. `simctl` has
- * the date when a run began, and no date when it ended.
+ * Nothing renews a lease that ended, so a run that `start` or a person began is a use too. `simctl`
+ * has the date when a run began, and no date when it ended.
  */
 export function isIdle(
   binding: Binding,

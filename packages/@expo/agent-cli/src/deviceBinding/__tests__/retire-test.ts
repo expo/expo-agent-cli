@@ -50,9 +50,12 @@ function stoppedAt(udid: string, date: Date) {
   fs.utimesSync(file, date, date);
 }
 
+/** A person boots the first simulator one second from now, and the next step is a minute later. */
 function bootByHand(tools: FakeTools) {
-  const lastBootedAt = new Date(tools.now().getTime() + 1000).toISOString();
+  const now = tools.now().getTime();
+  const lastBootedAt = new Date(now + 1000).toISOString();
   Object.assign(tools.simulators[0]!, { state: 'Booted', lastBootedAt });
+  tools.clock.now = new Date(now + 60_000);
 }
 
 beforeEach(() => {
@@ -141,14 +144,21 @@ it.each([
   }
 );
 
-it('keeps an idle simulator that a person boots while the CLI deletes another one', async () => {
+it.each([
+  ['reads the first list', 'list'],
+  ['deletes another one', 'delete'],
+])('keeps an idle simulator that a person boots while the CLI %s', async (_case, command) => {
   const tools = fakeTools({ simulators: [sim(), sim({ udid: 'IDLE' })] });
   writeBinding(slot(OTHER), bindingFor(OTHER, 'OLD', idle(tools, 8)));
   writeBinding(slot(THIRD), bindingFor(THIRD, 'IDLE', idle(tools, 8)));
   const { simctl } = tools;
+  let booted = false;
   tools.simctl = async (args, options) => {
     const result = await simctl(args, options);
-    if (args[0] === 'delete') bootByHand(tools);
+    if (args[0] === command && !booted) {
+      booted = true;
+      bootByHand(tools);
+    }
     return result;
   };
 
