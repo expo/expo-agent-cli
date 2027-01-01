@@ -329,7 +329,7 @@ function resolveRunTarget(argv: readonly string[], example: string): RunTarget |
     throw opposite(
       '--go and --dev-client name two different apps to run the project in, so this run has no target to plan for.',
       'Why: --go runs the project inside Expo Go, which needs no native build; --dev-client runs it inside a development build of this project, which needs one. A plan aims at one of them.',
-      'How: pass whichever you meant. Passing neither lets this command choose — Expo Go when it can run the project, a development build when it cannot.',
+      'How: pass whichever you meant. Passing neither lets this command choose — the plan says which app it picked and why, before anything runs.',
       `${PROGRAM_PREFIX} dev --${example} --plan --dev-client`
     );
   }

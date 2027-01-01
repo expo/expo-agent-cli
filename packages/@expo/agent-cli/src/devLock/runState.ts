@@ -13,6 +13,7 @@ export interface LockPort {
   source: ResolvedDevServerPort['source'];
   since: number;
   easPlatform: DevServerLockInfo['easPlatform'];
+  expoGo: boolean;
 }
 
 /** A state in which the run holds the lock; its phase is the one the lock answers. */

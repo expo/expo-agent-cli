@@ -20,7 +20,8 @@ vi.mock('@expo/config', () => ({
   getConfig: vi.fn(),
   getConfigFilePaths: () => ({ staticConfigPath: null, dynamicConfigPath: null }),
 }));
-vi.mock('../../devLock', () => ({
+vi.mock('../../devLock', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../devLock')>()),
   readDevServerLockAsync: vi.fn(async () => null),
   readLastLoggedDevServerPort: vi.fn(() => null),
 }));
@@ -276,7 +277,6 @@ describe(navigateAsync, () => {
       const report = JSON.parse(printed());
       expect(report.devServerUrl).toBe('http://127.0.0.1:8123');
       expect(report.devServerSource).toBe('flag');
-      expect(readDevServerLockAsync).not.toHaveBeenCalled();
     });
 
     // F26: the flag was the one dev-server source whose probe failure was not acted on, so a typo

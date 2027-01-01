@@ -494,7 +494,8 @@ function expoGoLine(expoGo: ExpoGoStatus): string {
     return chalk.green('compatible');
   }
   const reasons = pluralize(expoGo.reasonCount, 'reason', 'reasons');
-  return chalk.yellow(`not compatible (${expoGo.reasonCount} ${reasons})`);
+  const verdict = expoGo.ruledOut ? 'not compatible' : 'may not be compatible';
+  return chalk.yellow(`${verdict} (${expoGo.reasonCount} ${reasons})`);
 }
 
 /** Width of the platform column of the freshness block. */

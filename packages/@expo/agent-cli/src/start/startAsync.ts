@@ -1,5 +1,5 @@
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
-import { publishDevServerPortAsync, withRunLockAsync, type RunLock } from '../devLock';
+import { hasGoFlag, publishDevServerPortAsync, withRunLockAsync, type RunLock } from '../devLock';
 import type { ResolvedDevServerPort } from '../devLock/port';
 import type { DevServerLockInfo } from '../devLock/types';
 import { dependsOnDevClientSync, reportFollowUps } from '../followups';
@@ -41,12 +41,14 @@ export async function startAsync(projectRoot: string, options: StartOptions): Pr
   // anything printed after it scrolls away with the bundler output.
   //
   // This command runs no probe, by design, so which app the URL is for is decided the way
-  // `expo start` decides it: `--dev-client`, or the `expo-dev-client` dependency, means a
-  // development build; anything else means Expo Go.
+  // `expo start` decides it: by `--dev-client` or `--go`, and with neither by the `expo-dev-client`
+  // dependency.
   reportFollowUps(
     'start',
     await resolveStartFollowUpsAsync(projectRoot, options, {
-      expoGo: !options.expoArgs.includes('--dev-client') && !dependsOnDevClientSync(projectRoot),
+      expoGo:
+        hasGoFlag(options.expoArgs) ||
+        (!options.expoArgs.includes('--dev-client') && !dependsOnDevClientSync(projectRoot)),
       web: options.platform === 'web',
     })
   );

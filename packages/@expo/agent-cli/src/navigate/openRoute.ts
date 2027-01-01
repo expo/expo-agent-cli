@@ -11,6 +11,7 @@
 // So the composition lives here and both callers use it. `navigateAsync` is this function plus the
 // event, the follow-ups and the two output channels; `smoke` is this function inside a phase.
 
+import { readSessionTarget } from '../dev/sessionTarget';
 import { targetSelectionOf } from '../runtime/resolveTargetSelection';
 import {
   AGENT_DEVICE_SPEC,
@@ -308,7 +309,11 @@ export async function openRouteAsync(
     null,
     appId ?? null
   );
-  const resolved = finalizeRouteUrl(facts, reads.decisionTargets);
+  const resolved = finalizeRouteUrl(
+    facts,
+    reads.decisionTargets,
+    device.backend === 'cloud' ? readSessionTarget(projectRoot, device.platform) : undefined
+  );
   debugEvent('url_resolved', { url: resolved.url, resolution: resolved.resolution });
 
   // @ref src/device/cloudSimulator.ts §cloudNeedsTunnelError — refused before anything is opened.

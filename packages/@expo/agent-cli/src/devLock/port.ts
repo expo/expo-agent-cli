@@ -123,6 +123,23 @@ function portsInEventFile(file: string, since: number | undefined): number[] {
   return ports;
 }
 
+/** Whether the flags of an `expo start` ask for Expo Go. It refuses `--go` with `--dev-client`. */
+export function hasGoFlag(args: string[]): boolean {
+  return args.includes('--go') || args.includes('-g');
+}
+
+/** The port of a URL on this machine, or null for a remote URL or one that names no port. */
+export function localPortOf(url: string): number | null {
+  try {
+    const parsed = new URL(url);
+    return ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) && parsed.port
+      ? Number(parsed.port)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The `--port` (or `-p`) value of an `expo` invocation, or null when it names none.
  *

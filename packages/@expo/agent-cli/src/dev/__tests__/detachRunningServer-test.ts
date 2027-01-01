@@ -218,14 +218,23 @@ describe('a lock another run takes after the spawn', () => {
     );
   });
 
-  it('opens the EAS session on that server for dev --eas', async () => {
+  it('opens the EAS session on that server for dev --eas, and records the app', async () => {
     spawnChild(childRefusal(), 20);
+    vi.mocked(reopenEasAsync).mockResolvedValue({
+      app: 'dev-build',
+      sessionId: 'sess-1',
+      staleTargetIds: [],
+    });
 
     const result = run(['--eas']);
     await vi.runAllTimersAsync();
 
     await result;
     expect(reopenEasAsync).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fs.readFileSync(lastRequestFile, 'utf8'))).toMatchObject({
+      deviceBackend: 'eas',
+      easApp: 'dev-build',
+    });
   });
 });
 

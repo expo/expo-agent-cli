@@ -8,8 +8,10 @@
 
 import net from 'net';
 
+import type { RunTarget } from '../settings/types';
 import { lockAddressFor } from './address';
 import { debugEvent } from './events';
+import { localPortOf } from './port';
 import type { DevBuildStep, DevServerLockInfo } from './types';
 
 /**
@@ -75,6 +77,19 @@ export async function readDevServerLockAsync(
     debugEvent('dev_lock_unreadable', { address });
   }
   return namedHolder(probe);
+}
+
+/** Whether `lock` names the dev server at `url`, and that dev server started with `--go`. */
+export function lockServesExpoGo(lock: DevServerLockInfo | null, url: string): boolean {
+  return lock?.expoGo === true && lock.port === localPortOf(url);
+}
+
+/**
+ * The app that the dev server of `lock` is for, as `expo start` decides it: by the flag, then by the
+ * `expo-dev-client` dependency. Null when neither names one.
+ */
+export function servedTarget(lock: DevServerLockInfo, usesDevClient: boolean): RunTarget | null {
+  return lock.expoGo ? 'expo-go' : usesDevClient ? 'dev-build' : null;
 }
 
 /**
@@ -156,9 +171,9 @@ export async function probeDevServerLockAsync(
 /**
  * Parse one lock line into the info it names, or null.
  *
- * Every field but `portReported`, `easPlatform`, `localOpenPlatform`, `easOpenFinished`, `step` and `phase`
- * is required. A partial answer is treated as no answer, because the point of the lock is that what
- * a reader gets is complete and current — half of it is neither.
+ * Every field but `portReported`, `easPlatform`, `localOpenPlatform`, `easOpenFinished`, `expoGo`,
+ * `step` and `phase` is required. A partial answer is treated as no answer, because the point of
+ * the lock is that what a reader gets is complete and current — half of it is neither.
  */
 function parseLockLine(answer: string): DevServerLockInfo | null {
   const line = answer.split('\n', 1)[0]?.trim();
@@ -186,6 +201,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     easPlatform,
     localOpenPlatform,
     easOpenFinished,
+    expoGo,
     sharedBuildWaiting,
     phase,
     step,
@@ -202,7 +218,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
   }
   const currentStep = parseBuildStep(step);
   // Optional on the wire: a lock held by an older CLI names no reported port, no EAS platform, no
-  // finished open and no phase, and an older CLI took its lock only while it served.
+  // finished open, no Expo Go and no phase, and an older CLI took its lock only while it served.
   return {
     url,
     port,
@@ -214,6 +230,7 @@ function parseLockLine(answer: string): DevServerLockInfo | null {
     localOpenPlatform:
       localOpenPlatform === 'ios' || localOpenPlatform === 'android' ? localOpenPlatform : null,
     easOpenFinished: easOpenFinished === true,
+    expoGo: expoGo === true,
     phase: phase === 'building' || phase === 'finishing' ? phase : 'serving',
     ...(phase === 'building' && currentStep ? { step: currentStep } : {}),
     ...(phase === 'building' && sharedBuildWaiting === true ? { sharedBuildWaiting } : {}),

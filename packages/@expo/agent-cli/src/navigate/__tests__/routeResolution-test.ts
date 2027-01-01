@@ -4,7 +4,10 @@
 // caller's own or a finding of the run holding them. Everything else in `routeResolution.ts` needs a
 // dev server and a project; this does not, and it is the branch that was wrong.
 
-import { currentTunnelHost, isCallerNamedDevServer } from '../routeResolution';
+import { vol } from 'memfs';
+
+import { readProjectSchemeConfig } from '../deepLink';
+import { currentTunnelHost, finalizeRouteUrl, isCallerNamedDevServer } from '../routeResolution';
 
 describe(isCallerNamedDevServer, () => {
   it(`should treat a URL with no source as the caller's, which is the safe reading`, () => {
@@ -57,5 +60,38 @@ describe(currentTunnelHost, () => {
 
   it('returns null for a log that is not a current tunnel', () => {
     expect(currentTunnelHost({}, { ...logReach, running: false })).toBeNull();
+  });
+});
+
+describe(finalizeRouteUrl, () => {
+  afterEach(() => vol.reset());
+
+  // `dev --eas` opens a development build on the tunnel of a server that started with `--go`.
+  it.each([
+    [undefined, 'expo-go'],
+    [true, 'expo-go'],
+    [false, 'dev-build'],
+  ])(`builds the link for the app that the caller opens: Expo Go %s`, (opensExpoGo, target) => {
+    vol.fromJSON({ '/project/app.json': '{"expo":{"scheme":"demoapp"}}' });
+    const { connect } = finalizeRouteUrl(
+      {
+        options: {
+          route: '/',
+          devServerUrl: null,
+          tunnelHost: 'a.tunnel.example',
+          routeCheck: false,
+          opensExpoGo,
+        },
+        devServer: { devServerUrl: 'http://127.0.0.1:8081', reachable: true, source: 'default' },
+        config: readProjectSchemeConfig('/project'),
+        nativeDirs: { ios: true, android: true },
+        expoGo: { compatible: true, reasons: [] },
+        usesDevClient: true,
+        servesExpoGo: true,
+      } as any,
+      []
+    );
+
+    expect(connect.map((entry) => entry.target)).toEqual([target]);
   });
 });

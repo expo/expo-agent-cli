@@ -1,3 +1,4 @@
+import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import * as network from '../../followups/network';
 import type { DevServerProbe } from '../../runtime/devServer';
 import {
@@ -16,6 +17,7 @@ import {
 import type { DevServerStatus, FreshnessStatus, LocalDeviceStatus, PlatformBuild } from '../types';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 import { createProjectState } from '../../project/__tests__/projectStateFixture';
+import type { ProjectState } from '../../project/types';
 
 const projectRoot = '/project';
 
@@ -67,7 +69,11 @@ describe(buildProjectStatus, () => {
 
 describe(buildExpoGoStatus, () => {
   it(`should report a compatible project without reasons`, () => {
-    expect(buildExpoGoStatus(createProjectState())).toEqual({ compatible: true, reasonCount: 0 });
+    expect(buildExpoGoStatus(createProjectState())).toEqual({
+      compatible: true,
+      ruledOut: false,
+      reasonCount: 0,
+    });
   });
 
   it(`should count the reasons a project cannot run in Expo Go`, () => {
@@ -82,7 +88,18 @@ describe(buildExpoGoStatus, () => {
     });
 
     // The count is the summary; the reasons themselves ride along in the report's `probe`.
-    expect(buildExpoGoStatus(state)).toEqual({ compatible: false, reasonCount: 2 });
+    expect(buildExpoGoStatus(state)).toEqual({
+      compatible: false,
+      ruledOut: true,
+      reasonCount: 2,
+    });
+
+    const bare = createProjectState({ nativeDirs: { ios: true, android: false } });
+    expect(buildExpoGoStatus(bare)).toEqual({
+      compatible: false,
+      ruledOut: false,
+      reasonCount: 1,
+    });
   });
 });
 
@@ -694,17 +711,24 @@ describe(buildNextActionStatus, () => {
         reason: 'no booted iOS simulator was found',
       };
 
+      /** The `next` of a report whose links are filled in, as `statusAsync` does it. */
+      const nextWithoutDevice = (
+        state: ProjectState,
+        devServer: DevServerStatus,
+        scheme: string | null = null
+      ) => {
+        applyOpenUrls(devServer, state, scheme, null);
+        return buildNextActionStatus(state, {}, 'ios', devServer, absent);
+      };
+
       // `clearMocks` empties the calls but keeps the implementation, and this host's real LAN
       // address must not leak into the next test.
       afterEach(() => vi.restoreAllMocks());
 
       it(`names the tunnel URL instead of a command that needs a device`, () => {
-        const next = buildNextActionStatus(
+        const next = nextWithoutDevice(
           createProjectState(),
-          {},
-          'ios',
-          devServerStatus({ hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' }),
-          absent
+          devServerStatus({ hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' })
         );
 
         expect(next.command).toBe('exp://abc.boltexpo.dev');
@@ -715,13 +739,7 @@ describe(buildNextActionStatus, () => {
       it(`names this host's LAN URL when the run has no tunnel`, () => {
         vi.spyOn(network, 'resolveLanHost').mockReturnValue('192.168.1.233');
 
-        const next = buildNextActionStatus(
-          createProjectState(),
-          {},
-          'ios',
-          devServerStatus(),
-          absent
-        );
+        const next = nextWithoutDevice(createProjectState(), devServerStatus());
 
         expect(next.command).toBe('exp://192.168.1.233:8099');
         expect(next.why).toContain('local network');
@@ -732,13 +750,7 @@ describe(buildNextActionStatus, () => {
       it(`falls back to the mode that resolves a URL without a device`, () => {
         vi.spyOn(network, 'resolveLanHost').mockReturnValue(null);
 
-        const next = buildNextActionStatus(
-          createProjectState(),
-          {},
-          'ios',
-          devServerStatus(),
-          absent
-        );
+        const next = nextWithoutDevice(createProjectState(), devServerStatus());
 
         expect(next.command).toBe('npx @expo/agent-cli navigate / --print-url');
       });
@@ -747,12 +759,9 @@ describe(buildNextActionStatus, () => {
       // `exp://` is the Expo Go form only. A development build opens its own scheme, and the URL
       // that points it at a dev server is the dev launcher's own shape.
       it(`names the app's own scheme for a development build`, () => {
-        const next = buildNextActionStatus(
+        const next = nextWithoutDevice(
           createProjectState({ usesDevClient: true }),
-          {},
-          'ios',
           devServerStatus({ hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' }),
-          absent,
           'myapp'
         );
 
@@ -764,13 +773,9 @@ describe(buildNextActionStatus, () => {
       // development-build URL this report can name, and the command that can be given `--scheme` is
       // the honest answer.
       it(`hands a development build with no readable scheme to the print-url command`, () => {
-        const next = buildNextActionStatus(
+        const next = nextWithoutDevice(
           createProjectState({ usesDevClient: true }),
-          {},
-          'ios',
-          devServerStatus({ hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' }),
-          absent,
-          null
+          devServerStatus({ hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' })
         );
 
         expect(next.command).toBe('npx @expo/agent-cli navigate / --print-url');
@@ -778,12 +783,9 @@ describe(buildNextActionStatus, () => {
 
       // Two applications could be meant, and one line cannot carry a labelled pair.
       it(`names the command that prints both when nothing established which app is running`, () => {
-        const next = buildNextActionStatus(
+        const next = nextWithoutDevice(
           createProjectState({ nativeDirs: { ios: true, android: false } }),
-          {},
-          'ios',
           devServerStatus({ hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' }),
-          absent,
           'myapp'
         );
 
@@ -954,7 +956,6 @@ describe('buildNextActionStatus with a cloud session on record', () => {
         platform,
         devServer,
         absentDevice,
-        null,
         platform
       );
 
@@ -964,15 +965,7 @@ describe('buildNextActionStatus with a cloud session on record', () => {
   );
 
   it(`falls back to the URL to open elsewhere when there is no session`, () => {
-    const next = buildNextActionStatus(
-      state,
-      {} as never,
-      'ios',
-      devServer,
-      absentDevice,
-      null,
-      null
-    );
+    const next = buildNextActionStatus(state, {} as never, 'ios', devServer, absentDevice, null);
 
     expect(next.command).not.toContain('--eas');
   });
@@ -983,15 +976,7 @@ describe('buildNextActionStatus with a cloud session on record', () => {
   it(`keeps the gate on the cloud when the app that is connected is there`, () => {
     const withApp = { ...(devServer as object), appsConnected: 1 } as never;
 
-    const next = buildNextActionStatus(
-      state,
-      {} as never,
-      'ios',
-      withApp,
-      absentDevice,
-      null,
-      'ios'
-    );
+    const next = buildNextActionStatus(state, {} as never, 'ios', withApp, absentDevice, 'ios');
 
     expect(next.command).toBe('npx @expo/agent-cli smoke --ios --eas');
     expect(next.why).toContain('EAS Simulator session');
@@ -1010,7 +995,6 @@ describe('buildNextActionStatus with a cloud session on record', () => {
       'android',
       withApp,
       absentDevice,
-      null,
       'android'
     );
 
@@ -1034,7 +1018,6 @@ describe('buildNextActionStatus with a cloud session on record', () => {
         'ios',
         { ...(devServer as object), appsConnected } as never,
         absentDevice,
-        null,
         'android'
       );
 
@@ -1052,15 +1035,7 @@ describe('buildNextActionStatus with a cloud session on record', () => {
       reason: null,
     } as never;
 
-    const next = buildNextActionStatus(
-      state,
-      {} as never,
-      'ios',
-      withApp,
-      presentDevice,
-      null,
-      'ios'
-    );
+    const next = buildNextActionStatus(state, {} as never, 'ios', withApp, presentDevice, 'ios');
 
     expect(next.command).toBe('npx @expo/agent-cli smoke --ios');
   });
@@ -1076,15 +1051,7 @@ describe('buildNextActionStatus with a cloud session on record', () => {
       reason: 'no platform tool answered',
     } as never;
 
-    const next = buildNextActionStatus(
-      state,
-      {} as never,
-      'ios',
-      devServer,
-      unknownDevice,
-      null,
-      'ios'
-    );
+    const next = buildNextActionStatus(state, {} as never, 'ios', devServer, unknownDevice, 'ios');
 
     expect(next.command).toBe('npx @expo/agent-cli navigate / --ios --eas');
     expect(next.why).toContain('could not answer');
@@ -1101,15 +1068,7 @@ describe('buildNextActionStatus with a cloud session on record', () => {
       reason: 'no platform tool answered',
     } as never;
 
-    const next = buildNextActionStatus(
-      state,
-      {} as never,
-      'ios',
-      devServer,
-      unknownDevice,
-      null,
-      null
-    );
+    const next = buildNextActionStatus(state, {} as never, 'ios', devServer, unknownDevice, null);
 
     expect(next.command).toBe('npx @expo/agent-cli navigate /');
   });
@@ -1134,7 +1093,7 @@ describe(applyOpenUrls, () => {
   it(`builds the encoded launcher URL of a development build over the tunnel`, () => {
     const devServer = { ...tunnelled };
 
-    applyOpenUrls(devServer, createProjectState({ usesDevClient: true }), 'exp+sampleapp');
+    applyOpenUrls(devServer, createProjectState({ usesDevClient: true }), 'exp+sampleapp', null);
 
     expect(devServer.openUrls).toEqual([
       {
@@ -1149,12 +1108,13 @@ describe(applyOpenUrls, () => {
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
   it.each([
-    { usesDevClient: true, targets: ['dev-build'] },
-    { usesDevClient: null, targets: [] },
-    { usesDevClient: false, targets: [] },
+    { usesDevClient: true, go: false, targets: ['dev-build'] },
+    { usesDevClient: null, go: false, targets: [] },
+    { usesDevClient: false, go: false, targets: [] },
+    { usesDevClient: null, go: true, targets: ['expo-go'] },
   ])(
-    `links $targets with dev client $usesDevClient while a package is missing`,
-    ({ usesDevClient, targets }) => {
+    `links $targets with dev client $usesDevClient and --go $go while a package is missing`,
+    ({ usesDevClient, go, targets }) => {
       const devServer = { ...tunnelled };
       const missing = {
         ...createProjectState(),
@@ -1165,7 +1125,7 @@ describe(applyOpenUrls, () => {
         versionMismatches: null,
       };
 
-      applyOpenUrls(devServer, missing, 'exp+sampleapp');
+      applyOpenUrls(devServer, missing, 'exp+sampleapp', lockInfo({ port: 8081, expoGo: go }));
 
       expect(devServer.openUrls.map((link) => link.target)).toEqual(targets);
     }
@@ -1176,15 +1136,31 @@ describe(applyOpenUrls, () => {
   it(`builds no link for a tunnel nobody confirmed`, () => {
     const devServer = { ...tunnelled, tunnelUrl: null };
 
-    applyOpenUrls(devServer, createProjectState({ usesDevClient: true }), 'exp+sampleapp');
+    applyOpenUrls(devServer, createProjectState({ usesDevClient: true }), 'exp+sampleapp', null);
 
     expect(devServer.openUrls).toEqual([]);
+  });
+
+  it(`builds the Expo Go link only for the server that the lock says started with --go`, () => {
+    const targetsFor = (port: number) => {
+      const devServer = { ...tunnelled };
+      applyOpenUrls(
+        devServer,
+        createProjectState({ usesDevClient: true }),
+        'exp+sampleapp',
+        lockInfo({ port, expoGo: true })
+      );
+      return devServer.openUrls.map((entry) => entry.target);
+    };
+
+    expect(targetsFor(8081)).toEqual(['expo-go']);
+    expect(targetsFor(8082)).toEqual(['dev-build']);
   });
 
   it(`leaves a dev server that is not running alone`, () => {
     const devServer = { ...tunnelled, running: false };
 
-    applyOpenUrls(devServer, createProjectState(), 'exp+app');
+    applyOpenUrls(devServer, createProjectState(), 'exp+app', null);
 
     expect(devServer.openUrls).toEqual([]);
   });

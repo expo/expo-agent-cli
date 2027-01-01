@@ -113,7 +113,6 @@ const defaults: Facts = {
   devServerUrl: 'http://127.0.0.1:8081',
   devServer: stopped,
   device: null,
-  devBuildScheme: null,
   bindings: [],
   ownLock: null,
   request: null,
@@ -403,7 +402,12 @@ describe(chooseNextAction, () => {
       name: 'keeps a URL as it is, and names the install in the reason',
       facts: {
         state: createProjectState({ versionMismatches: mismatches }),
-        devServer: { ...noApp, hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' },
+        devServer: {
+          ...noApp,
+          hostType: 'tunnel',
+          tunnelUrl: 'http://abc.boltexpo.dev',
+          openUrls: [{ target: 'expo-go', label: 'Expo Go', url: 'exp://abc.boltexpo.dev' }],
+        },
         device: { ...bootedIos, state: 'absent', deviceId: null, name: null, devices: [] },
         bindings: null,
       },

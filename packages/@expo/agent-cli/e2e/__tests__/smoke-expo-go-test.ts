@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { setupFixtureAsync } from '../utils';
+import { installStubPackageAsync, setupFixtureAsync } from '../utils';
 import { simulatorDeviceDir } from '../../src/device/installedApps';
 import {
   bindingFixture,
@@ -76,13 +76,20 @@ describe.concurrent('@expo/agent-cli smoke', () => {
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Android
   describe('the Expo Go on an Android device', () => {
-    it('replaces an Expo Go built from another SDK, and says what it replaced', async () => {
+    it.each([
+      ['a project without expo-dev-client', false],
+      ['a project with expo-dev-client that dev --go serves', true],
+    ])('replaces an Expo Go built from another SDK for %s', async (_name, usesDevClient) => {
       const projectRoot = await setupFixtureAsync('go-app');
+      if (usesDevClient) await installStubPackageAsync(projectRoot, 'expo-dev-client', '6.0.0');
       // The fixture is on SDK 57, so 54.0.8 is another release line.
       const adb = await installStubAdbAsync(projectRoot, '54.0.8');
       const readNpx = await installStubNpxAsync(projectRoot);
 
-      const { report } = await runSmokeAsync(projectRoot, ANDROID_ARGS, { env: adb.env });
+      const { report } = await runSmokeAsync(projectRoot, ANDROID_ARGS, {
+        env: adb.env,
+        lock: { expoGo: usesDevClient },
+      });
 
       expect(adb.read().some((argv) => argv.includes('dumpsys'))).toBe(true);
       expect(readNpx().some((argv) => argv.includes('download') && argv.includes('android'))).toBe(

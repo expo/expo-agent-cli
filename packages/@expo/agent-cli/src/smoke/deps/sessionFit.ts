@@ -13,7 +13,7 @@ export async function sessionAppMismatchAsync(
 ): Promise<SmokeAppFit | null> {
   const { projectRoot, options } = ctx;
   const { platform } = options;
-  const target = (await ctx.targetAsync()).installWithKind;
+  const target = (await ctx.targetAsync(true)).installWithKind;
   const expoGo = target == null ? null : target === 'expo-go';
   const sessionId = await staleLiveSessionIdAsync(projectRoot, { platform, expoGo });
   if (sessionId == null || (readId != null && readId !== sessionId)) return null;

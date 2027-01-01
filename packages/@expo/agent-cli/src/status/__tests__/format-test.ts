@@ -38,7 +38,7 @@ function mockReport(overrides: Partial<StatusReport> = {}): StatusReport {
       usesDevClient: false,
       hasWeb: true,
     },
-    expoGo: { compatible: true, reasonCount: 0 },
+    expoGo: { compatible: true, ruledOut: false, reasonCount: 0 },
     freshness: {
       comparison: {
         kind: 'last-build' as const,
@@ -220,12 +220,15 @@ describe(formatStatusReport, () => {
   it(`should print the Expo Go verdict with the number of reasons`, () => {
     expect(line(mockReport(), 'expo go')).toContain('compatible');
 
-    const report = mockReport({ expoGo: { compatible: false, reasonCount: 2 } });
+    const report = mockReport({ expoGo: { compatible: false, ruledOut: true, reasonCount: 2 } });
     expect(line(report, 'expo go')).toContain('not compatible (2 reasons)');
+
+    const unsure = mockReport({ expoGo: { compatible: false, ruledOut: false, reasonCount: 1 } });
+    expect(line(unsure, 'expo go')).toContain('may not be compatible (1 reason)');
   });
 
   it(`should print a single Expo Go reason in the singular`, () => {
-    const report = mockReport({ expoGo: { compatible: false, reasonCount: 1 } });
+    const report = mockReport({ expoGo: { compatible: false, ruledOut: true, reasonCount: 1 } });
 
     expect(line(report, 'expo go')).toContain('(1 reason)');
   });

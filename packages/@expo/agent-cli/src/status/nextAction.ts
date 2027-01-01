@@ -3,6 +3,7 @@
 // that gets this worktree a device. Pure: `statusAsync` reads the facts, and this decides.
 
 import type { DevServerLockInfo } from '../devLock';
+import { localPortOf } from '../devLock/port';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
 import { RUN_PHASE } from '../dev/runPhase';
@@ -129,7 +130,6 @@ export interface NextActionFacts {
   recoveryPort: number | null;
   devServer: DevServerStatus | null;
   device: LocalDeviceStatus | null;
-  devBuildScheme: string | null;
   /** Null when the binding registry could not be read. */
   bindings: BindingSummary[] | null;
   /** This project's dev-server lock, in any phase. */
@@ -151,7 +151,6 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     recoveryPort,
     devServer,
     device,
-    devBuildScheme,
     bindings,
     ownLock,
     request,
@@ -171,10 +170,6 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     platform,
     devServer,
     device,
-    // The scheme a development build of this project registers, read the same way the deep link
-    // reads it: `exp://` is the Expo Go form only, and a development build's connect URL takes
-    // the app's own scheme (`src/navigate/connectUrl.ts`).
-    devBuildScheme,
     cloudPlatform,
     // @ref llp/0015-backend-selection-and-config.rfc.md §What `status` reports
     // The plan `@expo/agent-cli dev` would make *here* — the developer's config, this host and the
@@ -183,16 +178,7 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     // "expo run:ios" on a Linux box would be the report disagreeing with the command.
     recoveryPlan
   );
-  const devNext = buildNextActionStatus(
-    state,
-    record,
-    platform,
-    null,
-    device,
-    devBuildScheme,
-    null,
-    recoveryPlan
-  );
+  const devNext = buildNextActionStatus(state, record, platform, null, device, null, recoveryPlan);
   const noRun =
     unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
@@ -400,16 +386,4 @@ function devRerun(
     device: backend === 'eas' ? undefined : request?.device,
   });
   return { backend, devArgs, devCommand };
-}
-
-/** A remote URL's port is not a request to start a local Metro on that port. */
-function localPortOf(url: string): number | null {
-  try {
-    const parsed = new URL(url);
-    return ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) && parsed.port
-      ? Number(parsed.port)
-      : null;
-  } catch {
-    return null;
-  }
 }

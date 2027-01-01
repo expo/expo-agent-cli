@@ -107,6 +107,31 @@ describe(publishDevServerPortAsync, () => {
     running = false;
   });
 
+  it.each([
+    [['start', '--go'], true],
+    [['start', '-g'], true],
+    [['start', '--dev-client'], false],
+  ])(`says whether the dev server started with --go: %j`, async (args, expoGo) => {
+    const projectRoot = makeTempProject();
+    let running = true;
+    const lock = publishDevServerPortAsync(projectRoot, [...args, '--port', '8303'], {
+      lock: runLockFor(projectRoot),
+      phase: 'serving',
+      since: Date.now(),
+      isRunning: () => running,
+      intervalMs: 10,
+    });
+
+    const answer = await eventuallyAsync(
+      () => readDevServerLockAsync(projectRoot),
+      (info) => info != null
+    );
+    running = false;
+    await lock;
+
+    expect(answer).toMatchObject({ port: 8303, expoGo });
+  });
+
   // A named port is published at the spawn, so nothing waits on the watch: it follows the dev
   // server for as long as it runs, and a report after an `expo run:*` build still counts.
   it(`follows a report that comes after the watch's timeout when the arguments name a port`, async () => {
@@ -273,6 +298,7 @@ describe(publishDevServerPortAsync, () => {
       source: 'arg',
       since: 0,
       easPlatform: null,
+      expoGo: false,
     });
     const since = Date.now();
     let running = true;

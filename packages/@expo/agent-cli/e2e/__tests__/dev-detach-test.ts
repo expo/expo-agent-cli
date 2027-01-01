@@ -23,6 +23,7 @@ import {
   holdDevLockAsync,
   killAsync,
   installStubFingerprintAsync,
+  installStubPackageAsync,
   readDevLockAsync,
   readEvents,
   readStubExpoInvocations,
@@ -163,6 +164,43 @@ describe('@expo/agent-cli dev --detach', () => {
       }
     }
   );
+
+  // @ref llp/0015-backend-selection-and-config.rfc.md §The run target
+  it('serves Expo Go with --go in a bare project with expo-dev-client, and later links open Expo Go', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    await installStubPackageAsync(projectRoot, 'expo-dev-client', '6.0.0');
+    await fs.promises.mkdir(path.join(projectRoot, 'ios'));
+    await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
+    const port = await freePortAsync();
+    const env = servingEnv(projectRoot);
+    const runAsync = async (args: string[]) => {
+      const result = await executeAgentCliAsync(projectRoot, [...args, '--json'], {
+        env,
+        reject: false,
+      });
+      expect(result.exitCode, result.all).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    try {
+      await runAsync(['dev', '--ios', '--go', '--port', String(port), '--detach', '--wait-ready']);
+      expect(readStubExpoInvocations(projectRoot).map(({ args }) => args)).toEqual([
+        ['start', '--go', '--port', String(port)],
+      ]);
+
+      expect(await runAsync(['navigate', '/', '--print-url'])).toMatchObject({
+        url: expect.stringMatching(/^exp:/),
+        connect: [{ target: 'expo-go' }],
+      });
+      expect((await runAsync(['status'])).devServer.openUrls).toMatchObject([
+        { target: 'expo-go' },
+      ]);
+      expect((await runAsync(['dev:stop'])).followups).toContainEqual(
+        expect.objectContaining({ id: 'dev', command: expect.stringMatching(/ --go$/) })
+      );
+    } finally {
+      await cleanUpDetachedAsync(projectRoot);
+    }
+  });
 
   it.each(['foreign', 'hanging'] as const)(
     'refuses a repeat at once beside a %s status endpoint',
@@ -901,9 +939,11 @@ describe('@expo/agent-cli dev --detach', () => {
   );
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
-  // The fixture has no recorded build, so its plan builds.
-  it('names dev:stop and then dev, not smoke, when the plan must build beside the server', async () => {
-    const projectRoot = await setupFixtureAsync('dev-client-app');
+  // The project has no recorded build, so its plan builds. With `--go` it builds nothing, and the
+  // running server is for a development build.
+  it('names dev:stop and then dev, not smoke, when the plan builds or opens the other app beside the server', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    await installStubPackageAsync(projectRoot, 'expo-dev-client', '6.0.0');
     const port = await freePortAsync();
     const env = stubExpoEnv(projectRoot);
     const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
@@ -912,11 +952,15 @@ describe('@expo/agent-cli dev --detach', () => {
 
     try {
       expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
-      for (const platform of ['ios', 'android']) {
+      for (const [flags, rebuild, step] of [
+        // `--local`: a host that cannot build would take the EAS route, which no next step names.
+        ['--ios --local', 'likely', 'run:ios'],
+        ['--android --local', 'likely', 'run:android'],
+        ['--ios --go', 'other-app', '--go'],
+      ] as const) {
         const refused = await executeAgentCliAsync(
           projectRoot,
-          // `--local`: a host that cannot build would take the EAS route, which no next step names.
-          ['dev', `--${platform}`, '--local', '--json'],
+          ['dev', ...flags.split(' '), '--json'],
           { env, reject: false }
         );
 
@@ -924,20 +968,20 @@ describe('@expo/agent-cli dev --detach', () => {
         const { error } = JSON.parse(refused.stdout);
         expect(error).toMatchObject({
           code: 'DEV_SERVER_RUNNING',
-          data: { port, phase: 'serving', rebuild: 'likely' },
-          suggestedCommand: `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --${platform} --local --json --detach --wait-ready`,
+          data: { port, phase: 'serving', rebuild },
+          suggestedCommand: `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev ${flags} --json --detach --wait-ready`,
         });
         expect(error.message).not.toContain('smoke --');
 
         const planned = await executeAgentCliAsync(
           projectRoot,
-          ['dev', `--${platform}`, '--local', '--json', '--plan'],
+          ['dev', ...flags.split(' '), '--json', '--plan'],
           { env }
         );
         expect(planned.exitCode, planned.stderr).toBe(0);
         const plan = JSON.parse(planned.stdout);
         expect(plan.steps).toContainEqual(
-          expect.objectContaining({ argv: expect.arrayContaining(['expo', `run:${platform}`]) })
+          expect.objectContaining({ argv: expect.arrayContaining(['expo', step]) })
         );
         expect(plan.followups).toEqual([
           expect.objectContaining({

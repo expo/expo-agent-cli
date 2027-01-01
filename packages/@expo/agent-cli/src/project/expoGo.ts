@@ -25,7 +25,8 @@ import {
   resolvePackageRootAsync,
   type ProjectPackageJson,
 } from './nodeModules';
-import type { ExpoGoCompatibility, ExpoGoIncompatibility } from './types';
+import type { RunTarget } from '../settings/types';
+import type { ExpoGoCompatibility, ExpoGoIncompatibility, ProjectState } from './types';
 
 /** The dependency fields of a manifest that autolinking follows. */
 interface DependencyManifest extends ProjectPackageJson {
@@ -202,4 +203,19 @@ export function decidesAgainstExpoGo(compatibility: ExpoGoCompatibility): boolea
     return false;
   }
   return compatibility.reasons.length === 0 ? true : null;
+}
+
+/**
+ * Whether a run uses Expo Go. An asked-for Expo Go loses only to a reason that rules it out. With no
+ * target, the project has to be a clean fit that does not depend on `expo-dev-client`.
+ *
+ * @ref llp/0015-backend-selection-and-config.rfc.md §The run target
+ */
+export function runsInExpoGo(
+  target: RunTarget | null,
+  { expoGo, usesDevClient }: Pick<ProjectState, 'expoGo' | 'usesDevClient'>
+): boolean {
+  return target
+    ? target === 'expo-go' && decidesAgainstExpoGo(expoGo) !== false
+    : expoGo.compatible && !usesDevClient;
 }

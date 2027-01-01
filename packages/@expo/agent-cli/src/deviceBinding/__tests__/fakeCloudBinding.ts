@@ -2,10 +2,11 @@
 
 import type { CloudBinding } from '../cloud';
 import { bindingPathFor, writeBindingFile } from '../registry';
-import type { DevicePlatform } from '../types';
+import type { DevicePlatform, SessionApp } from '../types';
 
 export interface CloudBindingOptions {
   origin?: 'started' | 'dotenv';
+  app?: SessionApp;
   boundAt?: string;
   expiresAt?: string;
 }
@@ -17,6 +18,7 @@ export function cloudBindingFor(
   id: string,
   {
     origin = 'started',
+    app,
     boundAt = '2026-10-08T09:00:00.000Z',
     expiresAt = '2026-10-08T11:00:00.000Z',
   }: CloudBindingOptions = {}
@@ -24,7 +26,7 @@ export function cloudBindingFor(
   return {
     version: 1,
     projectRoot,
-    device: { backend: 'cloud', platform, id, origin },
+    device: { backend: 'cloud', platform, id, origin, ...(app && { app }) },
     boundAt,
     expiresAt,
   };

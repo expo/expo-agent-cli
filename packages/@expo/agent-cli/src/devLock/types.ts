@@ -41,6 +41,11 @@ export interface DevServerLockInfo {
    */
   easOpenFinished: boolean;
   /**
+   * Whether the dev server started with `--go`, so its links open Expo Go. False for a lock held by
+   * an older CLI, and when no flag named the app.
+   */
+  expoGo: boolean;
+  /**
    * What the run that holds the lock does now.
    *
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the phase table.

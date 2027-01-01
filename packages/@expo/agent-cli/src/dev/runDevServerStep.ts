@@ -134,7 +134,10 @@ export class DevServerStepRunner {
             expoGo: plan.target === 'expo-go',
             fingerprintCache: options.fingerprintCache,
             keepSession: options.detachedChild,
-            onOpened: () => recordLastDevRequest(projectRoot, options, { easOpened: true }),
+            onOpened: () =>
+              recordLastDevRequest(projectRoot, options, {
+                easApp: plan.target === 'expo-go' ? 'expo-go' : 'dev-build',
+              }),
           })
         : null;
       return await runDevServerAsync(projectRoot, args, {

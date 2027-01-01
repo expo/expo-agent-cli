@@ -208,6 +208,7 @@ export async function openAppOnEasAsync(
       devServerUrlSource: 'discovered',
       routeCheck: false,
       command: 'navigate',
+      opensExpoGo: options.expoGo,
       cloud: 'required',
     });
     if (result.exitCode !== 0) {

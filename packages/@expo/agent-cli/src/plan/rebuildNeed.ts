@@ -24,8 +24,14 @@ export function rebuildNeed(plan: RebuildPlan | null, installed: CheckStatus | n
   if (installed === 'up-to-date') return 'none';
   if (plan?.steps?.some(({ id }) => id === 'install-stored-build')) return 'stored';
   if (location == null || plan?.easLookupFailure) return 'none';
-  if (location.runsOn === 'eas' && location.selection?.implicit) return 'none';
+  if (isUnchosenEasRoute(plan)) return 'none';
   return installed === 'rebuild-required' ? 'proven' : 'likely';
+}
+
+/** Whether the plan builds on EAS and nobody chose that, so a bare `dev` refuses it. */
+export function isUnchosenEasRoute(plan: RebuildPlan | null): boolean {
+  const location = plan?.buildLocation;
+  return location?.runsOn === 'eas' && location.selection?.implicit === true;
 }
 
 /**

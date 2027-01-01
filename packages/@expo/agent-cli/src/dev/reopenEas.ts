@@ -5,6 +5,7 @@ import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { NativePlatform } from '../plan/types';
 import { probeReadyProjectAsync } from '../project/probe';
 import { PROGRAM_PREFIX } from '../programName';
+import type { RunTarget } from '../settings/types';
 import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync, otherPlatformRefusalAsync } from './openAppEas';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
@@ -35,7 +36,7 @@ export async function reopenEasAsync(
   options: DevOptions,
   lock: DevServerLockInfo,
   tunnelUrl: string | null
-): Promise<{ sessionId: string | null; staleTargetIds: string[] } | null> {
+): Promise<{ app: RunTarget; sessionId: string | null; staleTargetIds: string[] } | null> {
   const platform = easOpenPlatform(options);
   if (!platform) return null;
   const refusal = await easOpenRefusalAsync(projectRoot, platform, { lock, tunnelUrl });
@@ -67,6 +68,7 @@ export async function reopenEasAsync(
   if (result.refusal) throw result.refusal;
   if (!result.opened) throw reopenFailedError(platform, result.sessionId, result.reason);
   return {
+    app: expoGo ? 'expo-go' : 'dev-build',
     sessionId: result.sessionId,
     // Expo Go's route link only moves the loaded app, so its target stays and none is stale.
     staleTargetIds: expoGo ? [] : (result.targetsBeforeOpen ?? []),

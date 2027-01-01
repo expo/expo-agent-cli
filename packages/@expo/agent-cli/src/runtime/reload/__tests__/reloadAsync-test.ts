@@ -35,7 +35,8 @@ vi.mock('ws', async (importOriginal) => {
   return { ...actual, WebSocket: vi.fn() };
 });
 
-vi.mock('../../../devLock', () => ({
+vi.mock('../../../devLock', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../devLock')>()),
   readDevServerLockAsync: vi.fn(async () => null),
   readLastLoggedDevServerPort: vi.fn(() => null),
 }));
@@ -653,13 +654,39 @@ describe(reloadAsync, () => {
     );
     expect(JSON.parse(printed())).toMatchObject({
       route: '/notes',
-      url: 'demoapp://notes',
+      // The app that came back is Expo Go, which opens no other scheme.
+      url: 'exp://127.0.0.1:8081/--/notes',
       routeCheck: { checked: true, ok: true, matched: '/notes' },
     });
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Verifying the route — a reload that lands on the
   // "Unmatched Route" screen has replaced one wrong screen with another.
+  it(`should open Expo Go after the device reload when the dev server started with --go`, async () => {
+    writeProject({
+      [`${projectRoot}/package.json`]: JSON.stringify({
+        name: 'demo',
+        dependencies: { 'expo-dev-client': '*' },
+      }),
+      [`${projectRoot}/node_modules/expo-dev-client/package.json`]: '{}',
+    });
+    vi.mocked(readDevServerLockAsync).mockResolvedValue(lockInfo({ projectRoot, expoGo: true }));
+    const server = mockDevServer([]);
+    mockConnect(fakeSocket([{}]).socket);
+    mockSpawnQueueThen(
+      [{ stdout: BOOTED_SIMULATOR }, { stdout: '' }, { stdout: BOOTED_SIMULATOR }, { stdout: '' }],
+      () => server.listing([RELOADED_EXPO_GO_TARGET])
+    );
+
+    await reloadAsync(projectRoot, options({ json: true }));
+
+    const opened = vi
+      .mocked(spawn)
+      .mock.calls.map(([, args]) => args)
+      .find((args) => args.includes('openurl'));
+    expect(opened?.at(-1)).toMatch(/^exp:\/\//);
+  });
+
   it(`should refuse a --route the project has not got, before reloading anything`, async () => {
     writeProject({
       [`${projectRoot}/package.json`]: JSON.stringify({

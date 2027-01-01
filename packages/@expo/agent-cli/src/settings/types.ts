@@ -22,12 +22,9 @@ export type DeviceBackendSetting = 'local' | 'eas';
 /** Every key of the config, all optional, `null` for "the developer said nothing". */
 export interface AgentCliSettings {
   /**
-   * Which app the plan engine should aim for.
-   *
-   * `dev-build` is the one that changes a plan that would otherwise work: a project Expo Go can
-   * run is planned as a development build instead, which is the whole reason this key exists.
-   * `expo-go` is the default behaviour written down, and it cannot make an incompatible project
-   * compatible — the plan says so rather than pretending.
+   * Which app the plan engine should aim for. With `null`, the project decides: Expo Go when it is
+   * compatible and does not depend on `expo-dev-client`. `expo-go` cannot run a project that Expo Go
+   * is ruled out for — the plan says so rather than pretending.
    */
   target: RunTarget | null;
   /** Where every native build runs, unless a platform below overrides it. */

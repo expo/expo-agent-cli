@@ -131,6 +131,7 @@ export class RunLock {
       easPlatform: state.easPlatform,
       localOpenPlatform: this.#localOpenPlatform,
       easOpenFinished: state.easOpen === 'returned',
+      expoGo: state.expoGo,
       phase: state.phase,
       ...(state.phase === 'building' && state.sharedBuildWaiting
         ? { sharedBuildWaiting: true }

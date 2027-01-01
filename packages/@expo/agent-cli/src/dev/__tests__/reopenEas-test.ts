@@ -53,14 +53,18 @@ it(`refuses at once next to a Metro with no tunnel`, async () => {
 it.each([
   ['dev-build', true],
   ['expo-go', false],
-] as const)(`a %s open reloads the app: %s`, async (target, reloadsApp) => {
-  vi.mocked(resolveStartPlanAsync).mockResolvedValue({ plan: { target } } as any);
+] as const)(
+  `names the app that it opened: %s, which the open reloads: %s`,
+  async (target, reloadsApp) => {
+    vi.mocked(resolveStartPlanAsync).mockResolvedValue({ plan: { target } } as any);
 
-  await expect(reopenEasAsync(projectRoot, options, lock, TUNNEL)).resolves.toEqual({
-    sessionId: 'sess-1',
-    staleTargetIds: reloadsApp ? ['old'] : [],
-  });
-});
+    await expect(reopenEasAsync(projectRoot, options, lock, TUNNEL)).resolves.toEqual({
+      app: target,
+      sessionId: 'sess-1',
+      staleTargetIds: reloadsApp ? ['old'] : [],
+    });
+  }
+);
 
 it.each([
   [[], false],

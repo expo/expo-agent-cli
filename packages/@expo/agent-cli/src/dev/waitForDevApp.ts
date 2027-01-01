@@ -14,6 +14,7 @@ import {
 import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
 import type { TargetSelection } from '../runtime/targetSelection';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
+import type { RunTarget } from '../settings/types';
 import { CommandError } from '../utils/errors';
 
 export interface DevAppOpen {
@@ -27,8 +28,13 @@ export type ReuseSession =
   | { kind: 'none' }
   /** The running child still starts the session; this run waited for its id. */
   | { kind: 'followed'; sessionId: string | null }
-  /** This run opened the app on the session again; `staleTargetIds` is empty unless that reloads it. */
-  | { kind: 'reopened'; sessionId: string | null; staleTargetIds: readonly string[] };
+  /** This run opened `app` on the session again; `staleTargetIds` is empty unless that reloads it. */
+  | {
+      kind: 'reopened';
+      app?: RunTarget;
+      sessionId: string | null;
+      staleTargetIds: readonly string[];
+    };
 
 export type DevRun =
   | {

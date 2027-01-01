@@ -64,4 +64,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Not mapped yet
 
-`new`, `install`, `doctor`, `start`, `runtime:type`, `runtime:stop`, `deploy`, `inspect:*`, `agents:setup`, `feedback`, `skills:*`, `docs:*`, the `expo` passthrough commands, a physical device, and every `--eas` path (`--eas`, `deploy`, `status --build`). Expo Go cannot run the app, because the app has `expo-dev-client`.
+`new`, `install`, `doctor`, `start`, `runtime:type`, `runtime:stop`, `deploy`, `inspect:*`, `agents:setup`, `feedback`, `skills:*`, `docs:*`, the `expo` passthrough commands, a physical device, and every `--eas` path (`--eas`, `deploy`, `status --build`). Expo Go (`dev --go`) can run the app, and this skill does not drive it.

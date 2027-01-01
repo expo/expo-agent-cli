@@ -1,3 +1,6 @@
+import { vol } from 'memfs';
+
+import { writeEasSession } from '../../dev/__tests__/fakeEasSession';
 import { devDetachAsync } from '../../dev/detachAsync';
 import { devStopAsync } from '../../dev/stopAsync';
 import { resolveStartPlanAsync } from '../../plan/resolveAsync';
@@ -49,3 +52,30 @@ it('a start whose plan builds gives the detached run the build budget from the s
     expect.anything()
   );
 });
+
+// The child asks the project again, so a request that it does not get gives it the other app.
+it.each([
+  ['expo-go', 'expo-go', 'expo-go'],
+  ['dev-build', 'dev-client-stale', 'dev-build'],
+  // Expo Go is ruled out now, and `expo start` refuses `--go` beside `--dev-client`.
+  ['expo-go', 'dev-client-stale', null],
+] as const)(
+  'after a dev --eas that asked for %s, a %s plan starts dev --eas with the target %s',
+  async (runTarget, rule, repeated) => {
+    vol.fromJSON({ '/work/app/package.json': '{}' });
+    writeEasSession('/work/app', { last: { runTarget, easApp: runTarget } });
+    vi.mocked(resolveStartPlanAsync).mockResolvedValueOnce({
+      plan: { rule, buildLocation: null },
+    } as never);
+
+    await buildSmokeDeps('/work/app', resolveSmokeOptions(['--ios', '--eas'])).startDevServer();
+
+    expect(vi.mocked(resolveStartPlanAsync).mock.lastCall?.[2]).toMatchObject({
+      requestedTarget: runTarget,
+    });
+    expect(vi.mocked(devDetachAsync).mock.lastCall?.[1]).toMatchObject({
+      deviceBackend: 'eas',
+      runTarget: repeated,
+    });
+  }
+);
