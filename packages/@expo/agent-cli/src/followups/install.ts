@@ -4,12 +4,11 @@
 
 import { restartCommand } from '../dev/runPhase';
 import { PROGRAM_PREFIX } from '../programName';
+import { parsePackageName } from '../project/nodeModules';
 import { devCommand, hostPlatform } from '../smoke/suggest';
 import type { InstallImpactReport } from '../project/types';
+import { shellLine } from '../utils/shellLine';
 import { capFollowUps, type FollowUp } from './types';
-
-/** Actions of the impact classifier that mean the installed app cannot load the new code. */
-const REBUILD_ACTIONS: InstallImpactReport['action'][] = ['prebuild-and-build', 'native-sync'];
 
 export interface InstallFollowUpInput {
   /** What the impact classifier said about each package that was installed. */
@@ -21,11 +20,12 @@ export interface InstallFollowUpInput {
 }
 
 /**
- * What to do after an install: rebuild or reload, and read the skill of what was installed.
+ * What to do after an install: add a missing peer, get a build or reload, and read the skill of what
+ * was installed.
  *
- * The rebuild warning covers both ways the running app can be unable to load a native module: a
- * project targeting Expo Go, which has no build of its own, and a development build made before
- * the module existed. Either way the answer is the same command.
+ * `dev` is the answer each time the running app cannot load what was installed: a project that
+ * targets Expo Go and has no build of its own, a development build made before the module existed,
+ * and the Expo Go of another SDK.
  */
 export function buildInstallFollowUps({
   reports,
@@ -33,9 +33,10 @@ export function buildInstallFollowUps({
   metroRunning,
 }: InstallFollowUpInput): FollowUp[] {
   const followups: FollowUp[] = [];
-  const rebuild = reports.filter((report) => REBUILD_ACTIONS.includes(report.action));
+  const rebuild = reports.filter((report) => report.action === 'native-build');
+  const needsDev = reports.some(({ action }) => action !== 'reload');
 
-  if (metroRunning && !rebuild.length) {
+  if (metroRunning && !needsDev) {
     followups.push({
       id: 'dev-stop',
       command: `${PROGRAM_PREFIX} dev:stop`,
@@ -47,14 +48,33 @@ export function buildInstallFollowUps({
     return followups;
   }
 
-  if (rebuild.length) {
-    const command = devCommand(hostPlatform());
+  const needing = reports.filter((report) => report.missingPeers.length);
+  if (needing.length) {
+    const peers = new Map(
+      needing.flatMap((report) => report.missingPeers.map((spec) => [parsePackageName(spec), spec]))
+    );
+    const flags = needing.every((report) => report.isDev) ? ['--dev'] : [];
+    followups.push({
+      id: 'install-peers',
+      command: `${PROGRAM_PREFIX} ${shellLine(['install', ...flags, ...peers.values()])}`,
+      why: `Required by ${needing.map((report) => report.packageName).join(', ')}, and not in package.json. The app or a tool can fail without it.`,
+    });
+  }
+
+  if (needsDev) {
+    const host = hostPlatform();
+    const platforms = rebuild.flatMap((report) => report.platforms);
+    // A module can be for one platform only, and a build for the other one does not have it.
+    const command = devCommand(platforms.includes(host) ? host : (platforms[0] ?? host));
     followups.push({
       id: 'dev',
       command: metroRunning ? restartCommand(command) : command,
-      why: rebuildReason(rebuild),
+      why: rebuild.length
+        ? `The app needs a build with ${rebuild.map((report) => report.packageName).join(', ')}. This finds one or makes it.`
+        : 'Each SDK has its own Expo Go. This opens the app in the one for the installed SDK.',
     });
-  } else if (!metroRunning) {
+  } else if (!metroRunning && !needing.length) {
+    // A missing peer can need a build, and the report of its install says so.
     // The command named here used to be `runtime:errors`, which reloads nothing — so the sentence
     // said "reloading the app is enough" and then handed over a command that only watches one
     // [observed — friction run 3, F31]. `reload` is the step the sentence describes, and its own
@@ -111,50 +131,18 @@ export function buildInstallFollowUps({
  * already carries it**. That reason stops holding the moment the project builds a runtime of its
  * own, which is what an agent needs to know and what the shorter sentence hid.
  *
- * A native package can only reach this rung by being bundled into the runtime the project targets
- * (`resolveAction`: `expoGoBundled && targetsExpoGo`), so Expo Go can be named rather than hedged.
+ * A native package reaches this rung only in a project that runs in Expo Go, so Expo Go can be named
+ * rather than hedged.
  * A set that mixes both kinds says only what is true of the set.
  */
 function reloadReason(reports: InstallImpactReport[]): string {
-  const bundled = reports.filter((report) => report.impact !== 'js-only');
+  const bundled = reports.filter((report) => report.impact === 'native-module');
   if (!bundled.length) {
-    return 'Only JavaScript changed, so reloading the app is enough to pick the package up — no rebuild.';
+    return 'This install added no native code, so it needs no new build: reload the app to pick the package up.';
   }
   const names = bundled.map((report) => report.packageName).join(', ');
   const carried = `Expo Go already carries ${names}, so no rebuild is needed for it`;
   return bundled.length === reports.length
     ? `${carried}: reloading the app is enough to pick it up. A project that builds its own runtime would need a new build.`
     : `${carried}, and the rest changed JavaScript only: reloading the app is enough to pick the packages up.`;
-}
-
-/**
- * Why a build is owed, in the words of what each package's own report found. A native module adds
- * code the running app lacks; a config plugin adds none of its own and changes the native project
- * at prebuild. A bare project (`native-sync`) keeps its native directories, and `dev` does not
- * prebuild them, so its plugin clause says the change waits for prebuild.
- */
-function rebuildReason(rebuild: InstallImpactReport[]): string {
-  const namesOf = (impact: InstallImpactReport['impact']) =>
-    rebuild.filter((report) => report.impact === impact).map((report) => report.packageName);
-  const native = namesOf('native-module');
-  const plugins = namesOf('config-plugin');
-  const bare = rebuild.every((report) => report.action === 'native-sync');
-
-  const clauses: string[] = [];
-  if (native.length) {
-    const ships = native.length === 1 ? 'ships' : 'ship';
-    clauses.push(
-      `${native.join(', ')} ${ships} native code that the app running now does not have`
-    );
-  }
-  if (plugins.length) {
-    const ships = plugins.length === 1 ? 'ships a config plugin' : 'ship config plugins';
-    const changes = plugins.length === 1 ? 'changes' : 'change';
-    clauses.push(
-      bare
-        ? `${plugins.join(', ')} ${ships}, which ${changes} the checked-in native project only when prebuild runs`
-        : `${plugins.join(', ')} ${ships} that ${changes} the native project at prebuild`
-    );
-  }
-  return `${clauses.join(', and ')}: this plans and makes a new development build.`;
 }

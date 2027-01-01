@@ -25,7 +25,7 @@ export interface InstallReport {
   /** How the command installed or checked the dependencies. */
   method: 'worktree-clone' | 'package-manager' | 'expo';
   /**
-   * What each named package changed in the app runtime. See followups for Metro restart guidance.
+   * What each named package needs from the app. See followups for Metro restart guidance.
    *
    * Empty for a run that installed nothing by name (`--fix`, a bare install) or that was asked
    * not to classify (`--no-impact`), which is the same list the human output prints.

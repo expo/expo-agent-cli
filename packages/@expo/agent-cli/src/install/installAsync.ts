@@ -132,7 +132,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     return exitCode;
   }
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Sub-features
+  // @ref llp/0011-impact-and-freshness.rfc.md §What an installed package needs
   const impact = plan.impact
     ? await reportInstallImpactAsync(projectRoot, plan.packages, { silent: plan.json })
     : [];

@@ -116,14 +116,45 @@ export type ProjectProbe = ProjectState | NoAppProbe;
 /** Classification of one installed package's impact on the native surface. */
 export type InstallImpact = 'js-only' | 'native-module' | 'config-plugin';
 
+/** Who applies the config plugin of a package. */
+export type ConfigPluginState =
+  /** The app config lists it, so each build applies it. */
+  | 'declared'
+  /** The app config does not list it, and each build applies it with the default options. */
+  | 'automatic'
+  /** The app config does not list it, and no build applies it. */
+  | 'not-applied'
+  /** `ios/` and `android/` are in the repository, so no build applies a config plugin. */
+  | 'bare-project'
+  /** The app config could not be evaluated. */
+  | 'unknown';
+
+/**
+ * What an installed package needs from the app. It does not say how to make a build: `dev` decides
+ * that from the fingerprint and the builds that exist.
+ */
 export interface InstallImpactReport {
   packageName: string;
   impact: InstallImpact;
   /** Expo Go of the project's SDK has the package, or runs without it. */
   expoGoBundled: boolean;
-  /** What must rerun after installing this package. */
-  action: 'none' | 'reload' | 'prebuild-and-build' | 'native-sync';
-  reasons: string[];
+  /**
+   * `native-build`: the app needs a build with the package, which `dev` finds or makes.
+   * `restart`: `dev` starts the app again. For `expo`, because each SDK has its own Expo Go.
+   */
+  action: 'reload' | 'restart' | 'native-build';
+  /** The platforms that need the build. Empty for the other actions. */
+  platforms: ('ios' | 'android')[];
+  /** The native modules of the package: itself, or those that a JavaScript package brings. */
+  nativeModules: string[];
+  /** Null: the package has no config plugin. */
+  configPlugin: ConfigPluginState | null;
+  /** package.json lists the package as a development dependency. */
+  isDev: boolean;
+  /** Peer dependencies that package.json needs for the package, as specs for `install`. */
+  missingPeers: string[];
+  /** The web page that the package names as its home. */
+  homepage: string | null;
 }
 
 /** Rough duration class, for plan-with-cost display. Never a precise estimate. */

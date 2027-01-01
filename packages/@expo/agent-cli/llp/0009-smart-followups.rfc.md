@@ -26,7 +26,8 @@ Follow-ups are computed from the same probes the command already ran (project st
 
 - `start` (Metro up, Expo Go): `@expo/agent-cli navigate /` on a machine that has a device; how to open on a physical phone over the tunnel or LAN URL; `@expo/agent-cli runtime:errors` while reproducing an issue.
 - `start --web` has its own ladder. Every native rung is wrong for it. There is no device to deep-link into, no phone to reach the dev server from, and no debugger target for `runtime:errors`. Its rungs: `http://localhost:<port>` (or `status --json` when nothing reported a port); `typecheck`; `@expo/agent-cli deploy --web`.
-- `install <native module>` while targeting Expo Go: a warning plus `@expo/agent-cli dev`, because Go cannot load it.
+- `install <native module>` that the running app does not have: `@expo/agent-cli dev --<platform>`, which finds a build with the module or makes one.
+- `install <package>` with a required peer that `package.json` does not list: first `@expo/agent-cli install <peer>`, because a build without the peer can fail.
 - `install <js-only>`: "reload is enough"; the module's skill, or `@expo/agent-cli skills:show <pkg>`.
 - `dev --plan`: `@expo/agent-cli dev` to execute; what would make the plan cheaper.
 - `navigate`: a screenshot; `@expo/agent-cli runtime:errors` to check the landing. The app can still load when the command returns, so the screenshot line names a command that waits, and it names only one that this app can answer: `runtime:tree --<platform>` for a local app whose runtime answered, else `smoke --<platform> --route <route> --no-reload` (with `--eas` for a cloud device), which needs no debugger. `smoke` opens an app that did not attach yet, so without the route it would report on the root screen. `e2e/__tests__/navigate-test.ts` "names runtime:tree…" and "names a smoke that keeps the route…" run the command that the line names.

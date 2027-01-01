@@ -323,29 +323,6 @@ declare module '2g' {
      * One `@expo/agent-cli typecheck` run. Counts only: a diagnostic quotes the project's own identifiers
      * and types, which is not something to put on a telemetry stream.
      */
-    /**
-     * What installing one or more **packages** costs, from `@expo/agent-cli install`.
-     *
-     * The *other* thing called impact (llp/0011 §Two things called impact): this classifies a
-     * package, and the change classifier — what a working-tree diff costs — is on `cli:status`
-     * under `impact` and `assertion`. `@expo/agent-cli impact` used to emit this name with a different
-     * payload; the command was folded into `status` on 2026-08-26 and `install` is the only
-     * producer left, so the schema is now what it actually sends.
-     *
-     * @see llp/0011-impact-and-freshness.rfc.md
-     */
-    'cli:impact': {
-      /** The packages that were classified. */
-      packages: string[];
-      /** One entry per package: what it is, and what must rerun after installing it. */
-      reports: {
-        packageName: string;
-        impact: string;
-        expoGoBundled: boolean;
-        action: string;
-        reasons: string[];
-      }[];
-    };
     'cli:typecheck': {
       /** Whether a compiler ran at all. False for a project with no `tsconfig.json`. */
       checked: boolean;

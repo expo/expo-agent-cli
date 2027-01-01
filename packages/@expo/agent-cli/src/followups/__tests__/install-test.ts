@@ -13,7 +13,12 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
     impact: 'js-only',
     expoGoBundled: false,
     action: 'reload',
-    reasons: [],
+    platforms: [],
+    nativeModules: [],
+    configPlugin: null,
+    isDev: false,
+    missingPeers: [],
+    homepage: null,
     ...overrides,
   };
 }
@@ -21,7 +26,7 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
 describe(buildInstallFollowUps, () => {
   it('combines stopping Metro and building while preserving the other follow-ups', () => {
     const input = {
-      reports: [report({ impact: 'native-module', action: 'prebuild-and-build' })],
+      reports: [report({ impact: 'native-module', action: 'native-build' })],
       packagesWithSkills: ['plain-js'],
       metroRunning: true,
     };
@@ -45,92 +50,84 @@ describe(buildInstallFollowUps, () => {
     expect(buildInstallFollowUps({ reports: [], packagesWithSkills: [] })).toEqual([]);
   });
 
-  it(`should hand a rebuild to dev on the host platform`, () => {
+  it.each([
+    [['ios'], 'ios'],
+    [['android'], 'android'],
+    [['ios', 'android'], hostPlatform()],
+  ] as const)(`should name a platform that the module has: %j`, (platforms, expected) => {
+    const followups = buildInstallFollowUps({
+      reports: [report({ action: 'native-build', platforms: [...platforms] })],
+      packagesWithSkills: [],
+    });
+
+    expect(followups[0]!.command).toBe(devCommand(expected));
+  });
+
+  // The running Expo Go can be the one of the SDK before the install, and a reload keeps it.
+  it(`should start the app again after an install of expo in an Expo Go project`, () => {
+    const followups = buildInstallFollowUps({
+      reports: [report({ packageName: 'expo', impact: 'native-module', action: 'restart' })],
+      packagesWithSkills: [],
+      metroRunning: true,
+    });
+
+    expect(ids(followups)).toEqual(['dev', 'typecheck']);
+    expect(followups[0]!.command).toBe(restartCommand(devCommand(hostPlatform())));
+    expect(followups[0]!.why).not.toContain('build');
+  });
+
+  it(`should name every package that needs the build, and leave the way to dev`, () => {
     const followups = buildInstallFollowUps({
       reports: [
-        report({
-          packageName: 'react-native-fancy',
-          impact: 'native-module',
-          action: 'prebuild-and-build',
-        }),
+        report({ packageName: 'expo-camera', impact: 'native-module', action: 'native-build' }),
+        report({ packageName: 'zod' }),
+        report({ packageName: 'some-plugin', impact: 'config-plugin', action: 'native-build' }),
       ],
       packagesWithSkills: [],
     });
 
-    expect(ids(followups)).toEqual(['dev', 'typecheck']);
-    expect(followups[0]!.command).toBe(
-      `npx @expo/agent-cli dev --${process.platform === 'darwin' ? 'ios' : 'android'}`
+    expect(followups[0]!.why).toBe(
+      'The app needs a build with expo-camera, some-plugin. This finds one or makes it.'
     );
   });
 
-  type Package = Pick<InstallImpactReport, 'packageName' | 'impact'>;
-  const camera: Package = { packageName: 'expo-camera', impact: 'native-module' };
-  const haptics: Package = { packageName: 'expo-haptics', impact: 'native-module' };
-  const properties: Package = { packageName: 'expo-build-properties', impact: 'config-plugin' };
-  const fonts: Package = { packageName: 'expo-font', impact: 'config-plugin' };
-  const tail = ': this plans and makes a new development build.';
-  const rows: {
-    name: string;
-    action: InstallImpactReport['action'];
-    packages: Package[];
-    why: string;
-  }[] = [
-    {
-      name: 'a native module',
-      action: 'prebuild-and-build',
-      packages: [camera],
-      why: `expo-camera ships native code that the app running now does not have${tail}`,
-    },
-    {
-      name: 'a config plugin',
-      action: 'prebuild-and-build',
-      packages: [properties],
-      why: `expo-build-properties ships a config plugin that changes the native project at prebuild${tail}`,
-    },
-    {
-      name: 'two config plugins',
-      action: 'prebuild-and-build',
-      packages: [properties, fonts],
-      why: `expo-build-properties, expo-font ship config plugins that change the native project at prebuild${tail}`,
-    },
-    {
-      name: 'both kinds',
-      action: 'prebuild-and-build',
-      packages: [camera, haptics, properties],
-      why: `expo-camera, expo-haptics ship native code that the app running now does not have, and expo-build-properties ships a config plugin that changes the native project at prebuild${tail}`,
-    },
-    {
-      name: 'a native module in a bare project',
-      action: 'native-sync',
-      packages: [camera],
-      why: `expo-camera ships native code that the app running now does not have${tail}`,
-    },
-    {
-      name: 'a config plugin in a bare project',
-      action: 'native-sync',
-      packages: [properties],
-      why: `expo-build-properties ships a config plugin, which changes the checked-in native project only when prebuild runs${tail}`,
-    },
-    {
-      name: 'two config plugins in a bare project',
-      action: 'native-sync',
-      packages: [properties, fonts],
-      why: `expo-build-properties, expo-font ship config plugins, which change the checked-in native project only when prebuild runs${tail}`,
-    },
-    {
-      name: 'both kinds in a bare project',
-      action: 'native-sync',
-      packages: [camera, properties],
-      why: `expo-camera ships native code that the app running now does not have, and expo-build-properties ships a config plugin, which changes the checked-in native project only when prebuild runs${tail}`,
-    },
-  ];
-  it.each(rows)(`should say what $name adds when it needs a build`, ({ action, packages, why }) => {
+  it(`should add a missing peer one time, and before the build`, () => {
+    const needsAsset = { impact: 'native-module', action: 'native-build' } as const;
     const followups = buildInstallFollowUps({
-      reports: packages.map((entry) => report({ ...entry, action })),
+      reports: [
+        report({ packageName: 'expo-audio', missingPeers: ['expo-asset'], ...needsAsset }),
+        report({ packageName: 'expo-video', missingPeers: ['expo-asset'], ...needsAsset }),
+      ],
       packagesWithSkills: [],
     });
 
-    expect(followups[0]!.why).toBe(why);
+    expect(ids(followups)).toEqual(['install-peers', 'dev', 'typecheck']);
+    expect(followups[0]).toMatchObject({
+      command: 'npx @expo/agent-cli install expo-asset',
+      why: expect.stringContaining('expo-audio, expo-video'),
+    });
+  });
+
+  // The report of the peer says if the app needs a build.
+  it(`should not say that a reload is enough when a peer is missing`, () => {
+    const followups = buildInstallFollowUps({
+      reports: [report({ missingPeers: ['react-native-svg'] })],
+      packagesWithSkills: [],
+    });
+
+    expect(ids(followups)).toEqual(['install-peers', 'typecheck']);
+  });
+
+  it(`should add a peer as a dependency when one of the packages is not a dev dependency`, () => {
+    const followups = buildInstallFollowUps({
+      reports: [
+        report({ packageName: 'a', missingPeers: ['peer'], isDev: true }),
+        report({ packageName: 'b', missingPeers: ['peer'] }),
+      ],
+      packagesWithSkills: [],
+    });
+
+    expect(followups[0]!.command).toBe('npx @expo/agent-cli install peer');
   });
 
   it(`should say a reload is enough for a JavaScript only install`, () => {
@@ -141,7 +138,7 @@ describe(buildInstallFollowUps, () => {
 
     expect(ids(followups)).toEqual(['reload-app', 'typecheck']);
     expect(followups[0]!.command).toBe('npx @expo/agent-cli runtime:reload');
-    expect(followups[0]!.why).toContain('reload');
+    expect(followups[0]!.why).toContain('added no native code');
   });
 
   // F134 [live, wave 31]: `install expo-haptics` on an Expo Go project printed one object saying
@@ -169,16 +166,7 @@ describe(buildInstallFollowUps, () => {
     expect(followups[0]!.why).toContain('expo-haptics');
     expect(followups[0]!.why).toContain('Expo Go');
     // The claim that has to go: this package ships native code, and the report says so.
-    expect(followups[0]!.why).not.toContain('Only JavaScript changed');
-  });
-
-  it(`should keep the JavaScript-only sentence for a package that ships no native code`, () => {
-    const followups = buildInstallFollowUps({
-      reports: [report()],
-      packagesWithSkills: [],
-    });
-
-    expect(followups[0]!.why).toContain('Only JavaScript changed');
+    expect(followups[0]!.why).not.toContain('added no native code');
   });
 
   // A mixed install: one package Expo Go carries and one that ships nothing native. Neither
@@ -198,7 +186,7 @@ describe(buildInstallFollowUps, () => {
     });
 
     expect(ids(followups)).toEqual(['reload-app', 'typecheck']);
-    expect(followups[0]!.why).not.toContain('Only JavaScript changed');
+    expect(followups[0]!.why).not.toContain('added no native code');
     expect(followups[0]!.why).toContain('reload');
   });
 
@@ -225,7 +213,7 @@ describe(buildInstallFollowUps, () => {
   it(`should keep the skill pointer next to the build warning`, () => {
     const followups = buildInstallFollowUps({
       reports: [
-        report({ packageName: '@expo/ui', impact: 'native-module', action: 'prebuild-and-build' }),
+        report({ packageName: '@expo/ui', impact: 'native-module', action: 'native-build' }),
       ],
       packagesWithSkills: ['@expo/ui'],
     });
@@ -236,7 +224,7 @@ describe(buildInstallFollowUps, () => {
   it(`should never offer more than three follow-ups`, () => {
     const followups = buildInstallFollowUps({
       reports: [
-        report({ packageName: 'a', impact: 'native-module', action: 'prebuild-and-build' }),
+        report({ packageName: 'a', impact: 'native-module', action: 'native-build' }),
         report({ packageName: 'b' }),
         report({ packageName: 'c' }),
         report({ packageName: 'd' }),

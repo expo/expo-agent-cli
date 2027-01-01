@@ -17,12 +17,20 @@ export interface DependenciesLinker {
 }
 
 /**
- * The slice of `expo-modules-autolinking/exports` that skill discovery uses. It is
+ * The slice of `expo-modules-autolinking/exports` that this CLI uses. It is
  * declared here instead of imported, because the module is resolved from the user's
  * project at runtime and is not a dependency of `@expo/agent-cli`.
  */
 export interface Autolinking {
   makeCachedDependenciesLinker(options: { projectRoot: string }): DependenciesLinker;
+  /**
+   * The native modules, Expo and React Native ones, that the app links on a platform. Optional,
+   * because the SDK of the project decides which internal exports there are.
+   */
+  scanDependencyResolutionsForPlatform?(
+    linker: DependenciesLinker,
+    platform: 'ios' | 'android'
+  ): Promise<Record<string, DependencyResolution | undefined>>;
 }
 
 const AUTOLINKING_MODULE = 'expo/internal/unstable-autolinking-exports';

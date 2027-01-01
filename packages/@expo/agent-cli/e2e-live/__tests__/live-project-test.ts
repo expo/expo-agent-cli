@@ -232,14 +232,13 @@ export default function Session() {
         expect(impact.impact).toBe('native-module');
         expect(impact.expoGoBundled).toBe(true);
         expect(impact.action).toBe('reload');
-        expect(impact.reasons).toContain('ships an ios/ directory');
 
         // F134: this exact pair of facts — `native-module` and `reload` — is what the follow-up used
         // to answer with "Only JavaScript changed", inside the same object that says it ships an
         // `ios/` directory.
         const reload = payload.followups.find((entry: any) => entry.id === 'reload-app');
         expect(reload).toBeTruthy();
-        expect(reload.why).not.toContain('Only JavaScript changed');
+        expect(reload.why).not.toContain('added no native code');
         expect(reload.why).toContain('Expo Go');
 
         // And it really is in the manifest, which is the half `--check` never reaches.
@@ -292,8 +291,7 @@ export default function Session() {
         expectExit(result, 0);
         const [impact] = parseJson(result).impact;
         expect(impact.impact).toBe('config-plugin');
-        expect(impact.reasons).toContain('ships an app.plugin.js config plugin');
-        expect(impact.reasons).toContain('is listed in the app.json plugins');
+        expect(impact.configPlugin).toBe('declared');
         expect(appConfig().expo.plugins).toContain('expo-build-properties');
       });
 
@@ -314,7 +312,7 @@ export default function Session() {
         const [impact] = payload.impact;
         expect(impact.impact).toBe('native-module');
         expect(impact.expoGoBundled).toBe(false);
-        expect(impact.action).toBe('prebuild-and-build');
+        expect(impact.action).toBe('native-build');
         const dev = payload.followups.find((entry: any) => entry.id === 'dev');
         expect(dev.command).toBe(
           `npx @expo/agent-cli dev --${process.platform === 'darwin' ? 'ios' : 'android'}`
@@ -336,7 +334,7 @@ export default function Session() {
         const [impact] = parseJson(result).impact;
         expect(impact.impact).toBe('js-only');
         expect(impact.action).toBe('reload');
-        expect(impact.reasons).toContain('ships no native code and no config plugin');
+        expect(impact.configPlugin).toBeNull();
         const manifest = JSON.parse(
           fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')
         );
