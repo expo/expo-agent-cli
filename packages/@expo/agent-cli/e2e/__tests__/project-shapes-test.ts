@@ -711,3 +711,31 @@ describe.each([
     expect(text.stdout).toMatch(/^freshness +unknown until the dependencies are installed$/m);
   });
 });
+
+// A merge or a checkout can change a version in package.json. The old package still resolves, so
+// nothing stops, and the project builds and runs with the version that package.json left behind.
+it('names the install before the next command when an installed version is not the declared one', async () => {
+  const directory = await setupFixtureAsync('go-app');
+  const manifestPath = path.join(directory, 'package.json');
+  const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+  manifest.dependencies['expo-camera'] = '~17.1.0';
+  await fs.promises.writeFile(manifestPath, JSON.stringify(manifest));
+  const readNextAsync = async (): Promise<{ command: string; why: string | null }> =>
+    JSON.parse((await executeAgentCliAsync(directory, ['status', '--json'])).stdout).next;
+  const mismatch = expect.stringContaining(
+    'package.json asks for expo-camera ~17.1.0, and node_modules has 17.0.0'
+  );
+
+  const before = await readNextAsync();
+  expect(before.why).toEqual(mismatch);
+  const [install, ...rest] = before.command.split(' && ');
+  expect(install).toBe(INSTALL_DEPENDENCIES_COMMAND);
+
+  const planned = await executeAgentCliAsync(directory, ['dev', '--ios', '--plan', '--json']);
+  expect(JSON.parse(planned.stdout).reasons).toContainEqual(mismatch);
+
+  await executeAgentCliAsync(directory, install!.split(' ').slice(2));
+  const after = await readNextAsync();
+  expect(after.command).toBe(rest.join(' && '));
+  expect(after.why ?? '').not.toContain('expo-camera');
+});

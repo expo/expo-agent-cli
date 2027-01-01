@@ -45,6 +45,7 @@ describe(probeProjectStateAsync, () => {
       nativeDirs: { ios: false, android: false },
       usesDevClient: false,
       hasWeb: false,
+      versionMismatches: [],
       expoGo: compatible,
       fingerprint: { hash: 'abc123', sources: null },
     });
@@ -127,6 +128,7 @@ describe(probeProjectStateAsync, () => {
       nativeDirs: { ios: false, android: false },
       usesDevClient: null,
       hasWeb: null,
+      versionMismatches: null,
       expoGo: null,
       fingerprint: null,
     });

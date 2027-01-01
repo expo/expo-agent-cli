@@ -18,6 +18,10 @@ import {
 } from '../../project/__tests__/projectStateFixture';
 
 const state = createProjectState();
+const mismatches = [
+  { name: 'expo-camera', range: '~17.1.0', installed: '17.0.0' },
+  { name: 'expo-sqlite', range: '~16.0.0', installed: '15.2.0' },
+];
 
 function server(overrides: Partial<DevServerStatus> = {}): DevServerStatus {
   return {
@@ -380,6 +384,39 @@ describe(chooseNextAction, () => {
       why: expect.stringMatching(
         /^This project's dev run \(pid 4242\) is building before it serves on port 8090\./
       ),
+    },
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
+    {
+      name: 'puts the install before a restart, and keeps its reason',
+      facts: {
+        ...staleBesideOwnServer('ios'),
+        state: createDevClientState({ versionMismatches: mismatches }),
+        installed: 'rebuild-required',
+      },
+      command: `${PROGRAM_PREFIX} install && ${dev}:stop && ${dev} --ios --port 8081 --detach --wait-ready`,
+      why: expect.stringMatching(
+        /^package\.json asks for expo-camera ~17\.1\.0, and node_modules has 17\.0\.0 \(1 other package differs too\)\. Run ".* install" first to use the declared versions\. · The ios app/
+      ),
+    },
+    {
+      name: 'keeps a URL as it is, and names the install in the reason',
+      facts: {
+        state: createProjectState({ versionMismatches: mismatches }),
+        devServer: { ...noApp, hostType: 'tunnel', tunnelUrl: 'http://abc.boltexpo.dev' },
+        device: { ...bootedIos, state: 'absent', deviceId: null, name: null, devices: [] },
+        bindings: null,
+      },
+      command: 'exp://abc.boltexpo.dev',
+      why: expect.stringMatching(/ install" first .* open this URL in Expo Go/),
+    },
+    {
+      name: 'names no install beside a run that builds',
+      facts: {
+        state: createProjectState({ versionMismatches: mismatches }),
+        ownLock: lockInfo({ phase: 'building' }),
+      },
+      command: `${PROGRAM_PREFIX} dev:logs`,
+      why: expect.any(String),
     },
     {
       name: 'stops the session a finishing run binds',

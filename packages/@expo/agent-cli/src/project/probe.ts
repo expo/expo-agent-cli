@@ -2,6 +2,7 @@
 // The project-state probe: one read of everything the decision table needs. Every field is
 // observable from the project itself, so a probe needs no device, no dev server and no network.
 import { readAppStateSync } from './expoApp';
+import { versionMismatchesSync } from './versionMismatches';
 import { checkExpoGoCompatibilityAsync } from './expoGo';
 import { generateFingerprintAsync } from './fingerprint';
 import { readProjectNativeDirsAsync } from './nativeCode';
@@ -62,6 +63,7 @@ export async function probeProjectStateAsync(
     nativeDirs,
     usesDevClient,
     hasWeb,
+    versionMismatches: null,
     expoGo: null,
     fingerprint: null,
   };
@@ -91,6 +93,7 @@ export async function probeReadyProjectAsync(
     nativeDirs,
     usesDevClient,
     hasWeb,
+    versionMismatches: versionMismatchesSync(projectRoot),
     expoGo,
     fingerprint,
   };

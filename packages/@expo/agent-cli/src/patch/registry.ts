@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import semver from 'semver';
 
+import { readPnpmWorkspaceMapSync } from '../project/nodeModules';
 import { CommandError } from '../utils/errors';
 
 /** patch-package's file name: `@scope+name+1.2.3.patch`. */
@@ -30,27 +31,6 @@ function splitKey(key: string): { name: string; spec: string | null } {
   return at < 0 ? { name: key, spec: null } : { name: key.slice(0, at), spec: key.slice(at + 1) };
 }
 
-/** The `patchedDependencies` map of `pnpm-workspace.yaml`: one `key: value` line per entry. */
-function pnpmWorkspacePatches(root: string): Record<string, string> {
-  const file = path.join(root, 'pnpm-workspace.yaml');
-  if (!fs.existsSync(file)) {
-    return {};
-  }
-  const entries: Record<string, string> = {};
-  let inside = false;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    if (/^\S/.test(line)) {
-      inside = /^patchedDependencies:\s*$/.test(line);
-      continue;
-    }
-    const entry = inside && /^\s+(['"]?)(.+?)\1:\s*(['"]?)(.+?)\3\s*$/.exec(line);
-    if (entry) {
-      entries[entry[2]!] = entry[4]!;
-    }
-  }
-  return entries;
-}
-
 /**
  * Every patch file the project registers for a package, as its package manager recorded it:
  * `patchedDependencies` (bun and npm 12 in package.json, pnpm in pnpm-workspace.yaml or
@@ -66,7 +46,11 @@ function registeredPatches(
 ): Registration[] {
   const pkg = readManifest(root);
   const found: Registration[] = [];
-  const maps = [pkg.patchedDependencies, pkg.pnpm?.patchedDependencies, pnpmWorkspacePatches(root)];
+  const maps = [
+    pkg.patchedDependencies,
+    pkg.pnpm?.patchedDependencies,
+    readPnpmWorkspaceMapSync(root, 'patchedDependencies'),
+  ];
   for (const map of maps) {
     for (const [key, file] of Object.entries<unknown>(map ?? {})) {
       const { name, spec } = splitKey(key);

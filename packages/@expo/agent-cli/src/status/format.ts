@@ -850,7 +850,7 @@ function nextLine(next: NextActionStatus): string {
   // A next action that is not the plan carries its own reason, and that reason is the whole of
   // what it has to say: there is no step list to print, because it runs one @expo/agent-cli command.
   if (next.why) {
-    return `${chalk.bold(command)}${SEPARATOR}${chalk.dim(next.why)}`;
+    return `${chalk.bold(command)}${SEPARATOR}${chalk.dim(renderForInvoker(next.why))}`;
   }
   if (first == null) {
     return `${chalk.bold(command)} → ${next.rule}`;
