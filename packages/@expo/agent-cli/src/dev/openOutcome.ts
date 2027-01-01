@@ -61,7 +61,7 @@ export function appNotOpenedError(
     'DEV_APP_NOT_OPENED',
     [
       state,
-      `Why: a dev run opens its app one time, and that open failed. The dev server still runs on ${lock.url} (pid ${lock.pid}).`,
+      `Why: dev opens the app one time, and that open failed. The dev server still runs on ${lock.url} (pid ${lock.pid}).`,
       `How: ${how} "${PROGRAM_PREFIX} dev:logs" shows the open. "${PROGRAM_PREFIX} ${stop}" stops the run.`,
     ].join('\n')
   );

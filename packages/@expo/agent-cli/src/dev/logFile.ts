@@ -6,9 +6,11 @@ import fs from 'fs';
 import path from 'path';
 import { stripVTControlCharacters } from 'util';
 
+import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
+import { CommandError } from '../utils/errors';
 import type { SubprocessOutput } from '../utils/subprocess';
 
 const DEV_LOGS_DIR = path.join('.expo', 'dev', 'logs');
@@ -108,11 +110,29 @@ export function openDetachedLogSync(projectRoot: string): {
   env: Record<string, string>;
 } {
   const projectLog = detachedLogPath(projectRoot);
-  const dir = path.dirname(projectLog);
-  fs.mkdirSync(dir, { recursive: true });
-  removeLeftoverRunFilesSync(projectRoot);
   const logFile = projectLog.replace(/\.log$/, `.${process.pid}.log`);
-  return { logFile, fd: fs.openSync(logFile, 'w'), env: { [OWN_LOG_ENV]: logFile } };
+  try {
+    fs.mkdirSync(path.dirname(projectLog), { recursive: true });
+    removeLeftoverRunFilesSync(projectRoot);
+    return { logFile, fd: fs.openSync(logFile, 'w'), env: { [OWN_LOG_ENV]: logFile } };
+  } catch (error) {
+    throw logsUnwritableError(path.dirname(projectLog), error);
+  }
+}
+
+function logsUnwritableError(directory: string, cause: unknown): CommandError {
+  const { code, message } = cause as NodeJS.ErrnoException;
+  const error = new CommandError(
+    'DEV_LOGS_UNWRITABLE',
+    [
+      `The directory ${directory} cannot be written (${code ?? message}), so no dev run started.`,
+      'Why: a detached dev run writes its log there, and its log is its only output.',
+      'How: let this command write to that directory, then run it again.',
+    ].join('\n')
+  );
+  error.exitCode = EXIT_NEEDS_HUMAN;
+  error.data = { reason: 'unwritable' };
+  return error;
 }
 
 /**

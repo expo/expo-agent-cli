@@ -106,16 +106,18 @@ it(`throws the one-session refusal unchanged`, async () => {
   await expect(reopenEasAsync(projectRoot, options, lock, TUNNEL)).rejects.toBe(refusal);
 });
 
-it(`fails a plain failed open with DEVICE_UNAVAILABLE`, async () => {
+it(`fails a failed open with the error of a first open`, async () => {
   vi.mocked(openAppOnEasAsync).mockResolvedValue({ ...opened, opened: false, reason: 'no luck' });
 
   const error = await reopenEasAsync(projectRoot, options, lock, TUNNEL).catch((e) => e);
 
-  expect(error.code).toBe('DEVICE_UNAVAILABLE');
-  // The session is up, so the next open goes to it.
-  expect(error.message).toBe(
-    'The app was not opened on EAS Simulator session sess-1: no luck.\nHow: fix that cause, then run "npx @expo/agent-cli navigate / --eas --ios", which opens the app there.'
-  );
+  expect(error).toMatchObject({
+    code: 'DEV_APP_NOT_OPENED',
+    exitCode: 20,
+    // The session is up, so the next open goes to it.
+    suggestedCommand: 'npx @expo/agent-cli navigate / --eas --ios',
+    data: { sessionId: 'sess-1', reason: 'no luck' },
+  });
 });
 
 it(`opens nothing for --no-open, with or without a tunnel`, async () => {

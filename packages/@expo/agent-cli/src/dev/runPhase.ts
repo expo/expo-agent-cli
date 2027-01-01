@@ -3,6 +3,7 @@
 // `dev:stop --release` take their words from this table, so they agree. The detach report keeps
 // its own words.
 
+import type { DevRunInfo } from '../devLock';
 import { PROGRAM_PREFIX } from '../programName';
 import type { RebuildNeed } from '../plan/types';
 import type { RunningDevServerPhase } from '../project/types';
@@ -89,6 +90,16 @@ export const RUN_PHASE: Record<
       `run "${PROGRAM_PREFIX} dev:stop --eas", which waits for that start and stops the session, then run this command again. Or wait until "${PROGRAM_PREFIX} status" shows no dev run.`,
   },
 };
+
+export type RunPhaseName = keyof typeof RUN_PHASE;
+
+/**
+ * The row of a run whose dev server `status` probed. A server that reported its port and does not
+ * answer is busy, not starting.
+ */
+export function probedPhase(run: DevRunInfo, answers: boolean): RunPhaseName {
+  return run.phase === 'serving' && !answers && !run.portReported ? 'starting' : run.phase;
+}
 
 export function restartCommand(devCommand: string, { eas = false } = {}): string {
   return `${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''} && ${devCommand}`;

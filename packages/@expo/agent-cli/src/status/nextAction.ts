@@ -5,7 +5,7 @@
 import type { DevRunInfo, DevServerLockInfo } from '../devLock';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
-import { RUN_PHASE } from '../dev/runPhase';
+import { probedPhase, RUN_PHASE } from '../dev/runPhase';
 import { deviceCommand } from '../deviceBinding/errors';
 import type { BindingSummary } from '../deviceBinding/summary';
 import type { DevicePlatform } from '../deviceBinding/types';
@@ -188,7 +188,8 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     recoveryPlan
   );
   const noRun =
-    unservedRunNext(ownLock, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
+    unservedRunNext(ownLock, devServer, devNext) ??
+    endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
   // A recorded EAS session is the device, and a restart would build for a local one.
@@ -352,10 +353,12 @@ function servingLock(lock: DevRunInfo | null): DevServerLockInfo | null {
  */
 function unservedRunNext(
   lock: DevRunInfo | null,
+  devServer: DevServerStatus | null,
   devNext: NextActionStatus
 ): NextActionStatus | null {
-  if (!lock || lock.phase === 'serving') return null;
-  const row = RUN_PHASE[lock.phase];
+  const phase = lock && probedPhase(lock, devServer?.running !== false);
+  if (!lock || !phase || phase === 'serving') return null;
+  const row = RUN_PHASE[phase];
   return { ...devNext, command: row.command, why: `${row.state(lock)}. ${row.does}` };
 }
 

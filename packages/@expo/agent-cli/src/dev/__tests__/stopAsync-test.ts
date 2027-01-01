@@ -14,7 +14,6 @@ import { vol } from 'memfs';
 import { cloudProbe } from '../../device/__tests__/fakeCloudProbe';
 import { readCloudBindings } from '../../deviceBinding/cloud';
 import { bindingPathFor } from '../../deviceBinding/registry';
-import { localBackendOf } from '../../deviceBinding/types';
 import { writeCloudBinding } from '../../deviceBinding/__tests__/fakeCloudBinding';
 import { lockInfo, planningInfo } from '../../devLock/__tests__/fakeLock';
 import { readDevRunRecord, writeDevRunRecord } from '../../devLock/runRecord';
@@ -358,6 +357,19 @@ describe(devStopAsync, () => {
 
       expect(printed()).toContain('finishing its EAS session start');
       expect(printed()).not.toContain('SIGKILL');
+    });
+
+    it.each(['ios', 'android', 'web'])(`suggests dev on %s after a run there`, async (platform) => {
+      const last = { version: 1, platform, port: null, buildBackend: null, runTarget: null };
+      vol.fromJSON({ [`${projectRoot}/.expo/agent-cli-last-dev.json`]: JSON.stringify(last) });
+      lockThenGone(lock());
+      mockPort({ answering: false });
+
+      await devStopAsync(projectRoot, options({ followups: true }));
+
+      expect(JSON.parse(printed()).followups).toMatchObject([
+        { id: 'dev', command: `${PROGRAM_PREFIX} dev --${platform}` },
+      ]);
     });
 
     // @ref llp/0021-honest-reports.rfc.md §How they show up
@@ -789,15 +801,6 @@ describe(buildFollowUps, () => {
     shutDown: false,
     reason: null,
   });
-  const local = (platform: 'ios' | 'android', released: boolean | null) => ({
-    backend: localBackendOf(platform),
-    platform,
-    id: 'dev-1',
-    name: 'dev-1',
-    released,
-    shutDown: false,
-    reason: null,
-  });
 
   it.each<[string, Partial<DevStopResultJson>, string[], string | null | undefined, boolean?]>([
     [
@@ -871,30 +874,6 @@ describe(buildFollowUps, () => {
         platformFlag && `${PROGRAM_PREFIX} dev ${platformFlag}`
       );
     }
-  });
-
-  // Each host's fallback is the other platform, so only a read of the device rows passes.
-  it.each<[string, ReturnType<typeof local>[], NodeJS.Platform, string]>([
-    ['a kept local Android emulator', [local('android', null)], 'darwin', '--android'],
-    ['a released local iOS simulator', [local('ios', true)], 'linux', '--ios'],
-    [
-      'local devices on both platforms, on macOS',
-      [local('ios', null), local('android', null)],
-      'darwin',
-      '--ios',
-    ],
-    [
-      'local devices on both platforms, on Linux',
-      [local('ios', null), local('android', null)],
-      'linux',
-      '--android',
-    ],
-  ])('restarts dev on the platform of %s', (_name, devices, host, platformFlag) => {
-    mockPlatform(host);
-
-    const followups = buildFollowUps(result({ devices }));
-
-    expect(followups.map((f) => f.command)).toEqual([`${PROGRAM_PREFIX} dev ${platformFlag}`]);
   });
 
   it(`does not say the dev server is stopped when no dev-server lock answered`, () => {

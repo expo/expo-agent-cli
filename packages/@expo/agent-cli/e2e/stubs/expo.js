@@ -47,6 +47,7 @@
 //   single-line double made the parse look correct on the only case it never had to read.
 // - STUB_EXPO_TARGETS: with STUB_EXPO_LISTEN, the JSON array `GET /json/list` answers instead of
 //   the empty one, for a run that needs an app attached to the dev server it started.
+// - STUB_EXPO_TARGETS_DELAY_MS: with STUB_EXPO_TARGETS, list them only this long after the start.
 // - STUB_EXPO_TARGETS_AFTER_EAS_OPEN: with STUB_EXPO_TARGETS, list them only once the stub `eas`
 //   opened an app on a session (`stub-eas-app-opened` under the cwd), as an app attaches after its
 //   open. Before that `GET /json/list` answers the empty list. `{opens}` in the list becomes how
@@ -424,6 +425,8 @@ function listen(port) {
       }
       const emptyNeeded = Number(process.env.STUB_EXPO_EMPTY_POLLS_AFTER_OPEN || 0);
       let opened = !process.env.STUB_EXPO_TARGETS_AFTER_EAS_OPEN || opens > 0;
+      if (process.uptime() * 1000 < Number(process.env.STUB_EXPO_TARGETS_DELAY_MS || 0))
+        opened = false;
       if (opened && opens > 0 && emptyAnswers < emptyNeeded) {
         emptyAnswers += 1;
         opened = false;

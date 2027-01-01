@@ -641,7 +641,7 @@ async function openPlatformGraceAsync(
 }
 
 /**
- * The bundle check of a run with an app wait, from the budget of that wait.
+ * The bundle check of a run that opens an app or the web page. It spends the budget of the app wait.
  *
  * @returns the time that it took, in milliseconds.
  */
@@ -652,7 +652,10 @@ async function checkBundleAsync(
   byRun: boolean
 ): Promise<number> {
   const { projectRoot, options } = context;
-  const opened = appWaitOf(options.waitReady, opens);
+  const opened =
+    options.platform === 'web' && options.waitReady && options.open
+      ? ({ on: 'local', platform: 'web' } as const)
+      : appWaitOf(options.waitReady, opens);
   if (opened == null) return 0;
   const startedAt = Date.now();
   await assertAppBundleAsync(

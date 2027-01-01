@@ -1,13 +1,14 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-import type { DevServerLockInfo, FailedAppOpen } from '../devLock';
+import type { DevServerLockInfo } from '../devLock';
 import { readLastBuildRecord } from '../plan/lastBuild';
+import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { NativePlatform } from '../plan/types';
 import { probeProjectStateAsync } from '../project/probe';
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { openAppOnEasAsync, otherPlatformRefusalAsync } from './openAppEas';
-import { failedOpenOf, notOpenedText } from './openOutcome';
+import { appNotOpenedError, failedOpenOf } from './openOutcome';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import { assertSessionAppAsync } from './sessionApp';
 
@@ -66,19 +67,15 @@ export async function reopenEasAsync(
     readStaleTargets: options.waitReady,
   });
   if (result.refusal) throw result.refusal;
-  if (!result.opened) throw reopenFailedError(platform, failedOpenOf(result));
+  if (!result.opened) {
+    const rerun = rerunDevCommand(platform, options.callerArgv);
+    throw appNotOpenedError(lock, { on: 'eas', platform }, failedOpenOf(result), rerun);
+  }
   return {
     sessionId: result.sessionId,
     // Expo Go's route link only moves the loaded app, so its target stays and none is stale.
     staleTargetIds: expoGo ? [] : (result.targetsBeforeOpen ?? []),
   };
-}
-
-function reopenFailedError(platform: 'ios' | 'android', open: FailedAppOpen): CommandError {
-  const { state, how, command } = notOpenedText({ on: 'eas', platform }, open);
-  const error = new CommandError('DEVICE_UNAVAILABLE', `${state}\nHow: ${how}`);
-  error.suggestedCommand = command;
-  return error;
 }
 
 function noTunnelError(platform: 'ios' | 'android'): CommandError {

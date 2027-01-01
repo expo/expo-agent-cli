@@ -5,7 +5,7 @@ import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { LoadedAppWait } from '../runtime/appLoaded';
-import { checkEntryBundleAsync } from '../runtime/bundleCheck';
+import { checkEntryBundleAsync, type BundleCheckPlatform } from '../runtime/bundleCheck';
 import type { CdpTarget } from '../runtime/cdpClient';
 import { resolveScopeAsync } from '../runtime/resolveTargetSelection';
 import {
@@ -15,11 +15,18 @@ import {
 import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
 import type { TargetSelection } from '../runtime/targetSelection';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
+import { smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
 import { appNotOpenedError, type AppPlace } from './openOutcome';
 
 /** A spent budget still gets one fair read, or a busy Metro looks dead. */
 export const APP_READ_MIN_MS = 2000;
+
+/** A device can refuse an open, or answer it late, and still start the app some seconds after. */
+const FAILED_OPEN_GRACE_MS = 10_000;
+
+/** A tool that runs beside the start, such as a code generator, can write a file late. */
+const BROKEN_BUNDLE_RECHECK_MS = 5000;
 
 export interface DevAppOpen extends AppPlace {
   /** Whether the run that holds the lock opens the app, so its lock says how the open ended. */
@@ -119,8 +126,12 @@ export async function waitForDevAppAsync(
   }
   const failedOpen = open?.result?.opened === false ? open.result : null;
   if (wait.kind === 'abandoned' && failedOpen) {
-    // An app that loaded wins over the failed open: a person can open it by hand.
-    wait = await waitAsync(Date.now() + APP_READ_MIN_MS, { stillWanted, staleTargetIds });
+    // An app that loaded wins over the failed open.
+    const graceMs = Math.min(FAILED_OPEN_GRACE_MS, startedAt + budgetMs - Date.now());
+    wait = await waitAsync(Date.now() + Math.max(APP_READ_MIN_MS, graceMs), {
+      stillWanted,
+      staleTargetIds,
+    });
   }
   if (!stillWanted()) return { gone: 'exited' };
   const waitedMs = Date.now() - startedAt;
@@ -172,37 +183,46 @@ function watchOpen(
 }
 
 /**
- * Ask the dev server for the bundle that the app will load. A bundle that does not compile ends
- * the wait for the app at once: no app can load it.
+ * Ask the dev server for the bundle that the app, or the web page, will load. A bundle that still
+ * does not compile after {@link BROKEN_BUNDLE_RECHECK_MS} ends the wait: nothing can load it.
  *
  * @throws {CommandError} `DEV_BUNDLE_FAILED`, exit 20, with the bundler's own error.
  */
 export async function assertAppBundleAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
-  { on, platform, byRun }: Pick<DevAppOpen, 'on' | 'platform' | 'byRun'>,
+  { on, platform, byRun }: { on: AppPlace['on']; platform: BundleCheckPlatform; byRun: boolean },
   { timeoutMs, rerun }: { timeoutMs: number; rerun: string }
 ): Promise<void> {
-  const { outcome, error: failure } = await checkEntryBundleAsync(lock.url, {
-    platform,
-    timeoutMs,
-    projectRoot,
-  });
-  if (outcome !== 'broken' || failure == null) return;
+  const deadline = Date.now() + timeoutMs;
+  const checkAsync = (budgetMs: number) =>
+    checkEntryBundleAsync(lock.url, { platform, timeoutMs: budgetMs, projectRoot });
+  let check = await checkAsync(timeoutMs);
+  if (check.outcome === 'broken') {
+    const pauseMs = Math.min(BROKEN_BUNDLE_RECHECK_MS, Math.max(0, deadline - Date.now()));
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    check = await checkAsync(Math.max(APP_READ_MIN_MS, deadline - Date.now()));
+  }
+  const failure = check.error;
+  if (failure == null) return;
   const where = [failure.filename, failure.lineNumber, failure.column]
     .filter((part) => part != null)
     .join(':');
   const said = `${where ? `${where}: ` : ''}${failure.message}`;
   const eas = on === 'eas';
   // The run of a session goes on, so the same command waits for it. A local app is opened again.
-  const next = eas ? rerun : `${PROGRAM_PREFIX} navigate / --${platform}`;
+  const [next, does] = eas
+    ? [rerun, 'waits for the session and the app']
+    : platform === 'web'
+      ? [smokeCommand('web'), 'checks the page']
+      : [`${PROGRAM_PREFIX} navigate / --${platform}`, 'opens the app and waits for it'];
   const error = new CommandError(
     'DEV_BUNDLE_FAILED',
     [
       `The dev server is up on ${lock.url} (pid ${lock.pid}), and the ${platform} bundle of this project does not compile.`,
       wrapUntrustedAppOutput([said, failure.snippet].filter(Boolean).join('\n')),
-      `Why: the app loads this bundle, so no app can load now. The dev server still runs${eas && byRun ? ', and its run still starts the EAS Simulator session, which bills from its start' : ''}.`,
-      `How: fix the error, then run "${next}", which ${eas ? 'waits for the session and the app' : 'opens the app and waits for it'}. "${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''}" stops the run.`,
+      `Why: the ${platform === 'web' ? 'page' : 'app'} loads this bundle, so it cannot load now. The dev server still runs${eas && byRun ? ', and its run still starts the EAS Simulator session, which bills from its start' : ''}.`,
+      `How: fix the error, then run "${next}", which ${does}. "${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''}" stops the run.`,
     ].join('\n')
   );
   error.exitCode = EXIT_OUTCOME_FAILED;
@@ -289,12 +309,6 @@ function devAppWaitError(
   );
   error.suggestedCommand = navigate;
   error.exitCode = EXIT_OUTCOME_TIMEOUT;
-  error.data = {
-    url: lock.url,
-    pid: lock.pid,
-    platform,
-    waitedMs,
-    debuggerTargets: wait.kind === 'not-loaded' ? wait.targets : 0,
-  };
+  error.data = { url: lock.url, pid: lock.pid, platform, waitedMs };
   return error;
 }

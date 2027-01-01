@@ -22,12 +22,14 @@ import { EXIT_OK, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes
 import { followUpsEnabled, reportFollowUps, type FollowUp } from '../followups';
 import { easStopFollowUp } from '../followups/start';
 import * as Log from '../log';
+import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { devCommand, hostPlatform } from '../smoke/suggest';
 import { PACKAGER_STATUS_READY } from '../runtime/waitReady';
 import { env } from '../utils/env';
 import { EAS_SESSION_START_TIMEOUT_MS, EAS_TUNNEL_WAIT_MS } from './easSession';
 import { debugEvent, event } from './events';
+import { readLastDevRequest } from './lastRequest';
 import { findPortListenerAsync, isPortInUseAsync, type PortListener } from './portListener';
 import { isProcessAlive } from './processLiveness';
 import { stopDevicesAsync, type StoppedDevices } from './stopDevices';
@@ -197,7 +199,7 @@ export async function devStopAsync(
       ? await reportSimulatorsAsync()
       : null;
   report.followups = followUpsEnabled(options.followups)
-    ? buildFollowUps(report, runFinishing)
+    ? buildFollowUps(report, runFinishing, readLastDevRequest(projectRoot)?.platform)
     : [];
 
   event('stop_done', {
@@ -563,8 +565,13 @@ export function looksLikeDevServerProcess(listener: PortListener): boolean {
 /**
  * @param finishing the stopped `dev --eas` run's lock answers `finishing`: its dev server is gone,
  * and it binds the session its start returns after this report.
+ * @param lastPlatform the platform of the last dev run.
  */
-export function buildFollowUps(report: DevStopResultJson, finishing = false): FollowUp[] {
+export function buildFollowUps(
+  report: DevStopResultJson,
+  finishing = false,
+  lastPlatform: PlanPlatform = hostPlatform()
+): FollowUp[] {
   const cloudRows = report.devices?.filter((d) => d.backend === 'cloud') ?? [];
   const kept = keptSessionFollowUp(report, cloudRows, finishing);
   const keptSession = kept ? [kept] : [];
@@ -581,15 +588,9 @@ export function buildFollowUps(report: DevStopResultJson, finishing = false): Fo
     // A kept session is reused by the next dev --eas.
     const easPlatform =
       report.easPlatform ?? report.session?.platform ?? cloudRows[0]?.platform ?? null;
-    const localPlatforms = [
-      ...new Set(report.devices?.filter((d) => d.backend !== 'cloud').map((d) => d.platform)),
-    ];
-    const localPlatform = localPlatforms.length === 1 ? localPlatforms[0] : undefined;
     followups.push(...keptSession, {
       id: 'dev',
-      command: easPlatform
-        ? devCommand(easPlatform, '--eas')
-        : devCommand(localPlatform ?? hostPlatform()),
+      command: easPlatform ? devCommand(easPlatform, '--eas') : devCommand(lastPlatform),
       why: 'The dev server is stopped, so this is what starts one again when the app is needed.',
     });
     return followups;

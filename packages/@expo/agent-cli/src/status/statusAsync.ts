@@ -12,6 +12,7 @@ import path from 'path';
 import { readDevRunAsync, readDevServerLockAsync } from '../devLock';
 import { childStartsSessionSync } from '../dev/detachEasProgress';
 import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
+import { probedPhase } from '../dev/runPhase';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
 import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
 import { cloudStopCommand } from '../deviceBinding/cleanup';
@@ -373,6 +374,10 @@ export async function collectStatusReportAsync(
   // serving this project changes what the useful next command is (see `buildNextActionStatus`).
   if ('value' in devServer) {
     report.devServer = devServer.value;
+    if (ownLock && !devServer.value.running && options.devServerUrl == null) {
+      const { pid, url } = ownLock;
+      report.devServer.run = { phase: probedPhase(ownLock, false), pid, url };
+    }
   } else {
     errors.devServer = devServer.error;
   }

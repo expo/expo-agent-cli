@@ -1,4 +1,5 @@
-import { appWaitOf, type DevRun, type ReuseSession } from '../waitForDevApp';
+import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { appWaitOf, assertAppBundleAsync, type DevRun, type ReuseSession } from '../waitForDevApp';
 
 const spawned = (run: Partial<Extract<DevRun, { kind: 'child-opens' }>> = {}): DevRun => ({
   kind: 'child-opens',
@@ -46,4 +47,39 @@ describe(appWaitOf, () => {
   ] as const)('%s', (_case, waitReady, run, expected) => {
     expect(appWaitOf(waitReady, run)).toEqual(expected);
   });
+});
+
+describe(assertAppBundleAsync, () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // A tool that runs beside the start can write a file after the first request for the bundle.
+  it.each(['ios', 'android', 'web'] as const)(
+    'accepts a %s bundle that fails one time and then compiles',
+    async (platform) => {
+      vi.useFakeTimers();
+      const bundle = `http://127.0.0.1:8081/index.bundle?platform=${platform}`;
+      const statuses: number[] = [];
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (new URL(url).pathname === '/')
+          return platform === 'web'
+            ? new Response(`<script src="${bundle}"></script>`)
+            : Response.json({ launchAsset: { url: bundle } });
+        if (init.method === 'HEAD') statuses.push(statuses.length ? 200 : 500);
+        return Response.json({ message: 'Unable to resolve ./gen' }, { status: statuses.at(-1) });
+      });
+
+      const checked = assertAppBundleAsync(
+        '/project',
+        lockInfo(),
+        { on: 'local', platform, byRun: true },
+        { timeoutMs: 120_000, rerun: 'dev' }
+      );
+      await Promise.all([checked, vi.advanceTimersByTimeAsync(10_000)]);
+
+      expect(statuses).toEqual([500, 200]);
+    }
+  );
 });

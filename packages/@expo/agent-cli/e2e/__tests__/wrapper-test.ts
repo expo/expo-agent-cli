@@ -7,6 +7,7 @@ import {
   fixturesDir,
   killAsync,
   readDevLockAsync,
+  readEvents,
   readStubExpoInvocations,
   setupFixtureAsync,
   spawnAgentCli,
@@ -355,16 +356,19 @@ describe('@expo/agent-cli start', () => {
         const realpath = fs.realpathSync.native ?? fs.realpathSync;
         expect(realpath(lock!.projectRoot)).toBe(realpath(projectRoot));
 
-        // The port came out of the dev server's own log, not off the command line.
-        const events = fs
-          .readFileSync(eventsFile, 'utf8')
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => JSON.parse(line));
-        expect(events.find((entry) => entry._e === 'cli:dev_lock_acquired')).toMatchObject({
-          port: 8087,
-          portSource: 'reported',
-        });
+        // The port came out of the dev server's own log, not off the command line. The run writes
+        // the event after it takes the lock, so the lock can answer first.
+        await vi.waitFor(
+          () =>
+            expect(readEvents(eventsFile)).toContainEqual(
+              expect.objectContaining({
+                _e: 'cli:dev_lock_acquired',
+                port: 8087,
+                portSource: 'reported',
+              })
+            ),
+          { timeout: 10_000 }
+        );
       } finally {
         await killAsync(child);
       }

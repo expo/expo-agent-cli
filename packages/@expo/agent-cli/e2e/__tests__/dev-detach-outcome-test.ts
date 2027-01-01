@@ -123,6 +123,11 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
       const { error } = started.report;
       expect(error.code).toBe('DEV_DETACH_STILL_PLANNING');
       expect(error.message).toContain('"npx @expo/agent-cli dev:stop" stops the run.');
+      const status = await runJsonAsync(['status'], env);
+      expect(status.report.devServer, status.all).toMatchObject({
+        running: false,
+        run: { phase: 'planning', pid: error.data.pid, url: null },
+      });
       const stopped = await runJsonAsync(['dev:stop'], env);
       expect(stopped.exitCode, stopped.all).toBe(0);
       expect(stopped.report).toMatchObject({
@@ -168,6 +173,26 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
   );
 
   it.each(LOCAL_PLATFORMS)(
+    '--wait-ready finds the %s app that attaches some seconds after a refused open',
+    async (platform) => {
+      const { env } = await setupLocalAsync();
+      await fs.promises.writeFile(openRefusedPath(projectRoot), '');
+
+      const { exitCode, all, report } = await runJsonAsync(
+        ['dev', `--${platform}`, '--local', '--detach', '--wait-ready'],
+        {
+          ...env,
+          STUB_EXPO_TARGETS: JSON.stringify([expoGoRuntimeTarget(platform)]),
+          STUB_EXPO_TARGETS_DELAY_MS: '6000',
+        }
+      );
+
+      expect(exitCode, all).toBe(0);
+      expect(report.app).toMatchObject({ attached: true });
+    }
+  );
+
+  it.each([...LOCAL_PLATFORMS, 'web'] as const)(
     '--wait-ready ends with the error of the bundler when the %s bundle does not compile',
     async (platform) => {
       const { env } = await setupLocalAsync();
@@ -175,7 +200,11 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
 
       const { exitCode, all, report } = await runJsonAsync(
         ['dev', `--${platform}`, '--local', '--detach', '--wait-ready'],
-        { ...env, STUB_EXPO_BUNDLE_ERROR: await breakBundleAsync() }
+        {
+          ...env,
+          STUB_EXPO_BUNDLE_ERROR: await breakBundleAsync(),
+          STUB_EXPO_WEB_PAGE: '<script src="/index.bundle?platform=web"></script>',
+        }
       );
 
       expect(exitCode, all).toBe(20);
@@ -185,7 +214,62 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
         message: expect.stringMatching(
           /BEGIN UNTRUSTED[\s\S]*Unable to resolve module \.\/missing from \S+App\.js[\s\S]*> 3 \| import '\.\/missing';/
         ),
+        suggestedCommand: `npx @expo/agent-cli ${platform === 'web' ? 'smoke' : 'navigate /'} --${platform}`,
         data: { type: 'UnableToResolveError', platform },
+      });
+    }
+  );
+
+  it('status names the run while its dev server does not answer', async () => {
+    const gate = path.join(projectRoot, 'listen');
+    const env = {
+      ...detachEnv(projectRoot, await freePortAsync()),
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_LISTEN_GATE: gate,
+      STUB_EXPO_NO_PORT_REPORT: '1',
+    };
+    const { report: started } = await runJsonAsync(['dev', '--web', '--detach'], env);
+
+    const starting = await runJsonAsync(['status'], env);
+    expect(starting.report.devServer, starting.all).toMatchObject({
+      running: false,
+      run: { phase: 'starting', pid: started.pid, url: started.url },
+    });
+    expect(starting.report.next.command).toBe('npx @expo/agent-cli status');
+    const row = await executeAgentCliAsync(projectRoot, ['status'], { env });
+    expect(row.stdout).toMatch(
+      new RegExp(`^dev server +starting · pid ${started.pid} \\(${started.url}\\)$`, 'm')
+    );
+
+    await fs.promises.writeFile(gate, '');
+    await vi.waitFor(
+      async () => {
+        const { report } = await runJsonAsync(['status'], env);
+        expect(report.devServer).toMatchObject({ running: true });
+        expect(report.devServer).not.toHaveProperty('run');
+      },
+      { timeout: 15_000, interval: 250 }
+    );
+  });
+
+  // Windows has no mode bit that stops a write to a directory.
+  it.skipIf(process.platform === 'win32')(
+    'names the directory of its log when it cannot write there',
+    async () => {
+      const expoDir = path.join(projectRoot, '.expo');
+      await fs.promises.mkdir(expoDir, { recursive: true });
+      await fs.promises.chmod(expoDir, 0o555);
+
+      const { exitCode, all, report } = await runJsonAsync(
+        ['dev', '--web', '--detach'],
+        detachEnv(projectRoot, await freePortAsync())
+      ).finally(() => fs.promises.chmod(expoDir, 0o755));
+
+      expect(exitCode, all).toBe(7);
+      expect(report.error).toMatchObject({
+        code: 'DEV_LOGS_UNWRITABLE',
+        message: expect.stringContaining(path.join('.expo', 'dev', 'logs')),
+        data: { reason: 'unwritable' },
       });
     }
   );

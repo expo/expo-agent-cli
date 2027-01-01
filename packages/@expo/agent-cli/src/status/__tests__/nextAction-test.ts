@@ -402,6 +402,14 @@ describe(chooseNextAction, () => {
       ),
     },
     {
+      name: 'waits for a dev server that reported no port yet',
+      facts: { devServer: stopped, ownLock: lockInfo({ portReported: false, pid: 4242 }) },
+      command: `${PROGRAM_PREFIX} status`,
+      why: expect.stringMatching(
+        /^This project's dev server is starting on port 8081 \(pid 4242\)\./
+      ),
+    },
+    {
       name: 'stops the session a finishing run binds',
       facts: { ownLock: lockInfo({ phase: 'finishing', pid: 4242, easPlatform: 'ios' }) },
       command: `${PROGRAM_PREFIX} dev:stop --eas`,
