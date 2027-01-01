@@ -5,8 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { flushEventLogger, installEventLogger } from '2g';
 
-import { lockAddressFor } from '../address';
-import { probeDevServerLockAsync, readDevServerLockAsync } from '../client';
+import type { StartPlan } from '../../project/types';
+import { MAX_ANSWER_BYTES, readDevRunAsync, readDevServerLockAsync } from '../client';
 import { RunLock, withRunLockAsync } from '../runLock';
 import { cleanupTempProjects, makeTempProject } from './tempProject';
 
@@ -26,6 +26,16 @@ const published = {
   since: Date.now(),
   easPlatform: 'ios',
 } as const;
+
+const plan: StartPlan = {
+  target: 'expo-go',
+  rule: 'expo-go',
+  steps: [
+    { id: 'start', argv: ['expo', 'start'], reason: 'r', timeClass: 'seconds', runsOn: null },
+  ],
+  reasons: ['Expo Go can run this project.'],
+  buildLocation: null,
+};
 
 async function loggedEventsAsync(): Promise<{ _e: string }[]> {
   await flushEventLogger();
@@ -61,21 +71,28 @@ describe(RunLock, () => {
   });
 });
 
-describe('a reserved address', () => {
-  it(`answers nothing and refuses a second run, then answers with the first publish`, async () => {
+describe('a run that plans', () => {
+  it(`answers with no dev server from its start, refuses a second run, then names its dev server`, async () => {
     const projectRoot = makeTempProject();
-    const lock = new RunLock(projectRoot);
+    const lock = new RunLock(projectRoot, { easPlatform: 'android', namedPort: 8323 });
 
-    expect(await lock.reserveAsync()).toEqual({ status: 'settled' });
-    expect(lock.state).toEqual({ phase: 'reserved' });
+    expect(await lock.startPlanAsync()).toEqual({ status: 'settled' });
+    lock.setPlanningStep('device');
+
+    const planning = {
+      phase: 'planning',
+      pid: process.pid,
+      port: null,
+      url: null,
+      namedPort: 8323,
+      easPlatform: 'android',
+      planningStep: 'device',
+    };
+    expect(await readDevRunAsync(projectRoot)).toMatchObject(planning);
     expect(await readDevServerLockAsync(projectRoot)).toBeNull();
-    // Nothing answered is not a wrong answer.
-    expect(await probeDevServerLockAsync(lockAddressFor(projectRoot).address)).toEqual({
-      status: 'silent',
-    });
-    expect(await new RunLock(projectRoot).reserveAsync()).toEqual({
+    expect(await new RunLock(projectRoot).startPlanAsync()).toEqual({
       status: 'in-use',
-      holder: null,
+      holder: expect.objectContaining(planning),
     });
 
     await lock.publishAsync({ ...published, phase: 'building', port: 8323 });
@@ -88,6 +105,39 @@ describe('a reserved address', () => {
       expect.objectContaining({ _e: 'cli:dev_lock_acquired', port: 8323, portSource: 'arg' })
     );
     lock.apply({ type: 'run-ended' });
+  });
+
+  it(`keeps the plan, and one entry for each platform, in every phase`, async () => {
+    const projectRoot = makeTempProject();
+    const refused = { opened: false, sessionId: 'sess-1', reason: 'it was refused' } as const;
+    const apps = [
+      { platform: 'ios', device: 'reused', open: null },
+      { platform: 'android', device: null, open: refused },
+    ];
+    await withRunLockAsync(projectRoot, async (lock) => {
+      await lock.startPlanAsync();
+      lock.setPlan(plan);
+      lock.setOpenResult('android', refused);
+      lock.setDevice('ios', 'reused');
+      expect(await readDevRunAsync(projectRoot)).toMatchObject({ phase: 'planning', plan });
+
+      await lock.publishAsync({ ...published, phase: 'serving' });
+      const answer = await readDevRunAsync(projectRoot);
+      expect(answer).toMatchObject({ phase: 'serving', plan });
+      expect(answer?.apps).toEqual(expect.arrayContaining(apps));
+      expect(answer?.apps).toHaveLength(apps.length);
+    });
+  });
+
+  // A reader stops at 64 KiB, so an answer over that would read as no answer.
+  it(`answers without the reasons of a plan that is too long for a reader`, async () => {
+    const projectRoot = makeTempProject();
+    await withRunLockAsync(projectRoot, async (lock) => {
+      await lock.startPlanAsync();
+      lock.setPlan({ ...plan, reasons: ['x'.repeat(MAX_ANSWER_BYTES)] });
+
+      expect((await readDevRunAsync(projectRoot))?.plan).toEqual({ ...plan, reasons: [] });
+    });
   });
 });
 

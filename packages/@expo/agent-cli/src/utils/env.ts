@@ -114,7 +114,7 @@ class Env {
   }
 
   /**
-   * How long `dev --detach` waits for its child before it reports.
+   * How long `dev --detach` waits for the dev server after its run planned and built.
    *
    * @see llp/0004-smart-start-and-project-state.rfc.md §Daemonization
    */

@@ -8,7 +8,7 @@ import { deviceUnavailableError } from '../deviceBinding/errors';
 import { keptDevices, unreadableBindingFiles } from '../deviceBinding/records';
 import { reapDevicesAsync } from '../deviceBinding/reap';
 import type { CleanupReport } from '../deviceBinding/cleanup';
-import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
+import { readDevRunAsync, type DevRunInfo } from '../devLock';
 import { PROGRAM_PREFIX } from '../programName';
 import type { DevStopOptions } from './resolveStopOptions';
 import { RUN_PHASE } from './runPhase';
@@ -120,10 +120,12 @@ async function releaseDevicesAsync(
 }
 
 /**
- * This worktree's run that still builds or serves. A `finishing` run has no dev server left, so
- * its devices can go (llp/0035 §Release).
+ * This worktree's run that still plans, builds or serves. A `finishing` run has no dev server left,
+ * so its devices can go (llp/0035 §Release).
  */
-async function activeRunLockAsync(projectRoot: string): Promise<DevServerLockInfo | null> {
-  const lock = await readDevServerLockAsync(projectRoot);
+async function activeRunLockAsync(
+  projectRoot: string
+): Promise<Exclude<DevRunInfo, { phase: 'finishing' }> | null> {
+  const lock = await readDevRunAsync(projectRoot);
   return lock?.phase === 'finishing' ? null : lock;
 }

@@ -76,9 +76,12 @@ async function withSignalsAsync<T>(run: (steps: RunSteps) => Promise<T>): Promis
   }
 }
 
+/** The code of a run that a signal ended during a step. */
+export const DEV_INTERRUPTED = 'DEV_INTERRUPTED';
+
 function interruptedError(signal: NodeJS.Signals): CommandError {
   const error = new CommandError(
-    'DEV_INTERRUPTED',
+    DEV_INTERRUPTED,
     `The dev run stopped on ${signal}. The step it reached ended, and no later step ran. An EAS build that was already submitted keeps running on EAS; "eas build:cancel" ends it.`
   );
   error.exitCode = 128 + os.constants.signals[signal];

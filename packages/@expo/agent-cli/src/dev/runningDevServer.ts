@@ -3,13 +3,15 @@
 // lock: a second server could not hold it, so `status` and `dev:stop` could not see it.
 
 import {
+  lockAddressFor,
+  namesServer,
+  probeDevServerLockAsync,
   publishPlannedPortAsync,
-  waitForLockHolderAsync,
+  type DevRunInfo,
   type DevServerLockInfo,
   type PublishOutcome,
   type RunLock,
 } from '../devLock';
-import { isHeld } from '../devLock/runState';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
 import { previewLocalBuildAsync } from '../localBuilds/plan';
@@ -25,7 +27,6 @@ import { probeBundlerAsync } from '../runtime/bundlerStatus';
 import { smokeCommand } from '../smoke/suggest';
 import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
-import { WAITS_BESIDE_PLANNING_RUN } from './childVerdict';
 import { isDevServerStep } from './forwardedArgs';
 import { devPlanRequest } from './planRequest';
 import type { DevOptions } from './resolveOptions';
@@ -54,7 +55,6 @@ export async function runningDevServerAsync(
   {
     readRebuildNeed = async () => 'none',
     readSessionNeed = async () => (lock.easPlatform == null ? null : 'none'),
-    probeTimeoutMs,
   }: {
     readRebuildNeed?: () => Promise<RebuildNeed>;
     /**
@@ -62,12 +62,10 @@ export async function runningDevServerAsync(
      * EAS session alone: its stop would end a billed session.
      */
     readSessionNeed?: () => Promise<RebuildNeed | null>;
-    /** How long the probe waits for `/status`; the probe's own default when omitted. */
-    probeTimeoutMs?: number;
   } = {}
 ): Promise<RunningDevServer> {
   if (lock.phase !== 'serving') return { lock, phase: lock.phase, rebuild: 'none' };
-  const probe = await probeBundlerAsync(lock.url, { projectRoot, timeoutMs: probeTimeoutMs });
+  const probe = await probeBundlerAsync(lock.url, { projectRoot });
   if (!probe.answering || probe.projectRootMatched === false) {
     return { lock, phase: 'starting', rebuild: 'none' };
   }
@@ -98,12 +96,10 @@ async function settleRebuildNeedAsync(
 export async function devServerRunningStopAsync(
   projectRoot: string,
   lock: DevServerLockInfo,
-  options: DevOptions,
-  { probeTimeoutMs }: { probeTimeoutMs?: number } = {}
+  options: DevOptions
 ): Promise<CommandError> {
   const eas = options.deviceBackend === 'eas';
   const running = await runningDevServerAsync(projectRoot, lock, {
-    probeTimeoutMs,
     readRebuildNeed: async () => {
       if (eas || options.platform === 'web') return 'none';
       const state = await probeProjectStateAsync(projectRoot, {
@@ -180,8 +176,8 @@ export function devServerRunningError(
 }
 
 /**
- * Take the run's lock before a step that serves, or throw the stop of a run that lost it. Nothing
- * is taken while the run holds its lock.
+ * Name the run's dev server on its lock before a step that serves, or throw the stop of a run that
+ * lost the lock. Nothing changes while the lock names one.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
  */
@@ -191,7 +187,7 @@ export async function takeRunLockAsync(
   planned: Parameters<typeof publishPlannedPortAsync>[2],
   options: DevOptions
 ): Promise<void> {
-  if (isHeld(lock.state)) return;
+  if (namesServer(lock.state)) return;
   await takeOrStopAsync(projectRoot, options, () =>
     publishPlannedPortAsync(lock, projectRoot, planned)
   );
@@ -213,39 +209,32 @@ export async function takeRunLockForPlanAsync(
 ): Promise<void> {
   const port = plan.devServerPort?.port;
   const serving = plan.steps.findIndex(isDevServerStep);
-  if (serving < 0) return lock.apply({ type: 'unreserved' });
+  if (serving < 0) return lock.apply({ type: 'serves-nothing' });
   if (port != null && serving > 0) {
     await takeRunLockAsync(lock, projectRoot, { port, easPlatform, phase: 'building' }, options);
   }
 }
 
 /**
- * Hold the lock's address from the start of a run, so only the run that holds it records its
- * request and binds a device.
+ * Take the lock at the start of a run, so only the run that holds it records its request and binds
+ * a device, and so `dev:stop` finds the run from its first moment.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
  */
-export async function reserveRunLockAsync(
+export async function startRunLockAsync(
   lock: RunLock,
   projectRoot: string,
   options: DevOptions
 ): Promise<void> {
-  await takeOrStopAsync(projectRoot, options, () => lock.reserveAsync());
+  await takeOrStopAsync(projectRoot, options, () => lock.startPlanAsync());
 }
 
-/** How often a run that waits asks the holder of the lock's address again. */
-const HOLDER_POLL_MS = 250;
-
 /**
- * How long the stop on a holder that just named its run waits for that run's `/status`. The holder
- * spawned its dev server a moment ago, and a `--detach` parent gives its child 2 s to report the stop.
- */
-const JUST_NAMED_STATUS_TIMEOUT_MS = 250;
-
-/**
- * The one rule of each take of a run. A holder that names its run stops this run on it. A holder
- * that names none is a run that plans: this run waits. That run names its dev server, and this run
- * stops on it; or that run ends, and this run takes the address.
+ * The one rule of each take of a run. A holder that names its dev server stops this run on it.
+ * Beside a run that plans, this run waits: that run names its dev server, or it ends.
+ *
+ * A detached child does not wait, and does not run without the lock: nothing would show it. It
+ * ends, and its parent reads the lock again.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
  */
@@ -254,43 +243,97 @@ async function takeOrStopAsync(
   options: DevOptions,
   takeAsync: () => Promise<PublishOutcome>
 ): Promise<void> {
-  // Half of what a `--detach` parent gives its child, so the parent still relays this run's stop.
-  const waitMs = options.detachTimeoutMs / 2;
-  const deadline = Date.now() + waitMs;
-  for (let waits = false; ; waits = true) {
+  for (;;) {
     const outcome = await takeAsync();
-    if (outcome.status !== 'in-use') return;
-    if (outcome.holder) throw await devServerRunningStopAsync(projectRoot, outcome.holder, options);
-    if (!waits) Log.progress(WAITS_BESIDE_PLANNING_RUN);
-    const holder = await waitForLockHolderAsync(projectRoot, {
-      deadline,
-      intervalMs: HOLDER_POLL_MS,
-    });
-    if (holder.status === 'named') {
-      throw await devServerRunningStopAsync(projectRoot, holder.info, options, {
-        probeTimeoutMs: JUST_NAMED_STATUS_TIMEOUT_MS,
-      });
+    if (outcome.status === 'settled') return;
+    if (outcome.status === 'failed') {
+      if (options.detachedChild) throw lockNotTakenError(outcome.error);
+      return;
     }
-    if (holder.status !== 'gone') throw silentHolderError(waitMs);
+    if (options.detachedChild) {
+      throw new CommandError(
+        DEV_LOCK_HELD,
+        "Another dev run holds this project's dev-server lock."
+      );
+    }
+    const run =
+      outcome.holder && outcome.holder.phase !== 'planning'
+        ? outcome.holder
+        : await waitForPlanningRunAsync(projectRoot, { silentMs: options.detachTimeoutMs });
+    if (run && run.phase !== 'planning')
+      throw await devServerRunningStopAsync(projectRoot, run, options);
   }
 }
 
-const STATUS_COMMAND = `${PROGRAM_PREFIX} status`;
+/** The code of a run that ended because another process holds the lock. */
+export const DEV_LOCK_HELD = 'DEV_LOCK_HELD';
+
+/** How often a run that waits asks the holder of the lock again. */
+const HOLDER_POLL_MS = 250;
 
 /**
- * The stop on a holder that answered nothing for the whole wait. It is most likely a run that
- * plans, which `status` and `dev:stop` do not see yet.
+ * Wait until the run that plans names its dev server. A run that answers has no time limit but
+ * `deadline`: `dev:stop` can stop it. A holder that answers nothing for `silentMs` ends the wait.
+ *
+ * @returns the run that names its dev server; null when no holder is left; at `deadline`, the run
+ * that still plans.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
  */
+export async function waitForPlanningRunAsync(
+  projectRoot: string,
+  {
+    silentMs,
+    deadline = Infinity,
+    print = true,
+  }: { silentMs: number; deadline?: number; print?: boolean }
+): Promise<DevRunInfo | null> {
+  const { address } = lockAddressFor(projectRoot);
+  let answeredAt = Date.now();
+  let announced = !print;
+  for (;;) {
+    const probe = await probeDevServerLockAsync(address);
+    if (probe.status === 'gone') return null;
+    if (probe.status === 'named') return probe.info;
+    if (probe.status === 'planning') {
+      answeredAt = Date.now();
+      if (answeredAt >= deadline) return probe.info;
+    } else if (Date.now() - answeredAt >= silentMs || Date.now() >= deadline) {
+      throw silentHolderError(Date.now() - answeredAt);
+    }
+    if (!announced) {
+      announced = true;
+      const pid = probe.status === 'planning' ? ` (pid ${probe.info.pid})` : '';
+      Log.progress(
+        `Another dev run of this project${pid} is starting. This run waits until that run names its dev server or ends. "${PROGRAM_PREFIX} dev:stop" stops that run.`
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, HOLDER_POLL_MS));
+  }
+}
+
+/** The stop on a holder that answers nothing: an older CLI that plans, or a process that hangs. */
 function silentHolderError(silentForMs: number): CommandError {
+  const status = `${PROGRAM_PREFIX} status`;
   const error = new CommandError(
-    'DEV_LOCK_HELD',
+    DEV_LOCK_HELD,
     [
-      `Another process holds this project's dev-server lock and named no dev server for ${Math.round(silentForMs / 1000)} s, so nothing was started.`,
-      `Why: one project has one dev run. A dev run holds the lock and says nothing while it plans, and a device boot can keep it there for minutes. Until it names its dev server, "${STATUS_COMMAND}" does not show it and "${PROGRAM_PREFIX} dev:stop" does not stop it.`,
-      `How: run "${STATUS_COMMAND}". It shows the dev run once that run serves. When it shows none, that run still plans or ended with no dev server: run this command again. To end a run that still plans, end its process.`,
+      `Another process holds this project's dev-server lock and answered nothing for ${Math.round(silentForMs / 1000)} s, so nothing was started.`,
+      `Why: one project has one dev run. A dev run of this version says what it does. An older version says nothing until it has a port, and "${PROGRAM_PREFIX} dev:stop" does not find it before that.`,
+      `How: run "${status}". When it shows no dev run, end the older dev run where it was started, then run this command again.`,
     ].join('\n')
   );
-  error.suggestedCommand = STATUS_COMMAND;
+  error.suggestedCommand = status;
   error.exitCode = EXIT_OUTCOME_FAILED;
   return error;
+}
+
+function lockNotTakenError(cause: Error): CommandError {
+  return new CommandError(
+    'DEV_LOCK_FAILED',
+    [
+      `The detached dev run could not take this project's dev-server lock (${cause.message}), so it started nothing.`,
+      `Why: "${PROGRAM_PREFIX} dev:stop" finds a detached run by its lock only.`,
+      `How: make the .expo directory of this project writable, then run this command again. A dev run in a terminal needs no lock.`,
+    ].join('\n')
+  );
 }

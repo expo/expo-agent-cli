@@ -38,7 +38,6 @@ import {
 } from '../toolchain/runsOn';
 import { CommandError } from '../utils/errors';
 import { currentTunnelUrlAsync } from './advertisedUrl';
-import { detachedPidLine } from './childVerdict';
 import { explicitRequestOf, withoutDeviceArgs } from './deviceOption';
 import {
   findUntrackedDevServerAsync,
@@ -50,16 +49,17 @@ import {
 import { executeDevPlanAsync, type ExecutedDevPlan } from './executeDevPlanAsync';
 import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedArgs';
 import { recordLastDevRequest } from './lastRequest';
-import { claimDetachedLog } from './logFile';
+import { claimDetachedLog, detachedPidLine } from './logFile';
 import { mayHaveOtherPlatformSession } from './openAppEas';
 import { devPlanRequest } from './planRequest';
 import { resolvePlannedPortAsync } from './portCollision';
 import { easOpenRefusalAsync } from './reopenEas';
 import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
+import { writeRunErrorSync } from './runError';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
 import {
-  reserveRunLockAsync,
   runningDevServerAsync,
+  startRunLockAsync,
   type RunningDevServer,
 } from './runningDevServer';
 import { assertSessionAppAsync } from './sessionApp';
@@ -74,26 +74,58 @@ export async function devAsync(projectRoot: string, options: DevOptions): Promis
   if (options.device !== undefined && boundPlatform(options) == null) {
     throw deviceNotBindableError(options);
   }
-  if (options.mode !== 'plan' && options.deviceBackend === 'eas') {
-    await assertEasProjectConfiguredAsync(projectRoot);
-  }
-
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — before the probe, which the
   // child does.
   if (options.detach) {
+    if (options.mode !== 'plan') await assertEasDeviceBackendAsync(projectRoot, options);
     const { devDetachAsync } = require('./detachAsync') as typeof import('./detachAsync');
     return (await devDetachAsync(projectRoot, options)).code;
   }
   // The one scope of the run's lock: it ends when the run stops while it plans, and when its plan ran.
   const run = await withRunLockAsync(
     projectRoot,
-    (runLock) => planOrRunAsync(projectRoot, options, runLock),
-    { localOpenPlatform: localOpenPlatform(options) }
+    (runLock) =>
+      planOrRunAsync(projectRoot, options, runLock).catch((error: unknown) => {
+        // No command waits for a run that no parent started and that never held the lock.
+        if (options.detachedChild || runLock.state.phase !== 'unlocked') {
+          writeRunErrorSync(projectRoot, error);
+        }
+        throw error;
+      }),
+    {
+      localOpenPlatform: localOpenPlatform(options),
+      easPlatform: easOpenPlatform(options),
+      namedPort: options.port,
+    }
   );
   if (run && options.json) {
     await reportRunResultAsync(projectRoot, run, options);
   }
   return 0;
+}
+
+async function assertEasDeviceBackendAsync(projectRoot: string, options: DevOptions) {
+  if (options.deviceBackend === 'eas') await assertEasProjectConfiguredAsync(projectRoot);
+}
+
+/**
+ * Take the project's lock, then record the request: a run that comes second stops before both the
+ * record and the device. A plan reads the lock instead, goes on, and stops in its port block.
+ *
+ * @returns the lock of another run: none, because this run holds it.
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
+ */
+async function becomeProjectRunAsync(
+  projectRoot: string,
+  options: DevOptions,
+  runLock: RunLock
+): Promise<null> {
+  await startRunLockAsync(runLock, projectRoot, options);
+  // From here this run is the project's dev run, so its output is the project's log.
+  claimDetachedLog(projectRoot);
+  await assertEasDeviceBackendAsync(projectRoot, options);
+  recordLastDevRequest(projectRoot, options);
+  return null;
 }
 
 /** @returns the run of the plan, or null for `--plan`. */
@@ -109,18 +141,10 @@ async function planOrRunAsync(
     return null;
   }
 
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
-  // A run holds the lock's address from here, so a run that comes second stops before the
-  // last-request record and the device. A plan reads the lock, goes on, and stops in its port block.
-  let lock: DevServerLockInfo | null = null;
-  if (options.mode === 'plan') {
-    lock = await readDevServerLockAsync(projectRoot);
-  } else {
-    await reserveRunLockAsync(runLock, projectRoot, options);
-    // From here this run is the project's dev run, so its output is the project's log.
-    claimDetachedLog(projectRoot);
-  }
-  recordLastDevRequest(projectRoot, options);
+  const lock =
+    options.mode === 'plan'
+      ? await readDevServerLockAsync(projectRoot)
+      : await becomeProjectRunAsync(projectRoot, options, runLock);
   // Judged before the probe, stopped after the refusals: a run that refuses leaves it serving.
   const orphan = await findUntrackedDevServerAsync(projectRoot, lock, options);
 
@@ -129,7 +153,13 @@ async function planOrRunAsync(
   });
   // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the resolver binds the device
   // for a draft that builds nothing, before its presence probe.
-  const acquireDevice = deviceCallbackFor(projectRoot, options, lock, orphan.claim.claimedPort);
+  const acquireDevice = deviceCallbackFor(
+    projectRoot,
+    options,
+    lock,
+    runLock,
+    orphan.claim.claimedPort
+  );
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection
   const {
     plan: forwardedPlan,
@@ -203,6 +233,7 @@ async function planOrRunAsync(
     acquired,
     runLock,
     async (actual) => {
+      runLock.setPlan(actual);
       emitStartPlan(actual, {
         mode: 'smart',
         print: options.json ? 'none' : 'text',
@@ -386,6 +417,7 @@ function deviceCallbackFor(
   projectRoot: string,
   options: DevOptions,
   lock: DevServerLockInfo | null,
+  runLock: RunLock,
   claimedPort: number | null // a killed run's dev server's port, busy until this run replaces it
 ): (draft: StartPlan) => Promise<AcquireResult | null> {
   return async (draft) => {
@@ -407,9 +439,12 @@ function deviceCallbackFor(
         throw await portDemandedError(options.port, options);
       }
     }
+    runLock.setPlanningStep('device');
     const acquired = await acquireDeviceAsync(projectRoot, platform, {
       explicit: explicitRequestOf(options.device, options.callerArgv),
     });
+    runLock.setDevice(platform, acquired.action);
+    runLock.setPlanningStep('project');
     Log.progress(acquireLine(acquired));
     return acquired;
   };

@@ -1,5 +1,5 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
-import { outputTail } from '../deploy/parseOutput';
+import { outputTail } from '../config/introspectAsync';
 import { deviceIdOf, type AcquireResult } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import type { RunLock } from '../devLock';
@@ -17,6 +17,7 @@ import { needsHumanErrorFrom } from '../needsHuman/error';
 import { lastNonEmptyLine } from '../needsHuman/promptShape';
 import { event as planEvent } from '../plan/events';
 import { recordLastBuildFingerprint } from '../plan/lastBuild';
+import { foregroundDevCommand } from '../plan/rerun';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { clearFingerprintMemo, generateFingerprintAsync } from '../project/fingerprint';
@@ -183,7 +184,7 @@ export async function executeDevPlanAsync(
   );
   if (outcome.status === 'failed') {
     const { failure } = outcome;
-    throw planStepFailedError(failure, output, failure.exitCode, options.platform);
+    throw planStepFailedError(failure, output, failure.exitCode, options);
   }
   return {
     plan: planAsRun(ran, outcome.serving),
@@ -537,13 +538,15 @@ function planStepFailedError(
   failure: StepFailure,
   output: SubprocessOutput,
   exitCode: number,
-  platform: PlanPlatform
+  { platform, detachedChild, callerArgv }: DevOptions
 ): CommandError {
   const invocation = invocationOf(failure);
+  // The reader of this error did not see the output: it was captured, or it went to a log.
+  const unseen = output === 'capture' || detachedChild;
   // @ref llp/0001-agentic-cli-on-expo-cli.rfc.md §Constraints
   const tool: WrapperCrashTool = failure.step.argv[0] === 'eas' ? 'eas' : 'expo';
   const wrapperCrash =
-    output === 'capture' &&
+    unseen &&
     failure.binPath != null &&
     looksLikeWrapperCrash({
       tool,
@@ -551,8 +554,9 @@ function planStepFailedError(
       stdout: failure.stdout,
       stderr: failure.stderr,
     });
-  const tail = output === 'capture' ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
+  const tail = unseen ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
   const explain = explainCommandFor(failure);
+  const foreground = detachedChild ? foregroundDevCommand(platform, callerArgv) : null;
   // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
   const cause =
     tool === 'eas' && output !== 'inherit'
@@ -574,17 +578,19 @@ function planStepFailedError(
         ? `How: ${cause.how}`
         : explain
           ? `How: run "${explain}" to see what failed in the build.`
-          : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
+          : foreground
+            ? `How: run "${foreground}" in this terminal to watch the same start happen in the foreground.`
+            : `How: run the command above yourself to see it fail with its whole output, or run "${PROGRAM_PREFIX} dev --${platform} --plan" to see the steps this plan is made of.`,
       wrapperCrash
         ? wrapperCrashDetail({ tool, exitCode: failure.exitCode }, failure.binPath!)
         : tail
-          ? `\nWhat the tool printed:\n${tail}`
+          ? `\nWhat the tool printed:\n${wrapUntrustedAppOutput(tail)}`
           : '',
     ]
       .filter(Boolean)
       .join('\n')
   );
-  error.suggestedCommand = cause?.command ?? explain ?? invocation;
+  error.suggestedCommand = cause?.command ?? explain ?? foreground ?? invocation;
   error.exitCode = exitCode;
   return error;
 }

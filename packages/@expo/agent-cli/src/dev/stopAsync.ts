@@ -13,7 +13,8 @@ import { devicesDisabled, type ReleasedDevice } from '../deviceBinding';
 import {
   lockAddressFor,
   probeDevServerLockAsync,
-  readDevServerLockAsync,
+  readDevRunAsync,
+  type DevRunInfo,
   type DevServerLockInfo,
 } from '../devLock';
 import { event as cliEvent } from '../events';
@@ -66,7 +67,7 @@ export type DevStopForceRefusal =
  * every key always present, and a fact the run does not have is null.
  */
 export interface DevStopResultJson extends Partial<StoppedDevices> {
-  /** A dev server was running and is not running now. */
+  /** A dev server, or a dev run that had none yet, was running and is not running now. */
   stopped: boolean;
   /** PID that was signalled, or the listener's PID when one was found but not signalled. */
   pid: number | null;
@@ -146,12 +147,15 @@ export async function devStopAsync(
   } = {}
 ): Promise<OutcomeExitCode> {
   const startedAt = Date.now();
-  const lock = await readDevServerLockAsync(projectRoot);
+  const lock = await readDevRunAsync(projectRoot);
 
   // `--port` names the target, and a lock is only evidence about the port it holds. When they
   // disagree, the lock is set aside, so the stop never signals a dev server on another port.
   // @ref llp/0021-honest-reports.rfc.md §How they show up
-  const lockOwnsTarget = lock != null && (options.port == null || lock.port === options.port);
+  const lockOwnsTarget =
+    lock != null &&
+    (options.port == null ||
+      options.port === (lock.phase === 'planning' ? lock.namedPort : lock.port));
   debugEvent('stop_lock_read', {
     held: lock != null,
     pid: lock?.pid ?? null,
@@ -160,7 +164,7 @@ export async function devStopAsync(
 
   const { report, finishing } =
     lock != null && lockOwnsTarget
-      ? await stopLockedDevServerAsync(lock, options, startedAt)
+      ? await stopRunAsync(projectRoot, lock, options, startedAt)
       : {
           report: await stopUnlockedDevServerAsync(projectRoot, options, startedAt, lock),
           finishing: false,
@@ -171,7 +175,7 @@ export async function devStopAsync(
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   let sessionPending = false;
   let runFinishing = finishing;
-  if (options.eas && finishing && lock != null) {
+  if (options.eas && finishing && lock != null && lock.phase !== 'planning') {
     sessionPending = !(await waitForEasOpenAsync(lock));
     runFinishing = sessionPending;
     if (sessionPending) {
@@ -240,9 +244,27 @@ export async function devStopAsync(
   return exitCode;
 }
 
+/**
+ * Stop the run that holds the lock. A run that plans has no dev server, and a killed run before it
+ * can have left one: the plan would have replaced that one, so this stop ends it too.
+ */
+async function stopRunAsync(
+  projectRoot: string,
+  lock: DevRunInfo,
+  options: DevStopOptions,
+  startedAt: number
+): Promise<{ report: DevStopResultJson; finishing: boolean }> {
+  const stopped = await stopLockedDevServerAsync(lock, options, startedAt);
+  if (lock.phase !== 'planning' || !stopped.report.stopped) return stopped;
+  const orphan = await stopEndedRunServerAsync(projectRoot, options, startedAt);
+  if (orphan == null) return stopped;
+  Log.progress(`Stopped the dev run that was starting (pid ${lock.pid}).`);
+  return { report: orphan, finishing: false };
+}
+
 /** The ordinary path: a lock answers, so the pid to signal is known and so is what it owns. */
 async function stopLockedDevServerAsync(
-  lock: DevServerLockInfo,
+  lock: DevRunInfo,
   options: DevStopOptions,
   startedAt: number
 ): Promise<{ report: DevStopResultJson; finishing: boolean }> {
@@ -270,7 +292,7 @@ async function stopLockedDevServerAsync(
   if (lock.phase === 'finishing') {
     base.stopped = true;
     base.processStillRunning = isProcessAlive(lock.pid);
-    base.portStillAnswering = !(await isPortFreeAsync(lock.port));
+    base.portStillAnswering = !(await isLockPortFreeAsync(lock));
     base.waitedMs = Date.now() - startedAt;
     return { report: base, finishing: true };
   }
@@ -337,6 +359,27 @@ function unlockedReport(port: number | null, startedAt: number): DevStopResultJs
 }
 
 /**
+ * Stop the dev server that a killed run of this project left on the target port; null for none.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+ */
+async function stopEndedRunServerAsync(
+  projectRoot: string,
+  options: DevStopOptions,
+  startedAt: number
+): Promise<DevStopResultJson | null> {
+  const untracked = await claimEndedRunAsync(projectRoot);
+  if (untracked == null || !servesPortOf(untracked, options.port ?? null)) return null;
+  return {
+    ...unlockedReport(untracked.port, startedAt),
+    pid: untracked.listener.pid,
+    url: untracked.url,
+    untracked: true,
+    ...(await stopUntrackedDevServerAsync(projectRoot, untracked, options, startedAt)),
+  };
+}
+
+/**
  * No lock answered for the target. A dev server a killed run of this project left is stopped; any
  * other listener is only reported, unless `--force` proves it.
  *
@@ -346,20 +389,11 @@ async function stopUnlockedDevServerAsync(
   projectRoot: string,
   options: DevStopOptions,
   startedAt: number,
-  elsewhereLock: DevServerLockInfo | null = null
+  elsewhereLock: DevRunInfo | null = null
 ): Promise<DevStopResultJson> {
   const port = options.port ?? null;
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-  const untracked = await claimEndedRunAsync(projectRoot);
-  if (untracked != null && servesPortOf(untracked, port)) {
-    return {
-      ...unlockedReport(untracked.port, startedAt),
-      pid: untracked.listener.pid,
-      url: untracked.url,
-      untracked: true,
-      ...(await stopUntrackedDevServerAsync(projectRoot, untracked, options, startedAt)),
-    };
-  }
+  const orphan = await stopEndedRunServerAsync(projectRoot, options, startedAt);
+  if (orphan) return orphan;
   const base = unlockedReport(port, startedAt);
   if (port == null) {
     base.detail =
@@ -418,34 +452,34 @@ async function stopUnlockedDevServerAsync(
   return base;
 }
 
-/** Names this project's dev server when it is on another port than `--port`. */
-function lockElsewhereClause(lock: DevServerLockInfo | null): string {
-  return lock == null
-    ? ''
+/** Names this project's dev run when it is not on the port of `--port`. */
+function lockElsewhereClause(lock: DevRunInfo | null): string {
+  if (lock == null) return '';
+  return lock.phase === 'planning'
+    ? `. This project's own dev run (pid ${lock.pid}) is starting and has no port yet — it was not signalled; "${PROGRAM_PREFIX} dev:stop" with no --port stops it`
     : `. This project's own dev-server lock is on port ${lock.port} (pid ${lock.pid}), which is not the port this run named — nothing there was signalled`;
 }
 
 /**
  * Poll until the signalled process and the lock have both gone, the lock says `finishing`, or the
  * budget runs out. The port never gates the answer (llp/0005 §Stopping the app). The lock does:
- * while it answers, other commands still point at a dev server here. An address that the next
- * run holds while it plans answers nothing, so it is no lock.
+ * while it answers for the run, other commands still point at a dev server here.
  * @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
  */
 async function waitForStopAsync(
-  lock: DevServerLockInfo,
+  lock: DevRunInfo,
   timeoutMs: number
 ): Promise<{ processGone: boolean; lockGone: boolean; portFree: boolean; finishing: boolean }> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const [probe, portFree] = await Promise.all([
       probeDevServerLockAsync(lockAddressFor(lock.projectRoot).address),
-      isPortFreeAsync(lock.port),
+      isLockPortFreeAsync(lock),
     ]);
     const current = probe.status === 'named' ? probe.info : null;
     const processGone = !isProcessAlive(lock.pid);
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
-    // Once the run that held the lock is gone, a holder that names no run is another run that plans.
+    // Once the run that held the lock is gone, a holder that names no dev server is another run.
     const lockGone = probe.status === 'gone' || (processGone && probe.status !== 'named');
     const atDeadline = Date.now() + POLL_INTERVAL_MS >= deadline;
     const finishing = current?.pid === lock.pid && current.phase === 'finishing';
@@ -489,6 +523,11 @@ async function waitForEasOpenAsync(lock: DevServerLockInfo): Promise<boolean> {
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
+}
+
+/** A run that plans has no port to answer. */
+async function isLockPortFreeAsync({ port }: DevRunInfo): Promise<boolean> {
+  return port == null || (await isPortFreeAsync(port));
 }
 
 function sessionPendingExplanation(report: DevStopResultJson): string {

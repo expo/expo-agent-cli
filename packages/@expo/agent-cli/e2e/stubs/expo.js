@@ -4,6 +4,7 @@
 //
 // Behavior is controlled through environment variables set by the test:
 // - STUB_EXPO_EXIT_CODE: exit code to return (default 0), to test exit code forwarding
+// - STUB_EXPO_START_EXIT_CODE: the same for `start` only, so the calls before it still succeed
 // - STUB_EXPO_DELAY_MS: milliseconds to stay alive before exiting (default 0), for `start`
 // - STUB_EXPO_BUILD_GATES: hold prebuild and run:* --no-bundler until the test creates
 //   "prebuild" and "run" respectively in this directory.
@@ -66,6 +67,9 @@
 //   milliseconds late, which is what a dev server that has never bundled does while it transforms
 //   the dependency graph. The knob a test needs to prove that a first compile is not charged to
 //   the window `smoke --timeout` bounds.
+// - STUB_EXPO_BUNDLE_ERROR: a file path. With STUB_EXPO_LISTEN and while the file exists, the entry
+//   bundle answers 500 with the JSON of the file, as Metro does for a bundle that does not compile
+//   (`metro/src/lib/formatBundlingError.js`).
 // - STUB_EXPO_WEB_PAGE: with STUB_EXPO_LISTEN, the HTML that `GET /` answers a browser
 // - STUB_EXPO_LISTEN: `start` (and `run:ios`/`run:android`, which serve too) binds the port it
 //   reports, answers the manifest and the entry
@@ -92,7 +96,11 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const cwd = process.cwd();
 const logPath = process.env.STUB_EXPO_LOG || path.join(cwd, 'stub-expo-invocations.jsonl');
-const exitCode = Number(process.env.STUB_EXPO_EXIT_CODE || 0);
+const exitCode = Number(
+  (args[0] === 'start' && process.env.STUB_EXPO_START_EXIT_CODE) ||
+    process.env.STUB_EXPO_EXIT_CODE ||
+    0
+);
 const delayMs = Number(process.env.STUB_EXPO_DELAY_MS || 0);
 const devServerPort = process.env.STUB_EXPO_DEV_SERVER_PORT
   ? Number(process.env.STUB_EXPO_DEV_SERVER_PORT)
@@ -461,8 +469,14 @@ function listen(port) {
     if (route === '/index.bundle') {
       setTimeout(
         () => {
-          response.writeHead(200, { 'Content-Type': 'application/javascript' });
-          response.end(request.method === 'HEAD' ? '' : 'var __BUNDLE_START_TIME__=0;');
+          const errorFile = process.env.STUB_EXPO_BUNDLE_ERROR;
+          const bundleError =
+            errorFile && fs.existsSync(errorFile) ? fs.readFileSync(errorFile, 'utf8') : null;
+          response.writeHead(bundleError ? 500 : 200, {
+            'Content-Type': bundleError ? 'application/json' : 'application/javascript',
+          });
+          const body = bundleError || 'var __BUNDLE_START_TIME__=0;';
+          response.end(request.method === 'HEAD' ? '' : body);
         },
         Number(process.env.STUB_EXPO_BUNDLE_DELAY_MS || 0)
       ).unref();

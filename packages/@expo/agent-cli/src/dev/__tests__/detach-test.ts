@@ -6,7 +6,7 @@ import path from 'path';
 import { vol } from 'memfs';
 
 import type { BundlerReadyResult } from '../../runtime/waitReady';
-import { needsOpenPlatformGrace, notReadyError, resolveDetachFailure } from '../detachHealth';
+import { notReadyError } from '../detachHealth';
 import { buildDetachSpawn } from '../detachAsync';
 import { detachFollowUps, type DevDetachResultJson } from '../detachReport';
 import {
@@ -54,67 +54,6 @@ describe(buildDetachSpawn, () => {
       '--port',
       '8195',
     ]);
-  });
-});
-
-// @ref llp/0021-honest-reports.rfc.md §The rules
-describe(resolveDetachFailure, () => {
-  const healthy = { exited: false, verdict: null, statusAnswering: true };
-  const verdict = (scenario: string | null, message: string) => ({
-    scenario,
-    message,
-    code: null,
-    exitCode: null,
-    data: null,
-    suggestedCommand: null,
-  });
-
-  it.each([
-    ['a live child with a live bundler', healthy, null],
-    ['a run that never claimed readiness', { ...healthy, statusAnswering: null }, null],
-    ['a child that has exited', { ...healthy, exited: true }, 'child-exited'],
-    [
-      "the child's own scenario over the bare exit",
-      {
-        exited: true,
-        verdict: verdict('macos-automation', 'macOS refused'),
-        statusAnswering: false,
-      },
-      'needs-human',
-    ],
-    [
-      'the scenario alone, before the exit is seen',
-      { ...healthy, verdict: verdict('expo-prompt', 'Input is required') },
-      'needs-human',
-    ],
-    [
-      'an error with no scenario, however it is worded',
-      {
-        exited: true,
-        verdict: verdict(null, 'CommandError: the plan stopped'),
-        statusAnswering: true,
-      },
-      'child-exited',
-    ],
-    [
-      'a bundler that stopped answering under a live child',
-      { ...healthy, statusAnswering: false },
-      'not-answering',
-    ],
-  ] as const)(`judges %s`, (_name, facts, expected) => {
-    expect(resolveDetachFailure(facts)).toBe(expected);
-  });
-});
-
-// @ref llp/0021-honest-reports.rfc.md §The rules
-describe(needsOpenPlatformGrace, () => {
-  it.each([
-    ['a run whose dev-server step also opens the app', true, true, true],
-    ['a run that opens nothing', true, false, false],
-    ['a run that claimed no readiness but printed a dev server', null, true, true],
-    ['a run whose bundler never answered', false, true, false],
-  ] as const)(`re-checks %s: %s/%s -> %s`, (_name, ready, opensPlatform, expected) => {
-    expect(needsOpenPlatformGrace({ ready, opensPlatform })).toBe(expected);
   });
 });
 
@@ -191,16 +130,18 @@ describe(readDetachedLogSync, () => {
     );
   });
 
-  it(`removes a leftover own log once it is a day old`, () => {
+  it(`removes a leftover file of a run once it is a day old`, () => {
     const dir = path.dirname(detachedLogPath(projectRoot));
     const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
     vol.fromJSON({
       [detachedLogPath(projectRoot)]: 'the project log\n',
       [path.join(dir, 'dev-detached.999998.log')]: 'a start that failed long ago\n',
       [path.join(dir, 'dev-detached.999999.log')]: 'a start that failed now\n',
+      [path.join(dir, 'dev-error.999998.json')]: '{}',
     });
     fs.utimesSync(detachedLogPath(projectRoot), old, old);
     fs.utimesSync(path.join(dir, 'dev-detached.999998.log'), old, old);
+    fs.utimesSync(path.join(dir, 'dev-error.999998.json'), old, old);
 
     const { logFile } = openDetachedLogSync(projectRoot);
 
@@ -245,7 +186,7 @@ describe(resolveDevLogsOptions, () => {
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 describe(notReadyError, () => {
   const lock = lockInfo({ startedAt: '2026-08-25T00:00:00.000Z' });
-  const logFile = '/project/.expo/dev.log';
+  const options = resolveDevOptions(['--ios', '--detach', '--wait-ready']);
   const timedOut: BundlerReadyResult = {
     ready: false,
     projectRootMatched: null,
@@ -256,7 +197,7 @@ describe(notReadyError, () => {
   };
 
   it(`keeps the wait's reason, names the split stack and the platform gate, and recovers into dev:logs`, () => {
-    const { message, suggestedCommand } = notReadyError(lock, logFile, timedOut);
+    const { message, suggestedCommand } = notReadyError(options, lock, timedOut);
 
     expect(message).toContain('[::1]:8081');
     expect(message).toContain('127.0.0.1:8081');
@@ -269,7 +210,7 @@ describe(notReadyError, () => {
   });
 
   it(`says so when the answer came from another project's dev server`, () => {
-    const message = notReadyError(lock, logFile, {
+    const message = notReadyError(options, lock, {
       ...timedOut,
       projectRootMatched: false,
       reportedProjectRoot: '/other-project',

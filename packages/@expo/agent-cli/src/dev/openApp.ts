@@ -13,7 +13,6 @@ import { navigateDeviceOf } from '../navigate/device';
 import { openRouteAsync } from '../navigate/openRoute';
 import { EXPO_GO_APP_IDS } from '../navigate/target';
 import type { NativePlatform } from '../plan/types';
-import { PROGRAM_PREFIX } from '../programName';
 import { readSdkVersionAsync } from '../project/nodeModules';
 import { event } from './events';
 
@@ -135,10 +134,6 @@ export async function openAppOnDeviceAsync(
       installedExpoGo,
     });
   }
-}
-
-export function openAppFailureLine(platform: NativePlatform, reason: string): string {
-  return `The dev server is running and the app was not opened on ${platform}: ${reason}. Open it with "${PROGRAM_PREFIX} navigate /" once a device is up.`;
 }
 
 /** Xcode 27 renames Simulator.app to DeviceHub, so try that name when the first is refused. */

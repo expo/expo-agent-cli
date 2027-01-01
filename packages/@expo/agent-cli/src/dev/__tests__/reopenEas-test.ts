@@ -20,6 +20,7 @@ const lock = lockInfo({ url: DEV_SERVER, phase: 'serving' });
 const TUNNEL = 'https://abc.tunnel.example';
 const options = resolveDevOptions(['--ios', '--eas', '--detach']);
 const opened = {
+  sessionUp: true,
   opened: true,
   sessionId: 'sess-1',
   started: false,
@@ -111,11 +112,9 @@ it(`fails a plain failed open with DEVICE_UNAVAILABLE`, async () => {
   const error = await reopenEasAsync(projectRoot, options, lock, TUNNEL).catch((e) => e);
 
   expect(error.code).toBe('DEVICE_UNAVAILABLE');
-  expect(error.message).toMatch(
-    /^The app was not opened on EAS Simulator session sess-1: no luck\./
-  );
-  expect(error.message).toContain(
-    'How: run "npx @expo/agent-cli dev --ios --eas --detach" again. If it fails again, read "npx @expo/agent-cli dev:logs".'
+  // The session is up, so the next open goes to it.
+  expect(error.message).toBe(
+    'The app was not opened on EAS Simulator session sess-1: no luck.\nHow: fix that cause, then run "npx @expo/agent-cli navigate / --eas --ios", which opens the app there.'
   );
 });
 

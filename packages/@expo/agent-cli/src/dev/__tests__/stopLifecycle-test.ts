@@ -1,7 +1,7 @@
 import { releaseWorktreeDevicesAsync, type ReleasedDevice } from '../../deviceBinding';
 import { keptDevices, unreadableBindingFiles } from '../../deviceBinding/records';
 import { reapDevicesAsync } from '../../deviceBinding/reap';
-import { readDevServerLockAsync } from '../../devLock';
+import { readDevRunAsync } from '../../devLock';
 import { PROGRAM_PREFIX } from '../../programName';
 import { isPortInUseAsync } from '../portListener';
 import { resolveDevStopOptions } from '../resolveStopOptions';
@@ -21,12 +21,12 @@ vi.mock('../../deviceBinding/reap', () => ({
   reapDevicesAsync: vi.fn(async () => ({ reports: [], error: null })),
 }));
 vi.mock('../../devLock', () => {
-  const readDevServerLockAsync = vi.fn(async (_projectRoot: string): Promise<unknown> => null);
+  const readDevRunAsync = vi.fn(async (_projectRoot: string): Promise<unknown> => null);
   return {
-    readDevServerLockAsync,
+    readDevRunAsync,
     lockAddressFor: (projectRoot: string) => ({ address: projectRoot }),
     probeDevServerLockAsync: vi.fn(async (address: string) => {
-      const info = await readDevServerLockAsync(address);
+      const info = await readDevRunAsync(address);
       return info ? { status: 'named', info } : { status: 'gone' };
     }),
   };
@@ -87,7 +87,7 @@ beforeEach(() => {
   globalThis.fetch = (async () => {
     throw new Error('connect ECONNREFUSED');
   }) as unknown as typeof fetch;
-  vi.mocked(readDevServerLockAsync).mockResolvedValue(null);
+  vi.mocked(readDevRunAsync).mockResolvedValue(null);
   vi.mocked(keptDevices).mockReturnValue([device]);
   vi.mocked(releaseWorktreeDevicesAsync).mockResolvedValue([]);
 });
@@ -139,7 +139,7 @@ it.each([
 ] as const)(
   'release beside a listener on --port: %s',
   async (_case, port, ownLock, listener, reason, releases, deviceError) => {
-    vi.mocked(readDevServerLockAsync).mockResolvedValue(ownLock);
+    vi.mocked(readDevRunAsync).mockResolvedValue(ownLock);
     if (listener === 'expo') {
       globalThis.fetch = (async () =>
         new Response('packager-status:running')) as unknown as typeof fetch;
@@ -159,7 +159,7 @@ it.each([
 );
 
 it('release-keeps-devices-when-server-is-replaced after a successful stop', async () => {
-  vi.mocked(readDevServerLockAsync)
+  vi.mocked(readDevRunAsync)
     .mockResolvedValueOnce(lock)
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ ...lock, pid: 4242 });
@@ -249,7 +249,7 @@ it('tells a device it could not release from one it kept, in JSON and on the hum
 it.each([
   [
     "the stop's when the stop failed",
-    () => vi.mocked(readDevServerLockAsync).mockResolvedValue(lock),
+    () => vi.mocked(readDevRunAsync).mockResolvedValue(lock),
     'How: run this command again with a longer --timeout',
     'Devices were kept',
   ],

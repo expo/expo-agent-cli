@@ -15,8 +15,8 @@ export interface LockPort {
   easPlatform: DevServerLockInfo['easPlatform'];
 }
 
-/** A state in which the run holds the lock; its phase is the one the lock answers. */
-export type HeldRunState = LockPort &
+/** A state in which the lock names the run's dev server. */
+export type ServerRunState = LockPort &
   (
     | { phase: 'building'; easOpen: EasOpen; sharedBuildWaiting?: boolean }
     | { phase: 'serving'; easOpen: EasOpen }
@@ -25,19 +25,19 @@ export type HeldRunState = LockPort &
   );
 
 export type RunState =
-  /** The run holds no lock: before the take, after a foreign port, or when the take failed. */
+  /** The run holds no lock: before the take, when the take failed, or when its plan serves nothing. */
   | { phase: 'unlocked'; easOpen: EasOpen }
-  /** The run plans: it holds the lock's address and names no dev server. No EAS open started. */
-  | { phase: 'reserved' }
-  | HeldRunState
+  /** The run holds the lock and has no dev server to name. */
+  | { phase: 'planning'; easOpen: EasOpen; since: number }
+  | ServerRunState
   /** The run ended and let go of its lock. Nothing moves it again. */
   | { phase: 'released' };
 
 export type RunEvent =
-  /** The run took the lock's address at its start, with no port to name. */
-  | { type: 'reserved' }
-  /** The run's plan serves nothing, so the run names no dev server. */
-  | { type: 'unreserved' }
+  /** The run took the lock at its start, with no port to name. */
+  | { type: 'plan-started'; since: number }
+  /** The run's plan serves nothing, so the run lets go of the lock. */
+  | { type: 'serves-nothing' }
   /** The run holds a lock for a step: the take before a build, a dev-server spawn, a port retry. */
   | ({ type: 'published'; phase: 'building' | 'serving' } & LockPort)
   /** The step's only port to name is another project's dev server. */
@@ -53,28 +53,24 @@ export type RunEvent =
   | { type: 'server-exited' }
   | { type: 'run-ended' };
 
-export function isHeld(state: RunState): state is HeldRunState {
-  return state.phase !== 'unlocked' && state.phase !== 'reserved' && state.phase !== 'released';
+export function namesServer(state: RunState): state is ServerRunState {
+  return state.phase !== 'unlocked' && state.phase !== 'planning' && state.phase !== 'released';
 }
-
-const NOT_STARTED: RunState = { phase: 'unlocked', easOpen: 'none' };
 
 /** The next state, or null for an illegal pair: one that no caller should produce. */
 export function nextRunState(state: RunState, event: RunEvent): RunState | null {
   if (state.phase === 'released') {
-    return event.type === 'published' || event.type === 'reserved' ? null : state;
-  }
-  if (state.phase === 'reserved') {
-    // Only a `published` keeps the address. Each other event leaves the run as if it never held it.
-    return event.type === 'reserved' ? null : nextRunState(NOT_STARTED, event);
+    return event.type === 'published' || event.type === 'plan-started' ? null : state;
   }
   const finishing = state.phase === 'finishing';
   const { easOpen } = state;
   switch (event.type) {
-    case 'reserved':
-      return state.phase === 'unlocked' && easOpen === 'none' ? { phase: 'reserved' } : null;
-    case 'unreserved':
-      return state.phase === 'unlocked' ? state : null;
+    case 'plan-started':
+      return state.phase === 'unlocked' && easOpen === 'none'
+        ? { phase: 'planning', easOpen, since: event.since }
+        : null;
+    case 'serves-nothing':
+      return namesServer(state) ? null : { phase: 'unlocked', easOpen };
     case 'published': {
       if (finishing) return null;
       const { type: _, ...published } = event;
@@ -83,9 +79,12 @@ export function nextRunState(state: RunState, event: RunEvent): RunState | null 
     case 'shared-build-wait':
       return state.phase === 'building' ? { ...state, sharedBuildWaiting: event.waiting } : state;
     case 'foreign-port':
-      return finishing ? null : { phase: 'unlocked', easOpen };
+      if (finishing) return null;
+      return state.phase === 'unlocked'
+        ? state
+        : { phase: 'planning', easOpen, since: state.since };
     case 'port-reported':
-      return isHeld(state) ? { ...state, port: event.port, source: 'reported' } : state;
+      return namesServer(state) ? { ...state, port: event.port, source: 'reported' } : state;
     case 'status-answered':
       return state.phase === 'building' ? { ...state, phase: 'serving' } : state;
     case 'eas-open-started':
@@ -95,7 +94,7 @@ export function nextRunState(state: RunState, event: RunEvent): RunState | null 
       return finishing ? { phase: 'released' } : { ...state, easOpen: 'returned' };
     case 'server-exited':
       if (finishing) return null;
-      if (state.phase === 'unlocked' || easOpen === 'none') return state;
+      if (!namesServer(state) || easOpen === 'none') return state;
       return easOpen === 'running'
         ? { ...state, phase: 'finishing', easOpen }
         : { phase: 'released' };

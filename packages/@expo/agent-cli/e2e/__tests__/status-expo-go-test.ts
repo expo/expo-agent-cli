@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { detachedPidLine } from '../../src/dev/childVerdict';
+import { detachedPidLine } from '../../src/dev/logFile';
 import { androidBindingFixture, BOOTED_SIMULATOR, bindingFixture } from './installedAppStubs';
 import {
   documentedJsonKeys,

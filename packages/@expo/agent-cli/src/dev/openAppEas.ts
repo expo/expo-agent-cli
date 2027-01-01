@@ -17,10 +17,12 @@ import { PROGRAM_PREFIX } from '../programName';
 import { EAS_SIMULATOR_PROFILE } from '../toolchain/runsOn';
 import { easCliArgs, resolveEasCli, type EasCli } from '../utils/easCli';
 import { spawnCaptureAsync } from '../utils/spawnCapture';
+import type { DevAppOpenResult } from '../devLock';
 import type { CommandError } from '../utils/errors';
 import { firstLine } from '../utils/text';
 import { parseCachedBuild } from '../impact/buildCache';
 import { event } from './events';
+import { failedOpenOf, notOpenedText } from './openOutcome';
 import {
   EAS_TUNNEL_WAIT_MS,
   ensureEasSessionAsync,
@@ -42,7 +44,9 @@ export type SessionBuild = Pick<EnsureEasSessionOptions, 'buildId' | 'buildFinge
 
 export interface OpenAppOnEasReport {
   opened: boolean;
+  /** Also the session that a failed start created. {@link sessionUp} says whether it is up. */
   sessionId: string | null;
+  sessionUp: boolean;
   started: boolean;
   tunnelHost: string | null;
   sessionUrl: string | null;
@@ -149,6 +153,7 @@ export async function openAppOnEasAsync(
   const session = await ensureEasSessionAsync(projectRoot, options);
   const base = {
     sessionId: session.sessionId,
+    sessionUp: session.ok,
     started: session.started,
     tunnelHost: session.tunnelHost,
     sessionUrl: session.sessionUrl,
@@ -221,7 +226,7 @@ export async function openAppOnEasAsync(
     return {
       ...base,
       opened: false,
-      reason: error instanceof Error ? firstLine(error.message) : String(error),
+      reason: openFailureReason(error),
     };
   }
   event('open_app_eas_opened', {
@@ -230,6 +235,11 @@ export async function openAppOnEasAsync(
     started: session.started,
   });
   return { ...base, opened: true, reason: null };
+}
+
+function openFailureReason(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return typeof error.cause === 'string' ? error.cause : firstLine(error.message);
 }
 
 const TARGET_READ_ATTEMPTS = 3;
@@ -274,14 +284,14 @@ export function easRunLifecycle(
   platform: NativePlatform;
   /** A failed open never stops Metro. */
   open(run: { devServerUrl: string; stillWanted: () => boolean } & SessionBuild): void;
-  /** Never resolves without an open. */
-  finished: Promise<void>;
+  /** How the open ended. Never resolves without an open. */
+  finished: Promise<DevAppOpenResult>;
   /** Waits for the open, so an in-flight session start cannot escape cleanup. */
   finishAsync(): Promise<void>;
 } {
-  let task: Promise<OpenAppOnEasReport | null> | undefined;
-  let markFinished!: () => void;
-  const finished = new Promise<void>((resolve) => (markFinished = resolve));
+  let task: Promise<OpenAppOnEasReport> | undefined;
+  let markFinished!: (open: DevAppOpenResult) => void;
+  const finished = new Promise<DevAppOpenResult>((resolve) => (markFinished = resolve));
   return {
     platform,
     finished,
@@ -297,13 +307,17 @@ export function easRunLifecycle(
         keepSession,
         onOpened,
       });
-      void task.finally(markFinished);
+      void task.then((report) =>
+        markFinished(
+          report.opened ? { opened: true, sessionId: report.sessionId } : failedOpenOf(report)
+        )
+      );
     },
     async finishAsync() {
       if (!task) return;
       Log.progress('Finishing EAS session work before exiting.');
       const session = await task;
-      if (keepSession || !session?.started || !session.sessionId) return;
+      if (keepSession || !session.started || !session.sessionId) return;
       const release = await releaseStartedSessionAsync(projectRoot, session.sessionId, 'dev');
       if (release.outcome === 'stopped')
         Log.progress(`Stopped EAS Simulator session ${session.sessionId}, created by this run.`);
@@ -315,36 +329,42 @@ export function easRunLifecycle(
   };
 }
 
-/** @ref llp/0027-everything-on-eas.rfc.md §The open is a session */
+/** Never throws. @ref llp/0027-everything-on-eas.rfc.md §The open is a session */
 async function openAppOnEasForRunAsync(
   projectRoot: string,
   options: OpenAppOnEasOptions & { stillWanted: () => boolean; onOpened?: () => void }
-): Promise<OpenAppOnEasReport | null> {
+): Promise<OpenAppOnEasReport> {
   const { platform, stillWanted } = options;
+  let report: OpenAppOnEasReport;
   try {
-    const report = await openAppOnEasAsync(projectRoot, options);
-    if (report.opened) options.onOpened?.();
-    if (report.opened && stillWanted()) {
-      Log.progress(
-        `Opened the app on EAS Simulator session ${report.sessionId ?? '(id unknown)'}${
-          report.started ? ', started by this run' : ', which was already up'
-        }.${report.sessionUrl ? ` Watch it at ${report.sessionUrl}.` : ''} ${
-          report.started && !options.keepSession
-            ? `This run stops the session when the dev server exits. Use Ctrl-C or "${PROGRAM_PREFIX} dev:stop --eas".`
-            : `It bills until "${PROGRAM_PREFIX} dev:stop --eas".`
-        }`
-      );
-    } else if (stillWanted()) {
-      Log.warn(
-        report.refusal?.message ??
-          `The app was not opened on an EAS Simulator session: ${report.reason ?? 'no reason was given'}. The dev server is up; once a session is, "${PROGRAM_PREFIX} navigate / --eas --${platform}" opens the app on it.`
-      );
-    }
-    return report;
+    report = await openAppOnEasAsync(projectRoot, options);
   } catch (error: unknown) {
-    Log.warn(
-      `The app was not opened on EAS: ${error instanceof Error ? firstLine(error.message) : String(error)}`
-    );
+    report = {
+      opened: false,
+      sessionId: null,
+      sessionUp: false,
+      started: false,
+      tunnelHost: null,
+      sessionUrl: null,
+      targetsBeforeOpen: null,
+      reason: openFailureReason(error),
+    };
   }
-  return null;
+  if (report.opened) options.onOpened?.();
+  if (!stillWanted()) return report;
+  if (report.opened) {
+    Log.progress(
+      `Opened the app on EAS Simulator session ${report.sessionId ?? '(id unknown)'}${
+        report.started ? ', started by this run' : ', which was already up'
+      }.${report.sessionUrl ? ` Watch it at ${report.sessionUrl}.` : ''} ${
+        report.started && !options.keepSession
+          ? `This run stops the session when the dev server exits. Use Ctrl-C or "${PROGRAM_PREFIX} dev:stop --eas".`
+          : `It bills until "${PROGRAM_PREFIX} dev:stop --eas".`
+      }`
+    );
+    return report;
+  }
+  const { state, how } = notOpenedText({ on: 'eas', platform }, failedOpenOf(report));
+  Log.warn(report.refusal?.message ?? `${state} The dev server is up. How: ${how}`);
+  return report;
 }

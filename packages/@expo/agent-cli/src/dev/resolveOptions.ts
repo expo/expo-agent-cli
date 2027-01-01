@@ -82,7 +82,7 @@ export interface DevOptions {
   waitReady: boolean;
   /** `--timeout`: one budget for all the waits of `--wait-ready`. Null: each wait has its own. */
   timeoutMs: number | null;
-  /** The time that the detached child gets to name its run on the lock. A short `--timeout` keeps it. */
+  /** How long a dev server gets to serve after its run planned and built, and a silent lock to answer. */
   detachTimeoutMs: number;
   /** The child's command line. The resolver stays the one place that reads argv. */
   detachArgv: string[];

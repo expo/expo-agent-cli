@@ -11,7 +11,7 @@ import {
   type ResolvedDevServerPort,
 } from './port';
 import type { PublishOutcome, RunLock } from './runLock';
-import { isHeld } from './runState';
+import { namesServer } from './runState';
 import type { DevServerLockInfo } from './types';
 
 export type PublishDevServerPortOptions = ResolveDevServerPortOptions & {
@@ -55,7 +55,7 @@ export async function publishDevServerPortAsync(
   const publishResolvedAsync = async (resolved: ResolvedDevServerPort) => {
     if (!options.isRunning()) {
       // The dev server exited before it said where it listens, so there is nothing to point at.
-      if (!isHeld(options.lock.state)) {
+      if (!namesServer(options.lock.state)) {
         debugEvent('dev_lock_skipped', {
           address: lockAddressOrEmpty(projectRoot),
           reason: 'dev-server-exited',

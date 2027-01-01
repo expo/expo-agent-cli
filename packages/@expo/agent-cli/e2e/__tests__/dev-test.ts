@@ -954,7 +954,9 @@ describe('@expo/agent-cli dev', () => {
     it('reports a failed step as a failure, and names no dev server', async () => {
       const projectRoot = await setupAsync('go-app');
 
-      const env = { STUB_EXPO_EXIT_CODE: '9', STUB_EXPO_STDERR: 'stub step detail' };
+      // Node prints the message first and its frames after it.
+      const thrown = ['Error: stub step detail', ...Array(20).fill('    at load (load.js:1:1)')];
+      const env = { STUB_EXPO_EXIT_CODE: '9', STUB_EXPO_STDERR: thrown.join('\n') };
       const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--json'], {
         env,
         reject: false,
@@ -969,7 +971,9 @@ describe('@expo/agent-cli dev', () => {
       expect(payload.followups).toBeUndefined();
       expect(result.stdout).not.toContain('exp://');
       // Captured output is quoted under --json only; in human mode it already showed.
-      expect(payload.error.message).toMatch(/What the tool printed:\n(.*\n)*stub step detail/);
+      expect(payload.error.message).toMatch(
+        /What the tool printed:\n--- BEGIN UNTRUSTED APP OUTPUT ---\n(.*\n)*Error: stub step detail\n/
+      );
       const human = await executeAgentCliAsync(projectRoot, ['dev', '--ios'], {
         env,
         reject: false,

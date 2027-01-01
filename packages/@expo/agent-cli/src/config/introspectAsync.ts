@@ -6,6 +6,8 @@
 // project. That is the whole hard part of `inspect:config-plugins`, and it belongs to the CLI the project
 // installed, so this module only starts it and parses what it printed.
 
+import { stripVTControlCharacters } from 'node:util';
+
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import { resolveExpoCli } from '../utils/expoCli';
@@ -130,7 +132,7 @@ const STACK_FRAME = /^\s*at\s/;
  * would be a wrong one.
  */
 export function outputTail(output: string, maxLines = 10): string {
-  const lines = output
+  const lines = stripVTControlCharacters(output)
     .split('\n')
     .map((line) => line.trimEnd())
     .filter(Boolean);

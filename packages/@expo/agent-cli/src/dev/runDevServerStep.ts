@@ -1,7 +1,7 @@
 // @ref llp/0026-dev-owns-the-open.rfc.md
 // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
 import type { AcquireResult } from '../deviceBinding';
-import type { RunLock } from '../devLock';
+import type { DevAppOpenResult, RunLock } from '../devLock';
 import { readLastLoggedDevServerPort, readPortArg } from '../devLock/port';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { Log } from '../log';
@@ -20,6 +20,7 @@ import { buildsBeforeServing, resolveBuildPlatform, withPortArg } from './forwar
 import { recordLastDevRequest } from './lastRequest';
 import { prepareBuildLog } from './logFile';
 import { easRunLifecycle, type SessionBuild } from './openAppEas';
+import { notOpenedText } from './openOutcome';
 import {
   defaultMetroPort,
   detectPortCollision,
@@ -154,7 +155,10 @@ export class DevServerStepRunner {
               if (eas) {
                 lock.apply({ type: 'eas-open-started' });
                 eas.open({ devServerUrl: url, stillWanted, ...easBuild });
-                void eas.finished.then(() => lock.apply({ type: 'eas-open-returned' }));
+                void eas.finished.then((open) => {
+                  lock.setOpenResult(openPlatform, open);
+                  lock.apply({ type: 'eas-open-returned' });
+                });
               } else {
                 void openAppForRunAsync(
                   projectRoot,
@@ -163,7 +167,7 @@ export class DevServerStepRunner {
                   url,
                   stillWanted,
                   acquired
-                );
+                ).then((open) => lock.setOpenResult(openPlatform, open));
               }
             }
           : undefined,
@@ -282,6 +286,7 @@ async function portTakenAfterRetryError(stop: {
   return error;
 }
 
+/** Never throws: `dev`'s server outlives a failed open. */
 async function openAppForRunAsync(
   projectRoot: string,
   plan: StartPlan,
@@ -289,9 +294,9 @@ async function openAppForRunAsync(
   devServerUrl: string,
   stillWanted: () => boolean,
   acquired: AcquireResult | null
-): Promise<void> {
-  const { openAppOnDeviceAsync, openAppFailureLine } =
-    require('./openApp') as typeof import('./openApp');
+): Promise<DevAppOpenResult> {
+  const { openAppOnDeviceAsync } = require('./openApp') as typeof import('./openApp');
+  let reason: string;
   try {
     const report = await openAppOnDeviceAsync(projectRoot, {
       platform,
@@ -308,12 +313,16 @@ async function openAppForRunAsync(
           report.booted ? ' it booted' : ''
         }.`
       );
-    } else if (stillWanted()) {
-      Log.warn(openAppFailureLine(platform, report.reason ?? 'no reason was given'));
+      return { opened: true, sessionId: null };
     }
+    reason = report.reason ?? 'no reason was given';
   } catch (error: unknown) {
-    Log.warn(
-      `The app was not opened: ${error instanceof Error ? error.message.split('\n', 1)[0] : String(error)}`
-    );
+    reason = error instanceof Error ? error.message.split('\n', 1)[0]! : String(error);
   }
+  const failed = { opened: false as const, sessionId: null, reason };
+  if (stillWanted()) {
+    const { state, how } = notOpenedText({ on: 'local', platform }, failed);
+    Log.warn(`${state} The dev server is up. How: ${how}`);
+  }
+  return failed;
 }

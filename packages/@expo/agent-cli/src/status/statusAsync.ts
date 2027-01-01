@@ -9,7 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import { readDevServerLockAsync } from '../devLock';
+import { readDevRunAsync, readDevServerLockAsync } from '../devLock';
 import { childStartsSessionSync } from '../dev/detachEasProgress';
 import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
@@ -21,7 +21,7 @@ import { readConnectedAppsAsync } from './connectedApps';
 import { readBindingSummaryAsync, type BindingSummary } from '../deviceBinding/summary';
 import { inspectBindingCachedAsync, devicesDisabled, hostBindsPlatform } from '../deviceBinding';
 import { resolveDevServerReachAsync } from '../dev/advertisedUrl';
-import type { DevServerLockInfo } from '../devLock';
+import type { DevRunInfo } from '../devLock';
 import { probeLocalDeviceAsync } from '../device/localDevice';
 import { event } from '../events';
 import { EXIT_OK, type OutcomeExitCode } from '../exitCodes';
@@ -318,7 +318,7 @@ export async function collectStatusReportAsync(
     attemptAsync(() => readSkillsStatusAsync(projectRoot)),
     authRead,
     attemptAsync(() => bindingRead),
-    readDevServerLockAsync(projectRoot, {
+    readDevRunAsync(projectRoot, {
       timeoutMs: options.devServerTimeoutMs ?? DEV_SERVER_PROBE_TIMEOUT_MS,
     }),
   ]);
@@ -950,7 +950,7 @@ async function raceWithTimeoutAsync<T>(work: Promise<T>, timeoutMs: number): Pro
  */
 async function leftByKilledRunAsync(
   projectRoot: string,
-  ownLock: DevServerLockInfo | null,
+  ownLock: DevRunInfo | null,
   devServer: DevServerStatus
 ): Promise<boolean> {
   if (ownLock || !devServer.running || devServer.projectRootMatched !== true) return false;

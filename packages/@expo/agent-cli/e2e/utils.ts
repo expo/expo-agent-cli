@@ -600,7 +600,7 @@ export function readProjectFile(projectRoot: string, ...segments: string[]): str
   return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
 }
 
-/** What the dev-server lock of a project answers with, per `src/devLock/types.ts`. */
+/** What the lock of a run with a port answers with, per `src/devLock/types.ts`. */
 export type DevLockInfo = {
   url: string;
   port: number;
@@ -740,7 +740,7 @@ export function documentedJsonKeys(helpOutput: string): string[] {
     .filter(Boolean);
 }
 
-/** Poll a project's dev-server lock until it answers, or the timeout expires. */
+/** Poll a project's dev-server lock until its run has a port, or the timeout expires. */
 export async function waitForDevLockAsync(
   projectRoot: string,
   timeoutMs = 30_000,
@@ -749,9 +749,8 @@ export async function waitForDevLockAsync(
   const endTime = Date.now() + timeoutMs;
   for (;;) {
     const info = await readDevLockAsync(projectRoot, intervalMs * 2);
-    if (info != null || Date.now() >= endTime) {
-      return info;
-    }
+    if (info?.port != null) return info;
+    if (Date.now() >= endTime) return null;
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }

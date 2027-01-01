@@ -7,8 +7,8 @@ import { PROGRAM_PREFIX } from '../programName';
 import type { RebuildNeed } from '../plan/types';
 import type { RunningDevServerPhase } from '../project/types';
 
-/** `pid` is left out where the reader does not know it. */
-export type RunAt = { port: number; pid?: number };
+/** `pid` is left out where the reader does not know it. `port` is null only for `planning`. */
+export type RunAt = { port: number | null; pid?: number };
 
 export interface RunPhase {
   /** The clause that names the run, e.g. `This project's dev server is starting on port 8081`. */
@@ -35,7 +35,15 @@ export const RUN_PHASE: Record<
   RunPhase & { command: string }
 > & {
   serving: RunPhase & { command: null };
+  /** No run stops on this phase: a second run waits. `status` and `dev:stop --release` name it. */
+  planning: Pick<RunPhase, 'state' | 'does'> & { command: string };
 } = {
+  planning: {
+    state: (at) =>
+      `This project's dev run${pidOf(at)} is starting: it reads the project and gets its device ready`,
+    command: `${PROGRAM_PREFIX} dev:logs`,
+    does: `This shows a detached run; "${PROGRAM_PREFIX} dev:stop" stops it.`,
+  },
   building: {
     state: (at) =>
       `This project's dev run${pidOf(at)} is building before it serves on port ${at.port}`,

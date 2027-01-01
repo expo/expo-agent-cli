@@ -4,7 +4,7 @@
 import { needsHumanErrorFrom } from '../needsHuman/error';
 import { PROGRAM_PREFIX } from '../programName';
 import { EAS_RUNNER_RECOVERY } from '../utils/easCli';
-import { classifyEasFailure } from '../utils/easFailure';
+import { classifyEasFailure, easFailureReason } from '../utils/easFailure';
 import { CommandError } from '../utils/errors';
 import {
   checkBinaryCommand,
@@ -261,6 +261,8 @@ function heldDeviceHow(message: string): string {
  * [observed — 2026-08-26]. The argv was right, the bridge worked, and the **device** had refused a
  * scheme no app on it had registered; sending that reader to `--help` would have had them checking
  * a command that was already correct.
+ *
+ * `cause` is the failure in one line, for a caller that quotes it in a sentence of its own.
  */
 export function cloudVerbFailedError(
   result: CloudRunResult,
@@ -295,6 +297,7 @@ export function cloudVerbFailedError(
     // The listing either way: for a session that may have ended it is how to find out, and for a
     // held device it is how to see which session is holding it. Neither starts anything.
     error.suggestedCommand = cloudSessionListCommand();
+    error.cause = `the session's controller refused it with ${controller.code}: ${controller.message}`;
     return error;
   }
 
@@ -320,9 +323,11 @@ export function cloudVerbFailedError(
   // Layer 3 of the needs-human protocol: a signed-out account is a step only a person can complete,
   // and it moves the run into exit 7 rather than reporting a broken command (llp/0010).
   const needsHuman = easNeedsHuman(result);
-  return needsHuman
+  const thrown = needsHuman
     ? needsHumanErrorFrom(needsHuman, { code: error.code, message: error.message })
     : error;
+  thrown.cause = easFailureReason(result, result.command);
+  return thrown;
 }
 
 /**

@@ -10,15 +10,16 @@ export { DEV_LOCK_PIPE_PREFIX, DEV_LOCK_SOCKET_NAME, lockAddressFor } from './ad
 export type { DevLockAddress } from './address';
 export {
   DEV_LOCK_CONNECT_TIMEOUT_MS,
-  namedHolder,
+  holderOf,
   probeDevServerLockAsync,
+  readDevRunAsync,
   readDevServerLockAsync,
-  waitForLockHolderAsync,
 } from './client';
 export type { DevLockProbe } from './client';
 export { publishDevServerPortAsync, publishPlannedPortAsync } from './publishPort';
 export { RunLock, withRunLockAsync } from './runLock';
 export type { PublishOutcome } from './runLock';
+export { namesServer } from './runState';
 export {
   DEFAULT_DEV_SERVER_PORT,
   PORT_WATCH_INTERVAL_MS,
@@ -30,4 +31,12 @@ export {
 export type { ResolvedDevServerPort, ResolveDevServerPortOptions } from './port';
 export { acquireDevServerLockAsync } from './server';
 export type { DevServerLockResult } from './server';
-export type { DevServerLockHandle, DevServerLockInfo } from './types';
+export type {
+  DevAppOpenResult,
+  DevRunApp,
+  DevRunInfo,
+  DevServerLockHandle,
+  DevServerLockInfo,
+  FailedAppOpen,
+  PlanningRunInfo,
+} from './types';

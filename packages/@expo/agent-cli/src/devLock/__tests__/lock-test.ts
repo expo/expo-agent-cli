@@ -76,7 +76,7 @@ describe('dev server lock', () => {
     expect(await readDevServerLockAsync(projectRoot)).toEqual(info);
   });
 
-  it(`reads an answer with no open platforms, easOpenFinished or phase as a serving run with none`, async () => {
+  it(`reads the answer of an older CLI as a serving run with no open platform`, async () => {
     const projectRoot = makeProjectRoot();
     const info = lockInfo(projectRoot, 8098);
     await acquireAsync({
@@ -84,6 +84,7 @@ describe('dev server lock', () => {
       easPlatform: undefined,
       localOpenPlatform: undefined,
       easOpenFinished: undefined,
+      apps: undefined,
       phase: undefined,
     } as unknown as DevServerLockInfo);
 

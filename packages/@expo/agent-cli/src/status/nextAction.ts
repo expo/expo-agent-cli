@@ -2,7 +2,7 @@
 // The `next` line of `status`: which platform it is for, which port a re-run keeps, and the command
 // that gets this worktree a device. Pure: `statusAsync` reads the facts, and this decides.
 
-import type { DevServerLockInfo } from '../devLock';
+import type { DevRunInfo, DevServerLockInfo } from '../devLock';
 import { withDevServerPort, withoutPortArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
 import { RUN_PHASE } from '../dev/runPhase';
@@ -70,7 +70,7 @@ export interface NextTargetFacts {
   /** Explicit --dev-server-url. */
   devServerUrl: string | null;
   /** This project's dev-server lock, in any phase. */
-  ownLock: DevServerLockInfo | null;
+  ownLock: DevRunInfo | null;
   request: LastDevRequest | null;
   bindings: BindingSummary[];
   devServer: DevServerStatus | null;
@@ -124,7 +124,7 @@ export interface NextActionFacts {
   /** Null when the binding registry could not be read. */
   bindings: BindingSummary[] | null;
   /** This project's dev-server lock, in any phase. */
-  ownLock: DevServerLockInfo | null;
+  ownLock: DevRunInfo | null;
   request: LastDevRequest | null;
   deviceBackend: DeviceBackend;
   /** The plan `@expo/agent-cli dev` would make here, or null when it could not be made. */
@@ -338,25 +338,24 @@ function endedRunNext(
   };
 }
 
-/** The lock of a dev server that serves, or null for none or a run that builds or finishes. */
-function servingLock(lock: DevServerLockInfo | null): DevServerLockInfo | null {
+/** The lock of a dev server that serves, or null for none or a run that does not serve. */
+function servingLock(lock: DevRunInfo | null): DevServerLockInfo | null {
   return lock?.phase === 'serving' ? lock : null;
 }
 
 /**
- * The next step beside a run that builds or finishes, from its row of the phase table; null for no
- * run or one that serves.
+ * The next step beside a run that does not serve, from its row of the phase table; null for no run
+ * or one that serves.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run with no dev server
  * outranks every device step: each of them runs `dev`, which this run's lock refuses.
  */
 function unservedRunNext(
-  lock: DevServerLockInfo | null,
+  lock: DevRunInfo | null,
   devNext: NextActionStatus
 ): NextActionStatus | null {
-  const phase = lock?.phase;
-  if (!lock || (phase !== 'building' && phase !== 'finishing')) return null;
-  const row = RUN_PHASE[phase];
+  if (!lock || lock.phase === 'serving') return null;
+  const row = RUN_PHASE[lock.phase];
   return { ...devNext, command: row.command, why: `${row.state(lock)}. ${row.does}` };
 }
 

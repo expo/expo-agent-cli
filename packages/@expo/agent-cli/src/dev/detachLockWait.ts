@@ -1,95 +1,12 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
-import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
+import { readDevRunAsync, type DevRunInfo, type DevServerLockInfo } from '../devLock';
 import { PORT_WATCH_TIMEOUT_MS } from '../devLock/port';
 import { sharedBuildTimeoutError } from '../localBuilds/lock';
 import { env } from '../utils/env';
-import { isProcessAlive } from './processLiveness';
+import { stillStartingError, type WatchedRun } from './detachHealth';
 import type { DevOptions } from './resolveOptions';
-import { stillBuildingOnLockError } from './detachHealth';
 
 const LOCK_POLL_INTERVAL_MS = 200;
-
-/**
- * A serving lock is confirmed by a port report or the port-watch deadline. Only exit recovers the
- * last building lock; a deadline uses the current answer, even when it is null.
- *
- * While the lock says `building`, the deadline is the build budget. Each `building` read moves
- * `readyBy` to `timeoutMs` from that read, so a long build leaves the dev server its full wait. With no
- * build budget, a build moves nothing: `readyBy` ends the whole wait.
- *
- * With no lock, a new run has until `nameBy` to name itself: before that, `dev:stop` cannot find it.
- *
- * With `follows`, a lock of another pid, or on another port than a named one, ends the wait at
- * once: the followed run is not the one the caller asked for any more.
- */
-async function waitForLockAsync(
-  projectRoot: string,
-  {
-    readyBy: initialReadyBy,
-    nameBy,
-    timeoutMs,
-    buildTimeoutMs,
-    hasExited,
-    acceptBuilding,
-    follows,
-    onSharedBuildWait,
-  }: {
-    readyBy: number;
-    nameBy: number;
-    timeoutMs: number;
-    buildTimeoutMs: number | null;
-    hasExited: () => boolean;
-    acceptBuilding: boolean;
-    follows: Follows | null;
-    onSharedBuildWait?: () => void;
-  }
-): Promise<{ lock: DevServerLockInfo | null; readyBy: number }> {
-  let buildBy: number | null = null;
-  let readyBy = initialReadyBy;
-  // A run that ends in its build lets go of its lock; its last answer, `building`, says it built.
-  let building: DevServerLockInfo | null = null;
-  for (;;) {
-    const lock = await readDevServerLockAsync(projectRoot);
-    if (lock && follows && !isFollowed(lock, follows)) return { lock, readyBy };
-    if (lock?.phase === 'building') {
-      building = lock;
-      if (lock.sharedBuildWaiting) onSharedBuildWait?.();
-      if (buildTimeoutMs != null) {
-        buildBy ??= Date.now() + buildTimeoutMs;
-        readyBy = Date.now() + timeoutMs;
-      }
-    } else if (lock) {
-      building = null;
-    }
-    if (lock?.phase === 'building' && acceptBuilding) return { lock, readyBy };
-    if (lock && lock.phase !== 'building') {
-      const spawnedAt = Date.parse(lock.startedAt);
-      if (lock.portReported || Date.now() - spawnedAt >= PORT_WATCH_TIMEOUT_MS) {
-        return { lock, readyBy };
-      }
-    }
-    // Check exit after the read: a child that exited in the same instant still published a lock.
-    if (hasExited()) {
-      return { lock: lock ?? building, readyBy };
-    }
-    const lockBy = lock?.phase === 'building' && buildBy != null ? buildBy : readyBy;
-    const deadline = lock == null ? Math.max(readyBy, nameBy) : lockBy;
-    if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
-      return { lock, readyBy };
-    }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
-  }
-}
-
-/** The run a follower waits on: its pid, and the port the follower named, if it named one. */
-export interface Follows {
-  pid: number;
-  port: number | null;
-}
-
-function isFollowed(lock: DevServerLockInfo, { pid, port }: Follows): boolean {
-  return lock.pid === pid && (port == null || lock.port === port);
-}
 
 /**
  * Whether a local `dev --wait-ready` follows this lock: only a build that opens its app on this
@@ -106,64 +23,99 @@ export function followsBuild(options: DevOptions, lock: DevServerLockInfo): bool
   );
 }
 
+/** How the wait for the dev server of a run ended. `readyBy` is the deadline of the waits after it. */
+export type StartupWait = { readyBy: number } & (
+  | { kind: 'building' | 'serving'; lock: DevServerLockInfo }
+  /** The followed run is not on the lock any more, or not on the port that the caller named. */
+  | { kind: 'not-followed'; lock: DevServerLockInfo }
+  /** The run ended, or it lost its dev server. `last` is its last answer. */
+  | { kind: 'no-server'; last: DevRunInfo | null }
+);
+
 /**
- * Wait for this project's lock, past a run that builds. `readyBy` is the deadline of the
- * dev-server and app waits after it.
+ * Wait until the run names a dev server that serves, or, without `--wait-ready`, until it says that
+ * it builds. The lock says what the run does, so only a run that says nothing has a short deadline.
  *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
+ * - While the run plans or builds, the deadline is the build budget. Each such answer moves
+ *   `readyBy`, so a long start leaves the dev server its full wait. With `--timeout`, `readyBy` is
+ *   the one deadline.
+ * - An own child that never answered has no deadline: it takes the lock or it exits. Before that
+ *   `dev:stop` cannot find it, so this command must not leave it.
+ * - A serving lock counts with a port report, or after the port watch gave up.
+ *
+ * @param follows for a run that this command did not start: the port that the caller named, or null.
+ * @throws {CommandError} exit 22 when the run still plans or builds at the deadline.
  */
 export async function waitForDetachedStartupAsync(
   projectRoot: string,
   options: DevOptions,
   {
+    run,
     startedAt,
     readyBy,
-    nameBy = readyBy,
-    hasExited,
     follows = null,
-    onSharedBuildWait,
+    see,
   }: {
+    run: WatchedRun;
     startedAt: number;
     readyBy: number;
-    /** Only for a run that this process started; a followed run has its name. */
-    nameBy?: number;
-    hasExited: () => boolean;
-    follows?: Follows | null;
-    onSharedBuildWait?: () => void;
+    follows?: { port: number | null } | null;
+    see: (run: DevRunInfo) => void;
   }
-): Promise<
-  { readyBy: number } & (
-    | {
-        kind: 'building' | 'serving' | 'finishing' | 'build-ended' | 'not-followed';
-        lock: DevServerLockInfo;
+): Promise<StartupWait> {
+  const buildTimeoutMs = options.timeoutMs == null ? env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS : null;
+  let startBy: number | null = null;
+  let last: DevRunInfo | null = null;
+  for (;;) {
+    const answer = await readDevRunAsync(projectRoot);
+    const current = answer?.pid === run.pid ? answer : null;
+    if (follows && answer && answer.phase !== 'planning') {
+      const moved = follows.port != null && answer.port !== follows.port;
+      if (!current || moved) return { kind: 'not-followed', lock: answer, readyBy };
+    }
+    if (current) {
+      last = current;
+      see(current);
+    }
+    const starting = current?.phase === 'planning' || current?.phase === 'building';
+    if (starting && buildTimeoutMs != null) {
+      startBy ??= Date.now() + buildTimeoutMs;
+      readyBy = Date.now() + options.detachTimeoutMs;
+    }
+    // Check the exit after the read: a run that ended in the same instant still answered.
+    if (run.hasExited() || current?.phase === 'finishing') {
+      return { kind: 'no-server', last, readyBy };
+    }
+    if (current?.phase === 'building' && !options.waitReady) {
+      // An own child announces its plan right after it says that it builds, or waits for a peer.
+      if (follows || current.plan || current.sharedBuildWaiting) {
+        return { kind: 'building', lock: current, readyBy };
       }
-    | { kind: 'unobserved' }
-  )
-> {
-  const wait = await waitForLockAsync(projectRoot, {
-    readyBy,
-    nameBy,
-    timeoutMs: options.detachTimeoutMs,
-    buildTimeoutMs: options.timeoutMs == null ? env.AGENT_CLI_DETACH_BUILD_TIMEOUT_MS : null,
-    hasExited,
-    acceptBuilding: !options.waitReady,
-    follows,
-    onSharedBuildWait,
-  });
-  const { lock } = wait;
-  if (!lock) return { kind: 'unobserved', readyBy: wait.readyBy };
-  if (follows && !isFollowed(lock, follows)) {
-    return { kind: 'not-followed', lock, readyBy: wait.readyBy };
+    }
+    if (current?.phase === 'serving') {
+      const servingForMs = Date.now() - Date.parse(current.startedAt);
+      if (current.portReported || servingForMs >= PORT_WATCH_TIMEOUT_MS) {
+        return { kind: 'serving', lock: current, readyBy };
+      }
+    }
+    const neverAnswered = last == null && follows == null;
+    const deadline = neverAnswered ? Infinity : starting && startBy != null ? startBy : readyBy;
+    if (Date.now() + LOCK_POLL_INTERVAL_MS >= deadline) {
+      if (current?.phase === 'serving') return { kind: 'serving', lock: current, readyBy };
+      if (current?.phase === 'building' && !options.waitReady) {
+        return { kind: 'building', lock: current, readyBy };
+      }
+      if (current?.phase === 'building' && current.sharedBuildWaiting) {
+        throw sharedBuildTimeoutError();
+      }
+      if (current?.phase === 'planning' || current?.phase === 'building') {
+        const rerunFollows =
+          options.deviceBackend === 'eas' ||
+          (current.phase === 'building' && followsBuild(options, current));
+        throw stillStartingError(current, options, Date.now() - startedAt, rerunFollows);
+      }
+      return { kind: 'no-server', last, readyBy };
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
   }
-  if (lock.phase !== 'building') return { kind: lock.phase, lock, readyBy: wait.readyBy };
-  if (hasExited() || !isProcessAlive(lock.pid)) {
-    return { kind: 'build-ended', lock, readyBy: wait.readyBy };
-  }
-  if (options.waitReady) {
-    const rerunFollows = options.deviceBackend === 'eas' || followsBuild(options, lock);
-    throw lock.sharedBuildWaiting
-      ? sharedBuildTimeoutError()
-      : stillBuildingOnLockError(lock, options, Date.now() - startedAt, rerunFollows);
-  }
-  return { kind: 'building', lock, readyBy: wait.readyBy };
 }

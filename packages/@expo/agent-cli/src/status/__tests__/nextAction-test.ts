@@ -1,5 +1,5 @@
 import type { LastDevRequest } from '../../dev/lastRequest';
-import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { lockInfo, planningInfo } from '../../devLock/__tests__/fakeLock';
 import type { BindingSummary } from '../../deviceBinding/summary';
 import { decideStartPlan } from '../../plan/decide';
 import { PROGRAM_PREFIX } from '../../programName';
@@ -387,6 +387,12 @@ describe(chooseNextAction, () => {
     },
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run with no dev server
     // outranks the device steps, whose `dev` its lock would refuse.
+    {
+      name: 'shows the log of a run that plans',
+      facts: { ownLock: planningInfo({ pid: 4242 }) },
+      command: `${PROGRAM_PREFIX} dev:logs`,
+      why: expect.stringMatching(/^This project's dev run \(pid 4242\) is starting: /),
+    },
     {
       name: 'shows the build of a run that builds before it serves',
       facts: { ownLock: lockInfo({ phase: 'building', pid: 4242, port: 8090 }) },

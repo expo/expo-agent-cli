@@ -1,10 +1,11 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization — ready includes the app.
-import type { DevServerLockInfo } from '../devLock';
+import { readDevServerLockAsync, type DevAppOpenResult, type DevServerLockInfo } from '../devLock';
 import { EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import * as Log from '../log';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { LoadedAppWait } from '../runtime/appLoaded';
+import { checkEntryBundleAsync } from '../runtime/bundleCheck';
 import type { CdpTarget } from '../runtime/cdpClient';
 import { resolveScopeAsync } from '../runtime/resolveTargetSelection';
 import {
@@ -15,10 +16,14 @@ import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
 import type { TargetSelection } from '../runtime/targetSelection';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
+import { appNotOpenedError, type AppPlace } from './openOutcome';
 
-export interface DevAppOpen {
-  on: 'eas' | 'local';
-  platform: NativePlatform;
+/** A spent budget still gets one fair read, or a busy Metro looks dead. */
+export const APP_READ_MIN_MS = 2000;
+
+export interface DevAppOpen extends AppPlace {
+  /** Whether the run that holds the lock opens the app, so its lock says how the open ended. */
+  byRun: boolean;
   /** The app from before an open that reloads it. */
   staleTargetIds: readonly string[];
 }
@@ -61,18 +66,20 @@ export function appWaitOf(waitReady: boolean, run: DevRun): DevAppOpen | null {
     const { session, easPlatform } = run;
     if (session.kind === 'none' || session.sessionId == null || easPlatform == null) return null;
     const staleTargetIds = session.kind === 'reopened' ? session.staleTargetIds : [];
-    return { on: 'eas', platform: easPlatform, staleTargetIds };
+    return { on: 'eas', platform: easPlatform, byRun: session.kind === 'followed', staleTargetIds };
   }
-  if (run.easPlatform != null) return { on: 'eas', platform: run.easPlatform, staleTargetIds: [] };
+  if (run.easPlatform != null)
+    return { on: 'eas', platform: run.easPlatform, byRun: true, staleTargetIds: [] };
   return run.open && run.boundPlatform != null
-    ? { on: 'local', platform: run.boundPlatform, staleTargetIds: [] }
+    ? { on: 'local', platform: run.boundPlatform, byRun: true, staleTargetIds: [] }
     : null;
 }
 
 /**
  * Waits on the scope that a runtime command with the run's flags reads.
  *
- * @throws {CommandError} exit 22 when the app fails to attach or run a bundle, and exit 20 when it reports errors.
+ * @throws {CommandError} exit 22 when the app fails to attach or run a bundle, and exit 20 when the
+ * run could not open it or it reports errors.
  */
 export async function waitForDevAppAsync(
   projectRoot: string,
@@ -80,11 +87,14 @@ export async function waitForDevAppAsync(
     lock,
     opened,
     budgetMs,
+    rerun,
     stillWanted,
   }: {
     lock: DevServerLockInfo;
     opened: DevAppOpen;
     budgetMs: number;
+    /** The `dev` command of the caller. */
+    rerun: string;
     stillWanted: () => boolean;
   }
 ): Promise<DevAppReport | DevServerGone> {
@@ -96,10 +106,22 @@ export async function waitForDevAppAsync(
   const reader = await scopedAppReaderAsync(lock.url, targetSelection, projectRoot);
   // The child ran `adb reverse` for a local Android open; an EAS session has no adb.
   const waitAsync = reader.waiter(opened.on === 'local' && opened.platform === 'android');
-  const wait = await waitAsync(startedAt + budgetMs, {
-    stillWanted,
-    staleTargetIds: opened.staleTargetIds,
-  });
+  const { staleTargetIds } = opened;
+  const open = opened.byRun ? watchOpen(projectRoot, lock.pid, opened.platform) : null;
+  let wait: LoadedAppWait;
+  try {
+    wait = await waitAsync(startedAt + budgetMs, {
+      stillWanted: () => stillWanted() && open?.result?.opened !== false,
+      staleTargetIds,
+    });
+  } finally {
+    open?.stop();
+  }
+  const failedOpen = open?.result?.opened === false ? open.result : null;
+  if (wait.kind === 'abandoned' && failedOpen) {
+    // An app that loaded wins over the failed open: a person can open it by hand.
+    wait = await waitAsync(Date.now() + APP_READ_MIN_MS, { stillWanted, staleTargetIds });
+  }
   if (!stillWanted()) return { gone: 'exited' };
   const waitedMs = Date.now() - startedAt;
   switch (wait.kind) {
@@ -113,10 +135,88 @@ export async function waitForDevAppAsync(
       return { gone: 'exited' };
     case 'not-attached':
       if (!wait.devServerAnswered) return { gone: 'not-answering' };
+      if (failedOpen) throw appNotOpenedError(lock, opened, failedOpen, rerun);
       throw devAppWaitError(wait, { lock, opened, waitedMs });
     case 'not-loaded':
+      if (failedOpen) throw appNotOpenedError(lock, opened, failedOpen, rerun);
       throw devAppWaitError(wait, { lock, opened, waitedMs });
   }
+}
+
+const OPEN_POLL_MS = 500;
+
+/** Read the run's lock until it says how the open of the app ended. */
+function watchOpen(
+  projectRoot: string,
+  pid: number,
+  platform: NativePlatform
+): { readonly result: DevAppOpenResult | null; stop(): void } {
+  let result: DevAppOpenResult | null = null;
+  let stopped = false;
+  void (async () => {
+    while (!stopped && result == null) {
+      const run = await readDevServerLockAsync(projectRoot);
+      if (run?.pid === pid)
+        result = run.apps.find((app) => app.platform === platform)?.open ?? null;
+      await new Promise((resolve) => setTimeout(resolve, OPEN_POLL_MS).unref());
+    }
+  })();
+  return {
+    get result() {
+      return result;
+    },
+    stop: () => {
+      stopped = true;
+    },
+  };
+}
+
+/**
+ * Ask the dev server for the bundle that the app will load. A bundle that does not compile ends
+ * the wait for the app at once: no app can load it.
+ *
+ * @throws {CommandError} `DEV_BUNDLE_FAILED`, exit 20, with the bundler's own error.
+ */
+export async function assertAppBundleAsync(
+  projectRoot: string,
+  lock: DevServerLockInfo,
+  { on, platform, byRun }: Pick<DevAppOpen, 'on' | 'platform' | 'byRun'>,
+  { timeoutMs, rerun }: { timeoutMs: number; rerun: string }
+): Promise<void> {
+  const { outcome, error: failure } = await checkEntryBundleAsync(lock.url, {
+    platform,
+    timeoutMs,
+    projectRoot,
+  });
+  if (outcome !== 'broken' || failure == null) return;
+  const where = [failure.filename, failure.lineNumber, failure.column]
+    .filter((part) => part != null)
+    .join(':');
+  const said = `${where ? `${where}: ` : ''}${failure.message}`;
+  const eas = on === 'eas';
+  // The run of a session goes on, so the same command waits for it. A local app is opened again.
+  const next = eas ? rerun : `${PROGRAM_PREFIX} navigate / --${platform}`;
+  const error = new CommandError(
+    'DEV_BUNDLE_FAILED',
+    [
+      `The dev server is up on ${lock.url} (pid ${lock.pid}), and the ${platform} bundle of this project does not compile.`,
+      wrapUntrustedAppOutput([said, failure.snippet].filter(Boolean).join('\n')),
+      `Why: the app loads this bundle, so no app can load now. The dev server still runs${eas && byRun ? ', and its run still starts the EAS Simulator session, which bills from its start' : ''}.`,
+      `How: fix the error, then run "${next}", which ${eas ? 'waits for the session and the app' : 'opens the app and waits for it'}. "${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''}" stops the run.`,
+    ].join('\n')
+  );
+  error.exitCode = EXIT_OUTCOME_FAILED;
+  error.suggestedCommand = next;
+  error.data = {
+    url: lock.url,
+    pid: lock.pid,
+    platform,
+    type: failure.type,
+    filename: failure.filename,
+    lineNumber: failure.lineNumber,
+    column: failure.column,
+  };
+  throw error;
 }
 
 function reportStartupErrors(
@@ -180,7 +280,7 @@ function devAppWaitError(
         ]
       : [
           `The dev server is up on ${lock.url} (pid ${lock.pid}), and no app on ${where} attached to it within ${waitedMs}ms.`,
-          `Why: --wait-ready waits for the app that the next runtime command reads, and the dev server lists no debugger target for it. The open may have failed, or the app may still load its first bundle. The dev server is still running.`,
+          `Why: --wait-ready waits for the app that the next runtime command reads, and the dev server lists no debugger target for it. The app may not have started, or it may still load its first bundle. The dev server is still running.`,
           `How: run "${navigate}", which opens the app and waits for it. "${PROGRAM_PREFIX} dev:logs" says what the open did.`,
         ];
   const error = new CommandError(

@@ -1,28 +1,11 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
+import type { StartPlan } from '../project/types';
 
-/**
- * What the dev-server lock answers with: where the dev server of this project listens, and who
- * is holding the address open.
- *
- * A reader that gets this object got it from a process
- * that was alive a moment ago, because the answer travelled over a connection to that process —
- * there is no file to read, and so nothing to read out of date.
- */
-export interface DevServerLockInfo {
-  /** Origin the dev server listens on, e.g. `http://127.0.0.1:8082`. */
-  url: string;
-  /** Port of {@link url}, split out so a caller does not have to parse it back. */
-  port: number;
-  /**
-   * Whether {@link port} is the one the dev server reported binding. False while it is only the
-   * port the run asked for, which the dev server has not confirmed yet.
-   */
-  portReported: boolean;
+/** What the lock of a `dev` run answers in every phase. */
+interface DevRunFacts {
   /** PID of the `@expo/agent-cli` process holding the lock, for a report that names the owner. */
   pid: number;
-  /** When the step that serves on the lock was spawned, as an ISO 8601 timestamp. */
-  startedAt: string;
-  /** Project the dev server was started for, as the lock holder resolved it. */
+  /** Project the run was started for, as the lock holder resolved it. */
   projectRoot: string;
   /**
    * The platform of the EAS session this run opens the app on; null when the run opens no EAS
@@ -40,6 +23,53 @@ export interface DevServerLockInfo {
    * no EAS open.
    */
   easOpenFinished: boolean;
+  /** The plan the run announced. Absent before that, and for a lock held by an older CLI. */
+  plan?: StartPlan;
+  /** What the run did on each platform, one entry for each. Empty for a lock held by an older CLI. */
+  apps: DevRunApp[];
+}
+
+/**
+ * What the lock answers while the run plans: it reads the project and gets its device ready, and
+ * it has no dev server to name.
+ *
+ * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
+ */
+export interface PlanningRunInfo extends DevRunFacts {
+  phase: 'planning';
+  /** Null, so a CLI that does not know this phase reads no dev server here. */
+  port: null;
+  url: null;
+  /** When the run took the lock, as an ISO 8601 timestamp. */
+  startedAt: string;
+  /** The port the caller named with `--port`, or null. */
+  namedPort: number | null;
+  planningStep: DevPlanningStep;
+}
+
+/** What a run that plans does now: it reads the `project`, or gets its `device` ready. */
+export type DevPlanningStep = 'project' | 'device';
+
+/**
+ * What the dev-server lock answers with: where the dev server of this project listens, and who
+ * is holding the address open.
+ *
+ * A reader that gets this object got it from a process
+ * that was alive a moment ago, because the answer travelled over a connection to that process —
+ * there is no file to read, and so nothing to read out of date.
+ */
+export interface DevServerLockInfo extends DevRunFacts {
+  /** Origin the dev server listens on, e.g. `http://127.0.0.1:8082`. */
+  url: string;
+  /** Port of {@link url}, split out so a caller does not have to parse it back. */
+  port: number;
+  /**
+   * Whether {@link port} is the one the dev server reported binding. False while it is only the
+   * port the run asked for, which the dev server has not confirmed yet.
+   */
+  portReported: boolean;
+  /** When the step that serves on the lock was spawned, as an ISO 8601 timestamp. */
+  startedAt: string;
   /**
    * What the run that holds the lock does now.
    *
@@ -50,6 +80,27 @@ export interface DevServerLockInfo {
   sharedBuildWaiting?: true;
   /** The plan step while the run is building, when the holder publishes it. */
   step?: DevBuildStep;
+}
+
+/** The run that holds the lock, in any phase. */
+export type DevRunInfo = PlanningRunInfo | DevServerLockInfo;
+
+/** What a run did on one platform. */
+export interface DevRunApp {
+  platform: 'ios' | 'android';
+  /** How the run got its local device; null when it has none (`--eas`). */
+  device: 'created' | 'reused' | 'spawned' | 'explicit' | null;
+  /** How the run's open of the app ended; null before that. */
+  open: DevAppOpenResult | null;
+}
+
+/** `sessionId` is the EAS session that was up when the open returned, or null. */
+export type DevAppOpenResult = { opened: true; sessionId: string | null } | FailedAppOpen;
+
+export interface FailedAppOpen {
+  opened: false;
+  sessionId: string | null;
+  reason: string;
 }
 
 export interface DevBuildStep {
@@ -73,27 +124,12 @@ export interface DevServerLockHandle {
   /** Stop answering and clean up the address. Safe to call more than once. */
   release(): void;
   /** What the lock answers now. */
-  readonly info: DevServerLockInfo;
+  readonly info: DevRunInfo;
   /** Answer every later connection with `info` instead. */
-  update(info: DevServerLockInfo): void;
+  update(info: DevRunInfo): void;
   /**
    * Record the pid found listening on `port`, so a killed run's dev server can be proved
    * (`./runRecord`). Ignored when the lock answers for another port by now.
    */
   noteServerPid(port: number, serverPid: number): void;
-}
-
-/**
- * A held address that answers nothing: its run plans, and has no dev server to name.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — a run that plans.
- */
-export interface DevServerLockReservation {
-  address: string;
-  /** Whether a stale socket file of a dead dev server had to be removed to take the address. */
-  replacedStale: boolean;
-  /** Let go of the address. Safe to call more than once. */
-  release(): void;
-  /** Answer every later connection with `info`. The address is the returned lock from then on. */
-  publish(info: DevServerLockInfo): DevServerLockHandle;
 }

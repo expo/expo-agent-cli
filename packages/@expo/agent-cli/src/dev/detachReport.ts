@@ -1,4 +1,4 @@
-import type { DevServerLockInfo } from '../devLock';
+import type { DevRunApp, DevServerLockInfo } from '../devLock';
 import { liveCloudBindings } from '../deviceBinding/cloud';
 import type { BindingSummary } from '../deviceBinding/summary';
 import { event as cliEvent } from '../events';
@@ -7,9 +7,8 @@ import * as Log from '../log';
 import type { PlanPlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { smokeCommand } from '../smoke/suggest';
-import { parseDetachedChildPort } from './childVerdict';
 import type { DevAppReport } from './waitForDevApp';
-import { readDetachedLogSync, type DetachedLogRead } from './logFile';
+import { runLogFileSync } from './logFile';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -55,8 +54,11 @@ export interface DevDetachResultJson {
    * @see llp/0005-runtime-loop-tools.rfc.md §Where a device reaches the dev server
    */
   tunnelUrl: string | null;
-  /** This worktree's device for the platform, or null when the run binds none. */
-  device: BindingSummary | null;
+  /**
+   * This worktree's device for the platform, or null when the run binds none. `action` is how the
+   * run got it; null when the run that holds the lock does not say.
+   */
+  device: (BindingSummary & { action: DevRunApp['device'] }) | null;
   /** The EAS session of a run that opens the app on EAS; `sessionId` is null until bound. */
   eas: { sessionId: string | null } | null;
   /**
@@ -82,9 +84,6 @@ export interface DetachedRun {
   pid: number;
 }
 
-/** The plan is printed before the build output, so a tail can miss it. */
-export const WHOLE_LOG = Number.MAX_SAFE_INTEGER;
-
 export function reportDetached(
   projectRoot: string,
   options: DevOptions,
@@ -97,7 +96,6 @@ export function reportDetached(
     print,
     tunnelUrl,
     device,
-    log = readDetachedLogSync(projectRoot, WHOLE_LOG),
     smokePlatform,
     eas,
     app,
@@ -115,8 +113,6 @@ export function reportDetached(
     device: BindingSummary | null;
     /** The platform the `smoke` follow-up names. */
     smokePlatform: PlanPlatform;
-    /** Reuse the caller’s full log read to avoid reading compiler output twice. */
-    log?: DetachedLogRead | null;
   }
 ): DetachedRun {
   const report: DevDetachResultJson = {
@@ -124,14 +120,14 @@ export function reportDetached(
     port: lock.port,
     pid: lock.pid,
     // A reused dev server may have been started attached, and then it has no log.
-    logFile: log?.logFile ?? '',
+    logFile: runLogFileSync(projectRoot, lock.pid) ?? '',
     ready,
     projectRootMatched,
     alreadyRunning,
     phase: lock.phase === 'building' ? 'building' : 'serving',
-    portMoved: alreadyRunning ? null : plannedPortMove(log, lock),
+    portMoved: alreadyRunning ? null : plannedPortMove(lock),
     tunnelUrl,
-    device,
+    device: device && { ...device, action: deviceActionOf(lock, device) },
     eas,
     app,
     waitedMs: Date.now() - startedAt,
@@ -170,13 +166,17 @@ export function reportDetached(
  * The move between the port the caller expected and the port the lock names. A retry after the
  * plan moves the lock again, and the comparison still starts from what the caller expected.
  */
-function plannedPortMove(log: DetachedLogRead | null, lock: DevServerLockInfo): PortMove | null {
-  const planned = log == null ? null : parseDetachedChildPort(log.lines);
+function plannedPortMove(lock: DevServerLockInfo): PortMove | null {
+  const planned = lock.plan?.devServerPort;
   if (planned == null) {
     return null;
   }
   const expected = planned.movedFrom ?? planned.port;
   return lock.port === expected ? null : { from: expected, to: lock.port };
+}
+
+function deviceActionOf(lock: DevServerLockInfo, device: BindingSummary): DevRunApp['device'] {
+  return lock.apps.find(({ platform }) => platform === device.platform)?.device ?? null;
 }
 
 function printHumanReport(report: DevDetachResultJson, platform: PlanPlatform): void {
@@ -209,8 +209,8 @@ function printHumanReport(report: DevDetachResultJson, platform: PlanPlatform): 
     lines.push(`${label('Tunnel')}${report.tunnelUrl}`);
   }
   if (report.device) {
-    const { name, id, origin } = report.device;
-    lines.push(`${label('Device')}${name} (${id}) · ${origin}`);
+    const { name, id, action } = report.device;
+    lines.push(`${label('Device')}${name} (${id})${action ? ` · ${action}` : ''}`);
   }
   if (report.eas) {
     lines.push(
