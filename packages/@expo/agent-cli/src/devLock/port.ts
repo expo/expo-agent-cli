@@ -6,24 +6,19 @@
 // event, which the Expo CLI sends to this process's `2g` event log, and only trust events the
 // current run sent.
 
-import { getEventLoggerInfo } from '2g';
-import { tap } from '2g/api';
-import fs from 'fs';
 import path from 'path';
 
 import { matchProjectRoot, readReportedProjectRootAsync } from '../runtime/projectRootHeader';
+import { EVENT_FILE_POLL_MS, followEvents, readEventFile } from '../utils/eventLog';
 
 /** Where `npx expo start` listens when nothing says otherwise. */
 export const DEFAULT_DEV_SERVER_PORT = 8081;
 
-/** How often the event log is read again while waiting for the port. */
-export const PORT_WATCH_INTERVAL_MS = 500;
-
-/** How often a `2g` session is checked for new events. Short, as a check without one is one `stat`. */
-const SESSION_CHECK_INTERVAL_MS = 50;
-
 /** How long the dev server gets to report its port before the fallbacks are used. */
 export const PORT_WATCH_TIMEOUT_MS = 20_000;
+
+/** Metro's report of the port it listens on. */
+const METRO_EVENT = 'metro:instantiate';
 
 /** Structured log `expo start` writes its `metro:instantiate` event into, relative to a project. */
 const START_LOG_SEGMENTS = ['.expo', 'dev', 'logs', 'start.log'];
@@ -46,114 +41,11 @@ export function readLastLoggedDevServerPort(
   projectRoot: string,
   { since }: { since?: number } = {}
 ): number | null {
-  return (
-    reportsInEventFile(path.join(projectRoot, ...START_LOG_SEGMENTS), since).at(-1)?.port ?? null
-  );
-}
-
-/**
- * The ports Metro reports in this process's own `2g` event log at or after `since`, as they
- * arrive, until `signal` aborts.
- *
- * The Expo CLI, a child of this process, sends its events to that log: the files of a `2g` session,
- * or a `LOG_EVENTS` file. Either is read again when it changed. A `LOG_EVENTS` file can be shared
- * with other runs, so a port from it is only a candidate; the caller checks whose dev server answers
- * there. A log this process cannot read back (a file descriptor, or a parent's IPC socket) reports
- * nothing.
- *
- * Never `tap` with `follow`: `2g` 1.0.1 still writes log lines to the socket descriptor of a
- * follower that left, and by then it can be the output pipe of a child of this process.
- */
-async function* reportedPorts(
-  since: number,
-  signal: AbortSignal,
-  intervalMs: number
-): AsyncGenerator<number> {
-  const { sessionDir, file } = getEventLoggerInfo() ?? {};
-  // `2g` appends to segment 0 of a session, and starts it again when it rotates.
-  const current = sessionDir ? path.join(sessionDir, '0.jsonl') : file;
-  if (!current) return;
-  const checkMs = sessionDir ? Math.min(intervalMs, SESSION_CHECK_INTERVAL_MS) : intervalMs;
-  let version: string | null = null;
-  // By identity, not by count: a session drops its oldest events when it rotates.
-  const seen = new Set<string>();
-  while (!signal.aborted) {
-    const next = logVersion(current);
-    if (next !== version) {
-      version = next;
-      const reports = sessionDir
-        ? await reportsInSessionAsync(sessionDir, since)
-        : reportsInEventFile(current, since);
-      for (const { port, at } of reports) {
-        const id = `${at}:${port}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        yield port;
-      }
-    }
-    await waitAsync(checkMs, signal);
-  }
-}
-
-/** A value that changes when the file grows or starts again, or null for no file. */
-function logVersion(file: string): string | null {
-  try {
-    const { mtimeMs, size } = fs.statSync(file);
-    return `${mtimeMs}:${size}`;
-  } catch {
-    return null;
-  }
-}
-
-/** One `metro:instantiate` event: the port, and the time that `2g` gave it. */
-interface PortReport {
-  port: number;
-  at: unknown;
-}
-
-/** The port reports in the files of a `2g` session, in order, written at or after `since`. */
-async function reportsInSessionAsync(sessionDir: string, since: number): Promise<PortReport[]> {
-  const reports: PortReport[] = [];
-  try {
-    for await (const { port, _t: at } of tap(sessionDir, { since, filter: 'metro:instantiate' })) {
-      if (typeof port === 'number') reports.push({ port, at });
-    }
-  } catch {
-    // A session that cannot be read reports nothing; the caller falls back.
-  }
-  return reports;
-}
-
-/** The port reports in a `2g` JSONL file, in order, written at or after `since` when given. */
-function reportsInEventFile(file: string, since: number | undefined): PortReport[] {
-  let contents: string;
-  try {
-    contents = fs.readFileSync(file, 'utf8');
-  } catch {
-    return [];
-  }
-
-  const reports: PortReport[] = [];
-  for (const line of contents.split('\n')) {
-    if (!line.includes('"metro:instantiate"')) {
-      continue;
-    }
-    let entry: { _e?: string; _t?: unknown; port?: unknown };
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      // A torn write is not an answer; keep scanning.
-      continue;
-    }
-    if (entry._e !== 'metro:instantiate' || typeof entry.port !== 'number') {
-      continue;
-    }
-    if (since != null && (typeof entry._t !== 'number' || entry._t < since)) {
-      continue;
-    }
-    reports.push({ port: entry.port, at: entry._t });
-  }
-  return reports;
+  const events = readEventFile(path.join(projectRoot, ...START_LOG_SEGMENTS), {
+    name: METRO_EVENT,
+    since,
+  });
+  return events.map(({ port }) => port).findLast((port) => typeof port === 'number') ?? null;
 }
 
 /** Whether the flags of an `expo start` ask for Expo Go. It refuses `--go` with `--dev-client`. */
@@ -259,7 +151,7 @@ export async function resolveDevServerPortAsync(
     since,
     isRunning,
     stopped,
-    intervalMs = PORT_WATCH_INTERVAL_MS,
+    intervalMs = EVENT_FILE_POLL_MS,
     timeoutMs = PORT_WATCH_TIMEOUT_MS,
     onResolved,
     servesAnotherProject = (port) => servesAnotherProjectAsync(projectRoot, port),
@@ -274,12 +166,13 @@ export async function resolveDevServerPortAsync(
     whileRunningAsync({ deadline, isRunning, stopped, intervalMs, signal: done.signal });
 
   try {
-    const reports = reportedPorts(since, done.signal, intervalMs);
-    // Settles only on a report: a log that cannot be read back is no answer, and the deadline and
-    // the dev server decide.
+    // Another run can write to a shared `LOG_EVENTS` file, so each port is a candidate to check.
+    const reports = followEvents(METRO_EVENT, { since, signal: done.signal, intervalMs });
+    // Settles only on a report: a log that this process cannot read back is no answer, and the
+    // deadline and the dev server decide.
     const ownReport = (async () => {
-      for await (const port of reports) {
-        if (!(await servesAnotherProject(port))) {
+      for await (const { port } of reports) {
+        if (typeof port === 'number' && !(await servesAnotherProject(port))) {
           return port;
         }
       }

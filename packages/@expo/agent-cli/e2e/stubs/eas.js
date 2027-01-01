@@ -32,6 +32,7 @@
 // `build`
 // - STUB_EAS_BUILD_EXIT / STUB_EAS_BUILD_STDERR: exit code, and what goes to stderr first — where
 //   the real CLI puts its auth refusal and its prompt stops
+// - STUB_EAS_BUILD_KILLED: SIGTERM ends the build, as it ends the real CLI, which has no handler
 // - STUB_EAS_BUILD_ID: the id of the build it reports (default `build-e2e`)
 // - STUB_EAS_BUILD_DELAY_MS: how long the build waits before it finishes, as `--wait` does
 //   With `--json` it prints the array of `BuildFragment` the real command prints after `--wait`.
@@ -219,6 +220,10 @@ function stubBuild() {
 
 /** Finish the build the argv names: fail, or remember it and print it the way the CLI does. */
 function finishBuild() {
+  if (process.env.STUB_EAS_BUILD_KILLED) {
+    process.kill(process.pid, 'SIGTERM');
+    return;
+  }
   const exitCode = Number(process.env.STUB_EAS_BUILD_EXIT || 0);
   if (exitCode !== 0) {
     process.stdout.write('Build failed\n');

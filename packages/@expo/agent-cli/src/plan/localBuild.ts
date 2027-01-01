@@ -42,7 +42,7 @@ export function buildStep(platform: NativePlatform, reason: string): PlanStep {
  *
  * That app cannot be moved to another dev server after launch: the Expo CLI compiles the bundler
  * port into it, and with `--no-bundler` that port is 8081, whatever serves there. So this step
- * serves on the port `dev` gives it, and the build is recorded when it ends (llp/0004 Risk 9).
+ * serves on the port `dev` gives it (llp/0004 Risk 9).
  */
 export function buildAndServeStep(platform: NativePlatform, reason: string): PlanStep {
   return localStep(

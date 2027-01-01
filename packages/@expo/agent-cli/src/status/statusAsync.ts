@@ -94,6 +94,7 @@ import type {
   BuildLookupState,
   DevServerStatus,
   FreshnessState,
+  InstalledStatus,
   LocalDeviceStatus,
   OrphanSessionStatus,
   SkillsStatus,
@@ -376,6 +377,31 @@ export async function collectStatusReportAsync(
       })
     ));
 
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
+  // One device read per run, shared by the plan below and the installed section, so the two cannot
+  // disagree on whether the app is there. `AGENT_CLI_NO_DEVICE` is the switch `dev` uses, so a
+  // stubbed harness never hits a real device.
+  let installedRead: Promise<Attempt<InstalledStatus> | null> | null = null;
+  const readInstalledOnceAsync = () =>
+    (installedRead ??=
+      process.env.AGENT_CLI_NO_DEVICE === '1'
+        ? Promise.resolve(null)
+        : attemptAsync(() => {
+            const phoneTimeoutMs = options.installedTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
+            // Sized for file reads. A phone probe extends it from inside, once it really launches.
+            const timeoutMs = options.installedReadTimeoutMs ?? INSTALLED_READ_TIMEOUT_MS;
+            return withSubprocessDeadlineAsync(
+              timeoutMs,
+              `The installed-app check did not finish within ${timeoutMs / 1000}s.`,
+              () =>
+                readInstalledStatusAsync(projectRoot, {
+                  device: options.device ?? null,
+                  fingerprintCache: options.fingerprintCache,
+                  timeoutMs: phoneTimeoutMs,
+                })
+            );
+          }));
+
   // Read before the project section, because `next` depends on it: a dev server that is already
   // serving this project changes what the useful next command is (see `buildNextActionStatus`).
   if ('value' in devServer) {
@@ -484,6 +510,9 @@ export async function collectStatusReportAsync(
     // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend — where `dev` would put
     // the app, read once: the plan reports it, and a device on EAS needs no local binding.
     const deviceBackend = configuredDeviceBackend(projectRoot, request, platform);
+    // Started together: a plan that serves waits for the device, and the builds need not.
+    void readBuildsOnceAsync();
+    void readInstalledOnceAsync();
     const plan = await attemptPlanAsync(
       projectRoot,
       state,
@@ -491,7 +520,7 @@ export async function collectStatusReportAsync(
       { ...options, platform },
       request,
       deviceBackend,
-      readBuildsOnceAsync
+      { readBuildsAsync: readBuildsOnceAsync, readInstalledAsync: readInstalledOnceAsync }
     );
     // Chosen after the installed read: a stale app beside a running server changes the next step.
     nextFacts = {
@@ -555,25 +584,7 @@ export async function collectStatusReportAsync(
     report.freshness
       ? attemptAsync(() => resolveOtaSafetyAsync(projectRoot, report.freshness!))
       : null,
-    // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
-    // `AGENT_CLI_NO_DEVICE` is the switch `dev` uses, so a stubbed harness never hits a real device.
-    !noApp && process.env.AGENT_CLI_NO_DEVICE !== '1'
-      ? attemptAsync(() => {
-          const phoneTimeoutMs = options.installedTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
-          // Sized for file reads. A phone probe extends it from inside, once it really launches.
-          const timeoutMs = options.installedReadTimeoutMs ?? INSTALLED_READ_TIMEOUT_MS;
-          return withSubprocessDeadlineAsync(
-            timeoutMs,
-            `The installed-app check did not finish within ${timeoutMs / 1000}s.`,
-            () =>
-              readInstalledStatusAsync(projectRoot, {
-                device: options.device ?? null,
-                fingerprintCache: options.fingerprintCache,
-                timeoutMs: phoneTimeoutMs,
-              })
-          );
-        })
-      : null,
+    noApp ? null : readInstalledOnceAsync(),
   ]);
 
   if (installed && 'value' in installed) {
@@ -670,18 +681,37 @@ async function attemptPlanAsync(
   options: StatusOptions,
   request: LastDevRequest | null,
   deviceBackend: DeviceBackend,
-  readBuildsAsync: () => Promise<Attempt<BuildsStatus>>
+  {
+    readBuildsAsync,
+    readInstalledAsync,
+  }: {
+    readBuildsAsync: () => Promise<Attempt<BuildsStatus>>;
+    readInstalledAsync: () => Promise<Attempt<InstalledStatus> | null>;
+  }
 ): Promise<StartPlan | null> {
   const { resolveStartPlanAsync } =
     require('../plan/resolveAsync') as typeof import('../plan/resolveAsync');
+  const platform = options.platform ?? resolveDefaultPlatform(state);
   try {
     return (
       await resolveStartPlanAsync(projectRoot, state, {
-        platform: options.platform ?? resolveDefaultPlatform(state),
+        platform,
+        requestedPlatform: platform,
         lastBuild,
         requestedBackend: request?.buildBackend,
         requestedTarget: request?.runTarget,
         deviceBackend,
+        probeAppPresence: async () => {
+          // `--device` reads another device than the bound one, which `dev` installs on.
+          const installed = options.device ? null : await readInstalledAsync();
+          const lost =
+            installed &&
+            'value' in installed &&
+            installed.value.platforms.some(
+              (entry) => entry.platform === platform && entry.reason === 'app-not-installed'
+            );
+          return { presence: lost ? 'missing' : 'unknown' };
+        },
         lookUpEasBuild: async (root, platform) => {
           const builds = await readBuildsAsync();
           const reused = simulatorBuildFromBuilds(

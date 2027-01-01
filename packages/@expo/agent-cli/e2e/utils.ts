@@ -220,6 +220,8 @@ const result = require('node:child_process').spawnSync(
   [${JSON.stringify(easScript)}, ...(isAgentDevice ? ['__controller'] : []), ...rest.slice(1)],
   { stdio: 'inherit' }
 );
+// \`npx\` and \`bunx\` end as their child ended [observed - npm 11 and bun 1.3 exit 143 on SIGTERM].
+if (result.signal) process.kill(process.pid, result.signal);
 process.exit(result.status === null ? 1 : result.status);
 `
   );
@@ -339,6 +341,8 @@ export type StubExpoInvocation = {
   browser: string | null;
   /** Whether the subprocess had a TTY on stdout, which is the other half of that decision. */
   isTTY: boolean;
+  /** The process id, for a test that stops the subprocess and not the wrapper. */
+  pid: number;
 };
 
 /** Every line of a JSONL file, parsed; `[]` when the file does not exist, as for a stub nothing called. */

@@ -58,6 +58,10 @@
 // - STUB_EXPO_RUN_LAUNCH_FAILS: `run:ios` / `run:android` print what the real CLI prints for a
 //   build that compiled and installed the app, then fail at the *launch* the way F121's own run
 //   did. Nothing else is affected, which is the point: `prebuild` in the same plan still exits 0.
+// - STUB_EXPO_INSTALL_FAILS: `run:*` prints the same install lines, and the installer then fails, so
+//   the app does not reach the device. The real CLI prints the lines before it installs.
+// - STUB_EXPO_NO_EVENTS: send no `2g` event, as `@expo/cli` 57 does. For `run:*`, newer versions send
+//   `run:device:selected` before the build and `run:install` after the installer returned.
 // - STUB_EXPO_CONFIG_JSON: file whose contents `expo config` prints verbatim, for the config
 //   commands. The real CLI prints one JSON object and nothing else there, so the stub prints the
 //   payload last and skips its own finish line — the `stub_expo_start` line stays above it, which
@@ -116,6 +120,7 @@ fs.appendFileSync(
     ci: process.env.CI ?? null,
     browser: process.env.BROWSER ?? null,
     isTTY: Boolean(process.stdout.isTTY),
+    pid: process.pid,
   }) + '\n'
 );
 
@@ -127,15 +132,48 @@ function emit(event) {
 let twoG = null;
 
 /**
- * Report Metro's port through `2g`, as `@expo/cli` 58 does.
+ * Send one event through `2g`, as `@expo/cli` 58 does.
  *
  * `2g` is loaded only here: an `installEventLogger()` on every invocation would add a `root:init` to
  * runs that report nothing.
  */
+function sendEvent(category, name, fields) {
+  if (process.env.STUB_EXPO_NO_EVENTS) return;
+  if (!twoG) {
+    twoG = require(process.env.STUB_EXPO_2G);
+    twoG.installEventLogger();
+  }
+  twoG.events(category)(name, fields);
+}
+
 function reportPort(port) {
-  twoG ??= require(process.env.STUB_EXPO_2G);
-  twoG.installEventLogger();
-  twoG.events('metro')('instantiate', { port });
+  sendEvent('metro', 'instantiate', { port });
+}
+
+const isRun = args[0] === 'run:ios' || args[0] === 'run:android';
+
+function runEvent(name, fields) {
+  sendEvent('run', name, { platform: args[0].slice('run:'.length), ...fields });
+}
+
+/** The lines and the event of an install, in the order of the real CLI. */
+function installApp(binary) {
+  const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
+  process.stdout.write(
+    [
+      args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
+      ...(binary ? [`\u203a Installing ${binary}`] : []),
+      `\u203a Installing on ${device}`,
+    ].join('\n') + '\n'
+  );
+  if (process.env.STUB_EXPO_INSTALL_FAILS) {
+    process.stderr.write('Error: xcrun simctl install exited with non-zero code: 1\n');
+    exitAfterFlush(1);
+    return false;
+  }
+  runEvent('install', { appId: 'com.example.stub' });
+  process.stdout.write(`\u203a Opening on ${device} (com.example.stub)\n`);
+  return true;
 }
 
 /** Exit once `2g` has written its buffered events; a bare `process.exit` drops them. */
@@ -223,25 +261,29 @@ if (args[0] === 'config') {
   process.exit(exitCode);
 }
 
+// The real CLI exits 0 on both signals, in each command, also in the middle of a build.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    emit({ type: 'stub_expo_signal', signal });
+    exitAfterFlush(0);
+  });
+}
+
+if (isRun) {
+  const device = args.includes('--device') ? args[args.indexOf('--device') + 1] : 'stub-device';
+  runEvent('device:selected', { id: device, name: device });
+}
+
 // `expo run:*` is one subprocess that builds, installs *and* serves, so its failure says nothing
 // about which of the three got as far as it did. This is the shape F121 is about: the compiler
 // finished, the app is on the device, and the launch is what stopped [observed — wave 29,
 // `evidence/07-dev-build-ios-2.log`].
-if (
-  (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  process.env.STUB_EXPO_RUN_LAUNCH_FAILS
-) {
-  const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
-  process.stdout.write(
-    [
-      args[0] === 'run:ios' ? '› Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
-      `› Installing /tmp/build/app.${args[0] === 'run:ios' ? 'app' : 'apk'}`,
-      `› Installing on ${device}`,
-      `› Opening on ${device} (com.example.stub)`,
-    ].join('\n') + '\n'
-  );
-  process.stderr.write(`Error: could not open the app on ${device}\n`);
-  process.exit(1);
+if (isRun && (process.env.STUB_EXPO_RUN_LAUNCH_FAILS || process.env.STUB_EXPO_INSTALL_FAILS)) {
+  if (installApp(`/tmp/build/app.${args[0] === 'run:ios' ? 'app' : 'apk'}`)) {
+    process.stderr.write('Error: could not open the app\n');
+    exitAfterFlush(1);
+  }
+  return;
 }
 
 if (process.env.STUB_EXPO_STDOUT) {
@@ -266,24 +308,15 @@ function afterBuild(finish, busy = false) {
 // `expo run:* --no-bundler` builds, installs and launches the app, then exits: it starts no dev
 // server, so it does not stay alive for STUB_EXPO_DELAY_MS the way `start` does. A failed build
 // (STUB_EXPO_EXIT_CODE) installs nothing.
-if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-bundler')) {
+if (isRun && args.includes('--no-bundler')) {
   afterBuild(() => {
     if (process.env.STUB_EXPO_TTY_FAIL) {
       const tty = [process.stdin, process.stdout, process.stderr].map((stream) => !!stream.isTTY);
-      process.stdout.write('native terminal: ' + tty.join(',') + '\n› Installing /tmp/app.apk\n');
-      process.exit(1);
+      process.stdout.write('native terminal: ' + tty.join(',') + '\n');
+      return exitAfterFlush(1);
     }
-    const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
     if (exitCode !== 0) return exit();
-    process.stdout.write(
-      [
-        args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
-        process.env.STUB_EXPO_BUILD_ARTIFACT
-          ? `\u203a Installing ${process.env.STUB_EXPO_BUILD_ARTIFACT}`
-          : `\u203a Installing on ${device}`,
-        `\u203a Opening on ${device} (com.example.stub)`,
-      ].join('\n') + '\n'
-    );
+    installApp(process.env.STUB_EXPO_BUILD_ARTIFACT);
     exit();
   });
   // This invocation ends with that timer: nothing below may serve or exit first.
@@ -293,11 +326,7 @@ if ((args[0] === 'run:ios' || args[0] === 'run:android') && args.includes('--no-
 const askedRunPort = args.includes('--port') ? args[args.indexOf('--port') + 1] : null;
 // With an explicit `--port` the real CLI asks nothing: it builds, then finds the port taken
 // (`ensurePortAvailabilityAsync`) and exits 1.
-if (
-  (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  process.env.STUB_EXPO_PORT_BUSY &&
-  askedRunPort === process.env.STUB_EXPO_PORT_BUSY
-) {
+if (isRun && process.env.STUB_EXPO_PORT_BUSY && askedRunPort === process.env.STUB_EXPO_PORT_BUSY) {
   // The port check comes after the build, so a busy port costs the build time first.
   afterBuild(() => {
     process.stdout.write(
@@ -306,17 +335,13 @@ if (
     process.stderr.write(
       `CommandError: Port "${askedRunPort}" became busy running another process while the app was compiling. Re-run command to use a new port.\n`
     );
-    process.exit(1);
+    exitAfterFlush(1);
   }, true);
   // This invocation ends with that timer: nothing below may serve or exit first.
   return;
 }
 
-if (
-  (args[0] === 'run:ios' || args[0] === 'run:android') &&
-  process.env.STUB_EXPO_PORT_BUSY &&
-  askedRunPort == null
-) {
+if (isRun && process.env.STUB_EXPO_PORT_BUSY && askedRunPort == null) {
   const busy = Number(process.env.STUB_EXPO_PORT_BUSY);
   process.stdout.write(
     [
@@ -324,31 +349,27 @@ if (
       "Input is required, but 'npx expo' is in non-interactive mode.",
       `\u203a Use port ${busy + 1} instead?`,
       '\u203a Skipping dev server',
-      args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
-      `\u203a Opening exp+stub://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A${busy}`,
     ].join('\n') + '\n'
   );
-  process.exit(0);
+  installApp();
+  process.stdout.write(
+    `\u203a Opening exp+stub://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A${busy}\n`
+  );
+  exitAfterFlush(0);
+  return;
 }
 
 // `expo run:*` builds, installs and serves in one subprocess. With STUB_EXPO_LISTEN it plays the
-// serving half too: the install markers first — they are what tells a reader of the child log that
-// the compiler finished and the step moved on to serving (`appReachedDevice`) — then the same dev
-// server the `start` path binds. This is the shape the F140 grace-window e2e needs: a run step
+// serving half too: the install first, then the same dev server the `start` path binds. This is the shape the F140 grace-window e2e needs: a run step
 // whose launch dies *after* the bundler has answered.
-if ((args[0] === 'run:ios' || args[0] === 'run:android') && process.env.STUB_EXPO_LISTEN) {
+if (isRun && process.env.STUB_EXPO_LISTEN) {
   afterBuild(serveAfterRunBuild);
+} else if (isRun && exitCode === 0) {
+  installApp();
 }
 
 function serveAfterRunBuild() {
-  const device = args[0] === 'run:ios' ? 'iPhone 17 Pro' : 'tuft-pixel';
-  process.stdout.write(
-    [
-      args[0] === 'run:ios' ? '\u203a Build Succeeded' : 'BUILD SUCCESSFUL in 4m 11s',
-      `\u203a Installing on ${device}`,
-      `\u203a Opening on ${device} (com.example.stub)`,
-    ].join('\n') + '\n'
-  );
+  installApp();
   // The port `--port` named, as the real CLI serves on it.
   const listeningPort = askedRunPort != null ? Number(askedRunPort) : (devServerPort ?? 8081);
   if (!process.env.STUB_EXPO_NO_PORT_REPORT) reportPort(listeningPort);
@@ -572,14 +593,6 @@ function exit() {
     process.stderr.write(`stub expo exited with code ${exitCode}\n`);
   }
   exitAfterFlush(exitCode);
-}
-
-// A signalled shutdown is a normal stop for `expo start`, so exit without an error.
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => {
-    emit({ type: 'stub_expo_signal', signal });
-    exitAfterFlush(0);
-  });
 }
 
 // A listening server's lifetime must not delay the prebuild that precedes it.

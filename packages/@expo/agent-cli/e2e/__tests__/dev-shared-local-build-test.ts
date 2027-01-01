@@ -16,6 +16,7 @@ import {
   spawnAgentCli,
   collectOutput,
   waitForAsync,
+  waitForDevLockAsync,
   waitForExitAsync,
 } from '../utils';
 import { installEnvFingerprintStubAsync } from './statusFixtures';
@@ -221,18 +222,105 @@ it.concurrent.each(platforms)(
         expect(await fs.readFile(signalFile, 'utf8')).toBe('stopped');
         expect(readLastBuildFile(observer.root)).toBeNull();
       }
-      const fallback = await executeAgentCliAsync(observer.root, args, {
-        env: { ...observer.env, STUB_INSTALL_ERROR: 'INSTALL_FAILED_INSUFFICIENT_STORAGE' },
-      });
-      expect(fallback.stderr).toContain('INSTALL_FAILED_INSUFFICIENT_STORAGE');
-      expect(fallback.stderr).toContain('no artifact path');
-      expect(
-        JSON.parse(fallback.stdout).steps.some((step: { id: string }) => step.id === 'run')
-      ).toBe(true);
+      for (const [stopped, said] of [
+        [{ STUB_INSTALL_KILLED: '1' }, 'no artifact path'],
+        [
+          { STUB_INSTALL_ERROR: 'INSTALL_FAILED_INSUFFICIENT_STORAGE' },
+          'INSTALL_FAILED_INSUFFICIENT_STORAGE',
+        ],
+      ] as const) {
+        await fs.rm(path.join(observer.root, '.expo', 'agent-cli-last-build.json'), {
+          force: true,
+        });
+        const fallback = await executeAgentCliAsync(observer.root, args, {
+          env: { ...observer.env, ...stopped },
+        });
+        expect(fallback.stderr).toContain(said);
+        expect(
+          JSON.parse(fallback.stdout).steps.some((step: { id: string }) => step.id === 'run')
+        ).toBe(true);
+      }
     } finally {
       await fs.writeFile(gate, '');
       await build;
     }
+  }
+);
+
+/** `dev --android --local --no-open` with a terminal on each stream, which the run captures nothing of. */
+function runInTerminalAsync(root: string, env: Record<string, string>) {
+  const child = spawn(
+    '/usr/bin/script',
+    ['-q', '/dev/null', process.execPath, bin, 'dev', '--android', '--local', '--no-open'],
+    {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ...env, CI: '0' },
+    }
+  );
+  return waitForExitAsync(child, collectOutput(child));
+}
+
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table
+it.skipIf(process.platform !== 'darwin')(
+  'records the build when the launch in a terminal fails after the install, and goes on to serve',
+  async () => {
+    const { root, env } = await setupAsync('android');
+
+    const result = await runInTerminalAsync(root, { ...env, STUB_EXPO_RUN_LAUNCH_FAILS: '1' });
+
+    expect(result.exitCode, result.all).toBe(0);
+    expect(readLastBuildFile(root)).toMatchObject({ android: { hash: HASH } });
+    expect(readStubExpoInvocations(root).map(({ args, isTTY }) => [args[0], isTTY])).toEqual([
+      ['prebuild', true],
+      ['run:android', true],
+      ['start', true],
+    ]);
+  }
+);
+
+// `@expo/cli` 57 sends no install event and exits 0 when it is stopped. An older build of the app can
+// be on the device. Without expo-dev-client, one step builds, serves and installs, in that order.
+it.skipIf(process.platform !== 'darwin').each([
+  { during: 'the build', devClient: true, recorded: false },
+  { during: 'the build', devClient: false, recorded: false },
+  { during: 'serving', devClient: false, recorded: true },
+])(
+  'an Expo CLI without install events, stopped during $during in a terminal: devClient=$devClient, recorded=$recorded',
+  async ({ devClient, recorded }) => {
+    const { root, env } = await setupAsync('android');
+    if (!devClient) {
+      const file = path.join(root, 'package.json');
+      const pkg = JSON.parse(await fs.readFile(file, 'utf8'));
+      delete pkg.dependencies['expo-dev-client'];
+      await fs.writeFile(file, JSON.stringify(pkg));
+      await fs.mkdir(path.join(root, 'android'), { recursive: true });
+      await fs.writeFile(path.join(root, 'android', 'build.gradle'), '');
+    }
+    const gate = path.join(root, '.interactive-build');
+    if (recorded) await fs.writeFile(gate, '');
+    const ended = runInTerminalAsync(root, {
+      ...env,
+      STUB_EXPO_NO_EVENTS: '1',
+      STUB_EXPO_LISTEN: '1',
+      STUB_EXPO_DELAY_MS: '60000',
+      STUB_EXPO_BUILD_GATE: gate,
+    });
+    try {
+      expect(
+        await waitForAsync(
+          async () =>
+            readStubExpoInvocations(root).some(({ args }) => args[0] === 'run:android') &&
+            (!recorded || (await waitForDevLockAsync(root))?.phase === 'serving'),
+          15000
+        )
+      ).toBe(true);
+    } finally {
+      await executeAgentCliAsync(root, ['dev:stop'], { env, reject: false });
+    }
+    const { all } = await ended;
+    if (recorded) expect(readLastBuildFile(root), all).toMatchObject({ android: { hash: HASH } });
+    else expect(readLastBuildFile(root), all).toBeNull();
   }
 );
 
@@ -242,22 +330,11 @@ it.skipIf(process.platform !== 'darwin')(
     const { root, env } = await setupAsync('android');
     const gate = path.join(root, '.interactive-build');
     const peer = await setupAsync('android', { home: expoHomeOf(root), peer: true });
-    const child = spawn(
-      '/usr/bin/script',
-      ['-q', '/dev/null', process.execPath, bin, 'dev', '--android', '--local', '--no-open'],
-      {
-        cwd: root,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          ...env,
-          CI: '0',
-          STUB_EXPO_TTY_FAIL: '1',
-          STUB_EXPO_BUILD_GATE: gate,
-        },
-      }
-    );
-    const ended = waitForExitAsync(child, collectOutput(child));
+    const ended = runInTerminalAsync(root, {
+      ...env,
+      STUB_EXPO_TTY_FAIL: '1',
+      STUB_EXPO_BUILD_GATE: gate,
+    });
     try {
       expect(
         await waitForAsync(

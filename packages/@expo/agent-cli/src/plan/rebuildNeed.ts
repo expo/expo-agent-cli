@@ -15,14 +15,15 @@ type RebuildPlan = Pick<StartPlan, 'buildLocation' | 'easLookupFailure'> & {
 };
 
 /**
- * The installed check can only veto the plan: the build record is behind the app while the run that
- * built it serves. A bare `dev` refuses an EAS route that nobody chose, so that plan is no need. A
- * plan that builds because EAS could not be asked for a finished build proves no need either.
+ * The installed check can only veto the plan: no record names a build made outside this CLI. A bare
+ * `dev` refuses an EAS route that nobody chose, so that plan is no need. A plan that builds because
+ * EAS could not be asked for a finished build proves no need either.
  */
 export function rebuildNeed(plan: RebuildPlan | null, installed: CheckStatus | null): RebuildNeed {
   const location = plan?.buildLocation;
   if (installed === 'up-to-date') return 'none';
   if (plan?.steps?.some(({ id }) => id === 'install-stored-build')) return 'stored';
+  if (plan?.steps?.some(({ id }) => id === 'install')) return 'missing';
   if (location == null || plan?.easLookupFailure) return 'none';
   if (isUnchosenEasRoute(plan)) return 'none';
   return installed === 'rebuild-required' ? 'proven' : 'likely';

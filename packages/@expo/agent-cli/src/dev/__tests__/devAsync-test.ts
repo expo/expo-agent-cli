@@ -260,7 +260,7 @@ beforeEach(() => {
   vi.mocked(isInteractive).mockReturnValue(true);
   vi.mocked(spawnExpoAsync).mockResolvedValue({
     cli: { command: 'expo', args: [] },
-    result: { exitCode: 0, stdout: '', stderr: '' },
+    result: { exitCode: 0, stdout: '› Installing on iPhone 17 Pro', stderr: '' },
   });
   vi.mocked(runDevServerAsync).mockResolvedValue(devServerRun());
 });
@@ -644,7 +644,7 @@ describe(devAsync, () => {
     });
 
     it.each([[[]], [['--device', 'SIM-1']], [['--device', 'HUMAN']]])(
-      'stops before the binding is read while the server runs: %j',
+      'binds no device while the server runs: %j',
       async (deviceArgs) => {
         mockProjectState();
         vol.fromJSON({ '/project/package.json': '{}' });
@@ -657,7 +657,6 @@ describe(devAsync, () => {
         ).rejects.toMatchObject({ code: 'DEV_SERVER_RUNNING' });
 
         expect(acquireDeviceAsync).not.toHaveBeenCalled();
-        expect(inspectBindingAsync).not.toHaveBeenCalled();
         expect(runDevServerAsync).not.toHaveBeenCalled();
         expect(readBindingFile(file)).toMatchObject({ binding: { device: { udid: 'SIM-1' } } });
       }

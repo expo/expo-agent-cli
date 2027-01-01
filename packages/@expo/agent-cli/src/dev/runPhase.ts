@@ -110,17 +110,24 @@ export function rebuildRow(
   };
 }
 
-function storedBuildRow(devCommand: string): RunPhase & { command: string; restarts: true } {
+/** The `serving` row when the plan installs a build that already matches the project. */
+function installRow(
+  devCommand: string,
+  rebuild: 'stored' | 'missing'
+): RunPhase & { command: string; restarts: true } {
   const command = restartCommand(devCommand);
+  const build = rebuild === 'stored' ? 'the stored development build' : 'the development build';
+  const because =
+    rebuild === 'stored'
+      ? 'a stored local development build matches the native fingerprint'
+      : 'the development build is not installed on the device of this worktree';
   return {
     ...RUN_PHASE.serving,
     restarts: true,
     command,
-    does: 'This stops the dev server, then installs the stored development build and starts a dev server for it.',
-    why: () =>
-      'a stored local development build matches the native fingerprint. The dev server must stop before dev installs it.',
-    how: () =>
-      `run "${command}". It stops the dev server and installs the stored development build.`,
+    does: `This stops the dev server, then installs ${build} and starts a dev server for it.`,
+    why: () => `${because}. The dev server must stop before dev installs it.`,
+    how: () => `run "${command}". It stops the dev server and installs ${build}.`,
   };
 }
 
@@ -161,5 +168,7 @@ export function runningRow(
   if (phase !== 'serving' || rebuild === 'none') return RUN_PHASE[phase];
   if (eas && rebuild === 'proven') return staleSessionRow(devCommand);
   if (rebuild === 'other-app') return otherAppRow(devCommand);
-  return rebuild === 'stored' ? storedBuildRow(devCommand) : rebuildRow(devCommand, { eas });
+  return rebuild === 'stored' || rebuild === 'missing'
+    ? installRow(devCommand, rebuild)
+    : rebuildRow(devCommand, { eas });
 }

@@ -55,6 +55,17 @@ async function setupAsync(fixtureName: string): Promise<string> {
   return projectRoot;
 }
 
+/** A checked-in `ios/` and no `expo-dev-client`: the plan is the one step `run:ios`, which serves. */
+async function setupServingBuildAsync(): Promise<string> {
+  const projectRoot = await setupAsync('dev-client-fresh-app');
+  await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
+  await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
+  await editJsonAsync(path.join(projectRoot, 'package.json'), (pkg) => {
+    delete pkg.dependencies['expo-dev-client'];
+  });
+  return projectRoot;
+}
+
 function invocationArgs(projectRoot: string): string[][] {
   return readStubExpoInvocations(projectRoot).map((invocation) => invocation.args);
 }
@@ -83,6 +94,25 @@ async function waitForLockPhaseAsync(projectRoot: string, phase: string, timeout
     lock = await readDevLockAsync(projectRoot);
   }
   return lock;
+}
+
+/** No record names the build, so `status` does not call it fresh and the plan builds again. */
+async function expectBuildStillNeededAsync(projectRoot: string, platform: 'ios' | 'android') {
+  const env = { STUB_FINGERPRINT_HASH: CHANGED_HASH };
+  const status = await executeAgentCliAsync(projectRoot, ['status', '--json'], { env });
+  const report = JSON.parse(status.stdout);
+  expect(
+    report.freshness.platforms.find((entry: { platform: string }) => entry.platform === platform)
+      .state
+  ).not.toBe('fresh');
+  const next = await executeAgentCliAsync(
+    projectRoot,
+    ['dev', `--${platform}`, '--local', '--plan', '--json'],
+    { env }
+  );
+  expect(JSON.parse(next.stdout).steps.map(({ argv }: { argv: string[] }) => argv[1])).toContain(
+    `run:${platform}`
+  );
 }
 
 /** Every binding of one kind (`-ios-local-ios.json`, `-android-local-android.json`) by its root. */
@@ -407,13 +437,7 @@ describe('@expo/agent-cli dev', () => {
     // `expo-dev-client` builds and serves in one step, so a launch failure ends the run. The app is
     // on the device by then, so the build is recorded and the failure says so.
     it('records the build of a serving run step whose launch failed, and says so', async () => {
-      const projectRoot = await setupAsync('dev-client-fresh-app');
-      // A checked-in `ios/` and no `expo-dev-client`: the plan is the one step `run:ios`.
-      await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
-      await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
-      await editJsonAsync(path.join(projectRoot, 'package.json'), (pkg) => {
-        delete pkg.dependencies['expo-dev-client'];
-      });
+      const projectRoot = await setupServingBuildAsync();
 
       const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local'], {
         env: { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_RUN_LAUNCH_FAILS: '1' },
@@ -428,6 +452,110 @@ describe('@expo/agent-cli dev', () => {
       );
       // The build did not fail, so its log is not where the answer is.
       expect(result.stderr).not.toContain('inspect:build-log');
+    });
+
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table — the Expo CLI prints
+    // `› Installing` before it installs, and it ends with exit 0 on a signal, so neither the text
+    // nor the exit code is an install.
+    it.each(['ios', 'android'] as const)(
+      'stops when the %s install fails after its text, and the next plan builds again',
+      async (platform) => {
+        const projectRoot = await setupAsync('dev-client-fresh-app');
+        const env = { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_INSTALL_FAILS: '1' };
+
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['dev', `--${platform}`, '--local'],
+          {
+            env,
+            reject: false,
+          }
+        );
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(result.stdout).toContain('› Installing');
+        expect(result.stderr).toContain('simctl install exited with non-zero code: 1');
+        expect(invocationArgs(projectRoot)).toEqual([
+          ['prebuild', '--platform', platform],
+          [`run:${platform}`, '--no-bundler'],
+        ]);
+        await expectBuildStillNeededAsync(projectRoot, platform);
+      }
+    );
+
+    it.each([
+      ['a build before a dev server', () => setupAsync('dev-client-fresh-app'), '--no-bundler'],
+      ['a build that also serves', setupServingBuildAsync, '--port'],
+    ])('stops when %s is stopped before the install', async (_case, setupProjectAsync, flag) => {
+      const projectRoot = await setupProjectAsync();
+      const child = spawnAgentCli(projectRoot, ['dev', '--ios', '--local'], {
+        env: {
+          STUB_FINGERPRINT_HASH: CHANGED_HASH,
+          STUB_EXPO_LISTEN: '1',
+          STUB_EXPO_DELAY_MS: '60000',
+          STUB_EXPO_BUILD_GATE: path.join(projectRoot, '.never'),
+        },
+      });
+      const output = collectOutput(child);
+      const ended = waitForExitAsync(child, output);
+      const build = () => readStubExpoInvocations(projectRoot).find(({ args }) => args[1] === flag);
+      try {
+        expect(await waitForAsync(() => build() != null, 30_000), output.all).toBe(true);
+        // The signal can come before the stub installed its handler; both ends are "exit 0" here.
+        // Windows has no signals: the process ends with exit 1, as a failed build does.
+        process.kill(build()!.pid, 'SIGTERM');
+        const result = await ended;
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(result.stderr).toContain(
+          process.platform === 'win32' ? 'exited 1' : 'ended before it installed the app'
+        );
+        expect(startInvocations(projectRoot)).toEqual([]);
+        await expectBuildStillNeededAsync(projectRoot, 'ios');
+      } finally {
+        await killAsync(child);
+      }
+    });
+
+    it('records the build of a serving run step while its dev server runs', async () => {
+      const projectRoot = await setupServingBuildAsync();
+      const child = spawnAgentCli(projectRoot, ['dev', '--ios', '--local'], {
+        env: {
+          STUB_FINGERPRINT_HASH: CHANGED_HASH,
+          STUB_EXPO_LISTEN: '1',
+          STUB_EXPO_DELAY_MS: '60000',
+        },
+      });
+      const output = collectOutput(child);
+      try {
+        expect(await waitForLockPhaseAsync(projectRoot, 'serving', 30_000)).toMatchObject({
+          phase: 'serving',
+        });
+        const recorded = () =>
+          (readLastBuildFile(projectRoot) as { ios: { hash?: string } }).ios.hash === CHANGED_HASH;
+        expect(await waitForAsync(recorded, 10_000), output.all).toBe(true);
+      } finally {
+        await killAsync(child);
+      }
+    });
+
+    // `@expo/cli` 57 sends no install event, so its text and its exit code are all there is.
+    it.each([
+      ['records', { STUB_EXPO_RUN_LAUNCH_FAILS: '1' }, 0, CHANGED_HASH],
+      ['records nothing for', { STUB_EXPO_EXIT_CODE: '1' }, 1, RECORDED_HASH],
+    ])('%s a build of an Expo CLI without install events', async (_case, knob, exitCode, hash) => {
+      const projectRoot = await setupAsync('dev-client-fresh-app');
+      await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
+      await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
+
+      const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local'], {
+        env: { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_NO_EVENTS: '1', ...knob },
+        reject: false,
+      });
+
+      expect(result.exitCode, result.all).toBe(exitCode);
+      const { ios } = readLastBuildFile(projectRoot) as { ios: { hash: string } | string };
+      expect(typeof ios === 'string' ? ios : ios.hash).toBe(hash);
     });
 
     // `Build Succeeded` alone records nothing. A checked-in `ios/` makes `run:ios` the first step.
@@ -1281,6 +1409,81 @@ describe('@expo/agent-cli dev', () => {
         INSTALL_STEP,
         ['start', '--dev-client', ...PORT_ARGS],
       ]);
+    });
+
+    // `@expo/cli` 57 prints its install line before the install, and exits 0 when a signal stops it.
+    it('records no build of an Expo CLI without install events, when the device does not have the app', async () => {
+      const { projectRoot, env } = await setupInstallAsync();
+
+      const result = await executeAgentCliAsync(projectRoot, ['dev', '--android', '--local'], {
+        env: { ...env, STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_NO_EVENTS: '1' },
+        reject: false,
+      });
+
+      expect(result.exitCode, result.all).toBe(1);
+      expect(result.stdout).toContain('› Installing');
+      expect(result.stderr).toContain('ended before it installed the app');
+      expect(readLastBuildFile(projectRoot)).toMatchObject({ android: RECORDED_HASH });
+    });
+
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
+    it('names the restart that installs the app, when the device lost it beside the own server', async () => {
+      const { projectRoot, env } = await setupInstallAsync();
+      const port = await freePortAsync();
+      await fs.promises.writeFile(
+        path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
+        JSON.stringify({
+          version: 1,
+          platform: 'android',
+          port,
+          buildBackend: 'local',
+          runTarget: null,
+        })
+      );
+      const serving = { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' };
+      const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
+        env: serving,
+      });
+      const dev = ['dev', '--android', '--local', '--json'];
+      const restart = `npx @expo/agent-cli dev:stop && npx @expo/agent-cli dev --android --local`;
+      try {
+        expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ port });
+
+        const refused = await executeAgentCliAsync(projectRoot, dev, { env, reject: false });
+        expect(refused.exitCode, refused.all).toBe(20);
+        expect(JSON.parse(refused.stdout).error).toMatchObject({
+          data: { rebuild: 'missing' },
+          suggestedCommand: `${restart} --json --detach --wait-ready`,
+        });
+
+        const planned = await executeAgentCliAsync(projectRoot, [...dev, '--plan'], { env });
+        const plan = JSON.parse(planned.stdout);
+        expect(plan.steps.map((step: { id: string }) => step.id)).toEqual(['install', 'start']);
+        expect(plan.followups).toEqual([
+          expect.objectContaining({ command: `${restart} --json --detach --wait-ready` }),
+        ]);
+
+        const status = await executeAgentCliAsync(projectRoot, ['status', '--json'], { env });
+        const { next } = JSON.parse(status.stdout);
+        expect(next.command).toBe(`${restart} --port ${port} --detach --wait-ready`);
+        expect(next.why).toContain('is not installed on the android device');
+
+        for (const command of next.command.split(' && ')) {
+          await executeAgentCliAsync(projectRoot, command.split(' ').slice(2), {
+            env: { ...serving, AGENT_CLI_DEV_APP_WAIT_MS: '100' },
+            reject: false,
+          });
+        }
+        // `status` runs `expo whoami` and `expo config` too.
+        const ran = invocationArgs(projectRoot).filter(([name]) => /^(run:|start)/.test(name!));
+        expect(ran.slice(1)).toEqual([
+          INSTALL_STEP,
+          ['start', '--dev-client', '--port', String(port)],
+        ]);
+      } finally {
+        await executeAgentCliAsync(projectRoot, ['dev:stop'], { env, reject: false });
+        await killAsync(server);
+      }
     });
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the install step
