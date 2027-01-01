@@ -234,7 +234,7 @@ describe(readAuthPreflightAsync, () => {
           'request to http://127.0.0.1:3000/graphql failed, reason: connect ECONNREFUSED 127.0.0.1:3000\n    Error: GraphQL request failed.\n',
       },
     ],
-    ['a child a signal stopped', { exitCode: 0, signal: 'SIGTERM' as const, stdout: '' }],
+    ['a child a signal stopped', { exitCode: 143, signal: 'SIGTERM' as const, stdout: '' }],
     ['a CLI that took too long', { exitCode: null, timedOut: true }],
   ])('answers "unknown" for %s, even with EXPO_TOKEN set', async (_, result) => {
     withPinnedEasCli();

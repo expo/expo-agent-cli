@@ -34,7 +34,7 @@ Why the codes sit where they do:
 
 A unit test fails when loadable source starts to use `21`. `dev --plan` runs nothing on purpose, which is a success: exit `0`.
 
-The exceptions to the `125` ceiling are `dev` and `typecheck`, which follow the shell's convention for signals: `128` plus the signal number. During a step of `dev`, the error is `DEV_INTERRUPTED`. A signal that ends its dev-server step is the stop the caller asked for: exit `0`. `typecheck` stops with `TYPECHECK_INTERRUPTED`, because a child that got a signal can exit `0`, and that is not a pass.
+The exceptions to the `125` ceiling follow the shell's convention for signals, `128` plus the signal number: `dev`, `install` (§Forwarded codes), `typecheck`, and the scaffold of `new` ([[0007-deploy-and-headless]] §new). In `dev`, this is for a signal at any time but during its dev-server step. During a step, the error is `DEV_INTERRUPTED`. A `SIGINT` or `SIGTERM` that ends the dev-server step is the stop the caller asked for: exit `0`. `typecheck` stops with `TYPECHECK_INTERRUPTED`, because a child that got a signal can exit `0`, and that is not a pass.
 
 A command ends in one of three ways:
 
@@ -54,16 +54,18 @@ Two other states stay `1`, because neither changes within a second and the fix i
 
 `install`, `start` and the `expo` passthrough return the subprocess's exit code unchanged. For a child that a signal ended, the CLI picks the code:
 
-- An `expo` child ended by `SIGINT` or `SIGTERM` gives `0`. Any other signal gives `1`.
-- The bare install's package manager gives `1` for any signal.
+- A dev server, or an `expo` child that has the terminal, ended by `SIGINT` or `SIGTERM` gives `0`.
+- Any other child whose output the CLI captures gives `128` plus the signal number, when a signal ended it or the CLI got a signal while it ran. The Expo CLI catches a signal and exits `0`, and it did not finish its work, so a stopped export, upload, `typecheck` or build step is a failure.
+- The package manager of the bare install gives `128` plus the signal number too. One that still exits `0` finished its install.
+- Any child that no rule above names gives `1`.
 
-`dev` does not forward a signal code. It follows the signal rule of §Exit codes: `DEV_INTERRUPTED` and `128` plus the signal number, except a signal that ends the dev-server step, which is exit `0`. A failed step is §Needs-human protocol's `PLAN_STEP_FAILED`.
+`dev` does not forward a signal code. It follows the signal rule of §Exit codes: `DEV_INTERRUPTED` and `128` plus the signal number, except a `SIGINT` or `SIGTERM` that ends the dev-server step, which is exit `0`. A failed step is §Needs-human protocol's `PLAN_STEP_FAILED`.
 
 A wrapper's own failures use the table above. A forwarded `7` is the child's own code: only a non-null `needsHuman`, or the `Needs a human` block, means a person must act.
 
 The exception to forwarding is `doctor`, which adds a verdict of its own ([[0016-v1-scope]] §Doctor's exit code).
 
-A bare `install` in an Expo app with a declared package that does not resolve runs the package manager's plain install, with the flags after `--`. A flag that has a value uses the form `--flag=value`, because another argument can be a package, and the workspace root would get it. The install runs in the workspace root or the project, as `@expo/package-manager` resolves it, never in an unrelated parent folder. It is not frozen, because `npm ci` deletes the workspace root's `node_modules`, which every member shares. The other states:
+A bare `install` in an Expo app with a declared package that does not resolve runs the package manager's plain install, with the flags after `--`. A flag that has a value uses the form `--flag=value`, because another argument can be a package, and the workspace root would get it. The install runs in the workspace root or the project, as `@expo/package-manager` resolves it, never in an unrelated parent folder. A person at the terminal can answer a question of the package manager, such as the passphrase of an SSH key. It is not frozen, because `npm ci` deletes the workspace root's `node_modules`, which every member shares. The other states:
 
 | State                                               | Stop                                                  |
 | --------------------------------------------------- | ----------------------------------------------------- |
@@ -75,7 +77,7 @@ A bare `install` in an Expo app with a declared package that does not resolve ru
 
 With npm, `expo install` writes the new ranges to `package.json` and then runs npm. When npm fails, no package is installed, and the declared range stops each later command. An agent then follows `Try:` to a bare `install`, which asks npm for the same range again.
 
-So `install` undoes each change to `package.json` that npm did not install. npm writes `node_modules/.package-lock.json` at the end of each install that it completes. When that file did not change, npm installed nothing, and the old `package.json` is right. When it did change, the lockfile is right: it has a copy of the `package.json` that npm installed. The exit code cannot show this, because a signal also gives `0`.
+So `install` undoes each change to `package.json` that npm did not install. npm writes `node_modules/.package-lock.json` at the end of each install that it completes. When that file did not change, npm installed nothing, and the old `package.json` is right. When it did change, the lockfile is right: it has a copy of the `package.json` that npm installed. The exit code cannot show this, because a signal can also give `0`.
 
 npm selects the folder of these files: the project, or a workspace above it. So the files that npm wrote show the folder, and no second rule selects it here. If another npm run in a folder above completes at the same time, a failed install looks complete, and its range stays.
 
@@ -84,7 +86,7 @@ npm selects the folder of these files: the project, or a workspace above it. So 
 | npm fails                                                      | as before the command                                                  |
 | npm installs `expo`, then fails in its next run                | keeps the new `expo`, and no other change                              |
 | npm installs, then a later step fails, such as a `postinstall` | keeps the new entries: the packages are there                          |
-| a signal stops the first npm run (exit `0`, §Forwarded codes)  | as before the command, and `installed: false` when that undid a change |
+| a signal stops the first npm run (exit code: §Forwarded codes) | as before the command, and `installed: false` when that undid a change |
 | npm installs a part with `package-lock=false`, then fails      | keeps each change: npm wrote no copy of the file to go back to         |
 | another `install` changes the file at the same time            | keeps the changes of that `install`, except with `--fix` or `--check`  |
 | `--check` with no prompt, and no `expo@<version>`              | no change                                                              |
@@ -336,6 +338,7 @@ Gaps found while building the tool layer, recorded and not yet filed ([[0001-age
 | `@expo/cli`         | Manifest error body `{error, name, code}` with a JSON content type                                                           | read the class name before `:`                                             |
 | `@expo/fingerprint` | `fingerprint:diff` from stdin or two revisions                                                                               | temporary files                                                            |
 | `create-expo`       | `--no-git`                                                                                                                   | remove only the repository it made                                         |
+| `create-expo`       | `--json` with the outcome of each step, because a failed install exits 0; no next steps in that mode                         | `new` installs by itself ([[0007-deploy-and-headless]] §new)               |
 | `expo-doctor`       | `--json`                                                                                                                     | parse the prose report                                                     |
 | Expo Go (iOS)       | Cold launch with a URL crashes on `UNIQUE constraint failed: updates.scope_key, updates.commit_time`                         | launch with no URL, then send the link ([[0005-runtime-loop-tools]])       |
 | `agent-device`      | `close` reports the app it acted on; `open <app> <url>` is not the shape for an Expo Go URL while the launch above is broken | [[0005-runtime-loop-tools]]                                                |

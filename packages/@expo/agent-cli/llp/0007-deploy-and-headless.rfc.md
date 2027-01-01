@@ -41,7 +41,24 @@ The diagnosis is the EAS CLI's own `EAS project not configured` sentence. That s
 
 ## new
 
-`@expo/agent-cli new <dir> [--name] [--template <template> | --example <example>] [--no-install] [--no-git] [--json]` runs `create-expo --yes` as a subprocess, does a git init when appropriate, and offers follow-ups into the new project. Zero-TTY is asserted in e2e.
+`@expo/agent-cli new <dir> [--name] [--template <template> | --example <example>] [--no-install] [--no-git] [--json]` runs `create-expo --yes --no-install` as a subprocess, installs the dependencies, does a git init when appropriate, and offers follow-ups into the new project. Zero-TTY is asserted in e2e.
+
+`create-expo` writes the files and makes the repository. `new` does each step after that itself, because `create-expo` exits 0 when its own install fails. Each step then has an outcome of its own. The rules, enforced by e2e `new-test.ts`:
+
+| What happens                            | What `new` reports                                                                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| the scaffold fails                      | `created: false`, and the exit code of `create-expo`                                                                                   |
+| a signal stops the scaffold             | `created: false`, exit code 128 + the signal, and no install starts                                                                    |
+| the install fails, or a signal stops it | `created: true`, `installed: false`, the end of the package manager output in `errors`, the install first in `followups`, exit code 20 |
+| `--no-install`                          | `created: true`, `installed: false`, no error, the install first in `followups`, exit code 0                                           |
+| `create-expo` made the repository       | its initial commit holds the lockfile, `AGENTS.md` and the `--name` change                                                             |
+
+- `installed` is true when the package manager exits 0 and each declared package resolves. An `expo` in a parent directory does not hide a failed install.
+- The package manager is the one of the workspace that the project is in, or else the one that started `new`, or else npm. `create-expo` configures the project for the same one.
+- The install can change a lockfile on CI too, because a new project does. So can the install that `new` names as a next step.
+- After a signal stops the install, `new` starts no docs sync.
+- `new` prints one set of next steps, its own. The output of `create-expo` appears only when the scaffold fails.
+- `new` does not set up iOS native dependencies. `expo run:ios` installs the pods. For a template with an `ios` directory that uses Swift Package Manager, a follow-up names the setup command.
 
 `--template` (`-t`) and `--example` (`-e`) forward their values unchanged to `create-expo`. Both require an explicit, non-empty value to preserve headless creation, and cannot be combined. Template and example availability is resolved by the scaffolder. [observed, 2026-09-16]
 

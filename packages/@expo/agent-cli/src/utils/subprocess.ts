@@ -5,6 +5,7 @@
 import { type ChildProcess, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 import { isPromptShaped, lastNonEmptyLine } from '../needsHuman/promptShape';
@@ -62,17 +63,13 @@ export interface SubprocessOptions {
    */
   timeoutMs?: number;
   /**
-   * Rewrite or drop each line before it is printed. What is *captured* is never touched.
-   *
-   * For a tool whose output is written for a terminal that this run does not have — a spinner
-   * animation with no cursor to move, or a "what to do next" block the wrapper is about to answer
-   * better itself. Returning `null` drops the line.
+   * Rewrite each line before it is printed. What is *captured* is never touched.
    *
    * Only in the printing modes, and only with a filter: printing is line-buffered while one is
    * set, because a filter cannot decide about half a line. Without one, the bytes reach the
    * terminal exactly as they arrive.
    */
-  printFilter?: (line: string) => string | null;
+  printFilter?: (line: string) => string;
   /**
    * Checked right before the spawn, after any wait for the runner. Aborted then, nothing is
    * spawned and the call rejects with the signal's reason. After the spawn it does nothing: the
@@ -107,14 +104,15 @@ export interface SubprocessResult {
   promptHang?: string;
   /** Set when the child was killed for running past `timeoutMs`. */
   timedOut?: boolean;
-  /** The signal that ended the child, when one did. `exitCode` then holds a stand-in. */
+  /** The signal that stopped the run, when one did. `exitCode` is then 128 plus its number. */
   signal?: NodeJS.Signals;
-  /** The signal that this process got and sent on to the child, which can still exit with 0. */
-  interruptedBy?: NodeJS.Signals;
 }
 
-/** Signals the terminal delivers to the whole process group, so the child gets them too. */
-const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+/**
+ * Signals that end this process, so the child gets them too: its own process group gets none of
+ * them from the terminal. `SIGHUP` is a terminal that closes.
+ */
+const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /**
  * Run another CLI and wait for it to finish.
@@ -129,7 +127,7 @@ const TERMINAL_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
  *
  * Terminal signals are forwarded while the child runs, the same way `runExpoAsync` does it, so
  * killing `@expo/agent-cli` stops the cloud build or the deploy it is waiting for rather than orphaning
- * it. An interrupt resolves as a clean exit, because the stop was asked for.
+ * it. A run that a signal stopped did not finish its work, so its exit code is never 0.
  *
  * **A package runner waits its turn** (`./runnerLock.ts`, F93): two spawns of one package spec share
  * the runner's scratch directory, and the loser of that race exits 1 with the runner's own progress
@@ -271,13 +269,13 @@ function spawnNowAsync(
     const finishLog =
       logFile && output !== 'inherit' ? captureOutput(child, logFile, logCaptureUntil) : null;
 
-    const { forwarded, stopForwardingSignals } = forwardTerminalSignals(child);
+    const stopForwardingSignals = forwardTerminalSignals(child);
     const stopWatching = () => {
       guard?.stop();
       clearTimeout(deadline);
       toOut.flush();
       toErr.flush();
-      stopForwardingSignals();
+      return stopForwardingSignals();
     };
 
     child.on('error', (spawnError: NodeJS.ErrnoException) => {
@@ -285,8 +283,9 @@ function spawnNowAsync(
       finishLog?.(false);
       resolve({ exitCode: null, stdout, stderr, spawnError });
     });
-    child.on('close', (code, signal) => {
-      stopWatching();
+    child.on('close', (code, endedBy) => {
+      // The Expo CLI catches a signal and exits 0, so the signal that this process received decides.
+      const signal = stopWatching() ?? endedBy;
       const log: Pick<SubprocessResult, 'logFileWritten'> = finishLog?.(true)
         ? { logFileWritten: true }
         : {};
@@ -299,28 +298,29 @@ function spawnNowAsync(
         resolve({ exitCode: code, stdout, stderr, timedOut: true, ...log });
         return;
       }
-      const exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
-      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}), ...forwarded });
+      const exitCode = signal ? 128 + os.constants.signals[signal] : (code ?? 1);
+      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}) });
     });
   });
 }
 
-function forwardTerminalSignals(child: ChildProcess) {
-  const forwarded: Pick<SubprocessResult, 'interruptedBy'> = {};
+/** Returns a function that stops the forwarding and returns the first signal that arrived. */
+export function forwardTerminalSignals(child: ChildProcess): () => NodeJS.Signals | undefined {
+  let received: NodeJS.Signals | undefined;
   const listeners = TERMINAL_SIGNALS.map((signal) => {
     const forward = () => {
-      forwarded.interruptedBy = signal;
+      received ??= signal;
       killProcessTree(child, signal);
     };
     process.on(signal, forward);
     return { signal, forward };
   });
-  const stopForwardingSignals = () => {
+  return () => {
     for (const { signal, forward } of listeners) {
       process.off(signal, forward);
     }
+    return received;
   };
-  return { forwarded, stopForwardingSignals };
 }
 
 // A failed write still owns the temporary file until finish closes and discards it.
@@ -401,7 +401,7 @@ function captureOutput(
  */
 function printerFor(
   stream: NodeJS.WriteStream,
-  filter: ((line: string) => string | null) | undefined
+  filter: ((line: string) => string) | undefined
 ): { write(text: string): void; flush(): void } {
   if (!filter) {
     return {
@@ -414,10 +414,7 @@ function printerFor(
 
   let pending = '';
   const emit = (line: string) => {
-    const printed = filter(line);
-    if (printed != null) {
-      stream.write(`${printed}\n`);
-    }
+    stream.write(`${filter(line)}\n`);
   };
 
   return {

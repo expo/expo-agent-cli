@@ -369,7 +369,7 @@ async function printWhoamiJsonAsync(
   const printed = tail ? [`What "${cli.tool} whoami" printed:`, wrapUntrustedAppOutput(tail)] : [];
   const data = { source, sessionFile: sessionFilePath(), cli: authCliLabel(cli) };
   // A run that said nothing about who is signed in is a tool error, never a login: a network
-  // failure exits 1 like a signed-out machine, and a stopped child can report exit 0.
+  // failure exits 1 like a signed-out machine.
   if (answer.status === 'failed' || answer.status === 'unavailable') {
     const error = new CommandError(
       'WHOAMI_FAILED',

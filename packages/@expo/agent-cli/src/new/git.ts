@@ -61,6 +61,21 @@ export async function resolveGitStateAsync(
 }
 
 /**
+ * Put the files that `new` wrote after `create-expo` committed into that commit: the lockfile, the
+ * `--name` change and AGENTS.md. A worktree of the new project then has its lockfile.
+ *
+ * Only for a repository that was made in this run. The install can add git hooks, such as husky, and
+ * the first commit does not run them. When git refuses the commit, for example on a machine with no
+ * git identity, the files stay staged, as `create-expo` leaves its own.
+ */
+export async function amendInitialCommitAsync(projectRoot: string): Promise<void> {
+  await spawnCaptureAsync('git', ['add', '--all'], { cwd: projectRoot });
+  await spawnCaptureAsync('git', ['commit', '--amend', '--no-edit', '--no-verify'], {
+    cwd: projectRoot,
+  });
+}
+
+/**
  * The environment for a `create-expo` whose repository `--no-git` removes. After a commit, git starts
  * its maintenance in the background, and the removal fails while that still writes into `.git`.
  */

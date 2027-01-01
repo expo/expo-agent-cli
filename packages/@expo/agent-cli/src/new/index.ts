@@ -39,7 +39,7 @@ export const newHelp: CommandHelp = {
   next: ['status', 'dev', 'agents:setup'],
   json: {
     stdout: 'one object, and nothing else',
-    stderr: 'the create-expo output, progress and errors',
+    stderr: 'progress, the package manager output and errors',
     keys: ['projectRoot', 'name', 'created', 'installed', 'gitInitialized', 'docs', 'followups'],
   },
   notes: [

@@ -36,6 +36,11 @@ if (boolish('EXPO_DEBUG', false) || /(^|[,\s])expo(:|\*|$)/.test(process.env.DEB
   process.env.LOG_DEBUG ??= '*';
 }
 
+// `npx --package <spec>` and `npx -c <command>` give these to each process below them, and every
+// `npx` that this CLI or its tools start would read them as its own flags.
+delete process.env.npm_config_package;
+delete process.env.npm_config_call;
+
 const { version } = require('../package.json') as { version: string };
 
 const args = arg(

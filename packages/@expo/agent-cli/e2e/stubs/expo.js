@@ -5,6 +5,8 @@
 // Behavior is controlled through environment variables set by the test:
 // - STUB_EXPO_EXIT_CODE: exit code to return (default 0), to test exit code forwarding
 // - STUB_EXPO_DELAY_MS: milliseconds to stay alive before exiting (default 0), for `start`
+// - STUB_EXPO_CATCHES_SIGNALS: exit 0 on SIGINT and SIGTERM, as the real CLI does
+//   [observed - expo 58.1.5, `expo export`]
 // - STUB_EXPO_BUILD_GATES: hold prebuild and run:* --no-bundler until the test creates
 //   "prebuild" and "run" respectively in this directory.
 // - STUB_EXPO_BUILD_DELAY_MS: how long `run:*` builds before it prints the install markers: then
@@ -107,6 +109,10 @@ const delayMs = Number(process.env.STUB_EXPO_DELAY_MS || 0);
 const devServerPort = process.env.STUB_EXPO_DEV_SERVER_PORT
   ? Number(process.env.STUB_EXPO_DEV_SERVER_PORT)
   : null;
+
+if (process.env.STUB_EXPO_CATCHES_SIGNALS) {
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
+}
 
 // `browser` tells whether Expo CLI would open the user's browser (`none` opens nothing).
 // `ci` and `isTTY` are recorded because the wrapper's needs-human protocol is *about* them:

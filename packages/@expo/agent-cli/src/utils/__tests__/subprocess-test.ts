@@ -126,14 +126,20 @@ describe(spawnSubprocessAsync, () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it(`should treat an interrupt as a clean stop, like the expo wrapper does`, async () => {
-    const child = mockSpawnChild();
+  it.each([
+    { signal: 'SIGINT', exitCode: 130 },
+    { signal: 'SIGTERM', exitCode: 143 },
+  ] as const)(
+    'should report a child that $signal ended as a failure',
+    async ({ signal, exitCode }) => {
+      const child = mockSpawnChild();
 
-    const promise = spawnSubprocessAsync('eas', ['build'], { output: 'capture' });
-    child.emit('close', null, 'SIGINT');
+      const promise = spawnSubprocessAsync('eas', ['build'], { output: 'capture' });
+      child.emit('close', null, signal);
 
-    await expect(promise).resolves.toMatchObject({ exitCode: 0 });
-  });
+      await expect(promise).resolves.toMatchObject({ exitCode, signal });
+    }
+  );
 
   // Layer 2 of the needs-human detection: a child is told that nobody can answer it, in the way
   // the tool understands (llp/0010 §Needs-human protocol).
@@ -251,8 +257,9 @@ describe(spawnSubprocessAsync, () => {
     process.emit('SIGTERM');
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
 
+    // The Expo CLI catches the signal and exits 0, and it did not finish its work.
     child.emit('close', 0, null);
-    await promise;
+    await expect(promise).resolves.toMatchObject({ exitCode: 143, signal: 'SIGTERM' });
     // The listener is removed once the child is gone, or `@expo/agent-cli` would keep ignoring signals.
     expect(process.listenerCount('SIGTERM')).toBe(listenersBefore);
   });

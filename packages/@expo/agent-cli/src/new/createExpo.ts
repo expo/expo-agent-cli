@@ -39,17 +39,16 @@ export function resolveCreateExpoCli({ env }: { env?: NodeJS.ProcessEnv } = {}):
  * to use, and `@expo/agent-cli new` runs with no stdin at all (llp/0006 §Surface improvements), so a
  * prompt would be an EOF failure instead of a project.
  *
+ * `--no-install` is always there too: `new` installs the dependencies itself (`./install.ts`).
+ *
  * The directory is passed exactly as typed. `create-expo` derives the app name and the slug from
  * its basename, and a rewritten path would silently rename the app.
  */
 export function buildCreateExpoArgs(
   directory: string,
-  { install, template, example }: Pick<NewOptions, 'install' | 'template' | 'example'>
+  { template, example }: Pick<NewOptions, 'template' | 'example'>
 ): string[] {
-  const args = [directory, '--yes'];
-  if (!install) {
-    args.push('--no-install');
-  }
+  const args = [directory, '--yes', '--no-install'];
   if (template != null) {
     args.push('--template', template);
   }
