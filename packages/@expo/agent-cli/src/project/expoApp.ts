@@ -22,20 +22,23 @@ const NEW_APP_COMMAND = `${PROGRAM_PREFIX} new my-app`;
 /**
  * Whether the package at this root declares `expo` as a dependency.
  *
- * Declared, not installed. See `ProjectState.app` for why: a fresh clone has no
- * `node_modules` and is still an Expo app, and the two questions have two fields.
+ * Declared, not installed. A fresh clone has no `node_modules` and is still an Expo app.
  *
- * An unreadable or malformed `package.json` answers `false` — nothing there declares `expo`, and
- * this is a guard rather than a diagnosis.
+ * A `package.json` that does not parse answers `false`, which is not the same as "not an Expo app":
+ * see {@link packageJsonErrorSync}.
  */
 export function declaresExpoSync(projectRoot: string): boolean {
+  const packageJson = readJsonFileSync<ProjectPackageJson>(path.join(projectRoot, 'package.json'));
+  return packageJson?.dependencies?.expo != null || packageJson?.devDependencies?.expo != null;
+}
+
+/** Why the `package.json` of this root was not read, or null when it parses. */
+export function packageJsonErrorSync(projectRoot: string): string | null {
   try {
-    const packageJson = JSON.parse(
-      fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')
-    ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
-    return packageJson?.dependencies?.expo != null || packageJson?.devDependencies?.expo != null;
-  } catch {
-    return false;
+    JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }
 
@@ -54,6 +57,17 @@ export function declaresExpoSync(projectRoot: string): boolean {
 export function assertExpoAppSync(projectRoot: string): void {
   if (declaresExpoSync(projectRoot)) {
     return;
+  }
+  const unreadable = packageJsonErrorSync(projectRoot);
+  if (unreadable) {
+    throw new CommandError(
+      'PACKAGE_JSON_UNREADABLE',
+      [
+        `The package.json of this project was not read, so nothing ran.`,
+        `Why: ${path.join(projectRoot, 'package.json')}: ${unreadable}`,
+        `How: correct that file, for example the markers of a merge conflict, and run this command again.`,
+      ].join('\n')
+    );
   }
   const error = new CommandError(
     'NOT_EXPO_APP',
@@ -126,7 +140,7 @@ function isInstalledSync(projectRoot: string, name: string): boolean {
  */
 export function readAppStateSync(projectRoot: string): AppState {
   if (!declaresExpoSync(projectRoot)) {
-    return 'not-expo-app';
+    return packageJsonErrorSync(projectRoot) ? 'package-json-unreadable' : 'not-expo-app';
   }
   return missingDependenciesSync(projectRoot).length ? 'dependencies-not-installed' : 'ready';
 }

@@ -28,7 +28,6 @@ import type {
 import { devicesDisabled } from '../deviceBinding';
 import { easCommandPrefix } from '../utils/easCli';
 import { NO_APP } from '../plan/noApp';
-import { appStateOf } from './appState';
 
 /** Width of the label column, matching the other commands. */
 const LABEL_WIDTH = 12;
@@ -42,7 +41,13 @@ const ERROR_MAX_LENGTH = 100;
 /** Render the report as one line per section. */
 export function formatStatusReport(report: StatusReport): string {
   return [
-    row('project', report.project, projectLine, report, 'project'),
+    row(
+      'project',
+      report.project,
+      (project) => projectLine(project, report.probe),
+      report,
+      'project'
+    ),
     row('expo go', report.expoGo, expoGoLine, report, 'expoGo'),
     row('freshness', report.freshness, freshnessLine, report, 'freshness'),
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
@@ -286,7 +291,7 @@ function buildLine(location: PlanBuildLocation): string {
  */
 function hasBuildsToReport(report: StatusReport): boolean {
   if (report.builds == null) {
-    return true;
+    return report.errors.builds != null;
   }
   return report.builds.askedEas || report.builds.platforms.some((p) => p.state !== 'unknown');
 }
@@ -412,7 +417,11 @@ function row<Section>(
 
 function unavailableLine(report: StatusReport, name: StatusSectionName): string {
   const error = report.errors[name];
-  return chalk.yellow(error ? `unavailable: ${summarize(error)}` : 'unavailable');
+  if (error) {
+    return chalk.yellow(`unavailable: ${summarize(error)}`);
+  }
+  const app = report.probe?.app ?? 'ready';
+  return chalk.yellow(app === 'ready' ? 'unavailable' : NO_APP[app].noAnswer);
 }
 
 /** Sections that print their own line and can still be carrying a failure. */
@@ -450,29 +459,34 @@ function sectionNoteLines(report: StatusReport): string[] {
       continue;
     }
     const [first, ...rest] = error.split('\n');
-    lines.push(`${chalk.dim(`${name} note`.padEnd(LABEL_WIDTH))}${chalk.yellow(first ?? '')}`);
+    lines.push(`${chalk.dim(`${name} note`.padEnd(LABEL_WIDTH - 1))} ${chalk.yellow(first ?? '')}`);
     lines.push(...rest.map((line) => `${indent}${chalk.yellow(line)}`));
   }
   return lines;
 }
 
-function projectLine(project: ProjectStatus): string {
+function projectLine(project: ProjectStatus, probe: StatusReport['probe']): string {
   const dirs = (['ios', 'android'] as const).filter((platform) => project.nativeDirs[platform]);
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app
   // Second on the line and in yellow, because everything after it — the SDK, the native shape, the
   // dev client — describes a package this CLI has no business acting on, and a reader who misses
   // that reads five facts about the wrong repository.
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed — the cause of
-  // the "SDK unknown" and "no dev client" beside it.
-  const app = appStateOf(project);
+  const app = probe?.app ?? 'ready';
   return [
     project.name ?? 'unnamed project',
     ...(app === 'ready' ? [] : [chalk.yellow(NO_APP[app].label)]),
     `SDK ${project.sdkVersion ?? chalk.yellow('unknown')}`,
     project.native === 'bare' && dirs.length ? `bare (${dirs.join(', ')})` : 'CNG',
-    project.usesDevClient ? 'dev client' : 'no dev client',
-    project.hasWeb ? 'web' : 'no web',
+    dependencyFact('dev client', project.usesDevClient),
+    dependencyFact('web', project.hasWeb),
   ].join(SEPARATOR);
+}
+
+function dependencyFact(name: string, installed: boolean | null): string {
+  if (installed == null) {
+    return chalk.yellow(`${name} unknown`);
+  }
+  return installed ? name : `no ${name}`;
 }
 
 function expoGoLine(expoGo: ExpoGoStatus): string {

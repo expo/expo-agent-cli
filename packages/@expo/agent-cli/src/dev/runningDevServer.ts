@@ -18,7 +18,7 @@ import { readRebuildNeedAsync } from '../plan/rebuildNeed';
 import { rerunDevCommand } from '../plan/rerun';
 import { resolveStartPlanAsync } from '../plan/resolveAsync';
 import type { PlanPlatform, RebuildNeed } from '../plan/types';
-import { probeProjectStateAsync } from '../project/probe';
+import { probeReadyProjectAsync } from '../project/probe';
 import type { RunningDevServerPhase, StartPlan } from '../project/types';
 import { PROGRAM_PREFIX } from '../programName';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
@@ -106,7 +106,7 @@ export async function devServerRunningStopAsync(
     probeTimeoutMs,
     readRebuildNeed: async () => {
       if (eas || options.platform === 'web') return 'none';
-      const state = await probeProjectStateAsync(projectRoot, {
+      const state = await probeReadyProjectAsync(projectRoot, {
         fingerprintCache: options.fingerprintCache,
       });
       const { plan } = await resolveStartPlanAsync(

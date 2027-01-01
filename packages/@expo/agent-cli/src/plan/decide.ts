@@ -17,7 +17,6 @@ import type { BuildBackendChoice } from '../toolchain/selectBackend';
 import { classifyAgainstRecordedBuild } from '../impact/fromRecord';
 import type { LastBuildRecord } from './lastBuild';
 import { buildAndServeStep, buildStep, installStep, prebuildStep } from './localBuild';
-import { planWithoutApp } from './noApp';
 import type { DecideStartPlanOptions, NativePlatform, StartPlanRule } from './types';
 import { easCommandPrefix } from '../utils/easCli';
 
@@ -46,11 +45,6 @@ export function decideStartPlan(
   state: ProjectState,
   options: DecideStartPlanOptions = {}
 ): StartPlan {
-  const withoutApp = planWithoutApp(state);
-  if (withoutApp) {
-    return withoutApp;
-  }
-
   // Web needs no native app at all, so it short-circuits every native row. The web target is
   // only chosen when it is asked for: an Expo project always *can* target native, so no probed
   // fact proves that web is the only option.

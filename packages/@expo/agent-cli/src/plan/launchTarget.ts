@@ -47,9 +47,18 @@ export async function resolveLaunchTargetAsync(
     installWithKind: null,
   };
 
+  const configuredAppIdAsync = async () =>
+    readConfiguredAppId(projectRoot, platform) ??
+    (platform === 'ios' && route !== 'required'
+      ? await readNativeIosAppIdAsync(projectRoot)
+      : null);
+
   let plan;
   try {
     const state = await probeProjectStateAsync(projectRoot);
+    if (state.app !== 'ready') {
+      return { ...unknown, appId: await configuredAppIdAsync() };
+    }
     plan = (
       await resolveStartPlanAsync(projectRoot, state, {
         platform,
@@ -70,12 +79,7 @@ export async function resolveLaunchTargetAsync(
   }
 
   const expoGo = plan.rule === 'expo-go';
-  const appId = expoGo
-    ? EXPO_GO_APP_ID[platform]
-    : (readConfiguredAppId(projectRoot, platform) ??
-      (platform === 'ios' && route !== 'required'
-        ? await readNativeIosAppIdAsync(projectRoot)
-        : null));
+  const appId = expoGo ? EXPO_GO_APP_ID[platform] : await configuredAppIdAsync();
 
   return {
     buildLocation: plan.buildLocation,

@@ -20,19 +20,23 @@ afterEach(() => {
   vol.reset();
 });
 
+/** An app whose declared dependencies are all installed. */
 function writeProject(dependencies: Record<string, string>, files: Record<string, string> = {}) {
   vol.fromJSON({
     [`${projectRoot}/package.json`]: JSON.stringify({ name: 'app', dependencies }),
+    ...Object.fromEntries(
+      Object.entries(dependencies).map(([name, version]) => [
+        `${projectRoot}/node_modules/${name}/package.json`,
+        JSON.stringify({ name, version }),
+      ])
+    ),
     ...files,
   });
 }
 
 describe(probeProjectStateAsync, () => {
   it(`should report the state of a managed Expo Go project`, async () => {
-    writeProject(
-      { expo: '54.0.0' },
-      { [`${projectRoot}/node_modules/expo/package.json`]: '{"name":"expo","version":"54.0.0"}' }
-    );
+    writeProject({ expo: '54.0.0' });
 
     await expect(probeProjectStateAsync(projectRoot)).resolves.toEqual({
       projectRoot,
@@ -46,14 +50,6 @@ describe(probeProjectStateAsync, () => {
     });
   });
 
-  it(`should report a null sdkVersion when expo is not installed`, async () => {
-    writeProject({ expo: '54.0.0' });
-
-    await expect(probeProjectStateAsync(projectRoot)).resolves.toMatchObject({
-      sdkVersion: null,
-    });
-  });
-
   it(`should report the checked-in native directories`, async () => {
     writeProject({ expo: '54.0.0' }, { [`${projectRoot}/ios/Podfile`]: '' });
 
@@ -63,21 +59,10 @@ describe(probeProjectStateAsync, () => {
   });
 
   it(`should report a dev client project`, async () => {
-    writeProject(
-      { expo: '54.0.0', 'expo-dev-client': '~54.0.0' },
-      { [`${projectRoot}/node_modules/expo-dev-client/package.json`]: '{}' }
-    );
+    writeProject({ expo: '54.0.0', 'expo-dev-client': '54.0.0' });
 
     await expect(probeProjectStateAsync(projectRoot)).resolves.toMatchObject({
       usesDevClient: true,
-    });
-  });
-
-  it(`should not report a dev client that is declared but not installed`, async () => {
-    writeProject({ expo: '54.0.0', 'expo-dev-client': '~54.0.0' });
-
-    await expect(probeProjectStateAsync(projectRoot)).resolves.toMatchObject({
-      usesDevClient: false,
     });
   });
 
@@ -99,6 +84,7 @@ describe(probeProjectStateAsync, () => {
         dependencies: { expo: '54.0.0' },
         devDependencies: { 'react-native-web': '~0.21.0' },
       }),
+      [`${projectRoot}/node_modules/expo/package.json`]: '{}',
       [`${projectRoot}/node_modules/react-native-web/package.json`]: '{}',
     });
 
@@ -134,10 +120,15 @@ describe(probeProjectStateAsync, () => {
   it(`should probe a project without a package.json`, async () => {
     vol.fromJSON({ [`${projectRoot}/index.js`]: '' });
 
-    await expect(probeProjectStateAsync(projectRoot)).resolves.toMatchObject({
+    await expect(probeProjectStateAsync(projectRoot)).resolves.toEqual({
+      projectRoot,
+      app: 'package-json-unreadable',
       sdkVersion: null,
-      usesDevClient: false,
-      hasWeb: false,
+      nativeDirs: { ios: false, android: false },
+      usesDevClient: null,
+      hasWeb: null,
+      expoGo: null,
+      fingerprint: null,
     });
   });
 });

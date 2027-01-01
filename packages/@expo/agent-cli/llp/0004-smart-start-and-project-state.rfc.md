@@ -23,12 +23,12 @@ Decisions:
 
 ## Decision table
 
-The first row that matches decides. `rule` is the plan's `rule` in `--json`.
+The first row that matches decides. `rule` is the plan's `rule` in `--json`. Rows 1 and 2 have no plan; their `rule` is `probe.app` in `status --json`. A `package.json` that does not parse is the third such state, `package-json-unreadable`.
 
 | #   | `rule`                       | State                                                                                      | Steps                                                                                                                |
 | --- | ---------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| 1   | `not-expo-app`               | `package.json` declares no `expo` (§Not an Expo app)                                       | none; `target: none`                                                                                                 |
-| 2   | `dependencies-not-installed` | `expo` is declared, and a declared package does not resolve (§Dependencies not installed)  | none; `target: none`                                                                                                 |
+| 1   | `not-expo-app`               | `package.json` declares no `expo` (§Not an Expo app)                                       | no plan: `dev` stops, and `status` reports `target: none`                                                            |
+| 2   | `dependencies-not-installed` | `expo` is declared, and a declared package does not resolve (§Dependencies not installed)  | no plan: `dev` stops, and `status` reports `target: none`                                                            |
 | 3   | `web`                        | `--web`                                                                                    | `expo start --web`                                                                                                   |
 | 4   | `bare-fresh`                 | a checked-in `ios/` or `android/`; the fingerprint matches the recorded build              | `expo start --dev-client`                                                                                            |
 | 5   | `bare-install`               | as 4, and the device answered `missing`                                                    | `expo run:<platform> --no-bundler`, then `expo start --dev-client`                                                   |
@@ -52,7 +52,7 @@ The answer is `present`, `missing` or `unknown`. **Only `missing` moves a plan.*
 
 The question is asked only where the answer is acted on:
 
-- Only a serving draft: a plan that builds ends in `expo run:*`, which installs what it built. `expo-go`, `web` and the two empty rows have no development build to look for.
+- Only a serving draft: a plan that builds ends in `expo run:*`, which installs what it built. `expo-go` and `web` have no development build to look for.
 - Only a run that opens the app: a typed `--ios` or `--android`, and not `--no-open`. `smoke` spawns `dev --no-open` and installs in its own phase. `status` passes no typed platform, so it never asks.
 - Only a local device and a local build backend: a caller who routed builds to EAS did not ask for a local compile. On `missing`, a machine without the platform toolchain keeps the serve-only plan.
 
@@ -88,6 +88,10 @@ A directory whose `package.json` declares no `expo` dependency is not an Expo ap
 
 `status` is how a caller finds out it is in the wrong place, so it reports instead of refusing. `doctor` stops, because `passed: 0, failed: 0` reads as a clean bill of health for a repository nothing checked. The stop's `Try:` line is `npx @expo/agent-cli new my-app`, the recovery that changes nothing here; `install expo` stays in the `How:` prose, because it writes into a repository the caller may only have walked past.
 
+### A `package.json` that does not parse
+
+A merge conflict leaves a `package.json` that does not parse. Nothing in the file says what the project is, so no command calls it "not an Expo app" or names `new my-app`. The commands that stop in the table above stop here with `PACKAGE_JSON_UNREADABLE`, exit 1. The error names the file and the parse error, and has no `Try:` line, because no command repairs the file. `status` reports `project.isExpoApp: null`, with the parse error in `errors.project`, and its `next` is `status` again after the file is correct, with the rule `package-json-unreadable` (e2e `project-shapes-test.ts`).
+
 ## Dependencies not installed
 
 An Expo app with a package in `dependencies` or `devDependencies` that does not resolve from the project root or any directory above it has dependencies that are not installed. With nothing installed, it is a fresh clone or a new worktree: every other row reads `expo-dev-client` and the fingerprint from `node_modules`, and would plan `expo install expo-dev-client` and a native build the project may not need, on `--eas` at EAS cost. With only some missing, it is a merge or a checkout that added a package: the build then fails in the config plugin of that package, and a retry of the same command fails the same way. Both states get the same answer, the bare install (e2e `project-shapes-test.ts`, both app shapes). Only presence is compared: a version that moved is not this state. A `link:` dependency that the package manager installs as a symlink to a folder counts as present, also when that folder has no `package.json` (unit `expoApp-test.ts`).
@@ -100,6 +104,8 @@ An Expo app with a package in `dependencies` or `devDependencies` that does not 
 | every other `install`                                                                | stops with `DEPENDENCIES_NOT_INSTALLED`                                            |
 
 A bad flag is named first, because it is wrong on any machine. `navigate` needs a running dev server, and its own stop says there is none. `skills:clean` and `dev:stop` run in this state. The `Try:` line of each stop, and the `next` of `status`, is `npx @expo/agent-cli install`. The `status` project line says `dependencies not installed`, and `next.rule` is `dependencies-not-installed` with no steps and no build location. A directory that is not an Expo app reports `dependenciesInstalled: null`.
+
+**No fact is guessed from a missing install.** Only a complete `node_modules` says whether Expo Go can run the project and what its fingerprint is. In this state, and in the two states of §Not an Expo app, `status` reads neither. `--json` reports null for `expoGo`, `freshness`, `installed`, `builds` and the same fields of `probe`, never `false`, and the text gives the reason, for example `unknown until the dependencies are installed`. `usesDevClient` and `hasWeb` are null only for a package that is declared and not installed, and for a `package.json` that does not parse. The dev server, the device, the login and `next` are read in every state. A `--build` that was not compared is named in `errors.freshness`, a `--device` that was not read in `errors.installed`, and `--assert` exits 22 and names the command of `next` (e2e `project-shapes-test.ts`).
 
 ## Plan contract
 

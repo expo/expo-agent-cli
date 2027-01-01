@@ -174,9 +174,6 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     // "expo run:ios" on a Linux box would be the report disagreeing with the command.
     recoveryPlan
   );
-  // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app, §Dependencies not installed
-  // — no app to act on outranks every device next below: each of them runs `dev`, which stops first.
-  if (state.app !== 'ready') return next;
   const devNext = buildNextActionStatus(
     state,
     record,

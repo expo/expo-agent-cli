@@ -36,12 +36,14 @@ import { PROGRAM_PREFIX } from '../programName';
 import { readProjectSchemeConfig } from '../navigate/deepLink';
 import { readAuthPreflightAsync } from '../needsHuman/preflight';
 import { readLastBuildRecord, type LastBuildRecord } from '../plan/lastBuild';
+import { NO_APP } from '../plan/noApp';
 import type { DeviceBackend, NativePlatform, PlanPlatform } from '../plan/types';
 import { readEasProject } from '../project/appConfig';
 import { generateFingerprintAsync } from '../project/fingerprint';
+import { packageJsonErrorSync } from '../project/expoApp';
 import { readProjectPackageJsonAsync } from '../project/nodeModules';
 import { probeProjectStateAsync } from '../project/probe';
-import type { ProjectState, StartPlan } from '../project/types';
+import type { NoAppRule, ProjectProbe, ProjectState, StartPlan } from '../project/types';
 import { type DevServerDiscovery, type DevServerProbe } from '../runtime/devServer';
 import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { probeTargetLivenessAsync } from '../runtime/targetLiveness';
@@ -284,11 +286,13 @@ export async function collectStatusReportAsync(
   // it will run, while the slower probes finish; the lookup joins them through the memo (llp/0023
   // §Layer 1). The hash is what tells a record entry for an older native surface from a usable one.
   const early = Promise.all([projectRead, authRead]).then(([project, auth]) => {
+    const state = 'value' in project ? project.value.state : null;
+    if (state && state.app !== 'ready') return [];
     const platforms = platformsToFingerprintEarly(projectRoot, {
       auth: 'value' in auth ? auth.value : null,
       easProject,
       fingerprintCache: options.fingerprintCache,
-      projectHash: 'value' in project ? project.value.state.fingerprint.hash : null,
+      projectHash: state?.fingerprint?.hash ?? null,
     });
     return Promise.allSettled(
       platforms.map((platform) =>
@@ -373,6 +377,9 @@ export async function collectStatusReportAsync(
   // serving this project changes what the useful next command is (see `buildNextActionStatus`).
   if ('value' in devServer) {
     report.devServer = devServer.value;
+    if (await leftByKilledRunAsync(projectRoot, ownLock, report.devServer)) {
+      report.devServer.ownerEnded = true;
+    }
   } else {
     errors.devServer = devServer.error;
   }
@@ -386,8 +393,31 @@ export async function collectStatusReportAsync(
     errors.device = device.error;
   }
 
-  if ('value' in project) {
+  /** Set when there is no app to act on: no section that reads `node_modules` has an answer then. */
+  let noApp: NoAppRule | null = null;
+  if ('error' in project) {
+    // One cause, one note. The other three sections are left null, and the project line says why.
+    errors.project = project.error;
+  } else if (project.value.state.app !== 'ready') {
+    // @ref llp/0004-smart-start-and-project-state.rfc.md §Not an Expo app, §Dependencies not installed
     const { state, packageName } = project.value;
+    noApp = project.value.state.app;
+    if (noApp === 'package-json-unreadable') {
+      errors.project = `package.json was not read: ${packageJsonErrorSync(projectRoot)}`;
+    }
+    const { command, why, label } = NO_APP[noApp];
+    report.probe = state;
+    report.project = buildProjectStatus(state, packageName);
+    report.next = { command, why, rule: noApp, target: 'none', steps: [], buildLocation: null };
+    if (options.buildId) {
+      errors.freshness = `build ${options.buildId} was not compared: ${label}`;
+    }
+    if (options.device) {
+      errors.installed = `the app on ${options.device} was not read: ${label}`;
+    }
+    applyOpenUrls(report.devServer, state, devBuildSchemeSync(projectRoot));
+  } else {
+    const { state } = project.value;
     // Advisory by contract, and read after the probe, so the fingerprint it is compared against
     // and the record it is compared to describe the same moment.
     //
@@ -408,7 +438,7 @@ export async function collectStatusReportAsync(
     // process and for free (llp/0004 §Status). What reaches `--json` from that is the class, the
     // count, and the sources that actually moved, which is a handful rather than the whole surface.
     report.probe = { ...state, fingerprint: { ...state.fingerprint, sources: undefined } };
-    report.project = buildProjectStatus(state, packageName);
+    report.project = buildProjectStatus(state, project.value.packageName);
     report.expoGo = buildExpoGoStatus(state);
     report.freshness = buildFreshnessStatus(state, record);
     if (state.usesDevClient) {
@@ -458,9 +488,6 @@ export async function collectStatusReportAsync(
       deviceBackend,
       readBuildsOnceAsync
     );
-    if (report.devServer && (await leftByKilledRunAsync(projectRoot, ownLock, report.devServer))) {
-      report.devServer.ownerEnded = true;
-    }
     // Chosen after the installed read: a stale app beside a running server changes the next step.
     nextFacts = {
       state,
@@ -497,14 +524,11 @@ export async function collectStatusReportAsync(
           unreadableBindingFiles(projectRoot, bindingPlatform)[0]?.file ?? null,
       },
     };
-  } else {
-    // One cause, one note. The other three sections are left null, and the project line says why.
-    errors.project = project.error;
   }
 
   if ('value' in skills) {
     report.skills = skills.value;
-  } else {
+  } else if (!noApp) {
     errors.skills = skills.error;
   }
 
@@ -523,13 +547,13 @@ export async function collectStatusReportAsync(
   //
   // These three are independent of each other, so they run together.
   const [builds, ota, installed] = await Promise.all([
-    readBuildsOnceAsync(),
+    noApp ? null : readBuildsOnceAsync(),
     report.freshness
       ? attemptAsync(() => resolveOtaSafetyAsync(projectRoot, report.freshness!))
-      : Promise.resolve(null),
+      : null,
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
     // `AGENT_CLI_NO_DEVICE` is the switch `dev` uses, so a stubbed harness never hits a real device.
-    process.env.AGENT_CLI_NO_DEVICE !== '1'
+    !noApp && process.env.AGENT_CLI_NO_DEVICE !== '1'
       ? attemptAsync(() => {
           const phoneTimeoutMs = options.installedTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
           // Sized for file reads. A phone probe extends it from inside, once it really launches.
@@ -545,7 +569,7 @@ export async function collectStatusReportAsync(
               })
           );
         })
-      : Promise.resolve(null),
+      : null,
   ]);
 
   if (installed && 'value' in installed) {
@@ -560,11 +584,13 @@ export async function collectStatusReportAsync(
   const installedStatus = options.device
     ? null
     : report.installed?.platforms.find((entry) => entry.platform === nextFacts?.platform)?.status;
-  report.next = nextFacts && chooseNextAction({ ...nextFacts, installed: installedStatus ?? null });
+  if (nextFacts) {
+    report.next = chooseNextAction({ ...nextFacts, installed: installedStatus ?? null });
+  }
 
-  if ('value' in builds) {
+  if (builds && 'value' in builds) {
     report.builds = builds.value;
-  } else {
+  } else if (builds) {
     errors.builds = builds.error;
   }
 
@@ -589,7 +615,7 @@ export async function collectStatusReportAsync(
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
   // Last, because it judges what every section above it found, and only when a class was asserted.
   if (options.assert) {
-    report.assertion = buildAssertStatus(options.assert, report.freshness);
+    report.assertion = buildAssertStatus(options.assert, report.freshness, noApp);
   }
 
   return { report, fingerprints };
@@ -677,7 +703,7 @@ async function attemptPlanAsync(
 async function readProjectAsync(
   projectRoot: string,
   options: StatusOptions
-): Promise<{ state: ProjectState; packageName: string | null }> {
+): Promise<{ state: ProjectProbe; packageName: string | null }> {
   const [state, packageJson] = await Promise.all([
     probeProjectStateAsync(projectRoot, { fingerprintCache: options.fingerprintCache }),
     readProjectPackageJsonAsync(projectRoot),

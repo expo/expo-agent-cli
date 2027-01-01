@@ -435,7 +435,16 @@ describe('a package.json that is not an Expo app', () => {
 
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout);
-    expect(report.project).toMatchObject({ isExpoApp: false, dependenciesInstalled: null });
+    expect(report).toMatchObject({
+      project: {
+        isExpoApp: false,
+        dependenciesInstalled: null,
+        usesDevClient: false,
+        hasWeb: false,
+      },
+      expoGo: null,
+      freshness: null,
+    });
     expect(report.next.rule).toBe('not-expo-app');
     expect(report.next.command).not.toBe('npx @expo/agent-cli dev');
     expect(report.next.steps).toEqual([]);
@@ -451,7 +460,8 @@ describe('a package.json that is not an Expo app', () => {
     const result = await executeAgentCliAsync(directory, ['status']);
 
     expect(result.exitCode).toBe(0);
-    expect(result.all).toContain('not an Expo app');
+    expect(result.stdout).toMatch(/^project .* · not an Expo app · /m);
+    expect(result.stdout).toMatch(/^expo go +no answer: this directory is not an Expo app$/m);
   });
 
   // The escape hatch has to stay open: adding Expo to this package is the one thing that makes it
@@ -545,19 +555,87 @@ async function clonedAppAsync(): Promise<string> {
   return directory;
 }
 
+// @ref llp/0004-smart-start-and-project-state.rfc.md §A package.json that does not parse
+// The state of a merge conflict. Nothing in the file says what the project is, so no command calls
+// it "not an Expo app", and none names `new my-app` in the app that the caller is in.
+describe('a package.json that does not parse', () => {
+  async function conflictedAppAsync(): Promise<string> {
+    const directory = await clonedAppAsync();
+    await fs.promises.writeFile(
+      path.join(directory, 'package.json'),
+      '{\n<<<<<<< HEAD\n  "name": "ours"\n=======\n  "name": "theirs"\n>>>>>>> main\n}\n'
+    );
+    return directory;
+  }
+
+  it.each([[['dev', '--plan', '--json']], [['skills:list', '--json']]])(
+    '%j stops and names the file',
+    async (args) => {
+      const directory = await conflictedAppAsync();
+
+      const result = await executeAgentCliAsync(directory, args, { reject: false });
+
+      expect(result.exitCode).toBe(1);
+      const { error } = JSON.parse(result.stdout);
+      expect(error.code).toBe('PACKAGE_JSON_UNREADABLE');
+      expect(error.message).toContain(path.join(directory, 'package.json'));
+      expect(error.message).toMatch(/Why: .*JSON/);
+      expect(error.suggestedCommand).toBeNull();
+      expect(result.all).not.toContain('new my-app');
+    }
+  );
+
+  it('lets status report, and says that the project is not known', async () => {
+    const directory = await conflictedAppAsync();
+
+    const result = await executeAgentCliAsync(
+      directory,
+      ['status', '--json', '--assert', 'js-only'],
+      { reject: false }
+    );
+
+    expect(result.exitCode).toBe(22);
+    const report = JSON.parse(result.stdout);
+    expect(report).toMatchObject({
+      project: { isExpoApp: null, dependenciesInstalled: null, usesDevClient: null, hasWeb: null },
+      next: { command: 'npx @expo/agent-cli status', rule: 'package-json-unreadable', steps: [] },
+      errors: { project: expect.stringMatching(/^package\.json was not read: .*JSON/) },
+    });
+    expect(report.followups.map((followup: { id: string }) => followup.id)).toEqual([
+      'package-json-unreadable',
+    ]);
+
+    const text = await executeAgentCliAsync(directory, ['status']);
+    expect(text.stdout).toMatch(/^project .* · package\.json not read · /m);
+    expect(text.stdout).toMatch(/ · dev client unknown · web unknown$/m);
+    expect(text.stdout).toMatch(/^project note package\.json was not read: .*JSON/m);
+    expect(text.stdout).toMatch(/^expo go +unknown until package\.json can be read$/m);
+    expect(text.stdout).not.toMatch(/not an Expo app|new my-app/);
+  });
+});
+
 // `expo` in package.json makes this an Expo app, so it is never refused as NOT_EXPO_APP. But the
 // plan reads expo-dev-client and the fingerprint from node_modules, so without them it would plan
 // a dev-client install and a new build. The answer is the bare install, first. After a merge that
 // adds a package, expo resolves and the new package does not: a config plugin of that package then
 // fails inside the build, so that state gets the same answer.
 describe.each([
-  ['with nothing installed', clonedAppAsync, 'expo and 1 other package'],
+  // Null, not false: only an install can say what this declared package is.
+  [
+    'with nothing installed',
+    clonedAppAsync,
+    'expo and 1 other package',
+    { sdkVersion: null, usesDevClient: null, hasWeb: false },
+    'dev client unknown · no web',
+  ],
   [
     'with one declared package not installed',
     () => setupFixtureAsync('broken-app'),
     'fake-native-module',
+    { sdkVersion: '54.0.0', usesDevClient: false, hasWeb: false },
+    'no dev client · no web',
   ],
-])('an Expo app %s', (_shape, uninstalledAppAsync, missing) => {
+])('an Expo app %s', (_shape, uninstalledAppAsync, missing, known, knownText) => {
   // A command that acts on the app stops before it plans or spawns: each would otherwise fail inside
   // an Expo tool that cannot read the SDK, and name a fix that does not install the dependencies.
   it.each([
@@ -596,12 +674,28 @@ describe.each([
   it('lets status report, with the bare install as next and as the one follow-up', async () => {
     const directory = await uninstalledAppAsync();
 
-    const result = await executeAgentCliAsync(directory, ['status', '--json'], {
-      reject: false,
-    });
+    const result = await executeAgentCliAsync(
+      directory,
+      ['status', '--json', '--build', 'build-1', '--device', 'Phone', '--assert', 'js-only'],
+      { reject: false }
+    );
 
+    expect(result.exitCode).toBe(22);
     const report = JSON.parse(result.stdout);
-    expect(report.project).toMatchObject({ isExpoApp: true, dependenciesInstalled: false });
+    expect(report).toMatchObject({
+      project: { isExpoApp: true, dependenciesInstalled: false, ...known },
+      probe: { ...known, expoGo: null, fingerprint: null },
+      expoGo: null,
+      freshness: null,
+      installed: null,
+      builds: null,
+      assertion: { reason: expect.stringContaining(`run "${INSTALL_DEPENDENCIES_COMMAND}"`) },
+    });
+    // The two questions that the caller asked and that got no answer.
+    expect(report.errors).toEqual({
+      freshness: 'build build-1 was not compared: dependencies not installed',
+      installed: 'the app on Phone was not read: dependencies not installed',
+    });
     expect(report.next).toMatchObject({
       command: INSTALL_DEPENDENCIES_COMMAND,
       rule: 'dependencies-not-installed',
@@ -612,5 +706,8 @@ describe.each([
 
     const text = await executeAgentCliAsync(directory, ['status'], { reject: false });
     expect(text.stdout).toMatch(/^project .*dependencies not installed/m);
+    expect(text.stdout).toContain(` · ${knownText}\n`);
+    expect(text.stdout).toMatch(/^expo go +unknown until the dependencies are installed$/m);
+    expect(text.stdout).toMatch(/^freshness +unknown until the dependencies are installed$/m);
   });
 });

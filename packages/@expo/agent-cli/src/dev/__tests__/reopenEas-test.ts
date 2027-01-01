@@ -6,7 +6,7 @@ import { openAppOnEasAsync } from '../openAppEas';
 import { reopenEasAsync } from '../reopenEas';
 import { resolveDevOptions } from '../resolveOptions';
 
-vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn(async () => ({})) }));
+vi.mock('../../project/probe', () => ({ probeReadyProjectAsync: vi.fn(async () => ({})) }));
 vi.mock('../../plan/lastBuild', () => ({ readLastBuildRecord: vi.fn(() => ({})) }));
 vi.mock('../../plan/resolveAsync', () => ({ resolveStartPlanAsync: vi.fn() }));
 vi.mock('../openAppEas', () => ({

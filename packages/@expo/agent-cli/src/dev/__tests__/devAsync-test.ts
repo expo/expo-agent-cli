@@ -15,7 +15,7 @@ import type { FollowUp } from '../../followups';
 import { emitStartPlan } from '../../plan/emit';
 import { readLastBuildRecord } from '../../plan/lastBuild';
 import { resolveStartPlanAsync } from '../../plan/resolveAsync';
-import { probeProjectStateAsync } from '../../project/probe';
+import { probeReadyProjectAsync } from '../../project/probe';
 import { probeBundlerAsync } from '../../runtime/bundlerStatus';
 import type { ProjectState } from '../../project/types';
 import { runDevServerAsync, type DevServerRun } from '../../start/startAsync';
@@ -65,7 +65,7 @@ vi.mock('../../plan/resolveAsync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../plan/resolveAsync')>();
   return { ...actual, resolveStartPlanAsync: vi.fn(actual.resolveStartPlanAsync) };
 });
-vi.mock('../../project/probe', () => ({ probeProjectStateAsync: vi.fn() }));
+vi.mock('../../project/probe', () => ({ probeReadyProjectAsync: vi.fn() }));
 vi.mock('../../utils/expoCli', () => ({ runExpoAsync: vi.fn(), spawnExpoAsync: vi.fn() }));
 vi.mock('../../start/startAsync', () => ({ runDevServerAsync: vi.fn() }));
 vi.mock('../../deviceBinding/preview', () => ({ previewExplicitDeviceAsync: vi.fn() }));
@@ -146,7 +146,7 @@ function devServerRun(overrides: Partial<DevServerRun> = {}): DevServerRun {
 
 function mockProjectState(overrides: Partial<ProjectState> = {}): ProjectState {
   const state = createProjectState(overrides);
-  vi.mocked(probeProjectStateAsync).mockResolvedValue(state);
+  vi.mocked(probeReadyProjectAsync).mockResolvedValue(state);
   return state;
 }
 
@@ -431,7 +431,7 @@ describe(devAsync, () => {
         'a run on EAS, before the project or EAS is asked anything',
         ['--ios', '--eas'],
         { code: 'DEV_SERVER_RUNNING' },
-        [probeProjectStateAsync, resolveStartPlanAsync],
+        [probeReadyProjectAsync, resolveStartPlanAsync],
       ],
     ])(`should stop %s`, async (_case, argv, error, alsoNotCalled) => {
       mockProjectState();
@@ -646,7 +646,7 @@ describe(devAsync, () => {
         devAsync(projectRoot, resolveDevOptions(['--ios', '--device', 'X']))
       ).rejects.toMatchObject({ code: 'BAD_ARGS' });
 
-      expect(probeProjectStateAsync).not.toHaveBeenCalled();
+      expect(probeReadyProjectAsync).not.toHaveBeenCalled();
     });
 
     it.each([[[]], [['--device', 'SIM-1']], [['--device', 'HUMAN']]])(

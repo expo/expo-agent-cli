@@ -1,5 +1,6 @@
 // Builders of the remaining commands: the ones whose input is one already-gathered report.
 
+import type { NoAppProbe } from '../../project/types';
 import type { FingerprintHashSource, StatusReport } from '../../status/types';
 import { buildNavigateFollowUps } from '../navigate';
 import { buildRuntimeErrorsFollowUps } from '../runtime';
@@ -275,17 +276,7 @@ describe(buildStatusFollowUps, () => {
     const followups = buildStatusFollowUps(
       mockReport({
         expoGo: { compatible: false, reasonCount: 2 },
-        project: {
-          root: '/project',
-          name: 'plain',
-          isExpoApp: false,
-          dependenciesInstalled: null,
-          sdkVersion: null,
-          native: 'cng',
-          nativeDirs: { ios: false, android: false },
-          usesDevClient: false,
-          hasWeb: false,
-        },
+        probe: { app: 'not-expo-app' } as NoAppProbe,
       })
     );
 

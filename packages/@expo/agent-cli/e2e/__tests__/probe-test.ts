@@ -139,16 +139,4 @@ describe('the project probe of `@expo/agent-cli status --json`', () => {
       expect(state.fingerprint.error).toBeTruthy();
     });
   });
-
-  describe('broken-app — a dependency missing from node_modules', () => {
-    it('still reports a state instead of failing', async () => {
-      // The probe only observes; an unresolvable dependency is data, not an error. Whether the
-      // missing package also shows up as an Expo Go reason is left to the probe.
-      const state = await probeAsync('broken-app');
-
-      expect(state.projectRoot).toContain('broken-app');
-      expect(state.sdkVersion).toBe('54.0.0');
-      expect(state.nativeDirs).toEqual({ ios: false, android: false });
-    });
-  });
 });
