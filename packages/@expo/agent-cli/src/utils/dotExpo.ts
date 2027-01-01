@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -7,12 +8,33 @@ function getDotExpoProjectDirectory(projectRoot: string): string {
   return path.join(projectRoot, '.expo');
 }
 
+/** SHA-256 of each README that versions up to 1.0.48 wrote. They describe a deleted record (llp/0023). */
+const OUTDATED_READMES = new Set([
+  '4ba40e536cb668658732aa011727d9a651c3e22deb2c7486bfc18ef617bd2d98',
+  'b7c00b7fe7339842c238be50f2f2ebb58353d686104a65cdca272cb94a1c5977',
+  '5b16d6e24872e7afafbbfff9a72e5c5fb14353f6cdfd1fbc5a42d39c13553113',
+  '48d9a52d0097ec7d8fcc76c4cea911a035e68559ca3ab7fe1dd6d771c66e0cfd',
+  'be055e3d592276bd5f9357b1e2d26b38635add25a24506b6fa477ae4a722a602',
+  '1aeec7dc64cf3e007ad8016fbe7dddbaf6caf31226097861ab60d66850eccbdc',
+  'b616d4896eddb1e8fc9a86a2d38a9417cf6f90e5f507c7357968550101f0dd13',
+]);
+
+/** Missing, or a text that this CLI wrote. A README that a person edited has another hash. */
+function needsReadme(file: string): boolean {
+  if (!fs.existsSync(file)) return true;
+  try {
+    return OUTDATED_READMES.has(createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
+  } catch {
+    return false;
+  }
+}
+
 export function ensureDotExpoProjectDirectoryInitialized(projectRoot: string): string {
   const dirPath = getDotExpoProjectDirectory(projectRoot);
   fs.mkdirSync(dirPath, { recursive: true });
 
   const readmeFilePath = path.resolve(dirPath, 'README.md');
-  if (!fs.existsSync(readmeFilePath)) {
+  if (needsReadme(readmeFilePath)) {
     fs.writeFileSync(
       readmeFilePath,
       `> Why do I have a folder named ".expo" in my project?
