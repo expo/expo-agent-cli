@@ -1,0 +1,12 @@
+> Task :react-native-reanimated:mergeDebugNativeLibs FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':react-native-reanimated:mergeDebugNativeLibs'.
+> Cannot lock execution history cache (/Users/expo/notesapp/android/.gradle/9.4.1/executionHistory) as it has already been locked by this process.
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+
+BUILD FAILED in 9s

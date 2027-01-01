@@ -1,0 +1,26 @@
+> Task :app:mergeDebugResources
+> Task :expo-modules-core:compileDebugKotlin FAILED
+
+FAILURE: Build completed with 2 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':expo-modules-core:compileDebugKotlin'.
+> java.io.IOException: No space left on device
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Could not add entry ':expo-modules-core:compileDebugKotlin' to cache executionHistory.bin (/Users/expo/notesapp/android/.gradle/9.4.1/executionHistory/executionHistory.bin).
+> No space left on device
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+==============================================================================
+
+BUILD FAILED in 41s

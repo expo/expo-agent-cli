@@ -49,7 +49,8 @@ export type AnchorProvenance =
 export interface Anchor {
   /** Stable kebab id. This is the assertable half of the contract and outlives wording changes. */
   signature: string;
-  phase: PhaseName;
+  /** Null for a fault of the machine: it stops each step, so it wins in each phase. */
+  phase: PhaseName | null;
   kind: 'cause' | 'summary';
   pattern: RegExp;
   /** What broke, in one sentence. Written from the rule, not quoted from the log. */
@@ -114,6 +115,18 @@ function packageNameOf(specifier: string): string {
  * order here is irrelevant — `extract.ts` decides by line number, not by table position.
  */
 export const ANCHORS: Anchor[] = [
+  // ── the machine ─────────────────────────────────────────────────────────────────────────────
+  {
+    signature: 'machine.disk-full',
+    phase: null,
+    kind: 'cause',
+    // Not a bare `ENOSPC`: Linux answers that code for its limit of file watchers too.
+    pattern: /no space left on device/i,
+    message:
+      'The disk is full, so a tool could not write a file. Free disk space, then build again.',
+    provenance: 'format',
+  },
+
   // ── install-dependencies ────────────────────────────────────────────────────────────────────
   {
     signature: 'deps.package-not-found',
@@ -255,7 +268,9 @@ export const ANCHORS: Anchor[] = [
     signature: 'pods.install-error',
     phase: 'pod-install',
     kind: 'summary',
-    pattern: /^\[!\] (?:Error installing|An error occurred while)\b/,
+    // The second form is the Expo CLI's, which can go on to its device step after it.
+    pattern:
+      /^\[!\] (?:Error installing|An error occurred while)\b|Something went wrong running `pod install`/,
     message: 'CocoaPods failed while installing a pod; the cause is above this line.',
     provenance: 'format',
   },
@@ -408,6 +423,16 @@ export const ANCHORS: Anchor[] = [
     provenance: 'format',
   },
   {
+    signature: 'android.gradle.cache-locked',
+    phase: 'gradle',
+    kind: 'cause',
+    pattern: /Cannot lock .+ as it has already been locked by this process/,
+    message:
+      'A Gradle daemon from an earlier build still holds the lock of a build cache. Stop the daemon, then build again.',
+    suggestedCommand: () => 'cd android && ./gradlew --stop',
+    provenance: 'format',
+  },
+  {
     signature: 'android.gradle.task-failed',
     phase: 'gradle',
     kind: 'summary',
@@ -474,7 +499,7 @@ export function anchorFor(
   isPhaseAllowed: (phase: PhaseName) => boolean = () => true
 ): { anchor: Anchor; match: RegExpMatchArray } | null {
   for (const anchor of ANCHORS) {
-    if (!isPhaseAllowed(anchor.phase)) {
+    if (anchor.phase !== null && !isPhaseAllowed(anchor.phase)) {
       continue;
     }
     const match = line.match(anchor.pattern);

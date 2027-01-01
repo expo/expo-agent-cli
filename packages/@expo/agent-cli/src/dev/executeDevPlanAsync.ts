@@ -1,4 +1,5 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
+import { describeBuildFailureAsync } from '../builds/explain/cause';
 import { deviceIdOf, type AcquireResult } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import type { RunLock } from '../devLock';
@@ -168,7 +169,7 @@ export async function executeDevPlanAsync(
   });
   if (outcome.status === 'failed') {
     const { failure } = outcome;
-    throw planStepFailedError(failure, output, failure.exitCode, options);
+    throw await planStepFailedErrorAsync(failure, output, failure.exitCode, options);
   }
   return {
     plan: planAsRun(ran, outcome.serving),
@@ -518,12 +519,12 @@ function firstLineMatching(failure: StepFailure, pattern: RegExp): string | null
 }
 
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
-function planStepFailedError(
+async function planStepFailedErrorAsync(
   failure: StepFailure,
   output: SubprocessOutput,
   exitCode: number,
   { platform, detachedChild, callerArgv }: DevOptions
-): CommandError {
+): Promise<CommandError> {
   const invocation = invocationOf(failure);
   // The reader of this error did not see the output: it was captured, or it went to a log.
   const unseen = output === 'capture' || detachedChild;
@@ -541,6 +542,13 @@ function planStepFailedError(
   const tail = unseen ? outputTail(`${failure.stdout}${failure.stderr}`, 12) : '';
   const explain = explainCommandFor(failure);
   const foreground = detachedChild ? foregroundDevCommand(platform, callerArgv) : null;
+  const buildPlatform = resolveBuildPlatform(failure.step);
+  const printed = `${failure.stdout}\n${failure.stderr}`;
+  // After the app reached the device, an error line is from the app or its dev server.
+  const buildFailure =
+    buildPlatform && !appReachedDevice(printed)
+      ? await describeBuildFailureAsync(printed, buildPlatform)
+      : '';
   // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
   const cause =
     tool === 'eas' && output !== 'inherit'
@@ -557,6 +565,7 @@ function planStepFailedError(
       failure.buildRecorded
         ? `Note: the app it built is installed on the device, so that build is recorded — the next "${PROGRAM_PREFIX} dev --${platform}" starts a dev server for it instead of building again.`
         : '',
+      buildFailure,
       cause ? `The EAS CLI said: ${cause.why}` : '',
       cause
         ? `How: ${cause.how}`
