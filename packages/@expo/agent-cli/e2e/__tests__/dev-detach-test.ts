@@ -870,6 +870,18 @@ describe('@expo/agent-cli dev --detach', () => {
   // The child classified its stop and exited, so the parent relays the child's verdict, not ready.
   it.each([
     {
+      // The child is gone before the parent reads its lock.
+      name: 'an Expo CLI prompt at once',
+      fixture: 'go-app',
+      flags: ['--wait-ready'],
+      env: {
+        STUB_EXPO_DEV_SERVER_PORT: '8396',
+        STUB_EXPO_EXIT_CODE: '1',
+        STUB_EXPO_STDERR: "Input is required, but 'npx expo' is in non-interactive mode.",
+      },
+      scenario: 'expo-prompt',
+    },
+    {
       // The child dies inside the parent's tunnel wait.
       name: 'an Expo CLI prompt during the tunnel wait',
       fixture: 'go-app',

@@ -49,6 +49,7 @@ vi.mock('../advertisedUrl', async (importOriginal) => ({
 
 const projectRoot = '/project';
 const logFile = detachedLogPath(projectRoot);
+const ownLogFile = logFile.replace(/\.log$/, `.${process.pid}.log`);
 const servingPlan = '  1. expo run:ios  ~minutes\n› Installing on iPhone\n';
 const HANDOFF = 'Needs a human   macos-automation\n';
 const HANDOFF_ERROR = 'NeedsHumanError: macOS refused Automation permission\n';
@@ -490,15 +491,33 @@ describe('a lock whose port Metro has not reported', () => {
     return result;
   }
 
-  it('reports a dead child, not a missing lock, when the child exits first', async () => {
-    const error = await exitAfterSpawn(['--ios', '--detach', '--local', '--json']);
+  // The lock was read, and no bundler answered this run: the same error as for a lock never read.
+  it.each([
+    { argv: '--ios --detach --local --json --port 9000', next: '--ios --local --port 9000' },
+    {
+      argv: '--ios --detach --local --wait-ready --timeout 30s --port 9000',
+      next: '--ios --local --port 9000',
+    },
+    { argv: '--ios --local -- --detach --wait-ready --clear', next: '--ios --local -- --clear' },
+  ])(
+    'reports a start that failed when the child exits after its lock answered ($argv)',
+    async ({ argv, next }) => {
+      spawnChild(`Detached dev run, pid 4242.\n${servingPlan}`);
+      vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(readiness(false));
+      const error = await exitAfterSpawn(argv.split(' '));
+      // The caller's command in the foreground: a flag that is dropped can hide the failure.
+      expect(error).toMatchObject({
+        code: 'DEV_DETACH_FAILED',
+        suggestedCommand: `npx @expo/agent-cli dev ${next}`,
+      });
+      expect(error.message).toContain('exited with code 1');
+      expect(error.message).toContain(`read what it printed in ${ownLogFile}`);
+      expect(fs.existsSync(ownLogFile)).toBe(true);
+      expect(Date.now()).toBeLessThan(20_000);
+    }
+  );
 
-    expect(error).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
-    expect(Date.now()).toBeLessThan(20_000);
-    expect(error.message).not.toContain('dev --ios --eas');
-  });
-
-  it('keeps --eas in the restart commands and names the kept session when the child exits', async () => {
+  it('keeps --eas in the next step and names the kept session when the child exits', async () => {
     writeCloudBinding(projectRoot, 'ios', 'sess-bound', {
       boundAt: iso(0),
       expiresAt: iso(3_600_000),
@@ -506,9 +525,10 @@ describe('a lock whose port Metro has not reported', () => {
 
     const error = await exitAfterSpawn(['--ios', '--detach', '--eas', '--json']);
 
-    expect(error).toMatchObject({ code: 'DEV_DETACH_DIED', exitCode: 20 });
-    expect(error.message).toContain('dev --ios --eas --detach --wait-ready');
-    expect(error.message).toContain('dev --ios --eas" in this terminal');
+    expect(error).toMatchObject({
+      code: 'DEV_DETACH_FAILED',
+      suggestedCommand: 'npx @expo/agent-cli dev --ios --eas',
+    });
     expect(error.message).toContain('To end EAS Simulator session sess-bound');
     expect(error.message).not.toContain('Stop it with');
   });
@@ -660,7 +680,7 @@ describe("a child whose log is not the project's log", () => {
 
     expect(error).toMatchObject({
       code: 'DEV_DETACH_FAILED',
-      suggestedCommand: 'npx @expo/agent-cli dev --ios',
+      suggestedCommand: 'npx @expo/agent-cli dev --ios --local',
     });
     expect(error.message).toContain('the child said why');
     expect(error.message).not.toContain('pid 777');

@@ -1,4 +1,5 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Choice
+import { takeValueFlag, withoutDetachArgs } from '../dev/forwardedArgs';
 import type { LastDevRequest } from '../dev/lastRequest';
 import { PROGRAM_PREFIX } from '../programName';
 import { quoteArgument } from '../utils/shellLine';
@@ -26,6 +27,15 @@ export function rerunDevCommand(
     ...callerArgv.slice(separator),
   ];
   return `${PROGRAM_PREFIX} dev --${platform}${args.map((arg) => ` ${quoteArgument(arg)}`).join('')}`;
+}
+
+/** The caller's `dev --detach` command in the foreground, to watch a start that failed. */
+export function foregroundDevCommand(
+  platform: PlanPlatform,
+  callerArgv: readonly string[]
+): string {
+  const { rest } = takeValueFlag(callerArgv, ['--timeout']);
+  return rerunDevCommand(platform, withoutDetachArgs(rest), { preserveRunMode: true });
 }
 
 /** The backend and target flags of the saved request, so a re-run does not take the config's route. */

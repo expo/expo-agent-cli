@@ -283,9 +283,9 @@ A run opens an app when its platform is iOS or Android, it has no `--no-open`, a
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------ |
 | a first start; an EAS or `smoke` reuse; a build without `--wait-ready`                                                                                                            | none                                          | 0                        |
 | a live lock on a local run, or a `finishing` lock on any run                                                                                                                      | `DEV_SERVER_RUNNING`                          | 20                       |
-| the child exited, or its dev server stopped answering, after its lock answered                                                                                                    | `DEV_DETACH_DIED`, `DEV_DETACH_NOT_ANSWERING` | 20                       |
+| the bundler answered this command, and then the run exited or stopped answering; a followed run exited                                                                            | `DEV_DETACH_DIED`, `DEV_DETACH_NOT_ANSWERING` | 20                       |
 | the child stopped at a step only a person can do                                                                                                                                  | `DEV_DETACH_NEEDS_HUMAN`                      | 7; 1 for an unknown step |
-| the child never published a lock; a followed run ended in its build (How: `dev:logs`); the dev server exited while the run finishes its EAS session start (How: `dev:stop --eas`) | `DEV_DETACH_FAILED`                           | 1                        |
+| the child's start failed (below); a followed run ended in its build (How: `dev:logs`); the dev server exited while the run finishes its EAS session start (How: `dev:stop --eas`) | `DEV_DETACH_FAILED`                           | 1                        |
 | `--wait-ready` gave up on a serving dev server, which still runs                                                                                                                  | `DEV_DETACH_NOT_READY`                        | 1; 22 with `--timeout`   |
 | `--wait-ready` ended while the run builds                                                                                                                                         | `DEV_DETACH_STILL_BUILDING`                   | 22                       |
 | `--wait-ready --eas` ended before the session is bound                                                                                                                            | `DEV_DETACH_SESSION_PENDING`                  | 22                       |
@@ -300,11 +300,13 @@ A device error of the child is relayed unchanged, and the parent's own session r
 
 The parent reads only the own log of its child. A run that waited can make the project's log its own the moment that child ends, so the project's log is not a safe place to read a child that failed.
 
-| The child                        | A report of its parent names                        | The own log                  |
-| -------------------------------- | --------------------------------------------------- | ---------------------------- |
-| named its run: its lock answered | the project's log                                   | removed when the parent ends |
-| stopped on another run           | no log: the stop is relayed                         | removed                      |
-| ended, and never named its run   | the own log, and a foreground `dev`, not `dev:logs` | stays, for the reader        |
+| The child                         | A report of its parent names                        | The own log                  |
+| --------------------------------- | --------------------------------------------------- | ---------------------------- |
+| served, or ended in its build     | the project's log                                   | removed when the parent ends |
+| stopped on another run            | no log: the stop is relayed                         | removed                      |
+| ended before its bundler answered | the own log, and a foreground `dev`, not `dev:logs` | stays, for the reader        |
+
+**A start that failed has one answer.** The parent reads the lock at intervals, so a child that ends can end before or after a read. A lock that answered also proves no bundler: an `expo start` step says `serving` at its spawn. So the lock reads select no error. A child that exits before its bundler answered this command gets `DEV_DETACH_FAILED`, or its own refusal or handoff, in both orders. `DEV_DETACH_DIED` needs an answer to `--wait-ready` first. Rejected: one code for both cases, because "it never came up" and "it came up and went away" have different next steps. Tests: `smoke-web-test.ts` ("exits … ms after its start"), `dev-detach-test.ts` ("an Expo CLI prompt at once"), `detachAsync-test.ts` ("after its lock answered").
 
 While its child waits beside a run that plans, the parent prints the line that says so; only the child's log has it. The next `--detach` start removes an own log that is a day old: it is from a parent that was killed, or from a report that named it. Where the file system makes no hard link, the project's log stays as it was, and the parent still reads the own log. `e2e/__tests__/dev-lock-race-test.ts` and `src/dev/__tests__/detach-test.ts` hold these rules.
 
