@@ -16,7 +16,7 @@ import * as Log from '../../log';
 import { readAuthPreflightAsync } from '../../needsHuman/preflight';
 import { readLastBuildRecord } from '../../plan/lastBuild';
 import * as appConfig from '../../project/appConfig';
-import { generateFingerprintAsync } from '../../project/fingerprint';
+import { generateFingerprintAsync, type FingerprintResult } from '../../project/fingerprint';
 import { probeProjectStateAsync } from '../../project/probe';
 import type { ProjectState } from '../../project/types';
 import { type DevServerDiscovery } from '../../runtime/devServer';
@@ -228,30 +228,38 @@ describe(printStatusAsync, () => {
   });
 });
 
-// The exit closes the pipes of the early fingerprints, so the command waits for them. The report
-// does not: it is printed while they still run.
 describe('status early fingerprints', () => {
-  it('prints the report first, and settles only after the fingerprints finish', async () => {
-    vi.mocked(platformsToFingerprintEarly).mockReturnValueOnce(['ios']);
-    let finish!: () => void;
-    vi.mocked(generateFingerprintAsync).mockReturnValueOnce(
-      new Promise((resolve) => (finish = () => resolve(undefined as never)))
-    );
-    let settled = false;
-
-    const run = printStatusAsync(projectRoot, { ...options, json: true }).then(() => {
-      settled = true;
+  it('start beside the project probe, and spend nothing of the time limit for the devices', async () => {
+    vol.fromJSON({
+      '/project/app.json': JSON.stringify({ expo: { android: { package: 'com.example.app' } } }),
+      '/project/node_modules/expo-constants/package.json': JSON.stringify({ version: '59.0.1' }),
     });
-    await vi.waitFor(() => expect(Log.log).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(settled).toBe(false);
+    const fingerprint = new Promise<FingerprintResult>((resolve) =>
+      setTimeout(() => resolve({ hash: 'abc', sources: [] }), 100)
+    );
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => (start = resolve));
+    vi.mocked(generateFingerprintAsync).mockImplementation(() => {
+      start();
+      return fingerprint;
+    });
+    // The probe ends only after the first platform fingerprint started.
+    vi.mocked(probeProjectStateAsync).mockReturnValue(started.then(() => createProjectState()));
+    vi.mocked(readInstalledStatusAsync).mockImplementationOnce(async () => {
+      await fingerprint;
+      return { outcome: 'up-to-date', platforms: [] };
+    });
 
-    finish();
-    await run;
-    expect(settled).toBe(true);
+    const { report } = await collectStatusReportAsync(projectRoot, {
+      ...options,
+      installedReadTimeoutMs: 20,
+    });
+
+    expect(report.installed?.outcome).toBe('up-to-date');
+    vi.mocked(generateFingerprintAsync).mockReset();
   });
 
-  it('is best effort: a failed early step does not fail a printed report', async () => {
+  it('are best effort: a failed start does not fail a printed report', async () => {
     vi.mocked(platformsToFingerprintEarly).mockImplementationOnce(() => {
       throw new Error('no platforms');
     });

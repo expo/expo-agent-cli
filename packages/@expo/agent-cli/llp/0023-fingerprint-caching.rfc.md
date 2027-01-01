@@ -35,9 +35,9 @@ The cost of the decision, as the median `status --json` on an Apple M5 Pro with 
 
 | Project                                       | `status` | Saved by a record |
 | --------------------------------------------- | -------- | ----------------- |
-| SDK 59, no native directories                 | 1.0 s    | 0.8 s             |
-| SDK 59, `ios/` and `android/`                 | 1.6 s    | 1.3 s             |
-| SDK 59, the same with 88 more native packages | 2.3 s    | 2.0 s             |
+| SDK 59, no native directories                 | 1.1 s    | 0.8 s             |
+| SDK 59, `ios/` and `android/`                 | 1.5 s    | 1.2 s             |
+| SDK 59, the same with 88 more native packages | 1.5 s    | 1.3 s             |
 
 One or two seconds is less than the cost of one wrong `fresh`. The place to make it faster is `@expo/fingerprint`: one run that returns the hash of each platform replaces three.
 
@@ -48,6 +48,8 @@ One or two seconds is less than the cost of one wrong `fresh`. The place to make
 | An edit in a checked-in `ios/` or `android/` makes the next `status` and `dev` say stale | `e2e/__tests__/dev-test.ts`, "the plan after the project changes"                  |
 | Each run measures again, also when no file changed                                       | `e2e/__tests__/status-impact-test.ts`, "the fingerprint"                           |
 | One process measures each platform once, and callers at the same moment share the run    | `e2e/__tests__/status-impact-test.ts`; `src/project/__tests__/fingerprint-test.ts` |
+| `status` starts the fingerprints that it needs together                                  | `src/status/__tests__/statusAsync-test.ts`, "status early fingerprints"            |
+| A time limit of `status` for EAS or a device does not include a fingerprint              | `src/status/__tests__/easBuilds-test.ts`; `statusAsync-test.ts`                    |
 
 ### What invalidates an answer
 

@@ -17,6 +17,7 @@ import {
   installStubFingerprintAsync,
   killAsync,
   lastBuildFilePath,
+  readStubFingerprintPlatforms,
   setupFixtureAsync,
   spawnAgentCli,
   waitForAsync,
@@ -103,6 +104,11 @@ describe('@expo/agent-cli status, the installed section', () => {
       deviceName: EMULATOR_NAME,
       commands: [],
     });
+
+    // @ref llp/0023-fingerprint-caching.rfc.md §The contracts
+    expect(readStubFingerprintPlatforms(projectRoot)).toEqual(
+      process.platform === 'darwin' ? ['all', 'android', 'ios'] : ['all', 'android']
+    );
 
     const calls = adb.calls();
     expect(calls.some((args) => args.includes('pull'))).toBe(false);
@@ -284,6 +290,7 @@ describe('@expo/agent-cli status, the installed section', () => {
       recommendation: expect.stringContaining('expo-constants 57.0.19 does not embed'),
     });
     expect(installedReads(adb.calls())).toEqual([]);
+    expect(readStubFingerprintPlatforms(projectRoot)).toEqual(['all']);
   });
 
   it('reads only the device --device names, by name', async () => {

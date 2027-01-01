@@ -21,12 +21,7 @@ import {
 } from '../easBuilds';
 import type { AuthStatus, BuildsStatus, PlatformBuild } from '../types';
 
-vi.mock('../../impact/buildCache', async () => ({
-  lookUpCachedBuildAsync: vi.fn(),
-  // The real one: it is a pure function of the resolved CLI, and the deadline's reason is the thing
-  // under test in one of these cases.
-  runnerDownloadNote: (await vi.importActual('../../impact/buildCache')).runnerDownloadNote,
-}));
+vi.mock('../../impact/buildCache', () => ({ lookUpCachedBuildAsync: vi.fn() }));
 vi.mock('../../project/fingerprint', () => ({ generateFingerprintAsync: vi.fn() }));
 vi.mock('../../utils/easCli', async () => ({
   ...(await vi.importActual('../../utils/easCli')),
@@ -360,25 +355,25 @@ describe(readEasBuildsStatusAsync, () => {
     expect(lookUpCachedBuildAsync).not.toHaveBeenCalled();
   });
 
-  // The deadline is the section's own, above the one the lookup is given, so a fingerprint run
-  // that never returns costs a line rather than the report.
-  it(`should answer unknown when the whole lookup runs past its deadline`, async () => {
+  it(`should give EAS its whole time limit after a slow fingerprint`, async () => {
     vi.useFakeTimers();
     try {
-      vi.mocked(generateFingerprintAsync).mockReturnValue(new Promise(() => {}));
+      vi.mocked(generateFingerprintAsync).mockImplementation(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ hash: IOS_HASH, sources: [] }), 60_000)
+          )
+      );
 
       const pending = readEasBuildsStatusAsync(projectRoot, {
         auth: signedIn,
         projectHash: PROJECT_HASH,
         timeoutMs: 5000,
       });
-      await vi.advanceTimersByTimeAsync(5000);
-      const status = await pending;
+      await vi.advanceTimersByTimeAsync(60_000);
 
-      expect(iosOf(status.platforms)).toMatchObject({
-        state: 'unknown',
-        reason: expect.stringContaining('the lookup did not finish within 5000ms'),
-      });
+      expect(iosOf((await pending).platforms).state).toBe('none');
+      expect(vi.mocked(lookUpCachedBuildAsync).mock.lastCall?.[4]).toEqual({ timeoutMs: 5000 });
     } finally {
       vi.useRealTimers();
     }

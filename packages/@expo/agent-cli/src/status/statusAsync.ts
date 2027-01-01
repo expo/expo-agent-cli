@@ -64,7 +64,11 @@ import {
   resolveOtaSafetyAsync,
 } from './freshness';
 import { formatStatusReport } from './format';
-import { readInstalledStatusAsync, withCloudSessions } from './installed';
+import {
+  installedPlatformsToFingerprint,
+  readInstalledStatusAsync,
+  withCloudSessions,
+} from './installed';
 import {
   chooseNextAction,
   cloudBindings,
@@ -122,8 +126,7 @@ export const DEV_SERVER_READY_PROBE_TIMEOUT_MS = 400;
 export const DEVICE_PROBE_TIMEOUT_MS = 2500;
 
 /**
- * How long the `installed` section gets, for the per-platform fingerprint and every device read
- * together. One deadline over the chain, because a hung `adb` on one device would otherwise stall
+ * How long the `installed` section gets for every device read together, after the fingerprints. One deadline over the chain, because a hung `adb` on one device would otherwise stall
  * `status` for as long as each tool's own timeout allows.
  */
 export const INSTALLED_READ_TIMEOUT_MS = 15_000;
@@ -170,11 +173,8 @@ export interface StatusOptions {
   /** Attach the state-aware next actions to the report, cleared by `--no-followups`. */
   followups?: boolean;
   /**
-   * Whether an answer may come out of the project's own records under `.expo` — the fingerprints,
-   * the remembered EAS answer, the evaluated app config (`--no-fingerprint-cache` clears it).
-   *
-   * @ref llp/0023-fingerprint-caching.rfc.md
-   * Undefined leaves the decision to `AGENT_CLI_NO_FINGERPRINT_CACHE`.
+   * Whether the EAS answer may come out of its record under `.expo`. False is
+   * `--no-fingerprint-cache`, which has no effect on a fingerprint (llp/0023).
    */
   fingerprintCache?: boolean;
 }
@@ -184,7 +184,7 @@ export async function printStatusAsync(
   projectRoot: string,
   options: StatusOptions
 ): Promise<OutcomeExitCode> {
-  const { report, fingerprints } = await collectStatusReportAsync(projectRoot, options);
+  const { report } = await collectStatusReportAsync(projectRoot, options);
   // @ref llp/0009-smart-followups.rfc.md §Examples per command — status already carries "next" by
   // design, so these are the actions that line does not name, and only the machine channels
   // (`--json` and the event) carry them.
@@ -207,8 +207,6 @@ export async function printStatusAsync(
     easBuilds: { ios: easBuildOf(report, 'ios'), android: easBuildOf(report, 'android') },
     easBuildsAsked: report.builds?.askedEas ?? false,
     // @ref llp/0023-fingerprint-caching.rfc.md §The report says where the answer came from
-    // On the machine channel too, so a driving agent can tell a measured hash from a revalidated
-    // one without parsing the printed line.
     fingerprintSource: report.freshness?.hashSource.source ?? null,
     fingerprintRevalidatedAgainst: report.freshness?.hashSource.revalidatedAgainst ?? null,
     skillsDiscovered: report.skills?.discovered ?? 0,
@@ -227,9 +225,6 @@ export async function printStatusAsync(
   // Silent on purpose: repeating the plan the `next` line already names would be noise, so the
   // follow-ups reach a driving agent through the event and the JSON report only.
   reportFollowUps('status', followups, { silent: true });
-  // The exit closes every socket, the fingerprint subprocess's pipes too, so let the early
-  // fingerprints finish and write their cache entry first, as the event loop did before.
-  await fingerprints;
 
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status
   // The one path out of this command that is not 0, and it exists only because the caller asked
@@ -264,11 +259,7 @@ function readOrphanSessions(
 export async function collectStatusReportAsync(
   projectRoot: string,
   options: StatusOptions
-): Promise<{
-  report: StatusReport;
-  /** The early fingerprints. Always fulfills: they are best effort, and the report is out first. */
-  fingerprints: Promise<void>;
-}> {
+): Promise<{ report: StatusReport }> {
   const localBuilds = new Map<LocalBuildKey, Promise<string | null>>();
   const findLocalBuild = (key: LocalBuildKey) => {
     const existing = localBuilds.get(key);
@@ -280,27 +271,31 @@ export async function collectStatusReportAsync(
   const easProject = readEasProject(projectRoot);
   const projectRead = attemptAsync(() => readProjectAsync(projectRoot, options));
   const authRead = attemptAsync<AuthStatus>(() => readAuthPreflightAsync(projectRoot));
-  // Start the per-platform fingerprints the EAS lookup will need once auth and the project hash say
-  // it will run, while the slower probes finish; the lookup joins them through the memo (llp/0023
-  // §Layer 1). The hash is what tells a record entry for an older native surface from a usable one.
-  const early = Promise.all([projectRead, authRead]).then(([project, auth]) => {
-    const platforms = platformsToFingerprintEarly(projectRoot, {
-      auth: 'value' in auth ? auth.value : null,
-      easProject,
-      fingerprintCache: options.fingerprintCache,
-      projectHash: 'value' in project ? project.value.state.fingerprint.hash : null,
-    });
-    return Promise.allSettled(
-      platforms.map((platform) =>
-        generateFingerprintAsync(projectRoot, { platform, cache: options.fingerprintCache })
+  // Start each platform fingerprint as soon as it is known that a section below needs it. The section
+  // joins the run (llp/0023 §The contracts), and a start that fails here fails again there.
+  const startFingerprintsAsync = (choose: () => NativePlatform[]) =>
+    attemptAsync(() =>
+      Promise.all(
+        choose().map((platform) =>
+          generateFingerprintAsync(projectRoot, { platform, cache: options.fingerprintCache })
+        )
       )
     );
-  });
-  // Handled now, not when the caller awaits it: a failure here must not surface as an unhandled
-  // rejection while the report is still being read.
-  const fingerprints = early.then(
-    () => {},
-    () => {}
+  // `AGENT_CLI_NO_DEVICE` is the switch `dev` uses, so a stubbed harness never hits a real device.
+  const readsDevices = process.env.AGENT_CLI_NO_DEVICE !== '1';
+  const installedFingerprints = startFingerprintsAsync(() =>
+    readsDevices ? installedPlatformsToFingerprint(projectRoot) : []
+  );
+  void Promise.all([projectRead, authRead]).then(([project, auth]) =>
+    startFingerprintsAsync(() =>
+      platformsToFingerprintEarly(projectRoot, {
+        auth: 'value' in auth ? auth.value : null,
+        easProject,
+        fingerprintCache: options.fingerprintCache,
+        // Tells a record entry for an older native surface from a usable one.
+        projectHash: 'value' in project ? project.value.state.fingerprint.hash : null,
+      })
+    )
   );
 
   const saved = readLastDevRequest(projectRoot);
@@ -528,9 +523,10 @@ export async function collectStatusReportAsync(
       ? attemptAsync(() => resolveOtaSafetyAsync(projectRoot, report.freshness!))
       : Promise.resolve(null),
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Reported by status
-    // `AGENT_CLI_NO_DEVICE` is the switch `dev` uses, so a stubbed harness never hits a real device.
-    process.env.AGENT_CLI_NO_DEVICE !== '1'
-      ? attemptAsync(() => {
+    readsDevices
+      ? attemptAsync(async () => {
+          // Before the time limit, which is for the devices.
+          await installedFingerprints;
           const phoneTimeoutMs = options.installedTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
           // Sized for file reads. A phone probe extends it from inside, once it really launches.
           const timeoutMs = options.installedReadTimeoutMs ?? INSTALLED_READ_TIMEOUT_MS;
@@ -592,7 +588,7 @@ export async function collectStatusReportAsync(
     report.assertion = buildAssertStatus(options.assert, report.freshness);
   }
 
-  return { report, fingerprints };
+  return { report };
 }
 
 /**

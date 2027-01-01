@@ -12,7 +12,7 @@ import {
   executeAgentCliAsync,
   lastBuildFilePath,
   readStubExpoInvocations,
-  readStubFingerprintInvocations,
+  readStubFingerprintPlatforms,
   linkFixtureToEasAsync,
 } from '../utils';
 import {
@@ -539,24 +539,16 @@ describe('@expo/agent-cli status', () => {
 
   // @ref llp/0023-fingerprint-caching.rfc.md §The decision
   describe('the fingerprint', () => {
-    /** The platform of each run of the fingerprint CLI. */
-    function spawns(projectRoot: string): string[] {
-      return readStubFingerprintInvocations(projectRoot).map((invocation) => {
-        const index = invocation.args.indexOf('--platform');
-        return index < 0 ? 'all' : invocation.args[index + 1]!;
-      });
-    }
-
     it('is computed once for the project and once per platform that EAS is asked about', async () => {
       const unlinked = await setupAsync('dev-client-fresh-app');
       await reportInAsync(unlinked);
-      expect(spawns(unlinked)).toEqual(['all']);
+      expect(readStubFingerprintPlatforms(unlinked)).toEqual(['all']);
 
       const linked = await setupAsync('dev-client-fresh-app');
       await linkFixtureToEasAsync(linked);
       await reportInAsync(linked);
       // A build is made for one platform, so the lookup needs a hash per platform.
-      expect(spawns(linked).sort()).toEqual(['all', 'android', 'ios']);
+      expect(readStubFingerprintPlatforms(linked)).toEqual(['all', 'android', 'ios']);
     });
 
     // A dynamic config can read an environment variable, so a moved hash can leave no trace on disk.

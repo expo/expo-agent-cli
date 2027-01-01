@@ -96,7 +96,7 @@ simulates a changed native surface, `STUB_FINGERPRINT_HASH_FROM_PROJECT` hashes 
 files, `ios/` and `android/` included, and `STUB_FINGERPRINT_EXIT_CODE` makes the tool fail.
 
 **It also records every invocation**, one JSON line in `stub-fingerprint-invocations.jsonl`, read
-with `readStubFingerprintInvocations()`. That log is the only way to count the measurements of one
+with `readStubFingerprintPlatforms()`. That log is the only way to count the measurements of one
 command (`llp/0023`): a joined run prints the same hash as a second one, and differs only in how many
 subprocesses ran.
 

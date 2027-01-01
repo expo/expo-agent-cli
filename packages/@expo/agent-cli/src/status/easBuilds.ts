@@ -25,7 +25,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import { lookUpCachedBuildAsync, runnerDownloadNote } from '../impact/buildCache';
+import { lookUpCachedBuildAsync } from '../impact/buildCache';
 import type { CachedBuild } from '../impact/types';
 import type { NativePlatform, PlanEasBuild } from '../plan/types';
 import type { EasProjectLink } from '../project/appConfig';
@@ -42,10 +42,10 @@ const PLATFORMS: NativePlatform[] = ['ios', 'android'];
 export const EAS_BUILDS_FILE_NAME = 'agent-cli-eas-builds.json';
 
 /**
- * How long one platform's lookup may take, fingerprint run and network call together.
+ * How long EAS may take to answer for one platform. The fingerprint run is not a part of it.
  *
- * Generous: the two halves measured 1.24 s and 1.10–1.33 s live, so a budget under about four
- * seconds would abandon answers that were on their way. Expiring costs the platform an answer (`unknown`), never the report.
+ * Generous: the call measured 1.10–1.33 s live. Expiring costs the platform an answer (`unknown`),
+ * never the report.
  */
 export const EAS_BUILD_LOOKUP_TIMEOUT_MS = 10_000;
 
@@ -236,38 +236,38 @@ async function readPlatformAsync(
     return unknown(platform, null, unlinkedReason(projectRoot, options.easProject));
   }
 
-  const deadline = options.timeoutMs ?? easBuildLookupTimeoutMs(easCli);
-  const outcome = await withDeadlineAsync(
-    lookUpPlatformAsync(projectRoot, platform, deadline, easCli, options.fingerprintCache, asked),
-    deadline
-  );
-  if (!outcome) {
+  // A build is made for one platform, so EAS is asked about the hash of that platform. Outside the
+  // time limit, which is for EAS: a slow machine would spend it here and answer `unknown` each time.
+  const fingerprint = await generateFingerprintAsync(projectRoot, {
+    platform,
+    cache: options.fingerprintCache,
+  });
+  if (!fingerprint.hash) {
     return unknown(
       platform,
       null,
-      `the lookup did not finish within ${deadline}ms${runnerDownloadNote(easCli)}`
+      fingerprint.error ?? `the ${platform} fingerprint could not be computed`
     );
   }
+
+  asked.eas = true;
+  const outcome = await lookUpCachedBuildAsync(easCli, projectRoot, platform, fingerprint.hash, {
+    timeoutMs: options.timeoutMs ?? easBuildLookupTimeoutMs(easCli),
+  });
+  if (outcome.state === 'unknown') {
+    return unknown(platform, fingerprint.hash, outcome.reason);
+  }
   const checkedAt = new Date().toISOString();
-  if (outcome.build) {
-    writeEasBuildsEntry(projectRoot, platform, {
-      projectHash: options.projectHash,
-      fingerprintHash: outcome.fingerprintHash,
-      build: outcome.build,
-      checkedAt,
-    });
-    return found(platform, outcome.fingerprintHash, outcome.build, 'eas', checkedAt);
-  }
-  if (outcome.reason) {
-    return unknown(platform, outcome.fingerprintHash, outcome.reason);
-  }
+  const build = outcome.state === 'found' ? outcome.build : null;
   writeEasBuildsEntry(projectRoot, platform, {
     projectHash: options.projectHash,
-    fingerprintHash: outcome.fingerprintHash,
-    build: null,
+    fingerprintHash: fingerprint.hash,
+    build,
     checkedAt,
   });
-  return none(platform, outcome.fingerprintHash, 'eas', checkedAt, null);
+  return build
+    ? found(platform, fingerprint.hash, build, 'eas', checkedAt)
+    : none(platform, fingerprint.hash, 'eas', checkedAt, null);
 }
 
 /** Names the same `eas init` forms as `assertEasProjectConfiguredAsync`. */
@@ -277,52 +277,6 @@ function unlinkedReason(
 ): string {
   const config = easProject.source ?? 'its app config';
   return `this project is not linked to an EAS project — ${config} names no extra.eas.projectId, so EAS was not asked; link it once with "${easCommandPrefix(projectRoot)} init --account <account-name> --non-interactive" (or --id <project-id> for one that exists)`;
-}
-
-/** One platform's network answer: the hash that was asked about, and what came back. */
-interface LookupOutcome {
-  fingerprintHash: string | null;
-  build: CachedBuild | null;
-  /** Set when nothing was established. A `none` has neither a build nor a reason. */
-  reason: string | null;
-}
-
-/**
- * Hash this one platform, then ask EAS about that hash.
- *
- * Two subprocesses, in this order because the second needs the first's answer. The fingerprint run
- * is the one `status` does not otherwise make: its probe hashes both platforms together, and an
- * EAS build carries a per-platform hash, so the project hash cannot be handed to the lookup.
- */
-async function lookUpPlatformAsync(
-  projectRoot: string,
-  platform: NativePlatform,
-  timeoutMs: number,
-  easCli: EasCli | null,
-  fingerprintCache: boolean | undefined,
-  asked: { eas: boolean }
-): Promise<LookupOutcome> {
-  const fingerprint = await generateFingerprintAsync(projectRoot, {
-    platform,
-    cache: fingerprintCache,
-  });
-  if (!fingerprint.hash) {
-    return {
-      fingerprintHash: null,
-      build: null,
-      reason: fingerprint.error ?? `the ${platform} fingerprint could not be computed`,
-    };
-  }
-
-  asked.eas = true;
-  const outcome = await lookUpCachedBuildAsync(easCli, projectRoot, platform, fingerprint.hash, {
-    timeoutMs,
-  });
-  return {
-    fingerprintHash: fingerprint.hash,
-    build: outcome.state === 'found' ? outcome.build : null,
-    reason: outcome.state === 'unknown' ? outcome.reason : null,
-  };
 }
 
 function found(
@@ -524,22 +478,6 @@ export function writeEasBuildsEntry(
     fs.writeFileSync(getRecordPath(projectRoot), JSON.stringify(record, null, 2) + '\n');
   } catch {
     // A cache that could not be written is a lookup next time, which is the state this started in.
-  }
-}
-
-/** Await a promise, resolving to null when it takes longer than `timeoutMs`. */
-async function withDeadlineAsync<T>(work: Promise<T>, timeoutMs: number): Promise<T | null> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), timeoutMs);
-    timer.unref?.();
-  });
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
   }
 }
 
