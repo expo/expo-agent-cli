@@ -5,6 +5,7 @@ import fs from 'fs';
 import {
   buildEndedError,
   detachFailureError,
+  handoffError,
   isOwnBundlerAnsweringAsync,
   lostDevServerError,
   needsOpenPlatformGrace,
@@ -18,6 +19,7 @@ import {
   waitFailureAsync,
   waitForChildVerdictAsync,
   watchOpenPlatformGraceAsync,
+  type ChildExit,
 } from './detachHealth';
 import { followsBuild, waitForDetachedStartupAsync } from './detachLockWait';
 import {
@@ -40,6 +42,7 @@ import { describeVersionMismatches, versionMismatchesSync } from '../project/ver
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import { SHARED_BUILD_TIMEOUT_CODE, SHARED_BUILD_WAIT_LINE } from '../localBuilds/lock';
 import * as Log from '../log';
+import { foregroundDevCommand } from '../plan/rerun';
 import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
 import { detachedEventLogEnv } from '../utils/eventLogEnv';
@@ -50,6 +53,7 @@ import {
   childOpensPlatform,
   parseDetachedChildPid,
   parseDetachedChildVerdict,
+  type DetachedChildVerdict,
   VERDICT_LOG_LINES,
   WAITS_BESIDE_PLANNING_RUN,
 } from './childVerdict';
@@ -60,6 +64,7 @@ import {
 } from './detachEasProgress';
 import { CALLER_ARGV_ENV } from './deviceOption';
 import { event } from './events';
+import { withoutDetachArgs } from './forwardedArgs';
 import {
   detachedLogPath,
   openDetachedLogSync,
@@ -96,11 +101,7 @@ export function buildDetachSpawn(
   binPath: string,
   argv: string[]
 ): { command: string; args: string[] } {
-  const dropped = new Set(['--detach', '--wait-ready', '--json']);
-  return {
-    command: process.execPath,
-    args: [binPath, 'dev', ...argv.filter((arg) => !dropped.has(arg))],
-  };
+  return { command: process.execPath, args: [binPath, 'dev', ...withoutDetachArgs(argv)] };
 }
 
 export interface DevDetachOptions {
@@ -150,7 +151,6 @@ interface DetachContext {
   onSpawn: ((pid: number) => void) | null;
 }
 
-type ChildExit = { code: number | null; signal: NodeJS.Signals | null };
 type DetachedChild = ReturnType<typeof spawnDetachedChild>;
 
 /**
@@ -480,6 +480,7 @@ function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: Detach
   child.unref();
 
   let state: { status: 'running' } | { status: 'exited'; exit: ChildExit } = { status: 'running' };
+  let logReported = false;
   const childGone = new AbortController();
   child.once('exit', (code, signal) => {
     state = { status: 'exited', exit: { code, signal } };
@@ -490,13 +491,20 @@ function spawnDetachedChild({ projectRoot, options, preserveEasRequest }: Detach
     childGone.abort();
   });
   return {
-    /**
-     * The child's own log: one path for its whole life, and the one log this run reads for it. A
-     * report names it only for a child that never named its run; then it stays for the reader.
-     */
+    /** The child's own log: one path for its whole life, and the one log this run reads for it. */
     logFile,
-    /** For a child that named its run: the project's log holds the file, so this name can go. */
-    releaseLog: () => releaseOwnLogSync(projectRoot, logFile),
+    /**
+     * The own log, for the report of a start that failed. It then stays for the reader: another run
+     * can take the project's log as soon as this child ends.
+     */
+    reportLog: () => {
+      logReported = true;
+      return logFile;
+    },
+    /** The project's log holds the file of a child that served, so its own name can go. */
+    releaseLog: () => {
+      if (!logReported) releaseOwnLogSync(projectRoot, logFile);
+    },
     /** For a child that stopped on another run: its log has no reader after its verdict. */
     discardLog: () => fs.rmSync(logFile, { force: true }),
     pid: child.pid ?? null,
@@ -567,10 +575,13 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
   if ('lock' in wait && wait.lock.pid !== child.pid) {
     return await followForeignLockAsync(context, child, wait.lock);
   }
-  if (!('lock' in wait)) throw await neverServedErrorAsync(context, child, null);
-  // The child named its run, and its run made the project's log its own before that. So the
-  // reports from here name the project's log, and the own log's second name goes at the end.
   try {
+    if (wait.kind === 'unobserved' || wait.kind === 'build-ended') {
+      const verdict = child.exit
+        ? await waitForChildVerdictAsync(child.logFile)
+        : readChildVerdictSync(child.logFile);
+      throw neverServedError(context, child, verdict, 'lock' in wait ? wait.lock : null);
+    }
     return await reportNamedChildAsync(context, child, wait, easPlatform, keptSessionId);
   } finally {
     child.releaseLog();
@@ -588,9 +599,7 @@ async function reportNamedChildAsync(
   const { projectRoot, options, startedAt, print } = context;
   const { hasExited } = child;
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, false);
-  // A run that ended in its build holds no lock any more, and its log says why.
   if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, detachedLogPath(projectRoot));
-  if (wait.kind !== 'serving') throw await neverServedErrorAsync(context, child, wait.lock);
 
   let lock = wait.lock;
   const childPid = lock.pid;
@@ -656,53 +665,52 @@ async function reportNamedChildAsync(
 }
 
 /**
- * The failure of a spawned child that never served: its own refusal or handoff, else how it ended.
- * `building` is the last lock that said so, or null for a child that published no lock.
+ * The failure of a spawned child whose bundler never answered this command: its own refusal or
+ * handoff, else how it ended. The lock is read at intervals, so a start that fails can end before
+ * or after a read. Both give this error. `lock` is the last one read: it only adds that the child
+ * ended in its build.
+ *
+ * @ref llp/0021-honest-reports.rfc.md §The rules
  */
-async function neverServedErrorAsync(
+function neverServedError(
   context: DetachContext,
   child: DetachedChild,
-  building: DevServerLockInfo | null
-): Promise<CommandError> {
-  const { projectRoot, options, startedAt } = context;
-  const verdict = child.exit
-    ? await waitForChildVerdictAsync(child.logFile)
-    : readChildVerdictSync(child.logFile);
-  // A named build releases the private link when the parent returns.
-  const logFile =
-    building && logNamesRun(projectRoot, building.pid)
-      ? detachedLogPath(projectRoot)
-      : child.logFile;
+  verdict: DetachedChildVerdict | null,
+  lock: DevServerLockInfo | null
+): CommandError {
   const relayed =
-    relayedSharedBuildOutcome(verdict) ?? relayedSpawnRefusal(verdict, options.port, logFile);
+    relayedSharedBuildOutcome(verdict) ??
+    relayedSpawnRefusal(verdict, context.options.port, child.logFile);
   if (relayed) {
     // A port refusal can follow a serving attempt. Keep the subprocess output for diagnosis.
-    if (relayed.code !== 'PORT_IN_USE') child.discardLog();
+    if (relayed.code === 'PORT_IN_USE') child.reportLog();
+    else child.discardLog();
     return relayed;
   }
-  if (building == null) {
-    return notStartedError(
-      child.logFile,
-      child.exit,
-      child.pid,
-      Date.now() - startedAt,
-      options.platform
-    );
+  // Build output can hold a whole handoff block. So until the lock says `serving`, the child's own
+  // exit code must say that it handed off.
+  const handedOff = lock?.phase === 'serving' || child.exit?.code === EXIT_NEEDS_HUMAN;
+  if (verdict?.scenario != null && handedOff) {
+    return handoffError(verdict, verdict.scenario, child.reportLog());
   }
-  // @ref llp/0021-honest-reports.rfc.md §The rules
-  // The dev server can die before the lock says `serving`. The handoff still wins. Build output
-  // can hold a whole handoff block, so the child's own exit code must say that it handed off.
-  if (verdict?.scenario != null && child.exit?.code === EXIT_NEEDS_HUMAN) {
-    return detachFailureError('needs-human', {
-      lock: building,
-      logFile: detachedLogPath(projectRoot),
-      verdict,
-      childExit: child.exit,
-      platform: options.platform,
-      eas: detachEas(projectRoot, options),
-    });
-  }
-  return buildEndedError(building, child.exit?.code ?? verdict?.exitCode ?? null);
+  return lock?.phase === 'building'
+    ? buildEndedError(lock, child.exit?.code ?? verdict?.exitCode ?? null)
+    : childNotStartedError(context, child);
+}
+
+function childNotStartedError(
+  { projectRoot, options, startedAt }: DetachContext,
+  child: DetachedChild
+): CommandError {
+  return notStartedError({
+    logFile: child.reportLog(),
+    exited: child.exit != null || (child.pid != null && !isProcessAlive(child.pid)),
+    childExit: child.exit,
+    pid: child.pid,
+    waitedMs: Date.now() - startedAt,
+    foreground: foregroundDevCommand(options.platform, options.callerArgv),
+    eas: detachEas(projectRoot, options),
+  });
 }
 
 /**
@@ -718,15 +726,7 @@ async function followForeignLockAsync(
   const verdict = await waitForChildVerdictAsync(child.logFile, startedAt);
   const refusal = relayedSpawnRefusal(verdict, options.port, child.logFile);
   // Exit 20 also covers failures such as PORT_IN_USE. Only the child's code identifies a lock refusal.
-  if (refusal == null) {
-    throw notStartedError(
-      child.logFile,
-      child.exit,
-      child.pid,
-      Date.now() - startedAt,
-      options.platform
-    );
-  }
+  if (refusal == null) throw childNotStartedError(context, child);
   if (refusal.code !== 'DEV_SERVER_RUNNING') throw refusal;
   child.discardLog();
   if (!followsRunning(context.onRunning, options, lock)) {
@@ -824,22 +824,12 @@ async function checkSpawnedReadinessAsync(
   lock = checked.lock;
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
   // Metro exited and the child still binds its session: there is no dev server to call not ready.
-  const logFile = detachedLogPath(projectRoot);
-  if (lock.phase === 'finishing') throw lostDevServerError(lock, logFile);
+  if (lock.phase === 'finishing') throw lostDevServerError(lock, detachedLogPath(projectRoot));
   const { result } = checked;
   if (!result.ready || result.projectRootMatched === false) {
     // Prefer the child's failure to the readiness timeout.
     const stopped = await waitFailureAsync(child.logFile, childIsGone());
-    if (stopped) {
-      throw detachFailureError(stopped.failure, {
-        lock,
-        logFile,
-        verdict: stopped.verdict,
-        childExit: child.exit,
-        platform: options.platform,
-        eas: detachEas(projectRoot, options),
-      });
-    }
+    if (stopped) throw neverServedError(context, child, stopped.verdict, lock);
     throw notReadyInTimeError(projectRoot, options, lock, result);
   }
   return { status: 'ready', lock, projectRootMatched: result.projectRootMatched };
@@ -891,6 +881,8 @@ async function checkSpawnedHealthAsync(
       verdict = await waitForChildVerdictAsync(child.logFile);
       failure = verdict?.scenario != null ? 'needs-human' : 'child-exited';
     }
+    // Only an answer to this run proves that a dev server was up.
+    if (ready !== true) throw neverServedError(context, child, verdict, lock);
     throw detachFailureError(failure, {
       lock,
       logFile: detachedLogPath(projectRoot),
