@@ -2,7 +2,6 @@
 // What the run's lock says after each event. Pure: the writer (`RunLock`) does the socket work.
 
 import type { ResolvedDevServerPort } from './port';
-import type { DevServerLockInfo } from './types';
 
 /** The run's EAS open: not started, running, or returned (bound or failed). */
 export type EasOpen = 'none' | 'running' | 'returned';
@@ -12,7 +11,6 @@ export interface LockPort {
   port: number;
   source: ResolvedDevServerPort['source'];
   since: number;
-  easPlatform: DevServerLockInfo['easPlatform'];
 }
 
 /** A state in which the lock names the run's dev server. */

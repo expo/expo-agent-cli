@@ -304,7 +304,6 @@ describe(devAsync, () => {
           agentSkills: true,
           output: 'inherit',
           signal: expect.any(AbortSignal),
-          easPlatform: null,
           lock: expect.any(RunLock),
           phase: 'serving',
           onDevServer: expect.any(Function),
@@ -756,7 +755,7 @@ describe('EAS session lifecycle of the dev-server step', () => {
   it.each([
     ['ends the session with a foreground run', null, false],
     ['keeps the session in a detached child', '1', true],
-  ])(`%s, and names the platform on the lock`, async (_case, detached, keepSession) => {
+  ])(`%s`, async (_case, detached, keepSession) => {
     if (detached) vi.stubEnv('__EXPO_AGENT_CLI_DETACHED', detached);
 
     await devAsync(projectRoot, resolveDevOptions(['--ios', '--eas']));
@@ -765,8 +764,6 @@ describe('EAS session lifecycle of the dev-server step', () => {
       projectRoot,
       expect.objectContaining({ platform: 'ios', keepSession })
     );
-    const [, , opts] = vi.mocked(runDevServerAsync).mock.calls[0]!;
-    expect(opts!.easPlatform).toBe('ios');
   });
 
   it.each(['ios', 'android'] as const)(

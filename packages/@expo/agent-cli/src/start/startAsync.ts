@@ -1,7 +1,6 @@
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import { publishDevServerPortAsync, withRunLockAsync, type RunLock } from '../devLock';
 import type { ResolvedDevServerPort } from '../devLock/port';
-import type { DevServerLockInfo } from '../devLock/types';
 import { dependsOnDevClientSync, reportFollowUps } from '../followups';
 import { findPortListenersAsync } from '../dev/portListener';
 import { probeBundlerAsync } from '../runtime/bundlerStatus';
@@ -86,7 +85,6 @@ export async function runDevServerAsync(
     agentSkills,
     output = 'inherit',
     onDevServer,
-    easPlatform = null,
     lock: runLock,
     phase,
     signal,
@@ -96,8 +94,6 @@ export async function runDevServerAsync(
     output?: SubprocessOutput;
     /** See `SubprocessOptions.logFile`. */
     logFile?: string;
-    /** The platform of the EAS session this run opens the app on, named on the lock. */
-    easPlatform?: DevServerLockInfo['easPlatform'];
     /**
      * The lock of the run this step belongs to. The step answers on it, or takes it, and leaves
      * the release to the run (llp/0004 §Dev-server lock).
@@ -177,7 +173,6 @@ export async function runDevServerAsync(
     since: startedAt,
     isRunning: () => running,
     phase,
-    easPlatform,
     lock: runLock,
     // With `lsof`, never a request: a request to Metro is not the record's to make. Only a sole
     // listener: beside another (`[::1]` and `127.0.0.1`), which one is this run's is unknown.

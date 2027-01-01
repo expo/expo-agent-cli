@@ -204,14 +204,13 @@ export async function takeRunLockForPlanAsync(
   lock: RunLock,
   projectRoot: string,
   plan: StartPlan,
-  easPlatform: DevServerLockInfo['easPlatform'],
   options: DevOptions
 ): Promise<void> {
   const port = plan.devServerPort?.port;
   const serving = plan.steps.findIndex(isDevServerStep);
   if (serving < 0) return lock.apply({ type: 'serves-nothing' });
   if (port != null && serving > 0) {
-    await takeRunLockAsync(lock, projectRoot, { port, easPlatform, phase: 'building' }, options);
+    await takeRunLockAsync(lock, projectRoot, { port, phase: 'building' }, options);
   }
 }
 

@@ -109,79 +109,63 @@ export async function executeDevPlanAsync(
   const output: SubprocessOutput = options.json ? 'capture' : isInteractive() ? 'inherit' : 'tee';
   let ran = plan;
   const server = new DevServerStepRunner(projectRoot, plan, options, acquired, output);
-  const outcome = await withRunAsync(
-    projectRoot,
-    plan,
-    options,
-    server.easPlatform,
-    lock,
-    async (steps) => {
-      const device = acquired?.device;
-      const key =
-        device && device.backend !== 'cloud' ? sharedBuildKey(state, plan, options) : null;
-      const shared = key
-        ? await steps.stepAsync((signal) =>
-            withLeaseExtendedAsync(projectRoot, () =>
-              openSharedBuildAsync(key, signal, (waiting) =>
-                lock.apply({
-                  type: 'shared-build-wait',
-                  waiting,
-                })
-              )
+  const outcome = await withRunAsync(projectRoot, plan, options, lock, async (steps) => {
+    const device = acquired?.device;
+    const key = device && device.backend !== 'cloud' ? sharedBuildKey(state, plan, options) : null;
+    const shared = key
+      ? await steps.stepAsync((signal) =>
+          withLeaseExtendedAsync(projectRoot, () =>
+            openSharedBuildAsync(key, signal, (waiting) =>
+              lock.apply({
+                type: 'shared-build-wait',
+                waiting,
+              })
             )
           )
-        : null;
-      let released = false;
-      const release = () => {
-        if (!shared || released) return;
-        released = true;
-        shared.release();
-        pruneSharedBuilds();
-      };
-      try {
-        if (key && device && device.backend !== 'cloud') {
-          ran = resolveLocalBuildPlan(plan, device.platform, shared?.artifact ?? null, device);
-          const artifact = shared?.artifact;
-          if (artifact) {
-            await steps.stepAsync(() =>
-              confirmSharedBuildFingerprintAsync(projectRoot, state.fingerprint.hash)
-            );
-            steps.assertNotInterrupted();
-            await announce(ran);
-            const cached = await runPlanStepsAsync(
-              projectRoot,
-              ran,
-              state,
-              options,
-              output,
-              server,
-              {
-                lock,
-                steps,
-                acquired,
-                releaseStoredBuild: release,
-              }
-            );
-            if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
-              return cached;
-            }
-            warnStoredInstallFailure(cached.failure);
-            ran = resolveLocalBuildPlan(plan, device.platform, null, device);
+        )
+      : null;
+    let released = false;
+    const release = () => {
+      if (!shared || released) return;
+      released = true;
+      shared.release();
+      pruneSharedBuilds();
+    };
+    try {
+      if (key && device && device.backend !== 'cloud') {
+        ran = resolveLocalBuildPlan(plan, device.platform, shared?.artifact ?? null, device);
+        const artifact = shared?.artifact;
+        if (artifact) {
+          await steps.stepAsync(() =>
+            confirmSharedBuildFingerprintAsync(projectRoot, state.fingerprint.hash)
+          );
+          steps.assertNotInterrupted();
+          await announce(ran);
+          const cached = await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
+            lock,
+            steps,
+            acquired,
+            releaseStoredBuild: release,
+          });
+          if (cached.status !== 'failed' || cached.failure.step.id !== 'install-stored-build') {
+            return cached;
           }
+          warnStoredInstallFailure(cached.failure);
+          ran = resolveLocalBuildPlan(plan, device.platform, null, device);
         }
-        await announce(ran);
-        const storeBuild = shared && key ? { key, release } : undefined;
-        return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
-          lock,
-          steps,
-          acquired,
-          storeBuild,
-        });
-      } finally {
-        release();
       }
+      await announce(ran);
+      const storeBuild = shared && key ? { key, release } : undefined;
+      return await runPlanStepsAsync(projectRoot, ran, state, options, output, server, {
+        lock,
+        steps,
+        acquired,
+        storeBuild,
+      });
+    } finally {
+      release();
     }
-  );
+  });
   if (outcome.status === 'failed') {
     const { failure } = outcome;
     throw planStepFailedError(failure, output, failure.exitCode, options);

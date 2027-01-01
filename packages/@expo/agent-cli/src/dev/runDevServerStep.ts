@@ -46,8 +46,6 @@ interface DevServerAttempt {
 
 /** A runner for one plan. Reuse it across serving attempts to keep one app-open attempt. */
 export class DevServerStepRunner {
-  /** The EAS device platform to publish on the run lock, when EAS opening is enabled. */
-  readonly easPlatform: NativePlatform | null;
   private readonly openPlatform: NativePlatform | null;
   private openAttempted = false;
 
@@ -61,7 +59,6 @@ export class DevServerStepRunner {
     // @ref llp/0026-dev-owns-the-open.rfc.md §The stub tier and devices
     this.openPlatform =
       options.deviceBackend === 'eas' ? requestedOpenPlatform(options) : localOpenPlatform(options);
-    this.easPlatform = this.openPlatform ? easOpenPlatform(options) : null;
   }
 
   /** Run one serving step and return the arguments used by its final attempt. */
@@ -120,15 +117,14 @@ export class DevServerStepRunner {
     const phase = buildsBeforeServing(step.argv[1]) ? ('building' as const) : ('serving' as const);
     const port = readPortArg(args);
     if (port != null) {
-      const planned = { port, phase, easPlatform: openPlatform ? this.easPlatform : null };
-      await takeRunLockAsync(lock, projectRoot, planned, options);
+      await takeRunLockAsync(lock, projectRoot, { port, phase }, options);
     }
     const spawnedAt = Date.now();
     // Session cleanup stays inside the active step so interruption waits for it.
     const result = await steps.stepAsync(async (signal) => {
       let attemptActive = true;
       const stillWanted = () => attemptActive && !steps.interrupted;
-      const easPlatform = openPlatform ? this.easPlatform : null;
+      const easPlatform = openPlatform ? easOpenPlatform(options) : null;
       const eas = easPlatform
         ? easRunLifecycle(projectRoot, {
             platform: easPlatform,
@@ -146,8 +142,6 @@ export class DevServerStepRunner {
         signal,
         lock,
         phase,
-        // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
-        easPlatform: eas?.platform ?? null,
         onDevServer: openPlatform
           ? ({ url }) => {
               if (this.openAttempted) return;

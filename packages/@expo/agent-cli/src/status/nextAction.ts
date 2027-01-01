@@ -188,8 +188,7 @@ export function chooseNextAction(facts: NextActionFacts): NextActionStatus {
     recoveryPlan
   );
   const noRun =
-    unservedRunNext(ownLock, devServer, devNext) ??
-    endedRunNext(devServer, cloud, platform, devNext);
+    unservedRunNext(facts, devNext) ?? endedRunNext(devServer, cloud, platform, devNext);
   if (noRun) return noRun;
   const ownServer = servingLock(ownLock);
   // A recorded EAS session is the device, and a restart would build for a local one.
@@ -352,14 +351,14 @@ function servingLock(lock: DevRunInfo | null): DevServerLockInfo | null {
  * outranks every device step: each of them runs `dev`, which this run's lock refuses.
  */
 function unservedRunNext(
-  lock: DevRunInfo | null,
-  devServer: DevServerStatus | null,
+  { ownLock, devServer }: NextActionFacts,
   devNext: NextActionStatus
 ): NextActionStatus | null {
-  const phase = lock && probedPhase(lock, devServer?.running !== false);
-  if (!lock || !phase || phase === 'serving') return null;
+  if (!ownLock) return null;
+  const phase = probedPhase(ownLock, devServer?.running !== false);
+  if (phase === 'serving') return null;
   const row = RUN_PHASE[phase];
-  return { ...devNext, command: row.command, why: `${row.state(lock)}. ${row.does}` };
+  return { ...devNext, command: row.command, why: `${row.state(ownLock)}. ${row.does}` };
 }
 
 /** The `dev` re-run that keeps the saved request's flags and the recovery port. */

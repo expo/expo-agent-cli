@@ -158,6 +158,7 @@ export class RunLock {
       pid: process.pid,
       startedAt: new Date(state.since).toISOString(),
       projectRoot: this.#projectRoot,
+      easPlatform: this.#intent.easPlatform ?? null,
       localOpenPlatform: this.#intent.localOpenPlatform ?? null,
       easOpenFinished: state.easOpen === 'returned',
       apps: this.#apps,
@@ -169,7 +170,6 @@ export class RunLock {
         phase: 'planning',
         port: null,
         url: null,
-        easPlatform: this.#intent.easPlatform ?? null,
         namedPort: this.#intent.namedPort ?? null,
         planningStep: this.#planningStep,
       };
@@ -179,7 +179,6 @@ export class RunLock {
       url: `http://127.0.0.1:${state.port}`,
       port: state.port,
       portReported: state.source === 'reported',
-      easPlatform: state.easPlatform,
       phase: state.phase,
       ...(state.phase === 'building' && state.sharedBuildWaiting
         ? { sharedBuildWaiting: true as const }

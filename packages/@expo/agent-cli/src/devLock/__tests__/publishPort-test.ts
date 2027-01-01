@@ -92,7 +92,7 @@ describe(publishDevServerPortAsync, () => {
       () => readDevServerLockAsync(projectRoot),
       (info) => info != null
     );
-    expect(answer).toMatchObject({ port: 8301, portReported: false, easPlatform: null });
+    expect(answer).toMatchObject({ port: 8301, portReported: false });
     expect(resolved).toEqual(['arg:8301, lock on 8301']);
 
     // Metro reports later, on another port: told again, and the lock follows.
@@ -146,7 +146,6 @@ describe(publishDevServerPortAsync, () => {
       since: Date.now(),
       isRunning: () => true,
       intervalMs: 10,
-      easPlatform: 'ios',
     });
 
     expect(
@@ -169,7 +168,6 @@ describe(publishDevServerPortAsync, () => {
     expect(await readDevServerLockAsync(projectRoot)).toMatchObject({
       port: 8309,
       portReported: true,
-      easPlatform: 'ios',
       easOpenFinished: true,
     });
   });
@@ -272,7 +270,6 @@ describe(publishDevServerPortAsync, () => {
       port: 8310,
       source: 'arg',
       since: 0,
-      easPlatform: null,
     });
     const since = Date.now();
     let running = true;

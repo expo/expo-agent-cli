@@ -23,7 +23,7 @@ const options = {
   detachTimeoutMs: 120_000,
 } as DevOptions;
 const win32 = process.platform === 'win32';
-const planned = { port: 8341, phase: 'building', easPlatform: null } as const;
+const planned = { port: 8341, phase: 'building' } as const;
 
 afterEach(() => cleanupTempProjects());
 
@@ -140,7 +140,7 @@ describe(takeRunLockAsync, () => {
     await startRunLockAsync(lock, projectRoot, options);
     const plan = { steps: [] } as unknown as StartPlan;
 
-    await takeRunLockForPlanAsync(lock, projectRoot, plan, null, options);
+    await takeRunLockForPlanAsync(lock, projectRoot, plan, options);
 
     const second = new RunLock(projectRoot);
     expect(await second.startPlanAsync()).toEqual({ status: 'settled' });

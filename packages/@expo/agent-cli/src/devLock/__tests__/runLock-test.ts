@@ -24,7 +24,6 @@ const published = {
   port: 8321,
   source: 'arg',
   since: Date.now(),
-  easPlatform: 'ios',
 } as const;
 
 const plan: StartPlan = {
@@ -98,6 +97,7 @@ describe('a run that plans', () => {
     await lock.publishAsync({ ...published, phase: 'building', port: 8323 });
     expect(await readDevServerLockAsync(projectRoot)).toMatchObject({
       phase: 'building',
+      easPlatform: 'android',
       port: 8323,
       pid: process.pid,
     });

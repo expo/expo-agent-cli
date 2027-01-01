@@ -17,7 +17,7 @@ describe(withRunAsync, () => {
   it(`ends the process at once on a signal between steps`, async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
-    await withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
+    await withRunAsync('/project', plan, options, new RunLock('/project'), async (steps) => {
       await steps.stepAsync(async () => {});
       process.emit('SIGTERM', 'SIGTERM');
     });
@@ -29,7 +29,7 @@ describe(withRunAsync, () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
     await expect(
-      withRunAsync('/project', plan, options, null, new RunLock('/project'), async (steps) => {
+      withRunAsync('/project', plan, options, new RunLock('/project'), async (steps) => {
         await steps.stepAsync(async () => {
           process.emit('SIGINT', 'SIGINT');
         });
@@ -41,7 +41,7 @@ describe(withRunAsync, () => {
 
   it(`aborts the step's signal with DEV_INTERRUPTED before its child exists`, async () => {
     await expect(
-      withRunAsync('/project', plan, options, null, new RunLock('/project'), (steps) =>
+      withRunAsync('/project', plan, options, new RunLock('/project'), (steps) =>
         steps.stepAsync(async (signal) => {
           process.emit('SIGTERM', 'SIGTERM');
           signal.throwIfAborted();

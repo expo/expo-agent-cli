@@ -12,13 +12,10 @@ import {
 } from './port';
 import type { PublishOutcome, RunLock } from './runLock';
 import { namesServer } from './runState';
-import type { DevServerLockInfo } from './types';
 
 export type PublishDevServerPortOptions = ResolveDevServerPortOptions & {
   /** The run's lock. The step publishes on it and leaves the release to the run. */
   lock: RunLock;
-  /** {@link DevServerLockInfo.easPlatform}; null when omitted. */
-  easPlatform?: DevServerLockInfo['easPlatform'];
   /** What the lock answers at the spawn: `building` for a step that compiles before it serves. */
   phase: 'building' | 'serving';
   /** The pid listening on a port, for the run record (`./runRecord`); no record without it. */
@@ -69,7 +66,6 @@ export async function publishDevServerPortAsync(
       port: resolved.port,
       source: resolved.source,
       since: options.since,
-      easPlatform: options.easPlatform ?? null,
     });
   };
 
@@ -126,7 +122,7 @@ async function noteServerPidAsync(
 export async function publishPlannedPortAsync(
   lock: RunLock,
   projectRoot: string,
-  planned: Pick<DevServerLockInfo, 'port' | 'easPlatform'> & { phase: 'building' | 'serving' }
+  planned: { port: number; phase: 'building' | 'serving' }
 ): Promise<PublishOutcome> {
   if (await servesAnotherProjectAsync(projectRoot, planned.port)) return { status: 'settled' };
   return await lock.publishAsync({

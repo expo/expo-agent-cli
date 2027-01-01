@@ -2,7 +2,7 @@
 
 import os from 'node:os';
 
-import type { DevServerLockInfo, RunLock } from '../devLock';
+import type { RunLock } from '../devLock';
 import type { StartPlan } from '../project/types';
 import { CommandError } from '../utils/errors';
 import type { DevOptions } from './resolveOptions';
@@ -31,11 +31,10 @@ export async function withRunAsync<T>(
   projectRoot: string,
   plan: StartPlan,
   options: DevOptions,
-  easPlatform: DevServerLockInfo['easPlatform'],
   lock: RunLock,
   run: (steps: RunSteps) => Promise<T>
 ): Promise<T> {
-  await takeRunLockForPlanAsync(lock, projectRoot, plan, easPlatform, options);
+  await takeRunLockForPlanAsync(lock, projectRoot, plan, options);
   return await withSignalsAsync(run);
 }
 

@@ -9,9 +9,9 @@ import {
 } from '../runState';
 
 /** Where a held state points before the event. */
-const HELD_AT: LockPort = { port: 8081, source: 'arg', since: 1, easPlatform: null };
+const HELD_AT: LockPort = { port: 8081, source: 'arg', since: 1 };
 /** Where a `published` points. */
-const PUBLISHED_AT: LockPort = { port: 9000, source: 'default', since: 2, easPlatform: 'ios' };
+const PUBLISHED_AT: LockPort = { port: 9000, source: 'default', since: 2 };
 
 /** A state as a cell names it: phase and EAS open, or `released`. */
 type Cell =
