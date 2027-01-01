@@ -11,9 +11,11 @@ import {
   printSkillsForAgentAsync,
 } from '../skills/skillsAsync';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
+import { isInteractive } from '../utils/interactive';
 import { diagnoseCheckedPackagesAsync, type InstallCheckReport } from './checkReport';
 import { runBareInstallAsync } from './bareInstall';
 import { reportInstallImpactAsync } from './impactReport';
+import { readNpmStateSync, undoUninstalledEntriesSync } from './npmManifest';
 import type { InstallPlan } from './resolveOptions';
 import type { InstallReport } from './types';
 
@@ -41,6 +43,12 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   if (missing.length && plan.expoArgs.length > 0) {
     throw dependenciesNotInstalledError(missing, 'nothing was installed or checked');
   }
+  // `--check` installs a named version of `expo`, and what a person accepts in its prompt.
+  const installs =
+    !plan.check ||
+    plan.packages.some((spec) => spec.startsWith('expo@')) ||
+    (!plan.json && isInteractive());
+  const before = installs && !missing.length ? readNpmStateSync(projectRoot, plan.expoArgs) : null;
   const { exitCode, method, checkPayload, checkOutput } = missing.length
     ? {
         ...(await runBareInstallAsync(projectRoot, plan.json)),
@@ -48,10 +56,20 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
         checkOutput: null,
       }
     : await runInstallAsync(projectRoot, plan);
-  if (exitCode !== 0) {
-    // Nothing was installed, so there is nothing to classify and nothing to link — but a caller
+  // @ref llp/0010-agent-conventions.rfc.md §A failed install leaves package.json as it was
+  const undone = before
+    ? undoUninstalledEntriesSync(projectRoot, before, { ...plan, exitCode })
+    : [];
+  if (undone.length) {
+    Log.error(
+      `npm did not install ${undone.map(({ name, range }) => `${name}@${range}`).join(', ')}, so this command undid those changes to package.json.`
+    );
+  }
+  if (exitCode !== 0 || undone.length) {
+    // The install did not finish, so there is nothing to classify and nothing to link — but a caller
     // that asked for JSON still gets one object, the way a successful run does.
     await reportAsync(projectRoot, plan, {
+      ok: false,
       exitCode,
       method,
       impact: [],
@@ -83,7 +101,14 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     await refreshDocsAfterInstallAsync(projectRoot);
   }
 
-  await reportAsync(projectRoot, plan, { exitCode, method, impact, checkPayload, checkOutput });
+  await reportAsync(projectRoot, plan, {
+    ok: true,
+    exitCode,
+    method,
+    impact,
+    checkPayload,
+    checkOutput,
+  });
   return exitCode;
 }
 
@@ -174,12 +199,15 @@ async function reportAsync(
   projectRoot: string,
   plan: InstallPlan,
   {
+    ok,
     exitCode,
     method,
     impact,
     checkPayload,
     checkOutput,
   }: {
+    /** The run finished, and did what the plan says. */
+    ok: boolean;
     exitCode: number;
     method: InstallReport['method'];
     impact: InstallImpactReport[];
@@ -191,12 +219,11 @@ async function reportAsync(
   // dependency graph for an answer nobody prints is work an install does not owe anyone.
   const wanted = followUpsEnabled(plan.followups);
   const skillPackages =
-    plan.agentSkills && exitCode === 0 && (plan.json || (wanted && impact.length > 0))
+    plan.agentSkills && ok && (plan.json || (wanted && impact.length > 0))
       ? await listSkillPackagesAsync(projectRoot, plan.packages)
       : [];
 
-  const server =
-    wanted && exitCode === 0 && !plan.check ? await readDevServerLockAsync(projectRoot) : null;
+  const server = wanted && ok && !plan.check ? await readDevServerLockAsync(projectRoot) : null;
   const followups: FollowUp[] = wanted
     ? buildInstallFollowUps({
         reports: impact,
@@ -209,10 +236,10 @@ async function reportAsync(
   // clarify, and the Expo CLI's report already says what a failing version check found.
   const check: InstallCheckReport | null = plan.check
     ? {
-        ok: exitCode === 0,
+        ok,
         report: checkPayload,
         output: checkOutput,
-        notes: exitCode === 0 ? [] : await diagnoseCheckedPackagesAsync(projectRoot, plan.packages),
+        notes: ok ? [] : await diagnoseCheckedPackagesAsync(projectRoot, plan.packages),
       }
     : null;
 
@@ -220,7 +247,7 @@ async function reportAsync(
     const report: InstallReport = {
       projectRoot,
       packages: plan.packages,
-      installed: exitCode === 0 && !plan.check,
+      installed: ok && !plan.check,
       exitCode,
       method,
       impact,
