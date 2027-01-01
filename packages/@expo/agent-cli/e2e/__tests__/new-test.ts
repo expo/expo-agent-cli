@@ -45,7 +45,8 @@ const STUB_LOG_NAME = 'stub-create-expo-invocations.jsonl';
  *
  * Environment variables the tests steer it with:
  * - STUB_CREATE_EXPO_EXIT_CODE: exit code to return (default 0), to test exit code forwarding
- * - STUB_CREATE_EXPO_GIT: `1` to also create a `.git` directory, like the real one does
+ * - STUB_CREATE_EXPO_GIT: `1` to also make a repository with an initial commit when the project has
+ *   none, like the real one does
  * - STUB_CREATE_EXPO_NO_APP_JSON: `1` to scaffold a project whose config is `app.config.js`
  * - STUB_CREATE_EXPO_INSTALL_FAILS: `1` to fail the install the way create-expo does: print npm's
  *   `ERESOLVE`, leave no `node_modules`, and still exit 0
@@ -94,9 +95,11 @@ if (process.env.STUB_CREATE_EXPO_NO_APP_JSON === '1') {
     JSON.stringify({ expo: { name, slug: name } }, null, 2)
   );
 }
-if (process.env.STUB_CREATE_EXPO_GIT === '1') {
-  fs.mkdirSync(path.join(projectRoot, '.git'), { recursive: true });
-  fs.writeFileSync(path.join(projectRoot, '.git', 'HEAD'), 'ref: refs/heads/main\\n');
+if (process.env.STUB_CREATE_EXPO_GIT === '1' && !fs.existsSync(path.join(projectRoot, '.git'))) {
+  // Like the real one, it does not stop when git fails.
+  for (const gitArgs of [['init'], ['add', '-A'], ['commit', '-m', 'Initial commit']]) {
+    require('node:child_process').spawnSync('git', gitArgs, { cwd: projectRoot, stdio: 'ignore' });
+  }
 }
 
 // The closing output of the real tool, in its real shape: a spinner whose frames are separated by
@@ -117,6 +120,14 @@ process.stdout.write('- npm run ios\\n');
 process.stdout.write('- npm run web\\n');
 process.stdout.write('⚠️  Before running your app, make sure you have modules installed:\\n');
 `;
+
+/** An identity for the commits of the stub `create-expo`, for a machine with none. */
+const GIT_IDENTITY = {
+  GIT_AUTHOR_NAME: 'e2e',
+  GIT_AUTHOR_EMAIL: 'e2e@example.com',
+  GIT_COMMITTER_NAME: 'e2e',
+  GIT_COMMITTER_EMAIL: 'e2e@example.com',
+};
 
 /**
  * A fresh working directory with the stub `create-expo` on the `PATH` of every `@expo/agent-cli` run.
@@ -404,11 +415,41 @@ fs.writeFileSync(path.join(root, 'node_modules/.package-lock.json'), '{}');
     const workDir = await setupWorkDirAsync();
 
     const result = await executeAgentCliAsync(workDir, ['new', 'my-app'], {
-      env: { STUB_CREATE_EXPO_GIT: '1' },
+      env: { STUB_CREATE_EXPO_GIT: '1', ...GIT_IDENTITY },
     });
 
     expect(result.stdout).toContain('initialized by create-expo');
   });
+
+  it.each([
+    { before: 'no directory', gitInitialized: false },
+    { before: 'an empty directory', gitInitialized: false },
+    { before: 'a repository', gitInitialized: true },
+  ])(
+    'should leave no repository of create-expo with --no-git in $before',
+    async ({ before, gitInitialized }) => {
+      const workDir = await setupWorkDirAsync();
+      const projectRoot = path.join(workDir, 'my-app');
+      const history = path.join(projectRoot, '.git', 'refs', 'heads', 'mine');
+      if (before === 'an empty directory') fs.mkdirSync(projectRoot);
+      if (before === 'a repository') fs.mkdirSync(history, { recursive: true });
+      const trace = path.join(workDir, 'git-trace.log');
+
+      const result = await executeAgentCliAsync(workDir, ['new', 'my-app', '--no-git', '--json'], {
+        env: { STUB_CREATE_EXPO_GIT: '1', GIT_TRACE: trace, ...GIT_IDENTITY },
+      });
+
+      if (!gitInitialized) {
+        // A commit starts this in the background, and it writes into `.git` during the removal.
+        expect(fs.readFileSync(trace, 'utf8')).toContain('Initial commit');
+        expect(fs.readFileSync(trace, 'utf8')).not.toMatch(/maintenance run|gc --auto/);
+      }
+      expect(JSON.parse(result.stdout)).toMatchObject({ created: true, gitInitialized });
+      expect(fs.existsSync(path.join(projectRoot, 'package.json'))).toBe(true);
+      expect(fs.existsSync(path.join(projectRoot, '.git'))).toBe(gitInitialized);
+      expect(fs.existsSync(history)).toBe(gitInitialized);
+    }
+  );
 
   it(`should initialize a repository when the scaffolder left none`, async () => {
     const workDir = await setupWorkDirAsync();

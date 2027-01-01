@@ -45,6 +45,8 @@ The diagnosis is the EAS CLI's own `EAS project not configured` sentence. That s
 
 `--template` (`-t`) and `--example` (`-e`) forward their values unchanged to `create-expo`. Both require an explicit, non-empty value to preserve headless creation, and cannot be combined. Template and example availability is resolved by the scaffolder. [observed, 2026-09-16]
 
+`--no-git` leaves no repository that `create-expo` made, and never removes a repository that was in the directory before the command, whether or not the directory existed. Enforced by e2e `new-test.ts`.
+
 After successful scaffolding, `new` writes the same project-root `AGENTS.md` instructions as `agents:setup`, including migration of all wrapped and registered passthrough Expo command examples and `expo-doctor`, as described in [[0006-agent-native-cli-surface]] §Shared instruction files. This also runs with `--no-install`, where unavailable installed-package facts remain unknown. It does not run agent installers or interactive setup. [confirmed, Kudo, 2026-09-08; expanded command migration, 2026-09-09]
 
 The JSON report adds `agentsMd` (created/updated/skipped, or null) and `errors`. An instruction failure preserves `created: true` and the scaffold, reports the error, and exits 20. A failed scaffold does not write instructions and retains the scaffolder's exit code. [observed]

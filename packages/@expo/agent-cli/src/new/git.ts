@@ -23,19 +23,22 @@ export interface GitState {
  * `create-expo`, a project created inside another repository (a nested repository is almost never
  * what was meant), and a machine with no git at all.
  *
- * @param createdProjectDirectory whether *this command* created the project directory. It is what
+ * @param hadRepository whether the directory had a `.git` before `create-expo` ran. It is what
  * makes `--no-git` safe: see {@link removeCreateExpoRepositoryAsync}.
  */
 export async function resolveGitStateAsync(
   projectRoot: string,
-  { git, createdProjectDirectory }: { git: boolean; createdProjectDirectory: boolean }
+  { git, hadRepository }: { git: boolean; hadRepository: boolean }
 ): Promise<GitState> {
   if (!git) {
-    return await removeCreateExpoRepositoryAsync(projectRoot, createdProjectDirectory);
+    return await removeCreateExpoRepositoryAsync(projectRoot, hadRepository);
   }
 
   if (directoryExistsSync(path.join(projectRoot, '.git'))) {
-    return { initialized: true, detail: 'initialized by create-expo' };
+    return {
+      initialized: true,
+      detail: hadRepository ? 'left alone (it was here already)' : 'initialized by create-expo',
+    };
   }
 
   const inside = await spawnCaptureAsync('git', ['rev-parse', '--is-inside-work-tree'], {
@@ -58,6 +61,19 @@ export async function resolveGitStateAsync(
 }
 
 /**
+ * The environment for a `create-expo` whose repository `--no-git` removes. After a commit, git starts
+ * its maintenance in the background, and the removal fails while that still writes into `.git`.
+ */
+export function withoutGitMaintenance(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const index = Number(env.GIT_CONFIG_COUNT) || 0;
+  return {
+    GIT_CONFIG_COUNT: String(index + 1),
+    [`GIT_CONFIG_KEY_${index}`]: 'maintenance.auto',
+    [`GIT_CONFIG_VALUE_${index}`]: 'false',
+  };
+}
+
+/**
  * Undo the `git init` `create-expo` does on its own, for a caller who passed `--no-git`.
  *
  * @ref llp/0010-agent-conventions.rfc.md §Upstream asks — `create-expo` has **no flag to skip it**
@@ -67,23 +83,21 @@ export async function resolveGitStateAsync(
  * is what this did before [F110, observed live 2026-08-28] — is a false statement in a documented
  * `--json` field.
  *
- * **The guard is "did this command create the directory", not "is there a repository".** `new` into
- * a directory that already existed can mean a repository that already existed, with somebody's
- * history in it, and no scaffolding flag may delete that. A directory this command did not create
- * keeps whatever it had, and the state reports it truthfully instead.
+ * A repository that was there before `create-expo` ran can hold somebody's history, and no
+ * scaffolding flag may delete that. It stays, and the state reports it.
  *
  * Only `.git` is removed. A removal that fails is reported as the repository it left behind, for
  * the same reason: the report has to describe the directory, not the intention.
  */
 async function removeCreateExpoRepositoryAsync(
   projectRoot: string,
-  createdProjectDirectory: boolean
+  hadRepository: boolean
 ): Promise<GitState> {
   const repository = path.join(projectRoot, '.git');
   if (!directoryExistsSync(repository)) {
     return { initialized: false, detail: 'skipped (--no-git)' };
   }
-  if (!createdProjectDirectory) {
+  if (hadRepository) {
     return {
       initialized: true,
       detail:
