@@ -14,19 +14,24 @@
 // down (`auth`, `device`, the bundler's readiness). A class this command did not establish has no
 // business being printed beside ones it did.
 
+import { isDeepStrictEqual } from 'node:util';
+
 import type { LastBuildFingerprint } from '../plan/lastBuild';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_NAME } from '../programName';
 import type { FingerprintSource } from '../project/fingerprint';
 import { diffFingerprintSourcesLocally } from '../project/localDiff';
-import { classifyFingerprintDiff, sourceNeedsPrebuild } from './classify';
+import { classifyFingerprintDiff, sourceNeedsPrebuild, sourcesOfPlatform } from './classify';
 import type { ChangedFiles, ChangedSource, ImpactClass } from './types';
 
 /** What a change costs, as far as the data already in hand can establish it. */
 export interface RecordedImpact {
   /** Null when nothing was established. Never the conservative guess a gate has to make. */
   class: ImpactClass | null;
-  /** Whether the native fingerprint moved. Null when it could not be decided. */
+  /**
+   * Whether the native surface of this platform moved. Null when it could not be decided. The hash
+   * is over both platforms, so it can move while this is false.
+   */
   fingerprintChanged: boolean | null;
   /** One sentence: the strongest finding, or why nothing could be decided. */
   reason: string;
@@ -146,22 +151,27 @@ function classifyUncachedAgainstRecordedBuild(
     );
   }
 
-  const fingerprintChanged = recorded.hash !== head.hash;
+  const hashMoved = recorded.hash !== head.hash;
 
   if (!recorded.sources) {
     return undecided(
-      fingerprintChanged,
+      hashMoved,
       `the recorded ${platform} build stored only a hash, so this can say whether the native surface moved and not what moved — the next build recorded by this CLI stores the whole fingerprint`
     );
   }
   if (!head.sources) {
     return undecided(
-      fingerprintChanged,
+      hashMoved,
       `the fingerprint CLI returned a hash with no sources, so this can say whether the native surface moved and not what moved`
     );
   }
 
-  const items = diffFingerprintSourcesLocally(recorded.sources, head.sources);
+  const before = sourcesOfPlatform(recorded.sources, platform);
+  const after = sourcesOfPlatform(head.sources, platform);
+  // A hash that moved while no source of either platform did has no explanation, so it counts here.
+  const fingerprintChanged =
+    hashMoved && (!sameSources(before, after) || sameSources(recorded.sources, head.sources));
+  const items = diffFingerprintSourcesLocally(before, after);
   const classified = classifyFingerprintDiff(items);
   return {
     // An empty diff is `js-only` and that is decided, not a fallback: the native surface was
@@ -175,6 +185,16 @@ function classifyUncachedAgainstRecordedBuild(
     changedSources: classified.changedSources,
     needsPrebuild: decideNeedsPrebuild(fingerprintChanged, classified.changedSources),
   };
+}
+
+/** From the whole lists, not from the diff: the diff leaves out a source that repeats an identity. */
+function sameSources(before: FingerprintSource[], after: FingerprintSource[]): boolean {
+  const hashed = (sources: FingerprintSource[]) =>
+    sources
+      .filter(({ hash }) => hash !== null)
+      .map((source) => JSON.stringify({ ...source, reasons: undefined }))
+      .sort();
+  return isDeepStrictEqual(hashed(before), hashed(after));
 }
 
 /**

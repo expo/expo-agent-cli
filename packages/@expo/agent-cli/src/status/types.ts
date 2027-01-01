@@ -524,10 +524,17 @@ export interface InstalledPlatformStatus {
   reason: string;
   /** What the reader saw, and what to do next. */
   recommendation: string;
-  /** The commands that bring the app up to date, in order. Empty when nothing has to run. */
+  /**
+   * The one command that brings the app up to date. Empty when no new install mends the row, and
+   * while a run of this project builds: `next` then names the wait.
+   */
   commands: string[];
   /** Name of the simulator or device that answered, or null when none did. */
   deviceName: string | null;
+  /**
+   * The two fingerprints that were compared. For an app that this CLI recorded, each one is over
+   * both platforms, so they can differ on an `up-to-date` row: only the other platform changed.
+   */
   installedHash: string | null;
   currentHash: string | null;
   /** Booted iOS simulators no worktree bound, on a `no-device` or `cloud-session` row. Absent when `simctl` gives no answer. */

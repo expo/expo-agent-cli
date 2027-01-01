@@ -76,6 +76,11 @@ export async function androidPackagePathsAsync(
   return paths.length ? paths : null;
 }
 
+/** The main APK. Android puts each install of an app in a new directory with a random name. */
+export function baseApkPath(paths: string[]): string | undefined {
+  return paths.find((entry) => entry.endsWith('/base.apk')) ?? paths[0];
+}
+
 /**
  * Whether one Android device has one app, or `null` when nothing could be looked up.
  *

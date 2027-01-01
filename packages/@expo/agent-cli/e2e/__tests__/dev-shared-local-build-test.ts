@@ -282,12 +282,12 @@ it.skipIf(process.platform !== 'darwin')(
 // `@expo/cli` 57 sends no install event and exits 0 when it is stopped. An older build of the app can
 // be on the device. Without expo-dev-client, one step builds, serves and installs, in that order.
 it.skipIf(process.platform !== 'darwin').each([
-  { during: 'the build', devClient: true, recorded: false },
-  { during: 'the build', devClient: false, recorded: false },
-  { during: 'serving', devClient: false, recorded: true },
+  { during: 'the build', devClient: true, recorded: false, exitCode: 143 },
+  { during: 'the build', devClient: false, recorded: false, exitCode: 143 },
+  { during: 'serving', devClient: false, recorded: true, exitCode: 0 },
 ])(
-  'an Expo CLI without install events, stopped during $during in a terminal: devClient=$devClient, recorded=$recorded',
-  async ({ devClient, recorded }) => {
+  'an Expo CLI without install events, stopped during $during in a terminal: devClient=$devClient, recorded=$recorded, exit $exitCode',
+  async ({ devClient, recorded, exitCode }) => {
     const { root, env } = await setupAsync('android');
     if (!devClient) {
       const file = path.join(root, 'package.json');
@@ -318,7 +318,8 @@ it.skipIf(process.platform !== 'darwin').each([
     } finally {
       await executeAgentCliAsync(root, ['dev:stop'], { env, reject: false });
     }
-    const { all } = await ended;
+    const { all, exitCode: code } = await ended;
+    expect(code, all).toBe(exitCode);
     if (recorded) expect(readLastBuildFile(root), all).toMatchObject({ android: { hash: HASH } });
     else expect(readLastBuildFile(root), all).toBeNull();
   }

@@ -97,7 +97,7 @@ function toPlatformStatus(
     status: check.status,
     reason: check.reason,
     recommendation: check.recommendation,
-    commands: check.commands,
+    commands: [],
     deviceName: check.device?.name ?? null,
     installedHash: check.installedHash,
     currentHash: check.currentHash,

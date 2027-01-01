@@ -6,12 +6,16 @@ import { describeUnboundSimulators } from './describeUnbound';
 import fs from 'fs';
 import path from 'path';
 
-import { readLastBuildRecord } from '../plan/lastBuild';
+import { classifyAgainstRecordedBuild, type RecordedImpact } from '../impact/fromRecord';
+import { readLastBuildRecord, type LastBuildFingerprint } from '../plan/lastBuild';
 import { PROGRAM_PREFIX } from '../programName';
-import { generateFingerprintAsync, type FingerprintResult } from '../project/fingerprint';
+import {
+  generateFingerprintAsync,
+  type FingerprintResult,
+  type FingerprintSource,
+} from '../project/fingerprint';
 import { resolveFingerprintCliVersion } from '../project/fingerprintCache';
 import { readProjectNativeDirsAsync } from '../project/nativeCode';
-import { diffSources, formatChangedSources } from '../project/sourceDiff';
 import { readConfiguredAppId, readConfiguredScheme } from '../runtime/appId';
 import { CommandError } from '../utils/errors';
 import { readInstalledFingerprintAndroidAsync } from './android';
@@ -27,6 +31,7 @@ export type CheckReason =
   | 'hash-match'
   | 'hash-mismatch'
   | 'fingerprint-version-mismatch'
+  | 'incomplete-fingerprint'
   | 'embed-unsupported'
   | 'no-device'
   | 'app-not-installed'
@@ -41,8 +46,6 @@ export interface PlatformCheck {
   reason: CheckReason;
   /** What the reader saw, and what to do next. */
   recommendation: string;
-  /** The commands that bring the app up to date, in order. Empty when nothing has to run. */
-  commands: string[];
   device: InstalledAppDevice | null;
   installedHash: string | null;
   currentHash: string | null;
@@ -202,6 +205,9 @@ async function checkPlatformAsync(
   const check = installedVerdict(installed, {
     platform,
     fingerprint,
+    recorded: matched
+      ? null
+      : await compareRecordedInstallAsync(projectRoot, platform, installed, options, deps),
     deviceFilter: options.device,
     fingerprintVersion: deps.readFingerprintVersion(projectRoot),
     unrecordedGeneratedDir:
@@ -212,12 +218,40 @@ async function checkPlatformAsync(
     : check;
 }
 
+/** A recorded build, and the fingerprint of the project now. */
+interface RecordedInstall {
+  build: LastBuildFingerprint;
+  project: FingerprintResult;
+}
+
+/** The recorded build, when the app on the device is the install that this build became. */
+async function compareRecordedInstallAsync(
+  projectRoot: string,
+  platform: InstalledAppPlatform,
+  installed: InstalledFingerprintResult,
+  options: InstalledAppOptions,
+  deps: Required<CheckDependencies>
+): Promise<RecordedInstall | null> {
+  if (installed.status !== 'ok' && installed.status !== 'no-embedded-fingerprint') return null;
+  const build = readLastBuildRecord(projectRoot)[platform];
+  if (
+    !build?.installed ||
+    build.installed.id !== installed.installId ||
+    build.installed.device !== installed.device.identifier
+  )
+    return null;
+  // With no platform, because the record holds the fingerprint of both.
+  const project = await deps.generateFingerprint(projectRoot, { cache: options.fingerprintCache });
+  return project.hash ? { build, project } : null;
+}
+
 /** The verdict table: what each answer from the device means for this platform. */
 function installedVerdict(
   installed: InstalledFingerprintResult,
   project: {
     platform: InstalledAppPlatform;
     fingerprint: FingerprintResult;
+    recorded: RecordedInstall | null;
     deviceFilter: string | null;
     /** The `@expo/fingerprint` version the project hashes with, or null when it cannot be read. */
     fingerprintVersion: string | null;
@@ -225,12 +259,11 @@ function installedVerdict(
     unrecordedGeneratedDir: boolean;
   }
 ): PlatformCheck {
-  const { platform, fingerprint, deviceFilter } = project;
+  const { platform, fingerprint, deviceFilter, recorded } = project;
   const current = {
     currentHash: fingerprint.hash,
     fingerprintSource: fingerprint.source ?? null,
   };
-  const rebuild = [`npx expo run:${platform}`];
   switch (installed.status) {
     case 'no-device':
       return verdict('no-device', {
@@ -247,14 +280,13 @@ function installedVerdict(
         ...current,
         device: installed.device,
         recommendation: `The app (${installed.appId}) is not installed on ${installed.device.name}. Build and install it first.`,
-        commands: rebuild,
       });
     case 'no-embedded-fingerprint':
+      if (recorded) return recordedVerdict(platform, recorded, installed.device);
       return verdict('no-embedded-fingerprint', {
         ...current,
         device: installed.device,
         recommendation: `The installed app has no embedded fingerprint. Likely causes: it is a release build (only debug builds embed one); it was built before fingerprint embedding existed; it was built with EXPO_SKIP_FINGERPRINT_EMBED set${platform === 'ios' ? '; it was rebundled with "expo run:ios --unstable-rebundle", which removes the fingerprint' : ''}. Install a debug build to enable detection.`,
-        commands: rebuild,
       });
     case 'no-response':
       return verdict('no-response', {
@@ -273,6 +305,8 @@ function installedVerdict(
             : 'The installed app matches the project. A JS reload is enough.',
         });
       }
+      const byRecord = recorded && recordedVerdict(platform, recorded, installed.device);
+      if (byRecord?.status === 'up-to-date') return byRecord;
       // Two `@expo/fingerprint` versions can hash the same project differently, so differing
       // hashes from two known, different versions prove nothing. A null version — a build that
       // embedded none — still compares: "cannot tell" is not "different".
@@ -287,21 +321,63 @@ function installedVerdict(
           recommendation: `The installed app was fingerprinted by @expo/fingerprint ${embeddedVersion} and this project uses ${project.fingerprintVersion}, so the two hashes cannot be compared. An unchanged project hashes differently across a version bump, so the installed app may well be current. Rebuild only if you need a definite answer.`,
         });
       }
-      // The embedded file carries the sources behind its hash, so a mismatch can name the input
-      // that moved. Without them the wording stays generic rather than guessing.
-      const moved =
-        installed.sources?.length && fingerprint.sources?.length
-          ? formatChangedSources(diffSources(installed.sources, fingerprint.sources))
-          : '';
-      return verdict('hash-mismatch', {
-        ...found,
-        recommendation: moved
-          ? `${moved} changed since the installed app was built. Rebuild the app.`
-          : 'Native inputs changed since the installed app was built. Rebuild the app.',
-        commands: rebuild,
-      });
+      if (byRecord) return byRecord;
+      // The file names its sources but not the app config. Upstream: `@expo/fingerprint` starts
+      // `node` by name, and writes a hash of the rest when that fails, as in an Xcode build with no
+      // `node` on its PATH. It must fail instead. Then this branch can go.
+      if (
+        installed.sources?.length &&
+        !hasAppConfig(installed.sources) &&
+        hasAppConfig(fingerprint.sources)
+      ) {
+        return verdict('incomplete-fingerprint', {
+          ...found,
+          recommendation: `The fingerprint in the installed app does not include the app config, so it cannot be compared with the project. The build could not read the app config. "${PROGRAM_PREFIX} dev --${platform}" records each app that it builds and installs, and this check can read that record.`,
+        });
+      }
+      const sources = installed.sources?.length ? installed.sources : null;
+      return mismatch(
+        found,
+        classifyAgainstRecordedBuild(platform, { hash: installed.hash, sources }, fingerprint)
+      );
     }
   }
+}
+
+/** The installed app is the recorded build, so the answer is the one that freshness gives. */
+function recordedVerdict(
+  platform: InstalledAppPlatform,
+  { build, project }: RecordedInstall,
+  device: InstalledAppDevice
+): PlatformCheck {
+  const found = {
+    device,
+    installedHash: build.hash,
+    currentHash: project.hash,
+    fingerprintSource: project.source ?? null,
+  };
+  const impact = classifyAgainstRecordedBuild(platform, build, project);
+  return impact.fingerprintChanged
+    ? mismatch(found, impact)
+    : verdict('hash-match', {
+        ...found,
+        recommendation: 'The installed app matches the project. A JS reload is enough.',
+      });
+}
+
+/** Names the same cause as `impact`. Without the sources of both sides there is none to name. */
+function mismatch(
+  found: Partial<PlatformCheck>,
+  { changedSources, reason }: RecordedImpact
+): PlatformCheck {
+  const cause = changedSources.length
+    ? reason
+    : 'native inputs changed since the installed app was built';
+  return verdict('hash-mismatch', { ...found, recommendation: `Rebuild the app: ${cause}.` });
+}
+
+function hasAppConfig(sources: FingerprintSource[] | null): boolean {
+  return sources?.some(({ id }) => id === 'expoConfig') ?? false;
 }
 
 /** Status follows from the reason; the rest is what the reader saw. */
@@ -318,7 +394,6 @@ function verdict(
   return {
     status,
     reason,
-    commands: [],
     device: null,
     installedHash: null,
     currentHash: null,

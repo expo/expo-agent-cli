@@ -181,6 +181,17 @@ describe(chooseNextAction, () => {
       why: restart('android'),
     },
     {
+      name: 'names no port that the own server picked by itself',
+      facts: {
+        platform: undefined,
+        request: { ...androidRequest, port: null },
+        devServerUrl: null,
+        ownLock: lockInfo({ port: 19091, url: 'http://127.0.0.1:19091' }),
+      },
+      command: `${dev}:stop && ${dev} --android --local --dev-client --device emulator-5556 --detach --wait-ready`,
+      why: restart('android'),
+    },
+    {
       name: 'names no local port for a remote URL',
       facts: {
         platform: undefined,

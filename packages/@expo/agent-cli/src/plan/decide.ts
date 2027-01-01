@@ -629,12 +629,12 @@ interface Freshness {
  * installed app matches this project".
  *
  * **A stale build is two questions, not one** (llp/0004 §Decision table). "Is the recorded build
- * still good" is the hash, and it is the whole of {@link Freshness.fresh}. "Does making it good
- * again start with a prebuild" is a different question, and the hash cannot answer it: a changed
- * config plugin and a changed `eas.json` move the hash identically and need different plans. So a
- * hash that moved is handed to `classifyAgainstRecordedBuild`, which diffs the recorded sources
- * against the probed ones in process — no subprocess and no second fingerprint run — and reports
- * which kinds of source moved.
+ * still good" is {@link Freshness.fresh}: an equal hash, or no change in a source of this platform.
+ * "Does making it good again start with a prebuild" is a different question, and the hash cannot
+ * answer it: a changed config plugin and a changed `eas.json` move the hash identically and need
+ * different plans. So a hash that moved is handed to `classifyAgainstRecordedBuild`, which diffs the
+ * recorded sources against the probed ones in process — no subprocess and no second fingerprint run —
+ * and reports which kinds of source moved.
  *
  * Every path that cannot establish an answer keeps `needsPrebuild: true`, which is the plan this
  * table produced before it could ask: an unnecessary prebuild costs a minute, and a skipped one
@@ -664,6 +664,12 @@ function describeFreshness(
   if (recorded.hash !== hash) {
     const summary = `The project fingerprint (${shortHash(hash)}) differs from the last recorded build (${shortHash(recorded.hash)}).`;
     const impact = classifyAgainstRecordedBuild(platform, recorded, state.fingerprint);
+    if (impact.fingerprintChanged === false) {
+      return freshness(
+        true,
+        `Nothing that the ${platform} app is built from changed since the last recorded build (${shortHash(recorded.hash)}).`
+      );
+    }
     // `null` is the comparison saying it could not tell — an older record that stored only a hash,
     // or a fingerprint run that returned no sources. Its own sentence says which, and it is worth
     // printing: it is the difference between "prebuild is needed" and "this could not rule it out".

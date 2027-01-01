@@ -9,6 +9,7 @@ import {
   type FingerprintDiffItem,
   type FingerprintSource,
 } from '../project/fingerprint';
+import type { NativePlatform } from '../plan/types';
 import type { ChangedSource, ChangeKind, ImpactClass } from './types';
 import { IMPACT_CLASS_ORDER, isStrongerClass } from './types';
 
@@ -65,6 +66,32 @@ const REASON_PREFIX_KINDS: { prefix: string; kind: ChangeKind }[] = [
   { prefix: 'rncoreAutolinking', kind: 'native-module' },
   { prefix: 'expoConfig', kind: 'app-config' },
 ];
+
+/** The reasons of a source that one platform alone is built from. `bareNativeDir` has it in the path. */
+const REASON_PLATFORMS: { [reason: string]: NativePlatform } = {
+  expoAutolinkingIos: 'ios',
+  expoAutolinkingAndroid: 'android',
+  rncoreAutolinkingIos: 'ios',
+  rncoreAutolinkingAndroid: 'android',
+};
+
+/**
+ * The sources that the app of `platform` is built from: the ones that `fingerprint:generate
+ * --platform` lists. A source with one reason that names no platform is in both.
+ */
+export function sourcesOfPlatform(
+  sources: FingerprintSource[],
+  platform: NativePlatform
+): FingerprintSource[] {
+  const other = platform === 'ios' ? 'android' : 'ios';
+  return sources.filter(
+    ({ reasons, filePath }) =>
+      !reasons?.length ||
+      reasons.some(
+        (reason) => (reason === 'bareNativeDir' ? filePath : REASON_PLATFORMS[reason]) !== other
+      )
+  );
+}
 
 /**
  * Whether a change of this kind means the native project has to be **generated** again.
@@ -250,12 +277,26 @@ export function classifyDiffItem(item: FingerprintDiffItem): ChangedSource {
   };
 }
 
+/**
+ * The order that a report names the changes in. A new module also moves the app config and files such
+ * as `.gitignore`, so the module comes first.
+ */
+const CAUSE_ORDER: ChangeKind[] = [
+  'native-module',
+  'config-plugin',
+  'app-config',
+  'native-project',
+  'unknown',
+  'build-config',
+  'build-scripts',
+];
+
 /** The result of classifying a whole diff. */
 export interface DiffClassification {
   /** The strongest class any item contributed, or `js-only` for an empty diff. */
   class: ImpactClass;
   changedSources: ChangedSource[];
-  /** One sentence per distinct kind found, strongest first. */
+  /** One sentence per distinct kind found, in {@link CAUSE_ORDER}. */
   reasons: string[];
 }
 
@@ -270,7 +311,10 @@ export interface DiffClassification {
  * splits "Fast Refresh picks it up" from "restart Metro".
  */
 export function classifyFingerprintDiff(items: FingerprintDiffItem[]): DiffClassification {
-  const changedSources = items.filter(diffItemMovesHash).map(classifyDiffItem);
+  const changedSources = items
+    .filter(diffItemMovesHash)
+    .map(classifyDiffItem)
+    .sort((a, b) => CAUSE_ORDER.indexOf(a.kind) - CAUSE_ORDER.indexOf(b.kind));
 
   let impactClass: ImpactClass = IMPACT_CLASS_ORDER[0]!;
   for (const source of changedSources) {
@@ -282,7 +326,7 @@ export function classifyFingerprintDiff(items: FingerprintDiffItem[]): DiffClass
   return { class: impactClass, changedSources, reasons: describeChanges(changedSources) };
 }
 
-/** One sentence per kind, naming what carried it. */
+/** One sentence per kind, in the order of `sources`, naming what carried it. */
 function describeChanges(sources: ChangedSource[]): string[] {
   const byKind = new Map<ChangeKind, ChangedSource[]>();
   for (const source of sources) {
@@ -294,12 +338,7 @@ function describeChanges(sources: ChangedSource[]): string[] {
     }
   }
 
-  const ordered = [...byKind.entries()].sort(
-    (a, b) =>
-      IMPACT_CLASS_ORDER.indexOf(KIND_CLASSES[b[0]]) -
-      IMPACT_CLASS_ORDER.indexOf(KIND_CLASSES[a[0]])
-  );
-  return ordered.map(([kind, entries]) => describeKind(kind, entries));
+  return [...byKind].map(([kind, entries]) => describeKind(kind, entries));
 }
 
 /** How many names to list before a sentence stops being readable. */

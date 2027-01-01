@@ -203,21 +203,27 @@ describe(classifyFingerprintDiff, () => {
     expect(result.changedSources).toHaveLength(3);
   });
 
-  it(`should put the strongest kind's sentence first`, () => {
+  // `.gitignore` sorts before each module in a diff, and is never the cause that a reader needs.
+  it('names a native module first, then the app config, then the native project', () => {
     const result = classifyFingerprintDiff([
+      added({ type: 'file', filePath: '.gitignore', reasons: ['bareGitIgnore'] }),
       added({ type: 'contents', id: 'packageJson:scripts', reasons: ['packageJson:scripts'] }),
-      added({
-        type: 'dir',
-        filePath: 'node_modules/expo-camera/ios',
-        reasons: ['expoAutolinkingIos'],
-      }),
+      added({ type: 'contents', id: 'expoConfig', reasons: ['expoConfig'] }),
+      added({ type: 'dir', filePath: 'node_modules/expo-camera', reasons: ['expoAutolinkingIos'] }),
     ]);
 
-    // Both are `needs-native-build`, so the order is stable rather than meaningful — what the
-    // assertion pins is that both kinds are described, once each.
-    expect(result.reasons).toHaveLength(2);
-    expect(result.reasons.join(' ')).toContain('autolinked native modules');
-    expect(result.reasons.join(' ')).toContain('package.json scripts');
+    expect(result.reasons).toEqual([
+      expect.stringContaining('node_modules/expo-camera'),
+      expect.stringContaining('expoConfig'),
+      expect.stringContaining('.gitignore'),
+      expect.stringContaining('packageJson:scripts'),
+    ]);
+    expect(result.changedSources.map(({ path }) => path)).toEqual([
+      'node_modules/expo-camera',
+      'expoConfig',
+      '.gitignore',
+      'packageJson:scripts',
+    ]);
   });
 
   it(`should name at most three sources and count the rest`, () => {

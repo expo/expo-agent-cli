@@ -11,7 +11,7 @@ import {
   runAdbAsync,
   runAdbRawAsync,
 } from '../device/adb';
-import { androidPackagePathsAsync } from '../device/androidApps';
+import { androidPackagePathsAsync, baseApkPath } from '../device/androidApps';
 import { androidDeviceNameAsync } from '../device/installDevBuild';
 import { findBoundDeviceAsync } from '../deviceBinding';
 import { CommandError } from '../utils/errors';
@@ -176,7 +176,7 @@ async function readDeviceAsync(
   if (apkPaths == null) {
     throw new Error(`Could not list the packages on ${device.name}.`);
   }
-  const apkPath = apkPaths.find((entry) => entry.endsWith('/base.apk')) ?? apkPaths[0];
+  const apkPath = baseApkPath(apkPaths);
   if (!apkPath) {
     return { status: 'app-not-installed', appId, device };
   }
@@ -196,9 +196,9 @@ async function readDeviceAsync(
   }
   const embedded = contents ? parseEmbeddedFingerprint(contents) : null;
   if (!embedded) {
-    return { status: 'no-embedded-fingerprint', appId, device };
+    return { status: 'no-embedded-fingerprint', installId: apkPath, appId, device };
   }
-  return { status: 'ok', ...embedded, appId, device };
+  return { status: 'ok', ...embedded, installId: apkPath, appId, device };
 }
 
 class RangedReadError extends Error {}

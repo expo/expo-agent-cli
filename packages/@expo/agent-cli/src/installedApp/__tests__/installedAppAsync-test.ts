@@ -1,4 +1,7 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Installed-app fingerprint check
+import { vol } from 'memfs';
+
+import { recordLastBuildFingerprint, type LastBuildFingerprint } from '../../plan/lastBuild';
 import { CommandError } from '../../utils/errors';
 import type { InstalledFingerprintResult } from '../installedFingerprint';
 import {
@@ -60,7 +63,7 @@ describe(checkInstalledAppAsync, () => {
   });
 
   // An SDK before 58.0.5: no build embeds the file, so the project is not hashed and no device is
-  // read — a rebuild could not change the answer, so `commands` must not suggest one.
+  // read.
   it(`reports embed-unsupported without hashing the project or reading a device`, async () => {
     let hashed = false;
     let read = false;
@@ -82,7 +85,6 @@ describe(checkInstalledAppAsync, () => {
     expect(report.platforms.ios).toMatchObject({
       status: 'unknown',
       reason: 'embed-unsupported',
-      commands: [],
       device: null,
       recommendation: expect.stringContaining('expo-constants 57.0.19 does not embed'),
     });
@@ -96,7 +98,6 @@ describe(checkInstalledAppAsync, () => {
       {
         status: 'up-to-date',
         reason: 'hash-match',
-        commands: [],
         installedHash: 'current-hash',
       },
     ],
@@ -106,7 +107,6 @@ describe(checkInstalledAppAsync, () => {
       {
         status: 'rebuild-required',
         reason: 'hash-mismatch',
-        commands: ['npx expo run:ios'],
         installedHash: 'old-hash',
       },
     ],
@@ -116,7 +116,6 @@ describe(checkInstalledAppAsync, () => {
       {
         status: 'unknown',
         reason: 'app-not-installed',
-        commands: ['npx expo run:ios'],
       },
     ],
     [
@@ -148,16 +147,21 @@ describe(checkInstalledAppAsync, () => {
     expect(report.outcome).toBe(expected.status);
   });
 
-  // The embedded fingerprint carries the sources behind its hash, so a mismatch can say which
-  // input moved. Dependency sources are left out: they point at code the developer did not write.
-  it(`names the project source that moved when the installed app carries its sources`, async () => {
+  // A new module also moves the app config and `.gitignore`.
+  it(`names the cause that the impact line names when the installed app carries its sources`, async () => {
+    const source = (filePath: string, reason: string, hash: string) => ({
+      type: 'file' as const,
+      filePath,
+      hash,
+      reasons: [reason],
+    });
     const report = await checkInstalledAppAsync(projectRoot, options(), {
       ...deps,
       generateFingerprint: async () => ({
         hash: 'current-hash',
         sources: [
-          { type: 'contents', id: 'expoConfig', hash: 'cfg-new', reasons: ['expoConfig'] },
-          { type: 'file', filePath: '../../packages/expo', hash: 'dep-new', reasons: ['bareRn'] },
+          source('.gitignore', 'bareGitIgnore', 'new'),
+          source('node_modules/expo-image-picker', 'expoAutolinkingIos', 'new'),
         ],
         source: 'computed' as const,
       }),
@@ -165,17 +169,15 @@ describe(checkInstalledAppAsync, () => {
         status: 'ok',
         hash: 'old-hash',
         fingerprintVersion: '0.20.0',
-        sources: [
-          { type: 'contents', id: 'expoConfig', hash: 'cfg-old', reasons: ['expoConfig'] },
-          { type: 'file', filePath: '../../packages/expo', hash: 'dep-old', reasons: ['bareRn'] },
-        ],
+        sources: [source('.gitignore', 'bareGitIgnore', 'old')],
         appId,
         device,
       }),
     });
 
-    expect(report.platforms.ios!.recommendation).toContain('the app config');
-    expect(report.platforms.ios!.recommendation).not.toContain('packages/expo');
+    expect(report.platforms.ios!.recommendation).toMatch(
+      /^Rebuild the app: .*native modules changed \(.*expo-image-picker/
+    );
   });
 
   // A phone answers over the wire and sends no sources, so the generic wording has to survive.
@@ -192,7 +194,7 @@ describe(checkInstalledAppAsync, () => {
     });
 
     expect(report.platforms.ios!.recommendation).toBe(
-      'Native inputs changed since the installed app was built. Rebuild the app.'
+      'Rebuild the app: native inputs changed since the installed app was built.'
     );
   });
 
@@ -216,7 +218,6 @@ describe(checkInstalledAppAsync, () => {
       status: 'up-to-date',
       reason: 'hash-match',
       recommendation: expect.stringContaining('npx @expo/agent-cli prebuild -p ios'),
-      commands: [],
     });
   });
 
@@ -254,9 +255,7 @@ describe(checkInstalledAppAsync, () => {
       reason: 'fingerprint-version-mismatch',
       recommendation: expect.stringContaining('0.19.0'),
     });
-    // Not a staleness verdict, and `commands` is what an agent runs: it must not contradict that.
     expect(report.platforms.ios?.recommendation).toMatch(/may well be current/);
-    expect(report.platforms.ios!.commands).toEqual([]);
   });
 
   // A build made before the version was embedded reports null. That is "cannot tell", not
@@ -274,6 +273,85 @@ describe(checkInstalledAppAsync, () => {
     });
 
     expect(report.platforms.ios).toMatchObject({ reason: 'hash-match' });
+  });
+
+  // @ref llp/0004-smart-start-and-project-state.rfc.md §The recorded build on the device
+  describe('with a build that this CLI recorded', () => {
+    beforeEach(() => vol.fromJSON({ [`${projectRoot}/package.json`]: '{}' }));
+    afterEach(() => vol.reset());
+
+    const config = (hash: string) => ({ type: 'contents', id: 'expoConfig', hash });
+    const plugin = (hash: string) => ({ type: 'file', filePath: 'plugins/with-foo.js', hash });
+    const icon = { type: 'file', filePath: 'assets/icon.png', hash: 'icon' };
+    const copy = { device: device.identifier, id: '/containers/1/App.app' };
+    /** The project hashes to one value for the platform and to another for both platforms. */
+    const generateFingerprint = async (
+      _root: string,
+      { platform }: { platform?: string } = {}
+    ) => ({
+      hash: platform ? 'project-ios' : 'project-all',
+      sources: [config('cfg'), plugin('new'), icon],
+      source: 'computed' as const,
+    });
+    /** The file a build embeds when it could not read the app config: no `expoConfig` source. */
+    const incomplete: InstalledFingerprintResult = {
+      status: 'ok',
+      hash: 'incomplete-hash',
+      fingerprintVersion: '0.20.0',
+      sources: [plugin('old')],
+      installId: copy.id,
+      appId,
+      device,
+    };
+    const fresh = { hash: 'project-all', sources: null, installed: copy };
+    const stale = { hash: 'old', sources: [config('cfg'), plugin('old'), icon], installed: copy };
+
+    it.each<[string, InstalledFingerprintResult, LastBuildFingerprint, Partial<PlatformCheck>]>([
+      [
+        'matches the recorded build when the app carries no fingerprint',
+        { status: 'no-embedded-fingerprint', installId: copy.id, appId, device },
+        fresh,
+        { reason: 'hash-match' },
+      ],
+      [
+        'matches an unchanged recorded build, whatever version made the fingerprint in the app',
+        { ...incomplete, fingerprintVersion: '0.19.0' },
+        fresh,
+        { reason: 'hash-match' },
+      ],
+      [
+        'does not compare across two fingerprint versions',
+        { ...incomplete, fingerprintVersion: '0.19.0' },
+        stale,
+        { reason: 'fingerprint-version-mismatch' },
+      ],
+      [
+        'trusts a complete fingerprint in the app over an older record',
+        { ...incomplete, hash: 'project-ios' },
+        stale,
+        { reason: 'hash-match', installedHash: 'project-ios' },
+      ],
+      [
+        'does not use the record for another device',
+        { ...incomplete, device: { name: 'iPhone 16', identifier: 'UDID-2' } },
+        fresh,
+        { status: 'unknown', reason: 'incomplete-fingerprint' },
+      ],
+      [
+        'does not use a record that names no install',
+        { ...incomplete, installId: undefined },
+        { hash: 'project-all', sources: null },
+        { status: 'unknown', reason: 'incomplete-fingerprint' },
+      ],
+    ])('%s', async (_case, result, recorded, expected) => {
+      recordLastBuildFingerprint(projectRoot, 'ios', recorded);
+      const report = await checkInstalledAppAsync(projectRoot, options(), {
+        ...deps,
+        generateFingerprint,
+        readInstalled: installed(result),
+      });
+      expect(report.platforms.ios).toMatchObject(expected);
+    });
   });
 
   it(`appends the reader's hint to the recommendation`, async () => {
@@ -394,7 +472,6 @@ describe(aggregateOutcome, () => {
     status,
     reason,
     recommendation: '',
-    commands: [],
     device: null,
     installedHash: null,
     currentHash: null,

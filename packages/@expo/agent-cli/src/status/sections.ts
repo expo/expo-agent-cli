@@ -233,10 +233,17 @@ function platformFreshness(
   if (recordedHash == null) {
     return { ...base, state: 'stale', detail: 'no recorded build' };
   }
-  if (recordedHash !== hash) {
-    return { ...base, state: 'stale', detail: `changed since ${shortHash(recordedHash)}` };
+  if (recordedHash === hash) {
+    return { ...base, state: 'fresh', detail: `matches ${shortHash(hash)}` };
   }
-  return { ...base, state: 'fresh', detail: `matches ${shortHash(hash)}` };
+  if (impact?.fingerprintChanged === false) {
+    return {
+      ...base,
+      state: 'fresh',
+      detail: `no ${platform} change since ${shortHash(recordedHash)}`,
+    };
+  }
+  return { ...base, state: 'stale', detail: `changed since ${shortHash(recordedHash)}` };
 }
 
 /**

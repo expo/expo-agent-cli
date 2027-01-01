@@ -28,6 +28,8 @@ import {
   readEvents,
   freePortAsync,
   installStubPackageAsync,
+  installStubJdkAsync,
+  saveRunAsync,
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
 import {
@@ -540,22 +542,22 @@ describe('@expo/agent-cli dev', () => {
     });
 
     // `@expo/cli` 57 sends no install event, so its text and its exit code are all there is.
-    it.each([
-      ['records', { STUB_EXPO_RUN_LAUNCH_FAILS: '1' }, 0, CHANGED_HASH],
-      ['records nothing for', { STUB_EXPO_EXIT_CODE: '1' }, 1, RECORDED_HASH],
-    ])('%s a build of an Expo CLI without install events', async (_case, knob, exitCode, hash) => {
+    it('records a build of an Expo CLI without install events, when the launch fails', async () => {
       const projectRoot = await setupAsync('dev-client-fresh-app');
       await fs.promises.mkdir(path.join(projectRoot, 'ios'), { recursive: true });
       await fs.promises.writeFile(path.join(projectRoot, 'ios', 'Podfile'), '');
 
       const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--local'], {
-        env: { STUB_FINGERPRINT_HASH: CHANGED_HASH, STUB_EXPO_NO_EVENTS: '1', ...knob },
+        env: {
+          STUB_FINGERPRINT_HASH: CHANGED_HASH,
+          STUB_EXPO_NO_EVENTS: '1',
+          STUB_EXPO_RUN_LAUNCH_FAILS: '1',
+        },
         reject: false,
       });
 
-      expect(result.exitCode, result.all).toBe(exitCode);
-      const { ios } = readLastBuildFile(projectRoot) as { ios: { hash: string } | string };
-      expect(typeof ios === 'string' ? ios : ios.hash).toBe(hash);
+      expect(result.exitCode, result.all).toBe(0);
+      expect(readLastBuildFile(projectRoot)).toMatchObject({ ios: { hash: CHANGED_HASH } });
     });
 
     // `Build Succeeded` alone records nothing. A checked-in `ios/` makes `run:ios` the first step.
@@ -1328,15 +1330,8 @@ describe('@expo/agent-cli dev', () => {
       );
       await installStubBinAsync(stubBin, 'xcrun', xcrunScript);
 
-      // The install is planned only where Gradle could run it (@ref src/plan/resolveAsync), and
-      // `JAVA_HOME` is what the probe asks first. `java -version` writes to stderr.
-      const jdk = path.join(projectRoot, '.stub-jdk');
-      const javaScript = path.join(stubBin, 'java-stub.js');
-      await fs.promises.writeFile(
-        javaScript,
-        `process.stderr.write('openjdk version "17.0.11" 2026-04-16\\n');\nprocess.exit(0);\n`
-      );
-      await installStubBinAsync(path.join(jdk, 'bin'), 'java', javaScript);
+      // The install is planned only where Gradle could run it (@ref src/plan/resolveAsync).
+      const jdk = await installStubJdkAsync(projectRoot);
 
       return {
         projectRoot,
@@ -1411,8 +1406,9 @@ describe('@expo/agent-cli dev', () => {
       ]);
     });
 
-    // `@expo/cli` 57 prints its install line before the install, and exits 0 when a signal stops it.
-    it('records no build of an Expo CLI without install events, when the device does not have the app', async () => {
+    // `applicationIdSuffix` gives the installed app another id than the app config, and the device
+    // then says that it does not have the app. `@expo/cli` 57 sends no event to overrule that.
+    it('records the build of an Expo CLI without install events, when the app has another id', async () => {
       const { projectRoot, env } = await setupInstallAsync();
 
       const result = await executeAgentCliAsync(projectRoot, ['dev', '--android', '--local'], {
@@ -1420,26 +1416,15 @@ describe('@expo/agent-cli dev', () => {
         reject: false,
       });
 
-      expect(result.exitCode, result.all).toBe(1);
-      expect(result.stdout).toContain('› Installing');
-      expect(result.stderr).toContain('ended before it installed the app');
-      expect(readLastBuildFile(projectRoot)).toMatchObject({ android: RECORDED_HASH });
+      expect(result.exitCode, result.all).toBe(0);
+      expect(readLastBuildFile(projectRoot)).toMatchObject({ android: { hash: CHANGED_HASH } });
     });
 
     // @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
     it('names the restart that installs the app, when the device lost it beside the own server', async () => {
       const { projectRoot, env } = await setupInstallAsync();
       const port = await freePortAsync();
-      await fs.promises.writeFile(
-        path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
-        JSON.stringify({
-          version: 1,
-          platform: 'android',
-          port,
-          buildBackend: 'local',
-          runTarget: null,
-        })
-      );
+      await saveRunAsync(projectRoot, { port });
       const serving = { ...env, STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '60000' };
       const server = spawnAgentCli(projectRoot, ['start', '--port', String(port)], {
         env: serving,

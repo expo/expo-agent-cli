@@ -172,7 +172,11 @@ function installApp(binary) {
     return false;
   }
   runEvent('install', { appId: 'com.example.stub' });
-  process.stdout.write(`\u203a Opening on ${device} (com.example.stub)\n`);
+  process.stdout.write(
+    args[0] === 'run:ios'
+      ? `\u203a Opening on ${device} (com.example.stub)\n`
+      : `\u203a Opening com.example.stub/.MainActivity on ${device}\n`
+  );
   return true;
 }
 

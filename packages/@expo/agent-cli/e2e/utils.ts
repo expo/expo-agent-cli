@@ -303,6 +303,35 @@ export async function installStubFingerprintAsync(projectRoot: string): Promise<
   return true;
 }
 
+/** A saved `--local`: a host that cannot build would take the EAS route. */
+export async function saveRunAsync(
+  projectRoot: string,
+  saved: { port?: number; buildBackend?: 'local' | 'eas'; runTarget?: 'expo-go' } = {}
+): Promise<void> {
+  await fs.promises.writeFile(
+    path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
+    JSON.stringify({
+      version: 1,
+      platform: 'android',
+      port: null,
+      buildBackend: 'local',
+      runTarget: null,
+      ...saved,
+    })
+  );
+}
+
+/** A JDK for the local build of Android. `JAVA_HOME` is what the probe asks first. */
+export async function installStubJdkAsync(projectRoot: string): Promise<string> {
+  const home = path.join(projectRoot, '.stub-jdk');
+  const script = path.join(projectRoot, '.stub-bin', 'java-stub.js');
+  await fs.promises.mkdir(path.dirname(script), { recursive: true });
+  // `java -version` writes to stderr.
+  await fs.promises.writeFile(script, `process.stderr.write('openjdk version "17.0.11"\\n');\n`);
+  await installStubBinAsync(path.join(home, 'bin'), 'java', script);
+  return home;
+}
+
 /** Environment that makes any bare `expo` spawn resolve to the fixture's stub bin, which reports through `2g`. */
 export function stubExpoEnv(projectRoot: string): Record<string, string> {
   const withStub = `${path.join(projectRoot, '.stub-bin')}${path.delimiter}${hostPath()}`;

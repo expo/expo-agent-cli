@@ -47,7 +47,7 @@ describe(setupImpactFixture, () => {
           expect(record[platform].sources).toContainEqual(
             expect.objectContaining({
               filePath: 'node_modules/fake-native-module',
-              reasons: ['expoAutolinkingIos'],
+              reasons: ['expoAutolinkingIos', 'expoAutolinkingAndroid'],
             })
           );
         }

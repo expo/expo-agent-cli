@@ -133,6 +133,7 @@ describe(readInstalledFingerprintAndroidAsync, () => {
     expect(result).toEqual({
       status: 'ok',
       hash: EMBEDDED_HASH,
+      installId: APK_PATH,
       fingerprintVersion: '0.20.0',
       sources: [],
       appId: APP_ID,

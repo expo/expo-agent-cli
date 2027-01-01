@@ -68,6 +68,47 @@ export async function readSimulatorsAsync(
   return pickBestResult(results, expectedHash);
 }
 
+/**
+ * The id of the app at this path. An install writes each file again, so the change time of the
+ * `Info.plist` is part of it.
+ */
+export function simulatorInstallId(appPath: string): string | undefined {
+  try {
+    return `${appPath}#${fs.statSync(path.join(appPath, 'Info.plist')).ctimeMs}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a booted simulator keeps the app, or null when the app is not installed. */
+export async function simulatorAppPathAsync(
+  device: InstalledAppDevice,
+  appId: string,
+  spawnCapture: typeof spawnCaptureAsync = spawnCaptureAsync
+): Promise<string | null> {
+  const container = await spawnCapture(
+    'xcrun',
+    ['simctl', 'get_app_container', device.identifier, appId],
+    { timeoutMs: SIMCTL_TIMEOUT_MS }
+  );
+  if (container.spawnError) {
+    throw container.spawnError;
+  }
+  if (container.exitCode === APP_NOT_FOUND_EXIT_CODE) {
+    return null;
+  }
+  const containerPath = container.stdout.trim();
+  if (container.exitCode !== 0 || !containerPath) {
+    const reason =
+      container.exitCode == null
+        ? 'it was stopped before it finished'
+        : container.stderr.trim() ||
+          (container.exitCode === 0 ? 'it printed no path' : `exit code ${container.exitCode}`);
+    throw new Error(`"xcrun simctl get_app_container" failed on ${device.name}: ${reason}`);
+  }
+  return containerPath;
+}
+
 async function readSimulatorAsync(
   device: InstalledAppDevice,
   appId: string,
@@ -79,36 +120,21 @@ async function readSimulatorAsync(
     readFile: (filePath: string) => string;
   }
 ): Promise<InstalledFingerprintResult> {
-  const container = await spawnCapture(
-    'xcrun',
-    ['simctl', 'get_app_container', device.identifier, appId],
-    { timeoutMs: SIMCTL_TIMEOUT_MS }
-  );
-  if (container.spawnError) {
-    throw container.spawnError;
-  }
-  if (container.exitCode === APP_NOT_FOUND_EXIT_CODE) {
+  const containerPath = await simulatorAppPathAsync(device, appId, spawnCapture);
+  if (containerPath == null) {
     return { status: 'app-not-installed', appId, device };
   }
-  const containerPath = container.stdout.trim();
-  if (container.exitCode !== 0 || !containerPath) {
-    const reason =
-      container.exitCode == null
-        ? 'it was stopped before it finished'
-        : container.stderr.trim() ||
-          (container.exitCode === 0 ? 'it printed no path' : `exit code ${container.exitCode}`);
-    throw new Error(`"xcrun simctl get_app_container" failed on ${device.name}: ${reason}`);
-  }
+  const installId = simulatorInstallId(containerPath);
 
   for (const candidate of fingerprintCandidatePaths(containerPath)) {
     try {
       const embedded = parseEmbeddedFingerprint(readFile(candidate));
       if (embedded) {
-        return { status: 'ok', ...embedded, appId, device };
+        return { status: 'ok', ...embedded, installId, appId, device };
       }
     } catch {
       // The next candidate may hold it.
     }
   }
-  return { status: 'no-embedded-fingerprint', appId, device };
+  return { status: 'no-embedded-fingerprint', installId, appId, device };
 }

@@ -54,9 +54,20 @@ export type InstalledAppDevice = {
 export type InstalledFingerprintResult = (
   | { status: 'no-device'; unboundSimulators?: string[] }
   | { status: 'app-not-installed'; appId: string; device: InstalledAppDevice }
-  | { status: 'no-embedded-fingerprint'; appId: string; device: InstalledAppDevice }
+  | {
+      status: 'no-embedded-fingerprint';
+      installId?: string;
+      appId: string;
+      device: InstalledAppDevice;
+    }
   | { status: 'no-response'; appId: string; device: InstalledAppDevice }
-  | ({ status: 'ok'; appId: string; device: InstalledAppDevice } & EmbeddedFingerprint)
+  | ({
+      status: 'ok';
+      /** See `InstalledCopy` in `src/plan/lastBuild.ts`. Absent when it could not be read. */
+      installId?: string;
+      appId: string;
+      device: InstalledAppDevice;
+    } & EmbeddedFingerprint)
 ) & {
   /** Guidance to print with the verdict without changing it, e.g. a phone that was not probed. */
   hint?: string;

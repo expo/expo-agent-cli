@@ -2,9 +2,10 @@
 import os from 'os';
 
 import { outputTail } from '../deploy/parseOutput';
-import { deviceIdOf, type AcquireResult } from '../deviceBinding';
+import { deviceIdOf, type AcquireResult, type BoundDevice } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
 import type { RunLock } from '../devLock';
+import { readInstalledCopyAsync } from '../installedApp/installedCopy';
 import { sharedBuildKey, resolveLocalBuildPlan } from '../localBuilds/plan';
 import {
   confirmSharedBuildFingerprintAsync,
@@ -22,7 +23,11 @@ import { recordLastBuildFingerprint } from '../plan/lastBuild';
 import { rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
-import { clearFingerprintMemo, generateFingerprintAsync } from '../project/fingerprint';
+import {
+  clearFingerprintMemo,
+  generateFingerprintAsync,
+  type FingerprintResult,
+} from '../project/fingerprint';
 import { clearFingerprintCache } from '../project/fingerprintCache';
 import type { PlanStep, ProjectState, StartPlan } from '../project/types';
 import { type DevServerRun } from '../start/startAsync';
@@ -238,12 +243,12 @@ async function runPlanStepsAsync(
       ...progress,
     });
     prepareEasBuildStep(projectRoot, step, options);
-    const buildFingerprint = await easBuildFingerprintAsync(projectRoot, step, options);
+    const compiled = await compiledFingerprintAsync(projectRoot, step, options);
     const devServerStep = isDevServerStep(step);
     const platform = resolveBuildPlatform(step);
     let ended: { result: StepResult; installed: boolean };
     if (devServerStep) {
-      ended = await runRecordedAsync(projectRoot, step, state, output, scope, async () => {
+      ended = await runRecordedAsync(projectRoot, step, compiled, output, scope, async () => {
         const attempt = await server.runAsync(step, args, easBuild, scope);
         serving = { index, ...attempt };
         args = attempt.args;
@@ -253,43 +258,44 @@ async function runPlanStepsAsync(
       ended = await scope.steps.stepAsync((signal) =>
         withLeaseExtendedAsync(projectRoot, async () => {
           const store = platform ? scope.storeBuild : null;
-          const outcome = await runRecordedAsync(projectRoot, step, state, output, scope, () =>
+          const outcome = await runRecordedAsync(projectRoot, step, compiled, output, scope, () =>
             runStepAsync(projectRoot, step, args, output, signal)
           );
           if (store && platform && outcome.installed && !signal.aborted) {
             await saveSharedBuildAsync(
               projectRoot,
-              platform,
-              state.fingerprint.hash,
-              store.key,
-              `${outcome.result.stdout}
-${outcome.result.stderr}`
+              { platform, hash: compiled?.hash ?? null, heldKey: store.key },
+              `${outcome.result.stdout}\n${outcome.result.stderr}`
             );
           }
           store?.release();
           return outcome;
         })
       );
-      scope.steps.assertNotInterrupted();
     }
+    // A signal is the normal end of a dev server. It ends no other step well, and no build.
+    if (!devServerStep || (platform && !ended.installed)) scope.steps.assertNotInterrupted();
     planEvent('start_plan_step_exit', { id: step.id, code: ended.result.exitCode });
     const failure = settleStepFailure(
       step,
       { args, devServerStep, installed: ended.installed, ...ended.result },
-      state,
-      { platform: options.platform, interrupted: scope.steps.interrupted }
+      compiled,
+      options.platform
     );
     if (failure) return { status: 'failed', failure };
     if (step.id === 'install-stored-build') {
-      const installedOn = scope.acquired?.device.platform;
-      if (installedOn) recordFingerprint(projectRoot, installedOn, state);
+      const device = scope.acquired?.device;
+      if (device) await recordBuildAsync(projectRoot, device.platform, state.fingerprint, device);
       scope.releaseStoredBuild?.();
     }
     await stopLaunchedAppAsync(projectRoot, step, scope.acquired);
     if (step.id === 'eas-build') {
       dropEasNoneEntry(projectRoot, resolveEasBuildPlatform(step));
       if (options.deviceBackend === 'eas') {
-        easBuild = { buildId: await findBuiltEasIdAsync(projectRoot, step), buildFingerprint };
+        easBuild = {
+          buildId: await findBuiltEasIdAsync(projectRoot, step),
+          buildFingerprint: compiled?.hash ?? null,
+        };
       }
     }
     // @ref llp/0023-fingerprint-caching.rfc.md §What invalidates an answer
@@ -303,7 +309,7 @@ ${outcome.result.stderr}`
 async function runRecordedAsync(
   projectRoot: string,
   step: PlanStep,
-  state: ProjectState,
+  compiled: FingerprintResult | null,
   output: SubprocessOutput,
   { lock, steps, acquired }: PlanScope,
   run: () => Promise<StepResult>
@@ -311,12 +317,11 @@ async function runRecordedAsync(
   const platform = resolveBuildPlatform(step);
   if (!platform) return { result: await run(), installed: false };
   return await watchInstallAsync(
-    projectRoot,
     { platform, device: acquired?.device ?? null },
     {
       captured: output !== 'inherit',
       stoppedInBuild: () => steps.interrupted && lock.state.phase !== 'serving',
-      onInstalled: () => recordFingerprint(projectRoot, platform, state),
+      onInstalled: () => recordBuildAsync(projectRoot, platform, compiled, acquired?.device),
     },
     run
   );
@@ -334,20 +339,25 @@ function prepareEasBuildStep(projectRoot: string, step: PlanStep, options: DevOp
   }
 }
 
-/** Read before the build, which takes minutes: an edit made during it is not in the app. */
-async function easBuildFingerprintAsync(
+/**
+ * The project that a build step compiles, or null for a step that makes no build to record.
+ *
+ * Read directly before the step. The files that the run wrote are in it: prebuild writes the app id
+ * to the app config, and the EAS route adds a profile to `eas.json`. An edit during the build, which
+ * takes minutes, is not in it: the app can be without that edit.
+ */
+async function compiledFingerprintAsync(
   projectRoot: string,
   step: PlanStep,
   options: DevOptions
-): Promise<string | null> {
-  if (step.id !== 'eas-build' || options.deviceBackend !== 'eas') return null;
-  // The profile that the run adds to eas.json can be a part of the hash.
+): Promise<FingerprintResult | null> {
+  const forSession = step.id === 'eas-build' && options.deviceBackend === 'eas';
+  if (!forSession && resolveBuildPlatform(step) == null) return null;
   clearFingerprintMemo(projectRoot);
-  const { hash } = await generateFingerprintAsync(projectRoot, {
-    platform: resolveEasBuildPlatform(step),
+  return await generateFingerprintAsync(projectRoot, {
+    platform: forSession ? resolveEasBuildPlatform(step) : undefined,
     cache: options.fingerprintCache,
   });
-  return hash;
 }
 
 /** The failure that ends the plan at this step, or null for a step that did its work. */
@@ -357,11 +367,11 @@ function settleStepFailure(
     installed,
     ...run
   }: StepResult & { args: string[]; devServerStep: boolean; installed: boolean },
-  state: ProjectState,
-  { platform, interrupted }: { platform: PlanPlatform; interrupted: boolean }
+  compiled: FingerprintResult | null,
+  platform: PlanPlatform
 ): StepFailure | null {
   const stoppedBeforeInstall =
-    run.exitCode === 0 && resolveBuildPlatform(step) != null && !installed && !interrupted;
+    run.exitCode === 0 && resolveBuildPlatform(step) != null && !installed;
   if (run.exitCode === 0 && !stoppedBeforeInstall) return null;
   // An install that ran without a bundler: the dev server step opens the app itself.
   if (installed && !run.devServerStep) {
@@ -375,7 +385,7 @@ function settleStepFailure(
     step,
     exitCode: run.exitCode || EXIT_ERROR,
     stoppedBeforeInstall,
-    buildRecorded: installed && state.fingerprint.hash != null,
+    buildRecorded: installed && compiled?.hash != null,
     binPath: run.binPath ?? null,
   };
   if (step.id !== 'install-stored-build') assertNotNeedsHuman(failure, platform);
@@ -666,17 +676,19 @@ function resolveEasBuildPlatform(step: PlanStep): NativePlatform {
 }
 
 // @ref llp/0011-impact-and-freshness.rfc.md §The record has to hold the sources
-function recordFingerprint(
+async function recordBuildAsync(
   projectRoot: string,
   platform: NativePlatform,
-  state: ProjectState
-): void {
-  if (state.fingerprint.hash) {
-    recordLastBuildFingerprint(projectRoot, platform, {
-      hash: state.fingerprint.hash,
-      sources: state.fingerprint.sources ?? null,
-    });
-  }
+  fingerprint: ProjectState['fingerprint'] | null,
+  device: BoundDevice | undefined
+): Promise<void> {
+  if (!fingerprint?.hash) return;
+  const appId = readConfiguredAppId(projectRoot, platform);
+  recordLastBuildFingerprint(projectRoot, platform, {
+    hash: fingerprint.hash,
+    sources: fingerprint.sources ?? null,
+    installed: device && appId ? await readInstalledCopyAsync(device, appId) : undefined,
+  });
 }
 
 /**
