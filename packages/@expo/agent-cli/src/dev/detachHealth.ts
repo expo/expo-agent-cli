@@ -219,6 +219,9 @@ export async function waitFailureAsync(
   return failure ? { failure, verdict } : null;
 }
 
+const WHY_PROCESS_GONE =
+  'Why: this command reports a dev server only while its process runs, and that process is gone.';
+
 /** Why this command may not report success for a detached run that had come up. */
 export type DetachFailureKind =
   /** The child stopped at a step only a person can complete. */
@@ -325,7 +328,9 @@ export function detachFailureError(
       kind === 'child-exited'
         ? `The dev server is not running any more: the process holding its lock (pid ${lock.pid}) exited${exitText(childExit)} before this command could report it.`
         : `The dev server on ${lock.url} stopped answering before this command could report it.`,
-      `Why: a detached run is two processes, and only this one is being read. The bundler answered while the other one was starting, and it is not there now — so "ready" would be a claim about a moment that has passed.`,
+      kind === 'child-exited'
+        ? WHY_PROCESS_GONE
+        : `Why: a detached run is two processes, and only this one is being read. The bundler answered while the other one was starting, and it is not there now — so "ready" would be a claim about a moment that has passed.`,
       `How: read what it printed with "${PROGRAM_PREFIX} dev:logs" (the file is ${logFile}), fix what it names, and start it again with "${PROGRAM_PREFIX} dev --${platform}${easFlag} --detach --wait-ready". Running "${PROGRAM_PREFIX} dev --${platform}${easFlag}" in this terminal shows the same start in the foreground, which is the quickest way to watch it fail.${eas ? ` ${easKeptSentence(eas)}` : ''}${logTail(logFile)}`,
     ].join('\n')
   );
@@ -450,7 +455,7 @@ export function notStartedError({
       ...(exited
         ? [
             `The detached dev server ended during its start: its process${pidText} exited${exitText(childExit)}.`,
-            `Why: this command reports a dev server only while its process runs, and that process is gone.`,
+            WHY_PROCESS_GONE,
           ]
         : [
             `The detached dev server did not start${pidText}.`,

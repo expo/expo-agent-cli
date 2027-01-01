@@ -4,7 +4,8 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
-import { cleanUpDetachedAsync } from '../detachUtils';
+import { resolveChrome } from '../../src/smoke/webBrowser';
+import { DETACHED_LOG_PATH, cleanUpDetachedAsync } from '../detachUtils';
 import {
   collectOutput,
   executeAgentCliAsync,
@@ -46,6 +47,13 @@ async function freePortAsync(): Promise<number> {
   const server = await serveAsync({});
   server.close();
   return server.port;
+}
+
+/** The log that an earlier `dev --detach` left in the project. */
+function writeDetachedLog(projectRoot: string) {
+  const file = path.join(projectRoot, DETACHED_LOG_PATH);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'Starting Metro Bundler\n');
 }
 
 const SCRIPT_PAGE = '<!doctype html><script src="/entry.js"></script>';
@@ -283,6 +291,7 @@ browserIt.each<[string, Record<string, Answer>]>([
   ],
 ])('is inconclusive when the page %s', async (_, routes) => {
   const projectRoot = await setupFixtureAsync('go-app');
+  writeDetachedLog(projectRoot);
   const server = await serveAsync(routes);
   try {
     const args = ['--port', `${server.port}`, '--window', '1s', '--timeout', '5s', '--json'];
@@ -295,6 +304,7 @@ browserIt.each<[string, Record<string, Answer>]>([
     expect(JSON.parse(result.stdout)).toMatchObject({
       outcome: 'inconclusive',
       errors: [expect.stringContaining('did not load and answer')],
+      followups: [{ id: 'dev-logs' }],
     });
   } finally {
     server.close();
@@ -351,6 +361,30 @@ browserIt('watches for a window that is longer than the timeout', async () => {
     server.close();
   }
 });
+
+// Windows cannot start a script as a browser.
+(process.platform === 'win32' ? it.skip : browserIt)(
+  'does not count the start of the browser against the timeout',
+  async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const slowChrome = path.join(projectRoot, 'slow-chrome');
+    fs.writeFileSync(slowChrome, `#!/bin/sh\nsleep 6\nexec "${resolveChrome()}" "$@"\n`, {
+      mode: 0o755,
+    });
+    const server = await serveAsync({ '/': '<!doctype html>' });
+    try {
+      const args = ['--port', `${server.port}`, '--window', '100ms', '--timeout', '5s'];
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['smoke', '--web', '--no-start', ...args],
+        { env: { EXPO_AGENT_CLI_CHROME: slowChrome }, reject: false }
+      );
+      expect(result.exitCode, result.all).toBe(0);
+    } finally {
+      server.close();
+    }
+  }
+);
 
 // Windows has no signal that a process can handle.
 (process.platform === 'win32' ? it.skip : browserIt).each(['SIGTERM', 'SIGHUP'] as const)(
@@ -477,6 +511,7 @@ it.concurrent('exits 20 and names the command to run when no dev server answers'
 
 it.concurrent('is inconclusive when the browser stops, and says why', async () => {
   const projectRoot = await setupFixtureAsync('go-app');
+  writeDetachedLog(projectRoot);
   const server = await serveAsync({ '/': '<!doctype html>' });
   try {
     const result = await executeAgentCliAsync(
@@ -486,7 +521,10 @@ it.concurrent('is inconclusive when the browser stops, and says why', async () =
       { env: { EXPO_AGENT_CLI_CHROME: process.execPath }, reject: false }
     );
     expect(result.exitCode, result.all).toBe(22);
-    expect(JSON.parse(result.stdout).errors).toEqual([expect.stringContaining('bad option')]);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      errors: [expect.stringContaining('bad option')],
+      followups: [],
+    });
   } finally {
     server.close();
   }

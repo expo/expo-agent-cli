@@ -16,12 +16,18 @@ import { startPortArgs } from './deps/startArgs';
 import { smokeExitCode } from './phases';
 import type { WebSmokeOptions } from './resolveOptions';
 import { devCommand } from './suggest';
-import { checkBrowserPageAsync, resolveChrome, type WebPageReport } from './webBrowser';
+import { BROWSER_START_MIN_MS } from './timeouts';
+import {
+  checkBrowserPageAsync,
+  PageTimeoutError,
+  resolveChrome,
+  type WebPageReport,
+} from './webBrowser';
 
 type Verdict =
   | { outcome: 'passed'; page: WebPageReport; errors: [] }
   | { outcome: 'failed'; page: WebPageReport; errors: string[] }
-  | { outcome: 'inconclusive'; page: null; errors: [string] }
+  | { outcome: 'inconclusive'; page: null; errors: [string]; slowPage: boolean }
   /** No dev server of this project answered, so no browser opened. */
   | NoServer;
 
@@ -135,26 +141,21 @@ async function checkPageAsync(
   // Chrome has its own process group, so a signal to this process does not stop it.
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
   for (const signal of signals) process.on(signal, interrupt);
-  const budgetMs = options.timeoutMs + options.windowMs;
-  const timeout = AbortSignal.timeout(budgetMs);
+  const { timeoutMs, windowMs } = options;
   try {
     const { page, errors } = await checkBrowserPageAsync(
       chrome,
       new URL(options.route, devServerUrl),
-      { windowMs: options.windowMs, budgetMs },
-      AbortSignal.any([interrupted.signal, timeout])
+      { minStartMs: BROWSER_START_MIN_MS, pageMs: timeoutMs + windowMs, windowMs },
+      interrupted.signal
     );
     return errors.length
       ? { outcome: 'failed', page, errors }
       : { outcome: 'passed', page, errors: [] };
   } catch (error) {
-    const reason =
-      error === timeout.reason
-        ? `The page did not load and answer within ${budgetMs}ms (--timeout and --window).`
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    return { outcome: 'inconclusive', page: null, errors: [reason] };
+    const reason = error instanceof Error ? error.message : String(error);
+    const slowPage = error instanceof PageTimeoutError;
+    return { outcome: 'inconclusive', page: null, errors: [reason], slowPage };
   } finally {
     for (const signal of signals) process.off(signal, interrupt);
   }
@@ -166,9 +167,12 @@ function webFollowUps(
   verdict: Verdict
 ): FollowUp[] {
   const followups: FollowUp[] = [];
+  // A browser that does not start, or that stops, has no cause in the log of the dev server.
+  const serverCanBeTheCause =
+    verdict.outcome === 'failed' || ('slowPage' in verdict && verdict.slowPage);
   if ('next' in verdict) {
     followups.push(verdict.next);
-  } else if (verdict.outcome !== 'passed' && readDetachedLogSync(projectRoot, 1)) {
+  } else if (serverCanBeTheCause && readDetachedLogSync(projectRoot, 1)) {
     followups.push({
       id: 'dev-logs',
       command: `${PROGRAM_PREFIX} dev:logs`,

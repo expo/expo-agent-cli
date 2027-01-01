@@ -32,10 +32,12 @@ export interface WebPageCheck {
 }
 
 export interface WebPageBudget {
+  /** How long the browser gets to start, or `pageMs` when that is longer. */
+  minStartMs: number;
+  /** How long the page gets after that, with its window. */
+  pageMs: number;
   /** How long the page is watched after it loads. */
   windowMs: number;
-  /** The longest wait for one answer of the browser. */
-  budgetMs: number;
 }
 
 export function resolveChrome(): string {
@@ -238,10 +240,28 @@ async function observeWorkerAsync(session: CdpSession, sessionId: string, timeou
   }
 }
 
+/** The browser was ready, and the page did not load and answer in its time. */
+export class PageTimeoutError extends Error {}
+
+/** One limit at a time: the start of the browser, and then the page. */
+function createClock() {
+  const expired = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  return {
+    signal: expired.signal,
+    restart(ms: number, error: Error) {
+      clearTimeout(timer);
+      timer = setTimeout(() => expired.abort(error), ms);
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
 async function inspectPageAsync(
   browserUrl: string,
   url: URL,
-  { windowMs, budgetMs }: WebPageBudget,
+  { windowMs, answerMs }: { windowMs: number; answerMs: number },
+  onBrowserReady: () => void,
   signal: AbortSignal
 ): Promise<WebPageCheck> {
   let observed: ReturnType<typeof observePage> | undefined;
@@ -250,14 +270,14 @@ async function inspectPageAsync(
     targetSelector: async (targets) => targets.find(({ type }) => type === 'page') ?? null,
     targetSelection: READ_EVERY_TARGET,
     deviceInventory: EMPTY_DEVICE_INVENTORY,
-    targetRetryMs: 5000,
+    targetRetryMs: answerMs,
     // Chrome refuses a debugger connection that has an Origin header.
     createWebSocket: (socketUrl) => new WebSocket(socketUrl),
     signal,
     onEvent(method, params, sessionId) {
       if (method === 'Target.attachedToTarget') {
         const { sessionId: worker } = params as Protocol.Target.AttachedToTargetEvent;
-        void observeWorkerAsync(session, worker, budgetMs);
+        void observeWorkerAsync(session, worker, answerMs);
       } else if (method === 'Page.javascriptDialogOpening') {
         // An open dialog stops the scripts of the page.
         void send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
@@ -266,7 +286,7 @@ async function inspectPageAsync(
       }
     },
   }).openSessionAsync();
-  const send = (method: string, params: object = {}) => session.sendAsync(method, params, budgetMs);
+  const send = (method: string, params: object = {}) => session.sendAsync(method, params, answerMs);
 
   try {
     const { frameTree } = (await send('Page.getFrameTree')) as Protocol.Page.GetFrameTreeResponse;
@@ -278,6 +298,7 @@ async function inspectPageAsync(
       ),
       send('Target.setAutoAttach', ATTACH_WORKERS),
     ]);
+    onBrowserReady();
 
     const { errorText } = (await send('Page.navigate', {
       url: url.href,
@@ -342,6 +363,8 @@ async function runBrowserAsync(
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--disable-background-networking',
+      // A network request waits for the macOS keychain, which can stay silent. Other systems ignore it.
+      '--use-mock-keychain',
       'about:blank',
     ],
     { detached: USE_PROCESS_GROUP, stdio: ['ignore', 'ignore', 'pipe'] }
@@ -354,12 +377,32 @@ async function runBrowserAsync(
   child.once('close', (code) =>
     gone.abort(new Error(`Headless Chrome exited (${code}). ${stderr.trim()}`.trim()))
   );
-  const running = AbortSignal.any([signal, gone.signal]);
+  const { minStartMs, pageMs, windowMs } = budget;
+  const startMs = Math.max(minStartMs, pageMs);
+  const clock = createClock();
+  clock.restart(
+    startMs,
+    new Error(
+      `Chrome did not start and answer within ${startMs}ms. A --timeout above that gives it more time.`
+    )
+  );
+  const startPageClock = () =>
+    clock.restart(
+      pageMs,
+      new PageTimeoutError(
+        `The page did not load and answer within ${pageMs}ms (--timeout and --window).`
+      )
+    );
+  const running = AbortSignal.any([signal, gone.signal, clock.signal]);
   try {
-    return await inspectPageAsync(await browserUrlAsync(profile, running), url, budget, running);
+    const browserUrl = await browserUrlAsync(profile, running);
+    // The clock ends each wait first, and its error names the part that was slow.
+    const waits = { windowMs, answerMs: startMs + 1000 };
+    return await inspectPageAsync(browserUrl, url, waits, startPageClock, running);
   } catch (error) {
     throw running.aborted ? running.reason : error;
   } finally {
+    clock.stop();
     killProcessTree(child, 'SIGKILL');
     await closed;
   }
