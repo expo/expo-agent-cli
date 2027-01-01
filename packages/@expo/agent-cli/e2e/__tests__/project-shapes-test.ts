@@ -380,7 +380,10 @@ describe('a package.json that is not an Expo app', () => {
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout);
     expect(report.checked).toBe(false);
-    expect(report.reason).toContain('no TypeScript');
+    // No command here: at a workspace root it would create a `tsconfig.json` for the wrong folder.
+    expect(report.reason).toBe(
+      'this project has no tsconfig.json, so the compiler has no set of files to check'
+    );
   });
 
   // The trap this whole section exists for: the decision table used to read "no `expo` dependency"

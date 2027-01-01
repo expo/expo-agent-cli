@@ -64,9 +64,7 @@ describe(printTypeCheckAsync, () => {
     expect(printed(Log.log)).toContain('TS2339');
   });
 
-  // A gate that went red for the absence of TypeScript would be red for every JavaScript project
-  // forever, and a red that is not about the code is a red nobody can act on.
-  it(`should exit 0 and say nothing was checked for a project without TypeScript`, async () => {
+  it(`should exit 0 and say nothing was checked for a project with no tsconfig.json`, async () => {
     reports({ checked: false, reason: 'this project has no tsconfig.json', durationMs: 0 });
 
     await expect(printTypeCheckAsync(projectRoot, {})).resolves.toBe(0);

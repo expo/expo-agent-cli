@@ -80,7 +80,7 @@ A directory whose `package.json` declares no `expo` dependency is not an Expo ap
 | `skills:sync` / `:list` / `:show`                       | stop the same way; they read what the installed Expo packages ship             |
 | `agents:setup`                                          | offers the confirmed user-home plugin and skills install; skips project phases |
 | `status`                                                | reports `project.isExpoApp: false` and a `next` that says so; never refuses    |
-| `typecheck`                                             | unchanged: `checked: false`, "no TypeScript", exit 0                           |
+| `typecheck`                                             | unchanged: `checked: false` with no `tsconfig.json`, exit 0                    |
 | `install`, `new`                                        | unchanged: they are the two ways out of this state                             |
 | `dev:stop`, `dev:logs`, `skills:clean`                  | unchanged: they clean up what is here                                          |
 | `runtime:*`                                             | unchanged: they need a live dev server, which the rows above deny              |

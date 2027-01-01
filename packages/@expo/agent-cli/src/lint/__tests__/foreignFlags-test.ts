@@ -165,6 +165,9 @@ describe('the flags this CLI writes onto a command line', () => {
     //
     // `--json` in `src/typecheck/generatedTypes.ts` is `expo config --json` [observed - `@expo/cli`
     // 58.1.27 and 59.0.6, 2026-12-31: one JSON object on stdout, and exit 0].
+    // `--showConfig` and `--listFiles` are `tsc`'s [observed - TypeScript 5.8.3, 6.0.3 and 7.1.2,
+    // 2027-01-01: one JSON object, or a diagnostic and exit 1; and one path in each line, after the
+    // diagnostics].
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
@@ -192,6 +195,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--json  src/patch/backends.ts",
           "--json  src/patch/patchPackage.ts",
           "--json  src/typecheck/generatedTypes.ts",
+          "--listFiles  src/typecheck/checkAsync.ts",
           "--no-bundler  src/device/installDevBuild.ts",
           "--no-color  src/patch/patchPackage.ts",
           "--no-ext-diff  src/patch/patchPackage.ts",
@@ -215,6 +219,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--sdk  src/docs/autoSync.ts",
           "--serial  src/runtime/interact/touchRoute.ts",
           "--settle  src/runtime/interact/touchRoute.ts",
+          "--showConfig  src/typecheck/generatedTypes.ts",
           "--template  src/new/createExpo.ts",
           "--type  src/config/introspectAsync.ts",
           "--type  src/impact/runtimeVersion.ts",

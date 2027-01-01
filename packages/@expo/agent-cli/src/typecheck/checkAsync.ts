@@ -4,11 +4,15 @@
 //
 // The split is: `tsc` decides, `@expo/agent-cli` reports. Nothing here re-implements a check.
 
-import fs from 'fs';
 import path from 'path';
 import { stripVTControlCharacters } from 'util';
 
-import { dependenciesNotInstalledError, missingDependenciesSync } from '../project/expoApp';
+import {
+  declaresExpoSync,
+  dependenciesNotInstalledError,
+  INSTALL_DEPENDENCIES_COMMAND,
+  missingDependenciesSync,
+} from '../project/expoApp';
 import { PROGRAM_PREFIX } from '../programName';
 import { fileExistsSync } from '../utils/dir';
 import { CommandError } from '../utils/errors';
@@ -20,13 +24,13 @@ import {
 } from '../utils/projectBin';
 import { shellLine } from '../utils/shellLine';
 import { spawnSubprocessAsync } from '../utils/subprocess';
-import { generateTypesAsync } from './generatedTypes';
+import { assertRouteTypesWereRead, generateTypesAsync } from './generatedTypes';
 import { assertNotInterrupted } from './interrupted';
 import { parseTscOutput } from './parseTscOutput';
 import type { TypeCheckReport } from './types';
 
 /**
- * The arguments the compiler is run with.
+ * The arguments the compiler is run with. The check also adds `--listFiles`.
  *
  * `--noEmit` because this is a gate and not a build, and `--pretty false` because the pretty form
  * exists to be read by a person in a terminal: it wraps at the terminal width, colors itself, and
@@ -53,8 +57,7 @@ export interface TypeScriptCli {
  * way `doctor:check` falls back to `npx expo-doctor`: `expo-doctor` is a tool you run *at* a
  * project and its checks are its own, while a type check is a function of the project's compiler
  * version, its `tsconfig.json` and its `@types` — so a compiler fetched from the registry would
- * answer a question about a project that does not exist. A project with no TypeScript has nothing
- * to check, which is an answer.
+ * answer a question about a project that does not exist.
  */
 export function resolveTypeScriptCli(projectRoot: string): TypeScriptCli | null {
   const command = resolveProjectBin(projectRoot, 'tsc');
@@ -72,122 +75,46 @@ export function resolveTsConfigPath(projectRoot: string): string | null {
   return null;
 }
 
-/** Directories a project's own TypeScript is never in, skipped by the source scan. */
-const NOT_PROJECT_SOURCE = new Set([
-  'node_modules',
-  '.git',
-  '.expo',
-  'ios',
-  'android',
-  'dist',
-  'build',
-  'web-build',
-  'coverage',
-  '.next',
-  '.turbo',
-]);
-
-/**
- * How many directories the source scan will open before it stops looking.
- *
- * The scan exists to answer "is this a TypeScript project", and a TypeScript project answers it in
- * the first few directories — the entry file, `app/`, or `src/`. The cap is there so the *negative*
- * answer, which is the one that has to walk everything, cannot cost a second on a large repository.
- */
-const MAX_SCANNED_DIRECTORIES = 500;
-
-/**
- * Whether the project has TypeScript source files of its own.
- *
- * The second half of "is this a TypeScript project", and the reason the question needs two halves:
- * a `tsconfig.json` is the usual evidence, and a project that lost one — or never had one, and
- * relies on `expo start`'s implicit config — still has `.ts` files that a type check is about. A
- * project with neither is a JavaScript project, which is the one case where "nothing to check" is
- * the truth rather than a broken setup (llp/0010 §The fourth: `typecheck`).
- */
-export function hasTypeScriptSourcesSync(projectRoot: string): boolean {
-  const queue: string[] = [projectRoot];
-  let opened = 0;
-
-  while (queue.length > 0 && opened < MAX_SCANNED_DIRECTORIES) {
-    const directory = queue.shift()!;
-    opened++;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(directory, { withFileTypes: true });
-    } catch {
-      // A directory this process may not read says nothing either way, so it is skipped.
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (!entry.name.startsWith('.') && !NOT_PROJECT_SOURCE.has(entry.name)) {
-          queue.push(path.join(directory, entry.name));
-        }
-      } else if (/\.(ts|tsx|mts|cts)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
-        // `.d.ts` alone is not a TypeScript project: `expo-env.d.ts` is generated into every app,
-        // JavaScript ones included.
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 /**
  * Run the project's TypeScript compiler and report what it found.
  *
  * Never throws for a type error: an error the compiler found is the answer, not a failure of this
- * command. Four things are reported as {@link CommandError} instead — an interrupt, route types
- * that could not be generated, a compiler that could not be started, and one that failed
- * without printing a diagnosis — which are failures of the tool rather than verdicts on the code.
+ * command.
  *
- * @throws {CommandError} `TYPECHECK_FAILED` when the compiler exited non-zero having reported
- * nothing that could be read as a diagnostic.
+ * @throws {CommandError} for a check that has no answer, which says nothing about the code.
  */
 export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckReport> {
-  const nothingToCheck = (reason: string): TypeCheckReport => ({
-    projectRoot,
-    checked: false,
-    reason,
-    errorCount: 0,
-    errors: [],
-    durationMs: 0,
-  });
+  if (resolveTsConfigPath(projectRoot) == null) {
+    return {
+      projectRoot,
+      checked: false,
+      reason: `this project has no tsconfig.json, so the compiler has no set of files to check${createTsConfigAdvice(projectRoot)}`,
+      errorCount: 0,
+      errors: [],
+      durationMs: 0,
+    };
+  }
 
-  // Three states, and only one of them is "nothing to check" (llp/0010 §The fourth: `typecheck`).
-  // A missing compiler used to be reported as the *same* thing as a project with no TypeScript in
-  // it, word for word, so a broken TypeScript setup passed an exit-code gate and the reason it
-  // printed was false [observed — friction run 4, 2026-08-23].
   const cli = resolveTypeScriptCli(projectRoot);
-  const tsConfigPath = resolveTsConfigPath(projectRoot);
   if (!cli) {
-    if (tsConfigPath != null || hasTypeScriptSourcesSync(projectRoot)) {
-      // @ref llp/0010-agent-conventions.rfc.md §The fourth: `typecheck` — one cause, one code.
-      const missing = missingDependenciesSync(projectRoot);
-      if (missing.length) {
-        throw dependenciesNotInstalledError(missing, 'nothing was type-checked');
-      }
-      throw compilerMissingError(tsConfigPath != null, lookupProjectBin(projectRoot, 'tsc'));
+    // @ref llp/0010-agent-conventions.rfc.md §The fourth: `typecheck` — one cause, one code.
+    const missing = missingDependenciesSync(projectRoot);
+    if (missing.length) {
+      throw dependenciesNotInstalledError(missing, 'nothing was type-checked');
     }
-    return nothingToCheck(
-      `this project has no TypeScript in it — no tsconfig.json and no .ts or .tsx files of its own — so there is nothing to type-check`
-    );
-  }
-  if (tsConfigPath == null) {
-    return nothingToCheck(
-      `this project has no tsconfig.json, so the compiler has no set of files to check`
-    );
+    throw compilerMissingError(lookupProjectBin(projectRoot, 'tsc'));
   }
 
-  const generationFailure = await generateTypesAsync(tsConfigPath);
-  if (generationFailure != null) {
-    throw typesNotGeneratedError(cli, generationFailure);
+  let routeTypes: string[];
+  try {
+    routeTypes = await generateTypesAsync(cli.command, projectRoot);
+  } catch (error) {
+    throw error instanceof CommandError ? error : typesNotGeneratedError(cli, error as Error);
   }
 
   const startedAt = Date.now();
   // Captured, not inherited: this command owns its output, and under `--json` it owns stdout.
-  const result = await spawnSubprocessAsync(cli.command, TSC_ARGS, {
+  const result = await spawnSubprocessAsync(cli.command, [...TSC_ARGS, '--listFiles'], {
     cwd: projectRoot,
     output: 'capture',
   });
@@ -210,6 +137,10 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
   if (errors.length === 0 && result.exitCode !== 0) {
     throw unreadableError(cli, result.exitCode, raw);
   }
+  // An error in tsconfig.json, which can have no file name, can be why the types were not read.
+  if (!errors.some(({ file }) => file === null || file.endsWith('.json'))) {
+    assertRouteTypesWereRead(projectRoot, routeTypes, raw);
+  }
 
   return {
     projectRoot,
@@ -221,29 +152,38 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
   };
 }
 
+/** How to create the `tsconfig.json` of an Expo app, or nothing for another package. */
+function createTsConfigAdvice(projectRoot: string): string {
+  // The command writes to the current folder, which is the wrong one at a workspace root.
+  if (!declaresExpoSync(projectRoot)) {
+    return '';
+  }
+  // The Expo CLI creates no file while `expo` is not installed.
+  const installFirst = missingDependenciesSync(projectRoot).length
+    ? `run "${INSTALL_DEPENDENCIES_COMMAND}", then `
+    : '';
+  return `. To type-check it, ${installFirst}create one with "${PROGRAM_PREFIX} customize tsconfig.json"`;
+}
+
 /**
  * The error for a TypeScript project with no compiler to check it with.
  *
- * A **tool** failure and so exit 1, not "nothing to check" and exit 0: the project has TypeScript
- * in it, the question was asked, and no answer was produced. The old behaviour reported the absence
- * of the compiler as the absence of TypeScript, which passes every gate that reads the exit code
- * and states something untrue in the same breath.
+ * A **tool** failure and so exit 1, not "nothing to check" and exit 0: the project has a
+ * `tsconfig.json`, the question was asked, and no answer was produced.
  *
  * The **How** used to open with "install the project's dependencies", which is a guess about why
  * nothing was found rather than a fact — and the wrong guess in a workspace, where the dependencies
  * are installed and hoisted to a `node_modules` this used to never look in (F113, wave 28). What
  * the search covered is a fact, so it is what the message carries now.
  *
- * @param hasTsConfig whether it was the `tsconfig.json` that identified this as a TypeScript
- * project, or its `.ts` files — the two are different evidence and the reader should see theirs.
  * @param lookup the search that came back empty, which is what says where it looked.
  */
-function compilerMissingError(hasTsConfig: boolean, lookup: ProjectBinLookup): CommandError {
+function compilerMissingError(lookup: ProjectBinLookup): CommandError {
   const error = new CommandError(
     'TYPECHECK_CLI_MISSING',
     [
       `This project is a TypeScript project with no TypeScript compiler installed, so nothing was type-checked.`,
-      `Why: ${hasTsConfig ? 'it has a tsconfig.json' : 'it has .ts or .tsx source files'}, but ${describeProjectBinSearch('tsc', lookup)} — so no copy of it is installed for this project, in its own node_modules or in a workspace's. Nothing here falls back to a compiler from the registry, because a type check is a function of the version this project pinned, its tsconfig.json and its @types — one fetched from elsewhere would answer a question about a project that does not exist.`,
+      `Why: it has a tsconfig.json, but ${describeProjectBinSearch('tsc', lookup)} — so no copy of it is installed for this project, in its own node_modules or in a workspace's. Nothing here falls back to a compiler from the registry, because a type check is a function of the version this project pinned, its tsconfig.json and its @types — one fetched from elsewhere would answer a question about a project that does not exist.`,
       `How: add TypeScript to this project with "${PROGRAM_PREFIX} install typescript --dev". If it is already in package.json, then its dependencies have not been installed since — run your package manager's install, at the workspace root when this is a workspace package.`,
     ].join('\n')
   );
@@ -252,13 +192,13 @@ function compilerMissingError(hasTsConfig: boolean, lookup: ProjectBinLookup): C
 }
 
 /** The error for route types that could not be generated. */
-function typesNotGeneratedError(cli: TypeScriptCli, reason: string): CommandError {
+function typesNotGeneratedError(cli: TypeScriptCli, cause: Error): CommandError {
   const checkWithoutThem = shellLine([cli.command, ...TSC_ARGS]);
   const error = new CommandError(
     'TYPECHECK_TYPES_NOT_GENERATED',
     [
       `The types of this project's routes could not be generated, so nothing was type-checked.`,
-      `Why: without current types the compiler can miss a wrong link or report a correct one. The generation stopped with:\n${reason}`,
+      `Why: without current types the compiler can miss a wrong link or report a correct one. The generation stopped with:\n${cause.message}`,
       `How: fix that error, then run this command again. Until then, this checks the code with the route types that are on disk: ${checkWithoutThem}`,
     ].join('\n')
   );
@@ -289,17 +229,18 @@ function unreadableError(
   exitCode: number | null,
   output: string
 ): CommandError {
+  const wholeAnswer = shellLine([cli.command, ...TSC_ARGS]);
   const excerpt = output.trim().split('\n').slice(0, OUTPUT_EXCERPT_LINES).join('\n');
   const error = new CommandError(
     'TYPECHECK_FAILED',
     [
       `The TypeScript compiler exited ${exitCode} without reporting a diagnostic, so this project's types are unknown.`,
       `Why: every failure this command can report is read back out of what the compiler printed, and nothing it printed is a diagnostic. A tsconfig.json the compiler cannot read, or an option it does not have, both end here.`,
-      `How: run "${cli.command} ${TSC_ARGS.join(' ')}" in this project to see the whole answer.${
+      `How: run this in the project to see the whole answer: ${wholeAnswer}${
         excerpt ? `\n\nWhat the compiler printed:\n${excerpt}` : ''
       }`,
     ].join('\n')
   );
-  error.suggestedCommand = `${cli.command} ${TSC_ARGS.join(' ')}`;
+  error.suggestedCommand = wholeAnswer;
   return error;
 }

@@ -334,7 +334,7 @@ declare module '2g' {
       }[];
     };
     'cli:typecheck': {
-      /** Whether a compiler ran at all. False for a project with no TypeScript in it. */
+      /** Whether a compiler ran at all. False for a project with no `tsconfig.json`. */
       checked: boolean;
       errorCount: number;
       /** How long the compiler took. `0` when it never ran. */

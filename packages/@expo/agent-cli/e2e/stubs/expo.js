@@ -178,11 +178,6 @@ if (args[0] === 'install' && args.length === 1 && exitCode === 0) {
   }
 }
 
-/** The real CLI reads JSON5: a line comment is enough for the tests. */
-function readJson5(file) {
-  return JSON.parse(fs.readFileSync(path.join(cwd, file), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
-}
-
 if (args[0] === 'customize' && args[1] === 'tsconfig.json' && exitCode === 0) {
   if (!process.env.EXPO_NO_TYPESCRIPT_SETUP) {
     process.stderr.write('stub expo: the real CLI would install @types/react\n');
@@ -192,29 +187,16 @@ if (args[0] === 'customize' && args[1] === 'tsconfig.json' && exitCode === 0) {
     process.stderr.write(process.env.STUB_EXPO_NO_TYPES + '\n');
     process.exit(0);
   }
-  const app = readJson5('app.json');
-  const routerRoot = path.resolve(cwd, (app.expo ?? app).extra?.router?.root ?? 'src/app');
-  if (path.relative(cwd, routerRoot).startsWith('..')) {
-    process.stderr.write(
-      `The expo-router root (${routerRoot}) resolves outside the project root.\n`
-    );
-    process.exit(1);
-  }
-  fs.writeFileSync(path.join(cwd, 'expo-env.d.ts'), '/// <reference types="expo/types" />');
-  const typesDirectory = path.join(cwd, '.expo', 'types');
-  fs.mkdirSync(typesDirectory, { recursive: true });
-  const routes = fs.readdirSync(routerRoot).join(' ');
-  fs.writeFileSync(path.join(typesDirectory, 'router.d.ts'), `// ${routes}`);
-  const gitIgnore = fs.readFileSync(path.join(cwd, '.gitignore'), { encoding: 'utf8', flag: 'a+' });
-  if (!/^expo-env.d.ts\s*$/m.test(gitIgnore)) {
+  const { expo } = JSON.parse(fs.readFileSync(path.join(cwd, 'app.json'), 'utf8'));
+  if (expo.experiments?.typedRoutes) {
+    // Joined, so an absolute root is not a folder of the project: the real CLI refuses it.
+    const routes = fs.readdirSync(path.join(cwd, expo.extra?.router?.root ?? 'src/app')).join(' ');
+    fs.mkdirSync(path.join(cwd, '.expo', 'types'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.expo', 'types', 'router.d.ts'), `// ${routes}`);
+    fs.writeFileSync(path.join(cwd, 'expo-env.d.ts'), '/// <reference types="expo/types" />');
+    // The real CLI edits these two when they have no entry for the types.
     fs.appendFileSync(path.join(cwd, '.gitignore'), '\nexpo-env.d.ts\n');
-  }
-  const tsConfig = readJson5('tsconfig.json');
-  const include = tsConfig.include ?? ['**/*.ts', '**/*.tsx'];
-  const absent = ['.expo/types/**/*.ts', 'expo-env.d.ts'].filter((it) => !include.includes(it));
-  if (absent.length) {
-    const updated = { ...tsConfig, include: [...include, ...absent] };
-    fs.writeFileSync(path.join(cwd, 'tsconfig.json'), JSON.stringify(updated));
+    fs.appendFileSync(path.join(cwd, 'tsconfig.json'), '\n');
   }
 }
 
@@ -225,7 +207,7 @@ if (args[0] === 'config') {
     process.stdout.write(fs.readFileSync(payloadPath, 'utf8').trim() + '\n');
   } else if (!args.includes('--type')) {
     // The real CLI gives the static config to a function in `app.config.js`.
-    const app = readJson5('app.json');
+    const app = JSON.parse(fs.readFileSync(path.join(cwd, 'app.json'), 'utf8'));
     const config = app.expo ?? app;
     const dynamicPath = path.join(cwd, 'app.config.js');
     const dynamic = fs.existsSync(dynamicPath) ? require(dynamicPath) : config;

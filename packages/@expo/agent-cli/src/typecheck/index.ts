@@ -37,8 +37,8 @@ export const typecheckHelp: CommandHelp = {
     `This is the gate the others cannot be — a type error that is neither a syntax error nor a`,
     `throw is invisible to smoke and to runtime:errors, and it is the ordinary case.`,
     `Exit codes: 0 it type-checks · 20 it does not · 1 the compiler is missing or could not run,`,
-    `or the route types could not be written.`,
-    `A JavaScript project has nothing to check: that is checked: false with a reason, and exit 0.`,
+    `the route types could not be written, or the compiler did not read them.`,
+    `A project with no tsconfig.json has nothing to check: checked: false with a reason, exit 0.`,
   ],
 };
 

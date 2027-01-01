@@ -151,9 +151,10 @@ ${stepLines(beforeYouStart, null)}
 ${workflow.map((step, index) => stepLines(step, index + 1)).join('\n')}
 
   ${color.heading('Which commands change something')}
-    read only   status · typecheck · doctor · runtime:errors · runtime:tree · dev:logs
+    read only   status · doctor · runtime:errors · runtime:tree · dev:logs
     they act    dev · navigate · runtime:reload · install · deploy
     ${color.muted('smoke is both: it runs the app in order to report whether the app boots.')}
+    ${color.muted('typecheck writes only the route types that the Expo CLI generates.')}
 
   ${color.heading('Exit codes — read the code before you read the output')}
      0   the tool worked and the outcome was success

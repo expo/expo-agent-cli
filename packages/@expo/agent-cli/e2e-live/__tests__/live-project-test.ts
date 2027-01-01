@@ -119,6 +119,12 @@ describeLive('live-project', gate)(
       });
 
       it('knows a route that was just added, and rejects a link to one that does not exist', async () => {
+        // As in an app that just turned typed routes on: `tsconfig.json` has no entry for the types.
+        const tsConfigPath = path.join(projectRoot, 'tsconfig.json');
+        const { include: _include, ...tsConfig } = JSON.parse(
+          fs.readFileSync(tsConfigPath, 'utf8')
+        );
+        fs.writeFileSync(tsConfigPath, JSON.stringify(tsConfig));
         const directory = path.join(projectRoot, 'src', 'app', 'session');
         fs.mkdirSync(directory);
         fs.writeFileSync(
@@ -136,6 +142,16 @@ export default function Session() {
 `
         );
         try {
+          const stopped = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
+            label: 'typecheck-no-entry',
+          });
+          expectExit(stopped, 1);
+          const addEntryArgs = parseJson(stopped).error.suggestedCommand.split(' ').slice(2);
+          const addEntry = await runLiveAsync(run, projectRoot, addEntryArgs, {
+            label: 'typecheck-add-entry',
+          });
+          expectExit(addEntry, 0);
+
           const result = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
             label: 'typecheck-new-route',
           });
@@ -146,6 +162,38 @@ export default function Session() {
           expect(errors[0].message).toContain(`'"/does-not-exist"'`);
         } finally {
           fs.rmSync(directory, { recursive: true });
+        }
+      });
+
+      // A new clone of an app that never had a `tsconfig.json`: the dependencies are missing too.
+      it('checks a project with no tsconfig.json after the commands that its reason names', async () => {
+        const tsConfigPath = path.join(projectRoot, 'tsconfig.json');
+        const tsConfig = fs.readFileSync(tsConfigPath, 'utf8');
+        fs.rmSync(tsConfigPath);
+        fs.rmSync(path.join(projectRoot, 'node_modules'), { recursive: true });
+        try {
+          const before = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
+            label: 'typecheck-no-tsconfig',
+          });
+          expectExit(before, 0);
+          const { checked, reason } = parseJson(before);
+          expect(checked).toBe(false);
+
+          const commands = [...reason.matchAll(/"npx @expo\/agent-cli ([^"]+)"/g)];
+          expect(commands).toHaveLength(2);
+          for (const [, args] of commands) {
+            const result = await runLiveAsync(run, projectRoot, args!.split(' '), {
+              label: `typecheck-${args!.split(' ')[0]}`,
+            });
+            expectExit(result, 0);
+          }
+
+          const after = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
+            label: 'typecheck-created-tsconfig',
+          });
+          expect(parseJson(after)).toMatchObject({ checked: true });
+        } finally {
+          fs.writeFileSync(tsConfigPath, tsConfig);
         }
       });
     });
