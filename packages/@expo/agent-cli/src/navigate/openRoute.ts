@@ -24,8 +24,10 @@ import {
   type LoadedAppWait,
 } from '../runtime/appLoaded';
 import { stopAppOnDeviceAsync } from '../runtime/appProcess';
+import type { CdpTarget } from '../runtime/cdpClient';
 import { scopedAppReaderAsync, type ScopedApp } from '../runtime/scopedAppReader';
 import { readShownScreenAsync } from '../runtime/shownScreen';
+import { debuggerIdOf } from '../runtime/targetSelection';
 import { CommandError } from '../utils/errors';
 import { reverseLoopbackPortAsync, type ReverseResult } from './adbReverse';
 import { serverOfLink } from './connectUrl';
@@ -40,11 +42,13 @@ import { debugEvent } from './events';
 import { resolveOpenDialogAsync, type AlertCheck } from './openDialog';
 import {
   finalizeRouteUrl,
+  isReachableOffMachine,
   loadRouteFactsAsync,
   provisionalRouteUrl,
   type ResolvedRoute,
   type RouteUrlOptions,
 } from './routeResolution';
+import { learnSessionAppAsync } from './sessionApp';
 import { notAsked, showRouteAsync, type RouteShown } from './showRoute';
 
 export interface OpenAppOptions extends Omit<RouteUrlOptions, 'route'> {
@@ -81,6 +85,8 @@ export interface OpenRouteOptions extends OpenAppOptions {
    * @throws {CommandError} `NO_APP_CONNECTED` when no loaded app can take the route.
    */
   reloading?: boolean;
+  /** Ends the wait for the app early, for a caller that watches the dev server. */
+  stillWanted?: () => boolean;
 }
 
 /** One link that went to a device, and what the device tool said. */
@@ -262,28 +268,37 @@ async function resolveOpenAsync(
     null,
     options.appId ?? null
   );
-  const resolved = finalizeRouteUrl(
-    facts,
-    reads.decisionTargets,
-    device.backend === 'cloud' ? readSessionTarget(projectRoot, device.platform) : undefined
-  );
-  debugEvent('url_resolved', { url: resolved.url, resolution: resolved.resolution });
-
   const appName =
     configOf(facts.config.read)?.config.name ?? readConfiguredAppId(projectRoot, device.platform);
-  const open: ResolvedOpen = {
-    projectRoot,
-    options,
-    device,
-    resolved,
-    loadUrl: loadUrlOf(resolved, device.platform),
-    attached: !options.appReplaced && reads.decisionTargets.length > 0,
-    usesDevClient: facts.usesDevClient,
-    appLabels: [options.appId, resolved.isExpoGo ? 'Expo Go' : appName].filter(
-      (label) => typeof label === 'string'
-    ),
+  /** The links have the form that `apps` open. */
+  const openOf = (apps: CdpTarget[], attached: boolean): ResolvedOpen => {
+    const resolved = finalizeRouteUrl(
+      facts,
+      apps,
+      device.backend === 'cloud' ? readSessionTarget(projectRoot, device.platform) : undefined
+    );
+    debugEvent('url_resolved', { url: resolved.url, resolution: resolved.resolution });
+    return {
+      projectRoot,
+      options,
+      device,
+      resolved,
+      loadUrl: loadUrlOf(resolved, device.platform),
+      attached,
+      usesDevClient: facts.usesDevClient,
+      appLabels: [options.appId, resolved.isExpoGo ? 'Expo Go' : appName].filter(
+        (label) => typeof label === 'string'
+      ),
+    };
   };
-  return { open, reads };
+  return {
+    open: openOf(reads.decisionTargets, !options.appReplaced && reads.decisionTargets.length > 0),
+    /** The open after a learn step, which closed `sessionApp`, or closed apps and learned nothing. */
+    openAfterLearn: (sessionApp: CdpTarget | null) =>
+      openOf(sessionApp ? [sessionApp] : reads.decisionTargets, false),
+    isReachableOffMachine: isReachableOffMachine(facts),
+    reads,
+  };
 }
 
 /**
@@ -366,10 +381,64 @@ export async function openRouteAsync(
   projectRoot: string,
   options: OpenRouteOptions
 ): Promise<OpenRouteResult> {
-  const { open, reads } = await resolveOpenAsync(projectRoot, {
+  const resolution = await resolveOpenAsync(projectRoot, {
     ...options,
     route: options.route ?? '/',
   });
+  const { open, reads } = resolution;
+  const canLearn =
+    open.device.backend === 'cloud' &&
+    (options.confirmAttachMs ?? 0) > 0 &&
+    !options.reloading &&
+    resolution.isReachableOffMachine;
+  const opened = canLearn
+    ? await openAndFindAppAsync(resolution, options)
+    : await openOnceAsync(open, options, reads);
+  recordNavigateEvent(options.route, opened);
+  return opened;
+}
+
+/**
+ * Open on an EAS session. When the target list cannot tell which app is the session's, learn it: of
+ * the apps that are listed before the open, or else of the ones that appear after it. Each learn
+ * step closes the app, so an open follows it.
+ *
+ * @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
+ */
+async function openAndFindAppAsync(
+  { open: first, openAfterLearn, reads }: Awaited<ReturnType<typeof resolveOpenAsync>>,
+  options: OpenRouteOptions
+): Promise<OpenRouteResult> {
+  const { projectRoot, device } = first;
+  const { devServerUrl } = first.resolved;
+  const isWanted = options.stillWanted ?? (() => true);
+  const tried = new Set<string | null>();
+  const unknownApps = () =>
+    reads.possibleSessionApps().filter((app) => !tried.has(debuggerIdOf(app)));
+  let open = first;
+  let sessionApp: CdpTarget | null = null;
+  const isDone = () => sessionApp != null || unknownApps().length === 0;
+  for (;;) {
+    const apps = unknownApps();
+    if (apps.length > 0) {
+      // A link that the session cannot open is refused before an app is closed.
+      refuseUnreachableServer(open, open.loadUrl);
+      for (const app of apps) tried.add(debuggerIdOf(app));
+      sessionApp = await learnSessionAppAsync(projectRoot, { device, devServerUrl, apps });
+      open = openAfterLearn(sessionApp);
+    }
+    const stillWanted = () => isDone() && isWanted();
+    const opened = await openOnceAsync(open, { ...options, stillWanted }, reads);
+    if (opened.attach.confirmed !== false || !isWanted() || isDone()) return opened;
+  }
+}
+
+/** Open the app with the links of `open`, and wait for it with `reads`. */
+async function openOnceAsync(
+  open: ResolvedOpen,
+  options: OpenRouteOptions,
+  reads: ScopedApp
+): Promise<OpenRouteResult> {
   const { device, resolved } = open;
   const budgetMs = options.confirmAttachMs ?? 0;
   const loads = loadsFirst(open, options);
@@ -393,7 +462,7 @@ export async function openRouteAsync(
         })
       : await openWithNoWaitAsync(open, loads);
 
-  const opened: OpenRouteResult = {
+  return {
     ...resolved,
     command: last.command,
     stdout: last.stdout,
@@ -414,8 +483,11 @@ export async function openRouteAsync(
     deviceName: device.name,
     appId: options.appId ?? null,
   };
+}
+
+function recordNavigateEvent(route: string | null, opened: OpenRouteResult): void {
   cliEvent('navigate', {
-    route: options.route,
+    route,
     url: opened.url,
     devServerUrl: opened.devServerUrl,
     devServerSource: opened.devServerSource,
@@ -429,7 +501,6 @@ export async function openRouteAsync(
     routeShown: opened.shown.shown,
     launchUrl: opened.launch?.url ?? null,
   });
-  return opened;
 }
 
 /** Whether the load link alone opens what the caller asked for. */
@@ -477,11 +548,12 @@ async function openAndWaitAsync(
   {
     route,
     reloading = false,
+    stillWanted,
     loads,
     budgetMs,
     app,
     prepareLateLoadAsync,
-  }: Pick<OpenRouteOptions, 'route' | 'reloading'> & {
+  }: Pick<OpenRouteOptions, 'route' | 'reloading' | 'stillWanted'> & {
     loads: boolean;
     budgetMs: number;
     app: ScopedApp;
@@ -490,7 +562,6 @@ async function openAndWaitAsync(
   }
 ): Promise<OpenRun> {
   const { device, resolved } = open;
-  const needsRouteLink = open.loadUrl !== resolved.url;
   let load: SentLink | null = null;
   let recovery: AttachRecovery = null;
   let alert: AlertCheck | null = null;
@@ -499,19 +570,29 @@ async function openAndWaitAsync(
   let wait = { kind: 'not-attached', devServerAnswered: false } as LoadedAppWait;
   let isWaitOver = false;
   const isAttached = () => loadedAppWaitTargets(wait) > 0;
+  const isAbandoned = () => wait.kind === 'abandoned';
   /** Wait until the app is loaded, or until the waits of this open took `limitMs` together. */
   const waitUntilAsync = async (limitMs: number): Promise<void> => {
     if (isWaitOver) return;
     const startedAt = Date.now();
     const deadline = startedAt + Math.max(0, limitMs - waitedMs);
     const settleUnreadable = route != null && (reloading || load != null);
-    const next = await app.waitAsync(deadline, { settleUnreadable, earlier: wait });
+    const waitOptions = { settleUnreadable, stillWanted, earlier: wait };
+    const next = await app.waitAsync(deadline, waitOptions);
     waitedMs += Date.now() - startedAt;
+    const abandoned = next.kind === 'abandoned';
     // An app that did not answer before the deadline can be busy, so the next wait asks it again.
-    isWaitOver = next.kind === 'loaded' && Date.now() < deadline;
+    isWaitOver = abandoned || (next.kind === 'loaded' && Date.now() < deadline);
     // An app that an earlier wait saw stays the answer: a gap in the list must not stop that app.
-    if (loadedAppWaitTargets(next) > 0 || !isAttached()) wait = next;
+    if (abandoned || loadedAppWaitTargets(next) > 0 || !isAttached()) wait = next;
   };
+  /** A wait that the caller ended: this run sends nothing more, and it stops no app. */
+  const endedEarly = (): OpenRun => ({
+    load,
+    last: load ?? { url: resolved.url, command: '', stdout: '', stderr: '', exitCode: null },
+    attach: attachCheckOf(open, { wait, waitedMs, recovery, alert }),
+    shown: notAsked('this run ended its wait for the app early'),
+  });
   const refusedBy = (link: SentLink): OpenRun => ({
     load,
     last: link,
@@ -525,7 +606,7 @@ async function openAndWaitAsync(
   }
   if (device.backend === 'cloud') {
     await waitUntilAsync(Math.min(DIALOG_LOOK_MS, Math.round(budgetMs / 2)));
-    if (!isAttached()) {
+    if (!isAttached() && !isAbandoned()) {
       alert = await resolveOpenDialogAsync({
         sessionId: device.deviceId,
         projectRoot: open.projectRoot,
@@ -536,6 +617,7 @@ async function openAndWaitAsync(
     }
   }
   await waitUntilAsync(budgetMs);
+  if (isAbandoned()) return endedEarly();
   const firstLoad = load;
   if (!loads && !reloading && wait.kind !== 'loaded') await prepareLateLoadAsync();
   if (!reloading && !isAttached() && device.platform === 'android') {
@@ -548,13 +630,32 @@ async function openAndWaitAsync(
     if (load.exitCode !== 0) return refusedBy(load);
   }
   if (load !== firstLoad) await waitUntilAsync(budgetMs + Math.min(budgetMs, SECOND_LOAD_MS));
+  if (isAbandoned()) return endedEarly();
 
   const attach = attachCheckOf(open, { wait, waitedMs, recovery, alert });
-  const sent = load != null && (!needsRouteLink || route == null) ? load : null;
+  return await openRouteInAppAsync(open, { route, reloading, load, wait, attach, app });
+}
+
+/** Send the route link when the app can take it, and read the screen that the app then shows. */
+async function openRouteInAppAsync(
+  open: ResolvedOpen,
+  {
+    route,
+    reloading,
+    load,
+    wait,
+    attach,
+    app,
+  }: Pick<OpenRouteOptions, 'route' | 'reloading'> &
+    Pick<OpenRun, 'load' | 'attach'> & { wait: LoadedAppWait; app: ScopedApp }
+): Promise<OpenRun> {
+  const { resolved } = open;
+  const isAttached = loadedAppWaitTargets(wait) > 0;
+  const sent = load != null && (open.loadUrl === resolved.url || route == null) ? load : null;
   // An app can run and never attach. A route link that names the dev server loads that app too, so it
   // is safe to send. The route link of a development build would be lost in the dev launcher.
   const canTakeRoute =
-    wait.kind === 'loaded' || (!isAttached() && serverOfLink(resolved.url) != null);
+    wait.kind === 'loaded' || (!isAttached && serverOfLink(resolved.url) != null);
   if (reloading && !canTakeRoute) {
     throw new CommandError('NO_APP_CONNECTED', attach.reason ?? 'the app is not loaded');
   }
@@ -568,7 +669,7 @@ async function openAndWaitAsync(
         ? 'no route was named'
         : isFullUrlRoute(route)
           ? 'the route is a full URL'
-          : isAttached()
+          : isAttached
             ? 'the app did not say that its bundle ran'
             : 'no app is connected to the dev server';
     return { load, last: sent ?? (await sendAsync()), attach, shown: notAsked(reason) };

@@ -35,7 +35,7 @@ import {
   waitForDevLockAsync,
 } from '../utils';
 import { runtimeTarget } from '../runtimeTargetFixtures';
-import { installStubXcrunAsync } from './installedAppStubs';
+import { installStubAdbAsync, installStubXcrunAsync } from './installedAppStubs';
 import { installEnvFingerprintStubAsync } from './statusFixtures';
 
 /** The `--port` that `dev` puts on every step that serves. Its value is whatever this machine has free. */
@@ -1076,6 +1076,72 @@ describe.concurrent('@expo/agent-cli dev --eas — the device on EAS', () => {
         ready: true,
         app: { attached: true, loaded: null },
       });
+    } finally {
+      await cleanUpAsync(projectRoot);
+    }
+  });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
+  it('--wait-ready finds the app of the session beside another app of its name', async () => {
+    const projectRoot = await setupAsync('go-app');
+    const env = {
+      ...easRunEnv(projectRoot, await freePortAsync()),
+      STUB_EXPO_TARGETS: JSON.stringify(
+        ['session-app', 'other-app'].map((id) =>
+          runtimeTarget(id, { appId: 'host.exp.Exponent', deviceName: 'iPhone 17 Pro' })
+        )
+      ),
+      STUB_EXPO_UNLIST_TARGET_ID: 'session-app',
+      AGENT_CLI_DEV_APP_WAIT_MS: '18000',
+    };
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--ios', '--eas', '--detach', '--wait-ready', '--json'],
+        { env, reject: false }
+      );
+      expect(result.exitCode, result.all).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ready: true, app: { attached: true } });
+    } finally {
+      await cleanUpAsync(projectRoot);
+    }
+  });
+
+  // Only an app of another device is listed, and the app of the session does not connect.
+  it.each([
+    { name: 'closes the app in time to end at its budget', wait: '12000', args: [], closes: true },
+    {
+      name: 'closes no app that can still load, in a short --timeout',
+      wait: '20000',
+      args: ['--timeout', '12s'],
+      closes: false,
+    },
+  ])('--wait-ready $name', async ({ wait, args, closes }) => {
+    const projectRoot = await setupAsync('go-app');
+    const other = runtimeTarget('other-app', {
+      appId: 'host.exp.exponent',
+      deviceName: 'sdk_gphone64_arm64 - 15 - API 35',
+    });
+    const adb = await installStubAdbAsync(projectRoot, 'dev.example.app', { bound: false });
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--android', '--eas', '--detach', '--wait-ready', '--json', ...args],
+        {
+          env: {
+            ...easRunEnv(projectRoot, await freePortAsync()),
+            ...adb.env,
+            STUB_SIM_PLATFORM: 'ANDROID',
+            STUB_EXPO_TARGETS: JSON.stringify([other]),
+            AGENT_CLI_DEV_APP_WAIT_MS: wait,
+          },
+          reject: false,
+        }
+      );
+      expect(result.exitCode, result.all).toBe(22);
+      const verbs = easInvocationArgs(projectRoot).map((invocation) => invocation[3]);
+      expect(verbs.includes('close'), result.all).toBe(closes);
+      expect(JSON.parse(result.stdout).error.data.waitedMs).toBeLessThan(20_000);
     } finally {
       await cleanUpAsync(projectRoot);
     }

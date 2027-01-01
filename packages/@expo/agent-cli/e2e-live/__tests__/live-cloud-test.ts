@@ -57,7 +57,8 @@
 //
 // The wall that is left is narrower and upstream: the `/message` reload broadcast does not reload Expo
 // Go on a cloud simulator over a proxied origin, and it takes the app's command-socket client with it.
-// `runtime:eval` and `runtime:errors` take no `--eas`: they read the session's app on the dev server.
+// `runtime:eval` and `runtime:errors` take no `--eas`. The binding of the worktree sends them to the
+// session.
 // What this suite pins is that the CLI reaches the rung that works and is honest about what it saw.
 //
 // Cost: an EAS Simulator session bills from start to stop. Hence two opt-ins — `test:live:cloud` and
@@ -178,6 +179,12 @@ const NEVER_ATTACHES = CLOUD_MODE === 'expo-go' && CLOUD_PLATFORM === 'ios';
 const read = (answer: unknown) => (NEVER_ATTACHES ? expect.toBeOneOf([answer, null]) : answer);
 /** What a command reports on {@link SECOND_ROUTE}. */
 const ON_SECOND_ROUTE = { routeShown: read(true), screen: read(SECOND_ROUTE) };
+
+/**
+ * Expo Go on an iOS session never enters the debugger list of this suite's dev server [observed —
+ * 2026-12-31, two workflow runs]. No command can read an app that the dev server does not list.
+ */
+const onListedApp = CLOUD_MODE === 'expo-go' && CLOUD_PLATFORM === 'ios' ? it.skip : it;
 
 describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-ci', () => {
   const run = new LiveRun('live-cloud');
@@ -999,6 +1006,56 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     // Printed, because EAS keeps no artifact and this is the only record of what a real app does.
     console.log(`answers of an app that reloads: ${JSON.stringify(answers)}`);
     expect(isBack).toBe(true);
+  });
+
+  /** Device tools that report one device of this machine: of the suite's platform, named `deviceName`. */
+  function localDeviceEnv(deviceName: string): Record<string, string> {
+    const sdk = path.join(run.tempDir, 'fake-device-tools');
+    const isIos = CLOUD_PLATFORM === 'ios';
+    const simulators = [{ udid: 'LOCAL', name: deviceName, state: 'Booted' }];
+    const emulator = `emulator-5554\tdevice model:${deviceName.split(' - ')[0]}`;
+    const answers = {
+      'platform-tools/adb': `List of devices attached\n${isIos ? '' : emulator}`,
+      xcrun: JSON.stringify({
+        devices: isIos ? { 'com.apple.CoreSimulator.SimRuntime.iOS-26-0': simulators } : {},
+      }),
+    };
+    fs.mkdirSync(path.join(sdk, 'platform-tools'), { recursive: true });
+    for (const [tool, answer] of Object.entries(answers)) {
+      fs.writeFileSync(path.join(sdk, tool), `#!/bin/sh\ncat <<'END'\n${answer}\nEND\n`, {
+        mode: 0o755,
+      });
+    }
+    return { ANDROID_HOME: sdk, PATH: `${sdk}${path.delimiter}${process.env.PATH}` };
+  }
+
+  // The stub of the hermetic tier cannot show that a closed app leaves the list, and that its next
+  // process registers under the same id.
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
+  onListedApp('reads the app of the session when a local device has the same name', async () => {
+    const list = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const [app] = (await list.json()) as { deviceName: string }[];
+    const env = { ...suiteEnv(), ...localDeviceEnv(app!.deviceName) };
+    const runAsync = (label: string, args: string[]) =>
+      runLiveEasAsync(run, projectRoot, [...args, '--json'], { label, env });
+    const evaluate = ['runtime:eval', '1 + 1', `--${CLOUD_PLATFORM}`];
+
+    expect(parseJson(await runAsync('eval-unknown-app', evaluate)).error).toMatchObject({
+      code: 'NO_APP_CONNECTED',
+      message: expect.stringContaining("can be the session's"),
+      suggestedCommand: `npx @expo/agent-cli navigate / --${CLOUD_PLATFORM} --eas`,
+    });
+
+    for (const learns of [true, false]) {
+      const opened = await runAsync(`navigate-learns-${learns}`, ['navigate', '/', '--eas']);
+      expectExit(opened, 0);
+      expect(opened.all.includes('to learn which connected app')).toBe(learns);
+      const read = await runAsync(`eval-after-learns-${learns}`, evaluate);
+      expectExit(read, 0);
+      expect(parseJson(read).value).toBe(2);
+      // The next test needs the app that the last pass leaves open.
+      if (learns) expectExit(await runAsync('stop-after-learn', ['runtime:stop', '--eas']), 0);
+    }
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early. A stub closes the socket at a

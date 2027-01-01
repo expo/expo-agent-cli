@@ -2,6 +2,7 @@
 import type { DevServerLockInfo } from '../devLock';
 import { EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
 import * as Log from '../log';
+import { openRouteAsync } from '../navigate/openRoute';
 import type { NativePlatform } from '../plan/types';
 import { PROGRAM_PREFIX } from '../programName';
 import type { LoadedAppWait } from '../runtime/appLoaded';
@@ -16,7 +17,9 @@ import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
 import type { TargetSelection } from '../runtime/targetSelection';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import type { RunTarget } from '../settings/types';
+import { env } from '../utils/env';
 import { CommandError } from '../utils/errors';
+import { firstLine } from '../utils/text';
 
 export interface DevAppOpen {
   on: 'eas' | 'local';
@@ -100,11 +103,23 @@ export async function waitForDevAppAsync(
     projectRoot,
     flags: { platform: opened.platform, eas: opened.on === 'eas' },
   });
-  const { waitAsync } = await scopedAppReaderAsync(lock.url, targetSelection, projectRoot);
-  const wait = await waitAsync(startedAt + budgetMs, {
-    stillWanted,
+  const reader = await scopedAppReaderAsync(lock.url, targetSelection, projectRoot);
+  const { waitAsync } = reader;
+  const deadline = startedAt + budgetMs;
+  // A learn step closes the app, so the app first gets time to load over the tunnel. A wait that
+  // `--timeout` made shorter has no time to load the app again.
+  const fullWaitMs = env.AGENT_CLI_DEV_APP_WAIT_MS;
+  const canLearn = opened.on === 'eas' && budgetMs >= fullWaitMs;
+  const learnAt = canLearn ? startedAt + fullWaitMs / 4 : Infinity;
+  const mustLearn = () => Date.now() >= learnAt && reader.possibleSessionApps().length > 0;
+  let wait = await waitAsync(deadline, {
+    stillWanted: () => stillWanted() && !mustLearn(),
     staleTargetIds: opened.staleTargetIds,
   });
+  if (wait.kind === 'abandoned' && stillWanted()) {
+    await openToLearnAsync(projectRoot, { lock, opened, stillWanted, deadline });
+    wait = await waitAsync(deadline, { stillWanted });
+  }
   if (!stillWanted()) return { gone: 'exited' };
   const waitedMs = Date.now() - startedAt;
   switch (wait.kind) {
@@ -121,6 +136,45 @@ export async function waitForDevAppAsync(
       throw devAppWaitError(wait, { lock, opened, waitedMs });
     case 'not-loaded':
       throw devAppWaitError(wait, { lock, opened, waitedMs });
+  }
+}
+
+/**
+ * Open the app again, because the target list cannot tell which app is the session's.
+ *
+ * @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
+ */
+async function openToLearnAsync(
+  projectRoot: string,
+  {
+    lock,
+    opened: { platform },
+    stillWanted,
+    deadline,
+  }: {
+    lock: DevServerLockInfo;
+    opened: DevAppOpen;
+    stillWanted: () => boolean;
+    deadline: number;
+  }
+): Promise<void> {
+  try {
+    await openRouteAsync(projectRoot, {
+      // With a route, the open also asks the app for its screen, and that takes no `stillWanted`.
+      route: null,
+      platform,
+      devServerUrl: lock.url,
+      devServerUrlSource: 'discovered',
+      routeCheck: false,
+      command: 'navigate',
+      cloud: 'required',
+      confirmAttachMs: Math.max(1, deadline - Date.now()),
+      stillWanted: () => stillWanted() && Date.now() < deadline,
+    });
+  } catch (error: unknown) {
+    Log.warn(
+      `The app was not opened again on the EAS Simulator session: ${firstLine(error instanceof Error ? error.message : String(error))}`
+    );
   }
 }
 

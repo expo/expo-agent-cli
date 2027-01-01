@@ -363,7 +363,7 @@ describe(`${preflightRuntimeAsync.name} scoped to a platform`, () => {
       cloud: true,
     }).catch((e) => e);
     expect(error.code).toBe('NO_APP_CONNECTED');
-    expect(error.message.split('\n')[0]).toContain("No app on this run's device is connected");
+    expect(error.message.split('\n')[0]).toContain("the EAS Simulator session's app");
     expect(error.message).toContain(`"${TARGET.deviceName}" is not the device this run reads`);
     expect(error.message).not.toContain('No app of this worktree');
     expect(error.message).not.toContain('not the app on this worktree');
@@ -422,7 +422,7 @@ describe(`${preflightRuntimeAsync.name} scoped to a platform`, () => {
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §Which app a run reads — `--eas` with no platform.
 describe(`${preflightRuntimeAsync.name} on an EAS Simulator session with no platform`, () => {
-  it(`should refuse two apps nothing places, and say how to name the session's platform`, async () => {
+  it(`should refuse two apps nothing places, and name the open that tells them apart`, async () => {
     mockDevServer([
       { ...TARGET, appId: 'com.example.app', deviceName: 'iPhone 17' },
       { ...TARGET, id: '2', appId: 'com.example.app', deviceName: 'iPad Air' },
@@ -436,10 +436,8 @@ describe(`${preflightRuntimeAsync.name} on an EAS Simulator session with no plat
     }).catch((e) => e);
 
     expect(error.code).toBe('NO_APP_CONNECTED');
-    expect(error.message).toContain('names 2 apps');
-    expect(error.message).toContain('--ios --eas');
-    expect(error.message).toContain('--android --eas');
-    expect(error.message).toContain('close the apps');
+    expect(error.message).toContain('2 apps can be');
+    expect(error.suggestedCommand).toBe('npx @expo/agent-cli navigate / --eas');
     expect(error.data).toMatchObject({ debuggerTargets: 2, platform: null });
   });
 });

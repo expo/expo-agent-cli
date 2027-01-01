@@ -15,7 +15,8 @@ export const navigateHelp: CommandHelp = {
     `--app-id <id>           Application id of the target app; only this app counts as attached`,
     `--dev-server-url <url>  Dev server to read (default: the project's own, then 8081)`,
     `--print-url             Print the URL and open nothing; needs no device`,
-    `--attach-timeout <dur>  Wait for the app to load; one recovery adds up to 30s (default: 75s)`,
+    `--attach-timeout <dur>  Wait for the app to load (default: 75s); one recovery adds up to 30s,\n` +
+      `                        and with --eas, finding the app can start the wait again`,
     `--no-wait-attach        Send one link and do not wait; an app that is not loaded is only loaded`,
     `--json                  Print the result as JSON`,
     `--no-route-check        Open the link without checking the route against the project`,

@@ -235,6 +235,37 @@ describe.skipIf(process.platform !== 'darwin')(
         expect(owners).toBeUndefined();
       });
 
+      // @ref llp/0005-runtime-loop-tools.rfc.md §The app of an EAS session
+      it.each([
+        { name: 'counts it', bound: false, line: "1 on this worktree's EAS session, 1 on a local" },
+        { name: 'does not call it a local app', bound: true, line: '2 apps connected' },
+      ])(
+        "$name when the session's recorded app has the name of a local simulator (bound: $bound)",
+        async ({ bound, line: expected }) => {
+          await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR], bind: false });
+          const home = expoHomeOf(projectRoot);
+          await writeCloudBindingAsync(home, fs.realpathSync(projectRoot), {
+            id: 'sess-1',
+            platform: 'ios',
+          });
+          if (bound) await bindingFixture(projectRoot, SIMULATOR_UDID);
+          const records = `${home}/agent-cli/session-apps`;
+          fs.mkdirSync(records, { recursive: true });
+          fs.writeFileSync(`${records}/sess-1`, 'on-session\n');
+
+          const { line } = await statusLineAsync([
+            liveTarget('local', SIMULATOR_NAME),
+            {
+              ...liveTarget('session', SIMULATOR_NAME),
+              reactNative: { logicalDeviceId: 'on-session' },
+            },
+          ]);
+
+          expect(line).toContain(expected);
+          expect(line.includes('not bound here')).toBe(!bound);
+        }
+      );
+
       it('does not call an Android app an app on the EAS session', async () => {
         await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR], bind: false });
         await writeCloudBindingAsync(expoHomeOf(projectRoot), fs.realpathSync(projectRoot), {
