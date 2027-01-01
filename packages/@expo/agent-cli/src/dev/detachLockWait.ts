@@ -46,7 +46,7 @@ async function waitForLockAsync(
 ): Promise<{ lock: DevServerLockInfo | null; readyBy: number }> {
   let buildBy: number | null = null;
   let readyBy = initialReadyBy;
-  // A run that ends in its build lets go of its lock; its last `building` answer says it built.
+  // A run that ends in its build lets go of its lock; its last answer, `building`, says it built.
   let building: DevServerLockInfo | null = null;
   for (;;) {
     const lock = await readDevServerLockAsync(projectRoot);
@@ -58,6 +58,8 @@ async function waitForLockAsync(
         buildBy ??= Date.now() + buildTimeoutMs;
         readyBy = Date.now() + timeoutMs;
       }
+    } else if (lock) {
+      building = null;
     }
     if (lock?.phase === 'building' && acceptBuilding) return { lock, readyBy };
     if (lock && lock.phase !== 'building') {

@@ -569,8 +569,11 @@ async function startDetachedAsync(beforeLock: DetachContext): Promise<DetachedRu
     return await followForeignLockAsync(context, child, wait.lock);
   }
   try {
-    if (!('lock' in wait)) {
-      throw neverServedError(context, child, await endVerdictAsync(child), null);
+    if (wait.kind === 'unobserved' || wait.kind === 'build-ended') {
+      const verdict = child.exit
+        ? await waitForChildVerdictAsync(child.logFile)
+        : readChildVerdictSync(child.logFile);
+      throw neverServedError(context, child, verdict, 'lock' in wait ? wait.lock : null);
     }
     return await reportNamedChildAsync(context, child, wait, easPlatform, keptSessionId);
   } finally {
@@ -589,11 +592,7 @@ async function reportNamedChildAsync(
   const { projectRoot, options, startedAt, print } = context;
   const { hasExited } = child;
   if (wait.kind === 'building') return await reportBuildingRunAsync(context, wait.lock, false);
-  // A run that ended in its build holds no lock any more, and its log says why.
   if (wait.kind === 'finishing') throw lostDevServerError(wait.lock, detachedLogPath(projectRoot));
-  if (wait.kind !== 'serving') {
-    throw neverServedError(context, child, await endVerdictAsync(child), wait.lock);
-  }
 
   let lock = wait.lock;
   const childPid = lock.pid;
@@ -656,12 +655,6 @@ async function reportNamedChildAsync(
     log,
     smokePlatform: options.platform,
   });
-}
-
-async function endVerdictAsync(child: DetachedChild): Promise<DetachedChildVerdict | null> {
-  return child.exit
-    ? await waitForChildVerdictAsync(child.logFile)
-    : readChildVerdictSync(child.logFile);
 }
 
 /**

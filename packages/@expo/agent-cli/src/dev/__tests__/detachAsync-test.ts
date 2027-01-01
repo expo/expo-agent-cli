@@ -510,12 +510,28 @@ describe('a lock whose port Metro has not reported', () => {
         code: 'DEV_DETACH_FAILED',
         suggestedCommand: `npx @expo/agent-cli dev ${next}`,
       });
-      expect(error.message).toContain('exited with code 1');
+      // `smoke --ios` and `smoke --android` show only the first line.
+      expect(error.message.split('\n')[0]).toContain('exited with code 1');
       expect(error.message).toContain(`read what it printed in ${ownLogFile}`);
       expect(fs.existsSync(ownLogFile)).toBe(true);
       expect(Date.now()).toBeLessThan(20_000);
     }
   );
+
+  it('reports a start that failed, not a build, when the child exits after its build', async () => {
+    vi.mocked(readDevServerLockAsync)
+      .mockReset()
+      .mockResolvedValueOnce(null)
+      .mockImplementation(async () => {
+        if (Date.now() < 400) return { ...pending, phase: 'building' };
+        return Date.now() < 800 ? pending : null;
+      });
+
+    expect(await exitAfterSpawn(WAIT)).toMatchObject({
+      code: 'DEV_DETACH_FAILED',
+      suggestedCommand: 'npx @expo/agent-cli dev --ios --local',
+    });
+  });
 
   it('keeps --eas in the next step and names the kept session when the child exits', async () => {
     writeCloudBinding(projectRoot, 'ios', 'sess-bound', {

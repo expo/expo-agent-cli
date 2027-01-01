@@ -443,13 +443,19 @@ export function notStartedError({
   foreground: string;
   eas: DetachEas | null;
 }): CommandError {
+  const pidText = pid == null ? '' : ` (pid ${pid})`;
   const error = new CommandError(
     'DEV_DETACH_FAILED',
     [
-      `The detached dev server did not start${pid == null ? '' : ` (pid ${pid})`}.`,
-      exited
-        ? `Why: its process exited${exitText(childExit)} before its bundler answered this command, so there is no dev server to report.`
-        : `Why: a dev server this CLI starts publishes its port on the project's lock, and it was still running ${waitedMs}ms later without having published one. Without that lock nothing can find the dev server, so reporting one here would name a server no other command could reach.`,
+      ...(exited
+        ? [
+            `The detached dev server ended during its start: its process${pidText} exited${exitText(childExit)}.`,
+            `Why: this command reports a dev server only while its process runs, and that process is gone.`,
+          ]
+        : [
+            `The detached dev server did not start${pidText}.`,
+            `Why: a dev server this CLI starts publishes its port on the project's lock, and it was still running ${waitedMs}ms later without having published one. Without that lock nothing can find the dev server, so reporting one here would name a server no other command could reach.`,
+          ]),
       `How: read what it printed in ${logFile}, or run "${foreground}" in this terminal to watch the same start happen in the foreground.${eas ? ` ${easKeptSentence(eas)}` : ''}${logTail(logFile)}`,
     ].join('\n')
   );

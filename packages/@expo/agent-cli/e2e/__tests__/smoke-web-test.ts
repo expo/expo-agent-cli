@@ -435,7 +435,7 @@ it.concurrent.each([0, 1500])(
     expect(JSON.parse(result.stdout)).toMatchObject({
       outcome: 'failed',
       started: false,
-      errors: [expect.stringContaining('did not start')],
+      errors: [expect.stringContaining('ended during its start')],
       followups: [
         expect.objectContaining({ command: `npx @expo/agent-cli dev --web --port ${port}` }),
       ],
