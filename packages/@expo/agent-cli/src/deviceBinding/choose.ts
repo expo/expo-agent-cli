@@ -5,6 +5,8 @@ import type { SimulatorEntry } from '../device/simulators';
 import type { Binding } from './types';
 
 export interface IosInventory {
+  /** From before the list: a simulator can change after this time. */
+  readAt: Date;
   simulators: SimulatorEntry[];
   /** The highest available iOS runtime that lists an iPhone, and its first iPhone device type. */
   newestIosRuntime: { identifier: string; deviceType: string } | null;

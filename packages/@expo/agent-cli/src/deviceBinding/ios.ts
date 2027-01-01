@@ -2,7 +2,7 @@
 // The iOS half of the registry's device calls: the inventory, `simctl create`, the boot and the
 // shutdown, each one `simctl` subprocess.
 
-import { parseSimulators } from '../device/simulators';
+import { parseSimulators, type SimulatorEntry } from '../device/simulators';
 import { CommandError } from '../utils/errors';
 import type { SpawnCaptureResult } from '../utils/spawnCapture';
 import { firstLine } from '../utils/text';
@@ -101,19 +101,25 @@ function compareVersions(left: number[], right: number[]): number {
  * answer in time.
  */
 export async function readIosInventoryAsync(tools: DeviceTools): Promise<IosInventory> {
+  const readAt = tools.now();
   const devices = await tools.simctl(['list', 'devices', '-j'], {
     timeoutMs: SIMCTL_CALL_TIMEOUT_MS,
   });
   assertAnswered(devices, 'list devices');
+  const simulators = parseSimulators(devices.stdout);
+  if (simulators == null) throw xcrunNotRunnableError(NO_DEVICE_LIST);
   const runtimes = await tools.simctl(['list', 'runtimes', '-j'], {
     timeoutMs: SIMCTL_CALL_TIMEOUT_MS,
   });
   assertAnswered(runtimes, 'list runtimes');
   return {
-    simulators: parseSimulators(devices.stdout),
+    readAt,
+    simulators,
     newestIosRuntime: parseNewestIosRuntime(runtimes.stdout),
   };
 }
+
+const NO_DEVICE_LIST = '"xcrun simctl list devices -j" printed no device list';
 
 function assertAnswered(result: SpawnCaptureResult, call: string): void {
   if (result.spawnError) {
@@ -154,9 +160,9 @@ export async function createSimulatorAsync(
 
 /** What one `simctl list devices -j` says about one simulator. */
 export type SimulatorListing =
-  | { kind: 'listed'; state: string; name: string }
+  | ({ kind: 'listed' } & SimulatorEntry)
   | { kind: 'missing' }
-  | { kind: 'tool'; error: CommandError }
+  | { kind: 'tool'; reason: string; error: CommandError }
   | { kind: 'timeout' };
 
 export async function listSimulatorAsync(
@@ -165,25 +171,28 @@ export async function listSimulatorAsync(
   { timeoutMs = SIMCTL_CALL_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<SimulatorListing> {
   const listed = await tools.simctl(['list', 'devices', '-j'], { timeoutMs });
+  const failed = (reason: string) => ({
+    kind: 'tool' as const,
+    reason,
+    error: xcrunNotRunnableError(reason),
+  });
   if (listed.spawnError) {
-    return { kind: 'tool', error: xcrunNotRunnableError(listed.spawnError.message) };
+    return failed(listed.spawnError.message);
   }
   if (listed.exitCode == null) {
     return { kind: 'timeout' };
   }
   if (listed.exitCode !== 0) {
-    return {
-      kind: 'tool',
-      error: xcrunNotRunnableError(
-        `"xcrun simctl list devices" exited ${listed.exitCode}: ${firstLine(listed.stderr) || 'no output'}`
-      ),
-    };
+    return failed(
+      `"xcrun simctl list devices" exited ${listed.exitCode}: ${firstLine(listed.stderr) || 'no output'}`
+    );
   }
-  const entry = parseSimulators(listed.stdout).find((simulator) => simulator.udid === udid);
-  // Unavailable (its runtime is gone) reads as missing: nothing can boot it.
-  return entry?.isAvailable
-    ? { kind: 'listed', state: entry.state, name: entry.name }
-    : { kind: 'missing' };
+  const simulators = parseSimulators(listed.stdout);
+  if (simulators == null) {
+    return failed(NO_DEVICE_LIST);
+  }
+  const entry = simulators.find((simulator) => simulator.udid === udid);
+  return entry ? { kind: 'listed', ...entry } : { kind: 'missing' };
 }
 
 /**
@@ -218,7 +227,7 @@ export async function bootSimulatorAsync(
 export async function shutdownSimulatorAsync(
   tools: DeviceTools,
   udid: string
-): Promise<{ ok: boolean; reason: string | null }> {
+): Promise<{ ok: boolean; reason: string | null; timedOut?: boolean }> {
   const result = await tools.simctl(['shutdown', udid], { timeoutMs: 60_000 });
   if (result.spawnError) {
     return { ok: false, reason: `could not run "xcrun simctl": ${result.spawnError.message}` };
@@ -227,6 +236,7 @@ export async function shutdownSimulatorAsync(
     return {
       ok: false,
       reason: `"xcrun simctl shutdown ${udid}" exited ${result.exitCode}: ${firstLine(result.stderr) || 'no output'}`,
+      timedOut: result.exitCode == null,
     };
   }
   return { ok: true, reason: null };

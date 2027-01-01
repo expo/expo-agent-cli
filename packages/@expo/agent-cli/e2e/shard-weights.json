@@ -48,6 +48,7 @@
   "runtime-reload-test.ts": 34426,
   "runtime-target-selection-test.ts": 34639,
   "runtime-test.ts": 24469,
+  "simctl-stop-test.ts": 10,
   "skills-test.ts": 4256,
   "smoke-app-loaded-test.ts": 21848,
   "smoke-binding-test.ts": 21437,

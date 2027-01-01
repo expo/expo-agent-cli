@@ -1,20 +1,29 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Records
 import { Log } from '../log';
 import { easCommandPrefix } from '../utils/easCli';
-import { firstLine } from '../utils/text';
 import { killEmulatorIfOurs } from './android';
 import { event } from './events';
 import { killStep, withHow } from './manualStep';
 import { shutdownSimulatorAsync } from './ios';
 import { deviceReport } from './records';
 import { restoreBindingIfGoneAsync } from './release';
-import type { Binding, BoundDevice, DeviceTools, ReleasedDevice } from './types';
+import { deleteRetiredAsync, type DeviceEnd } from './retire';
+import {
+  IDLE_LIMIT_DAYS,
+  type Binding,
+  type BoundDevice,
+  type DeviceTools,
+  type ReleasedDevice,
+} from './types';
 
 export type Cleanup = {
   binding: Binding;
   reason: string;
   reaped?: boolean;
-  /** The binding file the section removed; a failed device action writes the binding back to it. */
+  /**
+   * The binding file the section removed; a failed device action writes the binding back to it.
+   * A `delete` has none: its retired record stays until the simulator is gone.
+   */
   removedFile?: string;
 } & (
   | { action: 'forget' | 'shutdown' | 'delete' | 'kill' }
@@ -27,20 +36,6 @@ export type CleanupReport = ReleasedDevice & {
   projectRoot?: string;
   devServerCleanup?: 'not-checked';
 };
-
-export async function deleteSimulatorAsync(tools: DeviceTools, udid: string) {
-  const result = await tools.simctl(['delete', udid], { timeoutMs: 60_000 });
-  const ok =
-    !result.spawnError &&
-    (result.exitCode === 0 || /Invalid device|not found/i.test(result.stderr));
-  return {
-    ok,
-    reason: ok
-      ? null
-      : (result.spawnError?.message ??
-        `simctl delete ${udid} exited ${result.exitCode}: ${firstLine(result.stderr)}`),
-  };
-}
 
 /** All actions run, even when one fails or acquisition refused after queuing them. */
 export async function runCleanupAsync(
@@ -57,21 +52,23 @@ export async function runCleanupAsync(
         ? { projectRoot: item.binding.projectRoot, devServerCleanup: 'not-checked' as const }
         : {}),
     };
-    let gone: string | null = null;
+    let gone: DeviceEnd['gone'];
+    let detail: string | null = null;
     try {
       const result = await actAsync(item, tools);
+      gone = result.gone;
       report.released = result.ok;
-      report.shutDown = result.shutDown ?? (result.ok && item.action !== 'forget');
+      report.shutDown = result.ok && !gone && item.action !== 'forget';
       if (!result.ok) report.error = result.reason ?? 'device cleanup failed';
-      gone = result.gone ?? null;
+      if (gone) detail = result.reason;
     } catch (error) {
       report.error = error instanceof Error ? error.message : String(error);
     }
     if (report.error && item.removedFile)
       report.error += await writeBackAsync(item.removedFile, item.binding, tools);
-    const reason = gone ? 'device-gone' : item.reason;
+    const reason = gone ?? item.reason;
     report.reason = reason;
-    Log.error(progressLine(item, report, gone));
+    Log.error(progressLine(item, report, detail));
     // The How line rides on the error dev:stop prints, not on the progress line above.
     const step = report.error ? manualStep(item) : null;
     if (step && report.error) report.error = withHow(report.error, step);
@@ -123,18 +120,26 @@ export async function stopAndWriteBackAsync(
   return lost ? { ok: false, reason: `${result.reason ?? 'the stop failed'}${lost}` } : result;
 }
 
+/** Why a reap let go of a device, as the end of a sentence about its worktree. */
+const REAP_REASONS: Record<string, string> = {
+  'deleted-worktree': 'no longer exists',
+  idle: `did not use it for ${IDLE_LIMIT_DAYS} days`,
+  retired: 'no longer uses it',
+};
+
 function progressLine(item: Cleanup, report: CleanupReport, deviceGone: string | null): string {
   const { projectRoot, device } = item.binding;
-  if (!report.error && item.reaped && report.reason === 'deleted-worktree') {
-    const worktreeGone = `${report.name}: its worktree ${projectRoot} no longer exists`;
+  const why = item.reaped && !report.error ? REAP_REASONS[report.reason ?? ''] : undefined;
+  if (why) {
+    const sentence = `${report.name}: its worktree ${projectRoot} ${why}`;
     // The verb of a stop already names the session.
-    if (item.action === 'stop-cloud') {
-      return `${doneVerb(item)} ${worktreeGone}, so no other command can stop it.`;
-    }
-    return `${doneVerb(item)} ${deviceNoun(device)} ${worktreeGone}.`;
+    return item.action === 'stop-cloud'
+      ? `${doneVerb(item)} ${sentence}, so no other command can stop it.`
+      : `${doneVerb(item)} ${deviceNoun(device)} ${sentence}.`;
   }
   const detail = report.error ?? deviceGone;
-  return `${report.error ? 'Could not release' : doneVerb(item)} ${report.name} (${report.reason})${detail ? `: ${detail}` : '.'}`;
+  const verb = report.error ? 'Could not release' : deviceGone ? 'Released' : doneVerb(item);
+  return `${verb} ${report.name} (${report.reason})${detail ? `: ${detail}` : '.'}`;
 }
 
 function doneVerb({ action }: Cleanup): string {
@@ -159,29 +164,19 @@ function manualStep({ binding: { device }, action }: Cleanup): string | null {
   return null;
 }
 
-async function actAsync(
-  item: Cleanup,
-  tools: DeviceTools
-): Promise<{
-  ok: boolean;
-  reason: string | null;
-  shutDown?: boolean;
-  /** Why a `kill` signalled nothing: the instance had already exited. */
-  gone?: string | null;
-}> {
+async function actAsync(item: Cleanup, tools: DeviceTools): Promise<DeviceEnd> {
   const { device } = item.binding;
   const { action } = item;
   // runCleanupAsync writes back `removedFile` for every action, so no `removed` here.
   if (device.backend === 'cloud' && item.action === 'stop-cloud')
     return stopAndWriteBackAsync(item.stopRoot, device.id, tools);
   if (device.backend === 'local-ios' && action === 'delete')
-    return deleteSimulatorAsync(tools, device.udid);
+    return deleteRetiredAsync(item.binding, tools);
   if (device.backend === 'local-ios' && action === 'shutdown')
     return shutdownSimulatorAsync(tools, device.udid);
   if (device.backend === 'local-android' && device.origin.kind === 'spawned' && action === 'kill') {
-    const result = killEmulatorIfOurs(tools, device.origin);
-    if (result.failed) return { ok: false, reason: result.reason, shutDown: false };
-    return { ok: true, reason: null, shutDown: result.killed, gone: result.reason };
+    const { failed, killed, reason } = killEmulatorIfOurs(tools, device.origin);
+    return { ok: !failed, reason, gone: failed || killed ? undefined : 'device-gone' };
   }
   return { ok: true, reason: null };
 }

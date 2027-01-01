@@ -2,6 +2,8 @@
 // Liveness is a 60 min lease, renewed by use. Nothing else.
 
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 import {
   bindingPathFor,
@@ -11,6 +13,7 @@ import {
 } from './registry';
 import {
   deviceIdOf,
+  IDLE_LIMIT_DAYS,
   type Binding,
   type BindingBackend,
   type DevicePlatform,
@@ -29,6 +32,34 @@ export function leaseFrom(now: Date): { boundAt: string; expiresAt: string } {
 
 export function isExpired(binding: Binding, now: Date): boolean {
   return !(Date.parse(binding.expiresAt) > now.getTime());
+}
+
+export function pastIdleLimit(lastUse: number, now: Date): boolean {
+  return now.getTime() - lastUse > IDLE_LIMIT_DAYS * 86_400_000;
+}
+
+/** CoreSimulator keeps the state of a simulator in this file, so it writes the file at each stop. */
+export function deviceStatePath(udid: string): string {
+  const devices = path.join(os.homedir(), 'Library/Developer/CoreSimulator/Devices');
+  return path.join(devices, udid, 'device.plist');
+}
+
+function lastStateChange(udid: string): number {
+  try {
+    return fs.statSync(deviceStatePath(udid)).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Nothing renews a lease that ended, so a run that `start` or a person began is a use too. `simctl`
+ * has the date when a run began, and no date when it ended.
+ */
+export function isIdle(binding: Binding, lastBootedAt: number, now: Date): boolean {
+  const leaseEnd = Date.parse(binding.expiresAt);
+  const lastChange = lastStateChange(deviceIdOf(binding.device));
+  return pastIdleLimit(Math.max(leaseEnd, lastBootedAt, lastChange), now);
 }
 
 /** Expired, or the root is deleted (RFC Decision 6). */

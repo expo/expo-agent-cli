@@ -98,7 +98,7 @@ export function writeBindingFile(file: string, binding: Binding): void {
   writeFileAtomicSync(file, `${JSON.stringify(binding, null, 2)}\n`);
 }
 
-/** Only for a caller under the lock. */
+/** Only for a caller under the lock, or for a retired record: the one write that it gets. */
 export function removeBindingFile(file: string): void {
   fs.rmSync(file, { force: true });
 }

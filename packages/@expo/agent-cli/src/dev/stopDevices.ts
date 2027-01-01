@@ -5,11 +5,12 @@ import {
   type ReleasedDevice,
 } from '../deviceBinding';
 import { deviceUnavailableError } from '../deviceBinding/errors';
+import { releaseCommand } from '../deviceBinding/manualStep';
 import { keptDevices, unreadableBindingFiles } from '../deviceBinding/records';
 import { reapDevicesAsync } from '../deviceBinding/reap';
 import type { CleanupReport } from '../deviceBinding/cleanup';
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
-import { PROGRAM_PREFIX } from '../programName';
+import { canonicalizeExistingPath } from '../utils/dir';
 import type { DevStopOptions } from './resolveStopOptions';
 import { RUN_PHASE } from './runPhase';
 
@@ -48,8 +49,12 @@ async function stopLocalDevicesAsync(
 ): Promise<StoppedDevices> {
   const report: StoppedDevices = { devices: [], reaped: [], deviceError: null };
   if (devicesDisabled()) return report;
+  // A release that did not happen says why in `deviceError`, so its kept rows name no command.
   const kept = () =>
-    keptDevices(projectRoot, options.platform).filter((device) => device.backend !== 'cloud');
+    keptDevices(projectRoot, options.platform)
+      .filter((device) => device.backend !== 'cloud')
+      .map((device) => (options.release ? { ...device, reason: null } : device));
+  const again = releaseCommand(options.platform);
   report.devices = kept();
   try {
     if (options.release) {
@@ -61,12 +66,16 @@ async function stopLocalDevicesAsync(
         report.deviceError =
           "Devices were kept because this worktree's dev server is still running.";
       } else if (activeRun) {
-        report.deviceError = `Devices were kept: ${RUN_PHASE[activeRun.phase].state(activeRun)}.\nHow: run "${PROGRAM_PREFIX} dev:stop --release" with no --port.`;
+        report.deviceError = `Devices were kept: ${RUN_PHASE[activeRun.phase].state(activeRun)}.\nHow: run "${again}" with no --port.`;
       } else if (stop.reason === 'foreign-dev-server' && stop.url != null) {
         // `url` is set only when the port answered as an Expo dev server.
-        report.deviceError = `Devices were kept because a dev server this worktree did not lock answers on port ${stop.port}.\nHow: stop that dev server where it was started, then run "${PROGRAM_PREFIX} dev:stop --release" again.`;
+        report.deviceError = `Devices were kept because a dev server this worktree did not lock answers on port ${stop.port}.\nHow: stop that dev server where it was started, then run "${again}" again.`;
       } else {
-        const { released, error } = await releaseDevicesAsync(projectRoot, options.platform);
+        const { released, error } = await releaseDevicesAsync(
+          projectRoot,
+          options.release,
+          options.platform
+        );
         report.deviceError ??= error;
         const remaining = kept().filter(
           (device) =>
@@ -84,7 +93,7 @@ async function stopLocalDevicesAsync(
           const step = failed
             .flatMap((device) => device.reason?.split('\n') ?? [])
             .find((line) => line.startsWith('How:'));
-          report.deviceError ??= `Some devices could not be released; see devices for details.\n${step ?? `How: run "${PROGRAM_PREFIX} dev:stop --release" again.`}`;
+          report.deviceError ??= `Some devices could not be released; see devices for details.\n${step ?? `How: run "${again}" again.`}`;
         }
       }
     }
@@ -94,8 +103,12 @@ async function stopLocalDevicesAsync(
     try {
       const reaped = await reapDevicesAsync(projectRoot);
       report.reaped = reaped.reports;
-      report.deviceError ??=
-        reaped.error ?? reaped.reports.find((device) => device.error)?.error ?? null;
+      // Each later reap tries a simulator delete again, so another worktree's is no failed stop.
+      const own = canonicalizeExistingPath(projectRoot);
+      const failed = reaped.reports.find(
+        (device) => device.error && (device.backend !== 'local-ios' || device.projectRoot === own)
+      );
+      report.deviceError ??= reaped.error ?? failed?.error ?? null;
     } catch (error) {
       report.deviceError ??= error instanceof Error ? error.message : String(error);
     }
@@ -105,13 +118,16 @@ async function stopLocalDevicesAsync(
 
 async function releaseDevicesAsync(
   projectRoot: string,
+  createdSimulator: 'delete' | 'park',
   platform: DevStopOptions['platform']
 ): Promise<{ released: ReleasedDevice[]; error: string | null }> {
   const released: ReleasedDevice[] = [];
   let error: string | null = null;
   for (const each of platform ? [platform] : (['ios', 'android'] as const)) {
     try {
-      released.push(...(await releaseWorktreeDevicesAsync(projectRoot, { platform: each })));
+      released.push(
+        ...(await releaseWorktreeDevicesAsync(projectRoot, { platform: each, createdSimulator }))
+      );
     } catch (caught) {
       error ??= caught instanceof Error ? caught.message : String(caught);
     }

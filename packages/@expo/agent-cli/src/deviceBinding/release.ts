@@ -2,10 +2,12 @@
 // Let go of this worktree's own local bindings, one rule per origin. The file action runs under
 // the lock, the device action after it.
 
+import { PROGRAM_PREFIX } from '../programName';
 import { killEmulatorIfOurs } from './android';
 import { clearInspectCache } from './inspect';
 import { killStep, withHow } from './manualStep';
 import { listSimulatorAsync, shutdownSimulatorAsync } from './ios';
+import { deviceReport } from './records';
 import {
   bindingPathFor,
   readBindingFile,
@@ -13,6 +15,7 @@ import {
   withRegistryLockAsync,
   writeBindingFile,
 } from './registry';
+import { deleteRetiredAsync, retireBinding } from './retire';
 import { defaultTools } from './tools';
 import {
   deviceIdOf,
@@ -29,9 +32,9 @@ export const WRITE_LOCK_WAIT_MS = 30_000;
  * Let go of this worktree's local bindings, or only `platform`'s. Never reaps.
  * `expected` restricts failed-boot cleanup to that acquisition, leaving a replacement alone.
  *
- * A `created` simulator is parked and shut down; an `explicit` device keeps its file with an
- * expired lease; a `spawned` instance loses its file and is killed; a simulator the inventory does
- * not list loses its file.
+ * A `created` simulator is deleted, or parked and shut down for the next run of this worktree; an
+ * `explicit` device keeps its file with an expired lease; a `spawned` instance loses its file and
+ * is killed; a simulator the inventory does not list loses its file.
  */
 export async function releaseWorktreeDevicesAsync(
   projectRoot: string,
@@ -39,14 +42,20 @@ export async function releaseWorktreeDevicesAsync(
     platform,
     tools = defaultTools(),
     expected,
-  }: { platform?: DevicePlatform; tools?: DeviceTools; expected?: Binding } = {}
+    createdSimulator = 'park',
+  }: {
+    platform?: DevicePlatform;
+    tools?: DeviceTools;
+    expected?: Binding;
+    createdSimulator?: 'park' | 'delete';
+  } = {}
 ): Promise<ReleasedDevice[]> {
   const platforms: DevicePlatform[] = platform ? [platform] : ['ios', 'android'];
   const released: ReleasedDevice[] = [];
   for (const each of platforms) {
     const letGo =
       each === 'ios'
-        ? await releaseIosAsync(projectRoot, tools, expected)
+        ? await releaseIosAsync(projectRoot, tools, createdSimulator, expected)
         : await releaseAndroidAsync(projectRoot, tools, expected);
     if (letGo) {
       released.push(letGo);
@@ -58,6 +67,7 @@ export async function releaseWorktreeDevicesAsync(
 async function releaseIosAsync(
   projectRoot: string,
   tools: DeviceTools,
+  createdSimulator: 'park' | 'delete',
   expected?: Binding
 ): Promise<ReleasedDevice | null> {
   const file = bindingPathFor(projectRoot, 'ios', 'local-ios');
@@ -66,7 +76,9 @@ async function releaseIosAsync(
     return null;
   }
   if (expected && !sameBinding(before.binding, expected)) return null;
-  const { udid, name, origin } = before.binding.device;
+  const { udid, origin } = before.binding.device;
+  if (origin === 'created' && createdSimulator === 'delete')
+    return deleteOwnSimulatorAsync(file, before.binding, tools);
   const listing = await listSimulatorAsync(tools, udid);
 
   const letGo = await withRegistryLockAsync(
@@ -93,13 +105,35 @@ async function releaseIosAsync(
   }
   const stopped = letGo.shutdown ? await shutdownSimulatorAsync(tools, udid) : null;
   return {
-    backend: 'local-ios',
-    platform: 'ios',
-    id: udid,
-    name,
+    ...deviceReport(before.binding),
     released: stopped?.ok ?? true,
     shutDown: stopped?.ok ?? false,
     reason: stopped?.reason ?? null,
+  };
+}
+
+async function deleteOwnSimulatorAsync(
+  file: string,
+  binding: Binding,
+  tools: DeviceTools
+): Promise<ReleasedDevice | null> {
+  const retired = await withRegistryLockAsync(
+    async () => {
+      const read = readBindingFile(file);
+      if (read.kind !== 'binding' || !sameBinding(read.binding, binding)) return null;
+      return retireBinding(file, read.binding, tools.now());
+    },
+    { waitMs: WRITE_LOCK_WAIT_MS, tools }
+  );
+  clearInspectCache();
+  if (!retired) return null;
+  const { ok, gone, reason } = await deleteRetiredAsync(retired, tools);
+  const deleted = ok && !gone;
+  return {
+    ...deviceReport(binding),
+    released: ok,
+    shutDown: deleted,
+    reason: deleted ? `deleted; the next "${PROGRAM_PREFIX} dev --ios" creates a new one` : reason,
   };
 }
 

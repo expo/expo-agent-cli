@@ -31,6 +31,9 @@ export interface ResolvedStartPlan {
   acquired: AcquireResult | null;
 }
 
+/** With no `device`: a `--plan` binds nothing, and its run makes one. */
+export type DeviceAnswer = AcquireResult | { device: null; action: 'created' } | null;
+
 export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
   /** Where a flag on this command line asked the build to run, or null when none did. */
   requestedBackend?: BuildBackend | null;
@@ -52,7 +55,7 @@ export interface ResolveStartPlanOptions extends DecideStartPlanOptions {
    * platform without `--eas`, and before the `--no-open` exit, because the install step must be
    * pinned whether or not this run opens the app. Null means the run bound nothing.
    */
-  acquireDevice?: (draft: StartPlan) => Promise<AcquireResult | null>;
+  acquireDevice?: (draft: StartPlan) => Promise<DeviceAnswer>;
   /**
    * Injected by tests, and by `status`: whether EAS has a
    * finished simulator build of this fingerprint. A rejection says why EAS could not be asked, and
@@ -214,7 +217,8 @@ async function resolveServingDraftAsync(
   ) {
     return { plan: draft, acquired: null };
   }
-  const acquired = (await acquireDevice?.(draft)) ?? null;
+  const answer = (await acquireDevice?.(draft)) ?? null;
+  const acquired = answer?.device ? answer : null;
   if (draft.target === 'expo-go' || planOptions.open === false) {
     return { plan: draft, acquired };
   }
@@ -222,8 +226,8 @@ async function resolveServingDraftAsync(
     return { plan: draft, acquired };
   }
   const { presence } = await probeAppPresence(projectRoot, requested, {
-    device: acquired?.device ?? null,
-    action: acquired?.action ?? null,
+    device: answer?.device ?? null,
+    action: answer?.action ?? null,
   });
   if (presence === 'missing') {
     // The install needs the local toolchain even when nothing compiles — `expo run:ios` runs

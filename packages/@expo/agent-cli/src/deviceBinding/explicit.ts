@@ -3,12 +3,11 @@ import { rerunDevCommand } from '../plan/rerun';
 import { canonicalizeExistingPath } from '../utils/dir';
 import { EXIT_NEEDS_HUMAN } from '../exitCodes';
 import { CommandError } from '../utils/errors';
-import { PROGRAM_PREFIX } from '../programName';
 import type { AndroidInventory } from './choose';
-import type { Cleanup } from './cleanup';
 import { deviceUnavailableError } from './errors';
 import { instanceGone } from './emulator';
 import { isStale, leaseFrom } from './lease';
+import { releaseCommand } from './manualStep';
 import {
   bindingPathFor,
   listBindingFiles,
@@ -16,6 +15,7 @@ import {
   removeBindingFile,
   writeBindingFile,
 } from './registry';
+import { isRetired, retireBinding } from './retire';
 import {
   deviceIdOf,
   deviceNameOf,
@@ -124,7 +124,7 @@ export function readExplicitChoice(
     .filter((other) => other !== file)
     .flatMap((file) => {
       const read = readBindingFile(file);
-      return read.kind === 'binding'
+      return read.kind === 'binding' && !isRetired(file, read.binding)
         ? [{ file, binding: read.binding, stale: isStale(read.binding, tools.now()) }]
         : [];
     });
@@ -148,7 +148,6 @@ export function bindExplicitSection(
   candidates: ExplicitCandidate[],
   explicit: ExplicitRequest,
   tools: DeviceTools,
-  actions: Cleanup[],
   adb: AdbListing = NO_ADB_LISTING
 ) {
   const { file, own, choice } = readExplicitChoice(
@@ -165,10 +164,10 @@ export function bindExplicitSection(
     device: choice.device,
     ...leaseFrom(tools.now()),
   };
-  writeBindingFile(file, binding);
+  // The reap of this section deletes it.
   const replaced = replacedByExplicit(own, choice);
-  if (replaced)
-    actions.push({ binding: replaced, action: 'delete', reason: 'replaced by --device' });
+  if (replaced) retireBinding(file, replaced, tools.now());
+  writeBindingFile(file, binding);
   for (const transferred of choice.transfer) removeBindingFile(transferred);
   return { binding, action: choice.reused ? ('reused' as const) : ('explicit' as const) };
 }
@@ -212,7 +211,7 @@ function refusalText(
     };
   }
   if (reason === 'own-explicit-over-owned') {
-    const how = `${PROGRAM_PREFIX} dev:stop --release`;
+    const how = releaseCommand('android');
     return {
       what: `This worktree runs the emulator instance ${name}.`,
       how,

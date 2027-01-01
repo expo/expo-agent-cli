@@ -5,6 +5,7 @@ import { EXIT_NEEDS_HUMAN, EXIT_OUTCOME_FAILED, EXIT_OUTCOME_TIMEOUT } from '../
 import { PROGRAM_PREFIX } from '../programName';
 import { CommandError } from '../utils/errors';
 import type { BoundSerial } from './choose';
+import { releaseCommand } from './manualStep';
 import type { DevicePlatform, InspectCause, InspectState } from './types';
 
 /** Re-exported so a binding module types a refusal without its own edge to the error module. */
@@ -99,7 +100,7 @@ export function deviceUnavailableError(
     case 'no-free-port': {
       const error = refusal('DEVICE_UNAVAILABLE', reason, EXIT_OUTCOME_FAILED, [
         `Every emulator console port from 5554 to 5584 is taken: ${portHolders(boundBy)}.`,
-        `How: run "${PROGRAM_PREFIX} dev:stop --release" in one of the listed worktrees, then run this command again.`,
+        `How: run "${releaseCommand('android')}" in one of the listed worktrees, then run this command again.`,
       ]);
       error.data = { reason, boundBy };
       return error;

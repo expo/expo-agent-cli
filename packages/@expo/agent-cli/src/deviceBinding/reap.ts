@@ -4,7 +4,8 @@ import fs from 'fs';
 import type { IosInventory } from './choose';
 import { runCleanupAsync, type Cleanup, type CleanupReport } from './cleanup';
 import { clearInspectCache } from './inspect';
-import { isExpired } from './lease';
+import { readIosInventoryAsync } from './ios';
+import { isExpired, isIdle, pastIdleLimit } from './lease';
 import { ownBindingFiles } from './records';
 import {
   listBindingFiles,
@@ -14,6 +15,7 @@ import {
   writeBindingFile,
 } from './registry';
 import { WRITE_LOCK_WAIT_MS } from './release';
+import { deleteTried, isRetired, retireBinding } from './retire';
 import { defaultTools } from './tools';
 import type { CloudBinding } from './cloud';
 import type { Binding, DeviceTools } from './types';
@@ -57,11 +59,18 @@ export function deletedWorktreeSessions(projectRoot: string, now: Date): CloudBi
   );
 }
 
+interface ReapOptions {
+  /** The rows of llp/0035 §Records that need a device list are skipped without one. */
+  inventory?: IosInventory;
+  /** Also delete the simulators that were past the idle limit when `inventory` was read. */
+  idleLimit?: boolean;
+}
+
 /** Called under the registry lock, after the caller's write. No device subprocesses here. */
 export function reapSection(
   projectRoot: string,
   tools: DeviceTools,
-  inventory?: IosInventory,
+  options: ReapOptions = {},
   actions: Cleanup[] = []
 ): Cleanup[] {
   const own = new Set(ownBindingFiles(projectRoot).map(({ file }) => file));
@@ -77,12 +86,17 @@ export function reapSection(
     if (read.kind !== 'binding') continue;
     const binding = read.binding;
     const deleted = rootDeleted(binding.projectRoot);
+    const retired = isRetired(file, binding);
+    if (retired && deleteTried(binding)) continue;
     if (!deleted && !isExpired(binding, tools.now())) continue;
-    const cleanup = chooseCleanup(binding, deleted, projectRoot, tools, inventory);
+    const cleanup = chooseCleanup(binding, { deleted, retired }, projectRoot, tools, options);
     if (!cleanup) continue;
     if (cleanup.action === 'shutdown') {
       writeBindingFile(file, { ...binding, expiresAt: tools.now().toISOString() });
       actions.push(cleanup);
+    } else if (cleanup.action === 'delete') {
+      const unusedAt = options.inventory?.readAt ?? tools.now();
+      actions.push({ ...cleanup, binding: retireBinding(file, binding, unusedAt) });
     } else {
       removeBindingFile(file);
       actions.push({ ...cleanup, removedFile: file });
@@ -94,10 +108,10 @@ export function reapSection(
 /** @param callerRoot the worktree reaping; a deleted worktree's session is stopped from it. */
 function chooseCleanup(
   binding: Binding,
-  deleted: boolean,
+  { deleted, retired }: { deleted: boolean; retired: boolean },
   callerRoot: string,
   tools: DeviceTools,
-  inventory?: IosInventory
+  { inventory, idleLimit }: ReapOptions
 ): Cleanup | null {
   const { device } = binding;
   const reason = deleted ? 'deleted-worktree' : 'expired';
@@ -108,13 +122,16 @@ function chooseCleanup(
     reaped: true,
   });
   if (device.backend === 'local-ios') {
-    const listed = inventory?.simulators.find(
-      ({ udid, isAvailable }) => udid === device.udid && isAvailable
-    );
-    if (inventory && !listed) return result('forget', 'device-gone');
-    if (device.origin === 'explicit') return deleted ? result('forget') : null;
-    if (deleted && process.platform === 'darwin') return result('delete');
+    const listed = inventory?.simulators.find(({ udid }) => udid === device.udid);
+    const explicit = device.origin === 'explicit';
+    if (inventory && !(listed && (listed.isAvailable || !explicit)))
+      return result('forget', 'device-gone');
+    if (explicit) return deleted ? result('forget') : null;
+    if ((deleted || retired) && process.platform === 'darwin')
+      return result('delete', deleted ? reason : 'retired');
     if (listed && listed.state !== 'Shutdown') return result('shutdown');
+    if (idleLimit && inventory && listed && isIdle(binding, listed.lastBootedAt, inventory.readAt))
+      return result('delete', 'idle');
   }
   if (device.backend === 'local-android') {
     if (device.origin.kind === 'spawned')
@@ -137,15 +154,40 @@ function chooseCleanup(
   return null;
 }
 
-export async function reapDevicesAsync(
+/**
+ * The reap that also deletes the simulators past the idle limit. For the start of a `dev`: the user
+ * reads each line, and no time limit of a detached run counts.
+ */
+export async function reapWithIdleLimitAsync(
   projectRoot: string,
   { tools = defaultTools() }: { tools?: DeviceTools } = {}
+): Promise<void> {
+  const unused = listBindingFiles('ios', 'local-ios').some((file) => {
+    const read = readBindingFile(file);
+    return (
+      read.kind === 'binding' &&
+      read.binding.device.backend === 'local-ios' &&
+      read.binding.device.origin === 'created' &&
+      (rootDeleted(read.binding.projectRoot) ||
+        isRetired(file, read.binding) ||
+        pastIdleLimit(Date.parse(read.binding.expiresAt), tools.now()))
+    );
+  });
+  if (!unused) return;
+  // A list that fails stops nothing: this run asks `simctl` again when it binds its own device.
+  const inventory = await readIosInventoryAsync(tools).catch(() => null);
+  if (inventory) await reapDevicesAsync(projectRoot, { tools, inventory, idleLimit: true });
+}
+
+export async function reapDevicesAsync(
+  projectRoot: string,
+  { tools = defaultTools(), ...options }: ReapOptions & { tools?: DeviceTools } = {}
 ) {
   const actions: Cleanup[] = [];
   let reports: CleanupReport[] = [];
   let error: string | null = null;
   try {
-    await withRegistryLockAsync(async () => reapSection(projectRoot, tools, undefined, actions), {
+    await withRegistryLockAsync(async () => reapSection(projectRoot, tools, options, actions), {
       tools,
       waitMs: WRITE_LOCK_WAIT_MS,
     });
@@ -173,7 +215,7 @@ export async function acquireSectionAsync<T>(
         try {
           return await work(actions);
         } finally {
-          reapSection(projectRoot, tools, inventory, actions);
+          reapSection(projectRoot, tools, { inventory }, actions);
         }
       },
       { tools, waitMs: WRITE_LOCK_WAIT_MS }

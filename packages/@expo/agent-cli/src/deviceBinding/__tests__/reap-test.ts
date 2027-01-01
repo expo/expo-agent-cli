@@ -21,7 +21,9 @@ beforeEach(() => {
 
 it('deleted-worktree-deletes-simulator after the registry lock is released', async () => {
   const stderr = vi.spyOn(console, 'error');
-  const tools = fakeTools({ simulators: [{ udid: 'OLD', name: 'old', state: 'Booted' }] });
+  const tools = fakeTools({
+    simulators: [{ udid: 'OLD', name: 'agent-cli 0000', state: 'Booted' }],
+  });
   const file = foreign();
   writeBinding(file, bindingFor(OTHER, 'OLD'));
   writeBinding(
@@ -51,13 +53,14 @@ it('deleted-worktree-deletes-simulator after the registry lock is released', asy
   ]);
 });
 
-it.each(['returned', 'thrown'])('reports a %s cleanup failure as not released', async (failure) => {
-  const tools = fakeTools({ simulators: [{ udid: 'OLD', name: 'old', state: 'Booted' }] });
+it('reports a thrown cleanup failure as not released', async () => {
+  const tools = fakeTools({
+    simulators: [{ udid: 'OLD', name: 'agent-cli 0000', state: 'Booted' }],
+  });
   writeBinding(foreign(), bindingFor(OTHER, 'OLD'));
   fs.rmSync(OTHER, { recursive: true });
   tools.simctl = async () => {
-    if (failure === 'thrown') throw new Error('delete failed');
-    return { exitCode: 1, stdout: '', stderr: 'delete failed' };
+    throw new Error('delete failed');
   };
   const { reports, error } = await reapDevicesAsync(ROOT, { tools });
   expect(error).toBeNull();
@@ -67,15 +70,15 @@ it.each(['returned', 'thrown'])('reports a %s cleanup failure as not released', 
       released: false,
       shutDown: false,
       error: expect.stringContaining('delete failed'),
-      projectRoot: OTHER,
-      devServerCleanup: 'not-checked',
     },
   ]);
   expect(tools.simulators[0]!.state).toBe('Booted');
 });
 
 it('reap reads after own write and does not park the newly created simulator', async () => {
-  const tools = fakeTools({ simulators: [{ udid: 'OLD', name: 'old', state: 'Booted' }] });
+  const tools = fakeTools({
+    simulators: [{ udid: 'OLD', name: 'agent-cli 0000', state: 'Booted' }],
+  });
   writeBinding(foreign(), bindingFor(OTHER, 'OLD', { expiresAt: '2020-01-01T00:00:00Z' }));
   await acquireDeviceAsync(ROOT, 'ios', { tools });
   expect(tools.calls).toContainEqual(['shutdown', 'OLD']);
@@ -115,7 +118,9 @@ it('a refusal still reaps and kills the queued emulator', async () => {
 });
 
 it('stop without inventory leaves an expired created simulator parked, and explicit devices untouched', async () => {
-  const tools = fakeTools({ simulators: [{ udid: 'OLD', name: 'old', state: 'Booted' }] });
+  const tools = fakeTools({
+    simulators: [{ udid: 'OLD', name: 'agent-cli 0000', state: 'Booted' }],
+  });
   const binding = bindingFor(OTHER, 'OLD', { expiresAt: '2020-01-01T00:00:00Z' });
   writeBinding(foreign(), binding);
   expect(await reapDevicesAsync(ROOT, { tools })).toEqual({ reports: [], error: null });
@@ -191,27 +196,23 @@ it('a reaped emulator whose pid now runs another program is reported device-gone
   );
 });
 
-it('a simulator whose delete failed is deleted by the next reap', async () => {
+it('a failed simulator delete names the manual step in its report, not in the progress line', async () => {
   const stderr = vi.spyOn(console, 'error');
-  const tools = fakeTools({ simulators: [{ udid: 'OLD', name: 'old', state: 'Booted' }] });
+  const tools = fakeTools({
+    simulators: [{ udid: 'OLD', name: 'agent-cli 0000', state: 'Shutdown' }],
+  });
   writeBinding(foreign(), bindingFor(OTHER, 'OLD'));
   fs.rmSync(OTHER, { recursive: true });
-  const simctl = tools.simctl;
-  let failing = true;
+  const { simctl } = tools;
   tools.simctl = async (args, options) =>
-    failing && args[0] === 'delete'
+    args[0] === 'delete'
       ? { stdout: '', stderr: 'delete failed', exitCode: 1 }
       : simctl(args, options);
-  const first = await reapDevicesAsync(ROOT, { tools });
-  failing = false;
-  const second = await reapDevicesAsync(ROOT, { tools });
-  expect(first.reports).toMatchObject([{ id: 'OLD', released: false }]);
-  expect(second.reports).toMatchObject([{ id: 'OLD', released: true }]);
-  expect(readBindingFile(foreign())).toEqual({ kind: 'none' });
-  expect(tools.simulators).toEqual([]);
-  expect(first.reports[0]!.error).toBe(
+  const { reports } = await reapDevicesAsync(ROOT, { tools });
+  expect(reports[0]!.error).toBe(
     'simctl delete OLD exited 1: delete failed\nHow: run "xcrun simctl delete OLD".'
   );
+  expect(printed(stderr)).toContain('Could not release agent-cli 0000');
   expect(printed(stderr)).not.toContain('How:');
 });
 

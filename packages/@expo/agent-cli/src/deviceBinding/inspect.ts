@@ -57,7 +57,11 @@ export async function inspectBindingAsync(
   if (expired) {
     return { binding, path, state: 'gone', cause: 'expired' };
   }
-  if (listing.kind === 'missing' || instanceDead(binding, tools)) {
+  if (
+    listing.kind === 'missing' ||
+    ('isAvailable' in listing && !listing.isAvailable) ||
+    instanceDead(binding, tools)
+  ) {
     return { binding, path, state: 'gone', cause: 'device-gone' };
   }
   const up = binding.device.backend === 'local-ios' ? 'Booted' : 'device';

@@ -49,6 +49,18 @@ describe(resolveDevStopOptions, () => {
   });
 
   it.each([
+    [['--release'], { release: 'delete', platform: undefined }],
+    [['--release', '--ios'], { release: 'delete', platform: 'ios' }],
+    [['--release', '--android'], { release: 'delete', platform: 'android' }],
+    [['--release', '--ios', '--android'], { release: 'delete', platform: undefined }],
+  ])(`should read the platforms to release from %j`, (argv, { release, platform }) => {
+    const options = resolveDevStopOptions(argv);
+    expect([options.release, options.platform]).toEqual([release, platform]);
+  });
+
+  it.each([
+    // A platform alone would stop the dev server and keep the device it names.
+    [['--android'], 'dev:stop --release --android'],
     // A closed list of signals: the caller need not know what a dev server does with a signal.
     [['--signal', 'SIGHUP'], 'SIGTERM'],
     [['--port', '0'], '--port'],

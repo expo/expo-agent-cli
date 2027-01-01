@@ -202,7 +202,7 @@ async function stopDevServer(
     projectRoot,
     {
       ...resolveDevStopOptions(['--no-followups']),
-      release,
+      release: release && 'park',
       platform: options.platform,
     },
     {

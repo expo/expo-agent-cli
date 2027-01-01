@@ -35,19 +35,21 @@ describe(parseSimulators, () => {
 
   // A device that has never been booted has no apps on it, and `simctl` says so by omitting the
   // key rather than by any value — so the absence has to read as "never", not as "unknown".
-  it(`reads lastBootedAt, and zero for a device that has never been booted`, () => {
+  it(`reads lastBootedAt, zero for a device that has never been booted, and NaN for no date`, () => {
     const parsed = parseSimulators(
       listing({
         'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
           { udid: 'A', name: 'iPhone 17 Pro', lastBootedAt: '2026-08-26T04:50:48Z' },
           { udid: 'B', name: 'iPhone Air' },
+          { udid: 'C', name: 'iPhone 17', lastBootedAt: 'yesterday at noon' },
         ],
       })
     );
 
-    expect(parsed.map((entry) => entry.lastBootedAt)).toEqual([
+    expect(parsed?.map((entry) => entry.lastBootedAt)).toEqual([
       Date.parse('2026-08-26T04:50:48Z'),
       0,
+      NaN,
     ]);
   });
 
@@ -76,12 +78,19 @@ describe(parseSimulators, () => {
       })
     );
 
-    expect(parsed.map((entry) => entry.isAvailable)).toEqual([true, false]);
+    expect(parsed?.map((entry) => entry.isAvailable)).toEqual([true, false]);
   });
 
-  it(`answers nothing for output that is not the JSON this asked for`, () => {
-    expect(parseSimulators('xcrun: error: unable to find utility "simctl"')).toEqual([]);
-    expect(parseSimulators('')).toEqual([]);
+  it.each([
+    'xcrun: error: unable to find utility "simctl"',
+    '',
+    'null',
+    '{}',
+    '{"devices":"none"}',
+    '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":null}}',
+  ])(`tells output that is not a device list (%j) from an empty list`, (stdout) => {
+    expect(parseSimulators(stdout)).toBeNull();
+    expect(parseSimulators(listing({}))).toEqual([]);
   });
 });
 describe(parseAvds, () => {

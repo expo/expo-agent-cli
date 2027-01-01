@@ -181,6 +181,8 @@ it.each<
   const result = await deps.stopDevServer();
   expect(result.ok).toBe(true);
   expect(result.devices).toEqual(devices);
+  // Never 'delete': the next smoke uses the simulator again.
+  expect(vi.mocked(devStopAsync).mock.lastCall?.[1].release).toBe(devices ? 'park' : false);
 });
 
 // POSIX only: on Windows, signalProcessAsync stops the child with taskkill through the mocked

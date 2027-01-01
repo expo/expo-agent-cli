@@ -208,6 +208,8 @@ describe(acquireDeviceAsync, () => {
     expect(error.data.boundBy).toContainEqual({ id: 'emulator-5554', root: OTHER });
     expect(error.data.boundBy).toContainEqual({ id: 'emulator-5584', root: null });
     expect(error.message).toContain('emulator-5584 (not ours)');
+    // Without the platform, the command would also delete the simulator of that worktree.
+    expect(error.message).toContain('dev:stop --release --android"');
     expect(tools.spawned).toEqual([]);
   });
 

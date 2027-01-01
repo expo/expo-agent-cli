@@ -15,6 +15,6 @@ npx expo-agent-cli status --json
 
 The `binding` arrays should name different devices. In the first checkout, run
 `npx expo-agent-cli dev:stop`, then start it again: it should reuse its simulator. Run
-`npx expo-agent-cli dev:stop --release --json` in each checkout to park the simulators
+`npx expo-agent-cli dev:stop --release --json` in each checkout to delete the simulators
 (or end spawned Android instances). For explicit selection, assign a different simulator
 UDID to each worktree; naming the other worktree's device must refuse.

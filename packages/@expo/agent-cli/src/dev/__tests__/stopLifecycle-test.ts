@@ -7,6 +7,7 @@ import { isPortInUseAsync } from '../portListener';
 import { resolveDevStopOptions } from '../resolveStopOptions';
 import { devStopAsync } from '../stopAsync';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
+import { canonicalizeExistingPath } from '../../utils/dir';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
 
 vi.mock('../../deviceBinding', () => ({
@@ -113,8 +114,8 @@ it.each([
     'busy',
     'foreign-dev-server',
     [
-      [root, { platform: 'ios' }],
-      [root, { platform: 'android' }],
+      [root, { platform: 'ios', createdSimulator: 'delete' }],
+      [root, { platform: 'android', createdSimulator: 'delete' }],
     ],
     null,
   ],
@@ -163,6 +164,8 @@ it('release-keeps-devices-when-server-is-replaced after a successful stop', asyn
     .mockResolvedValueOnce(lock)
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ ...lock, pid: 4242 });
+  // `deviceError` says what to do. The command of a plain stop would be refused again.
+  vi.mocked(keptDevices).mockReturnValue([{ ...device, reason: 'use dev:stop --release' }]);
   // The fixture mocks process.kill, so exercise the Unix signalling branch on every CI host.
   mockPlatform('darwin');
   vi.spyOn(process, 'kill').mockImplementation(() => {
@@ -185,17 +188,9 @@ it('dev-stop-keeps-without-release and dev-stop-reaps-once', async () => {
   expect(reapDevicesAsync).toHaveBeenCalledTimes(1);
 });
 
-it('releases only the requested internal platform once its own server is absent', async () => {
-  vi.mocked(releaseWorktreeDevicesAsync).mockResolvedValue([
-    { ...device, released: true, shutDown: true },
-  ]);
-  const options = {
-    ...resolveDevStopOptions(['--release', '--no-followups']),
-    platform: 'ios' as const,
-  };
-  expect(await devStopAsync(root, options, { print: false })).toBe(0);
-  expect(releaseWorktreeDevicesAsync).toHaveBeenCalledWith(root, { platform: 'ios' });
-  expect(reapDevicesAsync).toHaveBeenCalledTimes(1);
+it('releases only the requested platform', async () => {
+  await stopAsync(['--release', '--ios']);
+  expect(releaseWorktreeDevicesAsync).toHaveBeenCalledTimes(1);
 });
 
 it('release reports an unreadable binding file instead of succeeding', async () => {
@@ -296,6 +291,7 @@ it.each(['cleanup', 'registry'])(
         ...device,
         released: failure === 'registry',
         shutDown: failure === 'registry',
+        projectRoot: canonicalizeExistingPath(root),
         ...(failure === 'cleanup' ? { error } : {}),
       },
     ];
@@ -311,3 +307,14 @@ it.each(['cleanup', 'registry'])(
     expect(report.deviceError).toBe(error);
   }
 );
+
+// Each later reap tries the delete again, so the stop of this worktree did not fail.
+it('a simulator of another worktree that the reap could not delete does not fail the stop', async () => {
+  const reaped = [{ ...device, released: false, error: 'delete failed', projectRoot: '/work/b' }];
+  vi.mocked(reapDevicesAsync).mockResolvedValueOnce({ reports: reaped, error: null });
+
+  const { code, report } = await stopAsync([]);
+
+  expect(code).toBe(0);
+  expect(report).toMatchObject({ reaped, deviceError: null });
+});

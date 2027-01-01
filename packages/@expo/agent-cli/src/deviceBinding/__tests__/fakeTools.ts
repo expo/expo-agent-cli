@@ -18,6 +18,7 @@ export interface FakeSimulator {
   state: 'Booted' | 'Shutdown';
   /** False when the runtime is gone, as `simctl` lists it then. */
   isAvailable?: boolean;
+  lastBootedAt?: string;
 }
 
 export interface FakeSimctlOptions extends FakeAndroidOptions {

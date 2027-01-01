@@ -10,7 +10,7 @@ A user gets the app onto a device and gets the terminal back. `dev --ios --detac
 - `dev-native-change` names `dev:stop`, then `dev`, as the next step when the app is older than the project while the server runs.
 - `dev-logs` prints the detached run's output.
 - `dev-stop` stops the server that the project's lock names, and keeps the device bound.
-- `dev-stop-release` also shuts down the simulator, or ends the emulator, that this project started.
+- `dev-stop-release` also deletes the simulator, or ends the emulator, that this project started.
 
 ## How to get to it (user POV)
 
@@ -35,7 +35,7 @@ Preconditions:
 - **Logs.** Read the output. Run `node $V run --label dev-logs -- dev:logs`. Exit code `0`. After the app has loaded once, the untrusted block has a line `iOS Bundled …` or `Android Bundled …` with `node_modules/expo-router/entry.js`.
 - **Stop.** Stop the server. Run `node $V run --label dev-stop-$PF -- dev:stop --json --no-followups`. Exit code `0`. The object has `stopped: true`, `lockHeld: true`, `processStillRunning: false`, `portStillAnswering: false`, and `devices[0].shutDown: false`.
 - **Second view.** Run `node $V run -- status --no-followups`. stdout has `dev server  not running`, and the `device` line still names the device.
-- **Release.** `node $V cleanup` runs `dev:stop --release --json`. Its evidence file is `NNN-cleanup-dev-stop.txt`, with `released: true` and `shutDown: true` for each device.
+- **Release.** `node $V cleanup` runs `dev:stop --release --json`. Its evidence file is `NNN-cleanup-dev-stop.txt`, with `released: true` and `shutDown: true` for each device. Then `xcrun simctl list devices` does not list the simulator.
 
 ## Gotchas
 
