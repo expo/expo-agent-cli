@@ -83,7 +83,6 @@ it.each([
   ['the list fails', 'list', {}],
   ['the list does not answer', 'list', { exitCode: null }],
   ['the list does not parse', 'list', { stdout: 'CoreSimulator is starting', exitCode: 0 }],
-  ['the shutdown fails', 'shutdown', {}],
   ['the delete fails', 'delete', {}],
 ])(
   'when %s, the simulator and its record stay, and a later reap deletes both',
@@ -229,9 +228,12 @@ it('an acquire deletes nothing by age', async () => {
   expect(deletes(tools)).toEqual([]);
 });
 
-it('a simulator that another run deleted first is reported as gone, not as deleted', async () => {
-  const tools = fakeTools({ simulators: [sim()] });
+it('a simulator that another run deletes at the same time is gone, not failed', async () => {
+  const tools = fakeTools({ simulators: [sim({ state: 'Booted' })] });
   writeBinding(slot(), bindingFor(ROOT, 'OLD'));
+  failing(tools, 'shutdown', {
+    stderr: 'Unable to shutdown device in current state: Shutting Down',
+  });
   failing(tools, 'delete', { stderr: 'Invalid device: OLD', exitCode: 148 });
 
   expect(await releaseAsync(tools)).toMatchObject([

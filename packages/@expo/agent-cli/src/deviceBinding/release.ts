@@ -130,7 +130,7 @@ async function deleteOwnSimulatorAsync(
     ...deviceReport(binding),
     released: ok,
     shutDown: deleted,
-    reason: deleted ? `deleted; the next "${PROGRAM_PREFIX} dev" creates a new one` : reason,
+    reason: deleted ? `deleted; the next "${PROGRAM_PREFIX} dev --ios" creates a new one` : reason,
   };
 }
 

@@ -180,7 +180,7 @@ describe('device lifecycle across two worktrees', () => {
         env: envFor(projects[0]!),
       });
       expect(stopped.stdout).toContain(
-        `Released ${device.name}: deleted; the next "npx @expo/agent-cli dev" creates a new one`
+        `Released ${device.name}: deleted; the next "npx @expo/agent-cli dev --ios" creates a new one`
       );
       expect(simulators().map(({ udid }) => udid)).toEqual([
         ...SIMULATORS.map(({ udid }) => udid),
