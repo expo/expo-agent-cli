@@ -22,6 +22,7 @@ const options = {
   timeoutMs: null,
   detachTimeoutMs: 120_000,
 } as DevOptions;
+const win32 = process.platform === 'win32';
 const planned = { port: 8341, phase: 'building', easPlatform: null } as const;
 
 afterEach(() => cleanupTempProjects());
@@ -120,7 +121,8 @@ describe(takeRunLockAsync, () => {
     });
 
     // `dev:stop` finds a detached run by its lock only. A run in a terminal has its terminal.
-    it(`does not run without a lock, and a run in a terminal does`, async () => {
+    // The lock of Windows is a named pipe, which needs no `.expo`.
+    it.skipIf(win32)(`does not run without a lock, and a run in a terminal does`, async () => {
       const projectRoot = makeTempProject();
       fs.rmSync(path.join(projectRoot, '.expo'), { recursive: true, force: true });
       fs.writeFileSync(path.join(projectRoot, '.expo'), 'not a directory');
