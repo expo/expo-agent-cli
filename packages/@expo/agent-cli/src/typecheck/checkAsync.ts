@@ -18,8 +18,10 @@ import {
   resolveProjectBin,
   type ProjectBinLookup,
 } from '../utils/projectBin';
+import { shellLine } from '../utils/shellLine';
 import { spawnSubprocessAsync } from '../utils/subprocess';
-import { findMissingGeneratedTypesSync } from './generatedTypes';
+import { generateTypesAsync } from './generatedTypes';
+import { assertNotInterrupted } from './interrupted';
 import { parseTscOutput } from './parseTscOutput';
 import type { TypeCheckReport } from './types';
 
@@ -136,9 +138,9 @@ export function hasTypeScriptSourcesSync(projectRoot: string): boolean {
  * Run the project's TypeScript compiler and report what it found.
  *
  * Never throws for a type error: an error the compiler found is the answer, not a failure of this
- * command. Two things are reported as {@link CommandError} instead — a compiler that could not be
- * started, and one that failed without printing a diagnosis, which are both failures of the tool
- * rather than verdicts on the code.
+ * command. Four things are reported as {@link CommandError} instead — an interrupt, route types
+ * that could not be generated, a compiler that could not be started, and one that failed
+ * without printing a diagnosis — which are failures of the tool rather than verdicts on the code.
  *
  * @throws {CommandError} `TYPECHECK_FAILED` when the compiler exited non-zero having reported
  * nothing that could be read as a diagnostic.
@@ -151,7 +153,6 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
     errorCount: 0,
     errors: [],
     durationMs: 0,
-    generatedTypes: null,
   });
 
   // Three states, and only one of them is "nothing to check" (llp/0010 §The fourth: `typecheck`).
@@ -179,6 +180,11 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
     );
   }
 
+  const generationFailure = await generateTypesAsync(tsConfigPath);
+  if (generationFailure != null) {
+    throw typesNotGeneratedError(cli, generationFailure);
+  }
+
   const startedAt = Date.now();
   // Captured, not inherited: this command owns its output, and under `--json` it owns stdout.
   const result = await spawnSubprocessAsync(cli.command, TSC_ARGS, {
@@ -187,6 +193,7 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
   });
   const durationMs = Date.now() - startedAt;
 
+  assertNotInterrupted(result);
   if (result.spawnError) {
     throw notRunnableError(
       cli,
@@ -211,9 +218,6 @@ export async function runTypeCheckAsync(projectRoot: string): Promise<TypeCheckR
     errorCount: errors.length,
     errors,
     durationMs,
-    // Only when something failed: the note explains diagnostics, and a run with none needs no
-    // explanation of them (F64).
-    generatedTypes: errors.length > 0 ? findMissingGeneratedTypesSync(projectRoot) : null,
   };
 }
 
@@ -244,6 +248,21 @@ function compilerMissingError(hasTsConfig: boolean, lookup: ProjectBinLookup): C
     ].join('\n')
   );
   error.suggestedCommand = `${PROGRAM_PREFIX} install typescript --dev`;
+  return error;
+}
+
+/** The error for route types that could not be generated. */
+function typesNotGeneratedError(cli: TypeScriptCli, reason: string): CommandError {
+  const checkWithoutThem = shellLine([cli.command, ...TSC_ARGS]);
+  const error = new CommandError(
+    'TYPECHECK_TYPES_NOT_GENERATED',
+    [
+      `The types of this project's routes could not be generated, so nothing was type-checked.`,
+      `Why: without current types the compiler can miss a wrong link or report a correct one. The generation stopped with:\n${reason}`,
+      `How: fix that error, then run this command again. Until then, this checks the code with the route types that are on disk: ${checkWithoutThem}`,
+    ].join('\n')
+  );
+  error.suggestedCommand = checkWithoutThem;
   return error;
 }
 

@@ -78,6 +78,8 @@ export interface IntrospectedConfig {
   sdkVersion?: string;
   /** The `plugins` array as the config declared it, evaluated; `@expo/config` keeps it on the payload. */
   plugins?: unknown;
+  experiments?: { typedRoutes?: boolean };
+  extra?: { router?: { root?: string } };
   _internal?: IntrospectedInternal;
   [key: string]: unknown;
 }

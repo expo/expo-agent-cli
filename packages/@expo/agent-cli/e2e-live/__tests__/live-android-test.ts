@@ -319,10 +319,7 @@ describeAndroid('live-android: the loop on a real Android emulator', () => {
   });
 
   it('typecheck and doctor answer about the project, whatever platform is attached', async () => {
-    // The generated types exist now: `expo start` wrote `expo-env.d.ts`, which is F64's live half and
-    // `live-local`'s subject. Here it is the precondition, and the claim is that these two commands
-    // have no platform dimension at all.
-    expect(fs.existsSync(path.join(projectRoot, 'expo-env.d.ts'))).toBe(true);
+    // The claim is that these two commands have no platform dimension at all.
     const typecheck = await runLiveAsync(run, projectRoot, ['typecheck', '--json'], {
       label: 'typecheck',
     });

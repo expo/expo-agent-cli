@@ -48,7 +48,6 @@ export async function printTypeCheckAsync(
     ? buildTypeCheckFollowUps({
         checked: report.checked,
         errorCount: report.errorCount,
-        generatedTypesCommand: report.generatedTypes?.command ?? null,
         platform: await defaultSmokePlatformAsync(projectRoot),
       })
     : [];

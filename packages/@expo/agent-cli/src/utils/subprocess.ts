@@ -109,6 +109,8 @@ export interface SubprocessResult {
   timedOut?: boolean;
   /** The signal that ended the child, when one did. `exitCode` then holds a stand-in. */
   signal?: NodeJS.Signals;
+  /** The signal that this process got and sent on to the child, which can still exit with 0. */
+  interruptedBy?: NodeJS.Signals;
 }
 
 /** Signals the terminal delivers to the whole process group, so the child gets them too. */
@@ -269,7 +271,7 @@ function spawnNowAsync(
     const finishLog =
       logFile && output !== 'inherit' ? captureOutput(child, logFile, logCaptureUntil) : null;
 
-    const stopForwardingSignals = forwardTerminalSignals(child);
+    const { forwarded, stopForwardingSignals } = forwardTerminalSignals(child);
     const stopWatching = () => {
       guard?.stop();
       clearTimeout(deadline);
@@ -298,22 +300,27 @@ function spawnNowAsync(
         return;
       }
       const exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
-      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}) });
+      resolve({ exitCode, stdout, stderr, ...log, ...(signal ? { signal } : {}), ...forwarded });
     });
   });
 }
 
-function forwardTerminalSignals(child: ChildProcess): () => void {
+function forwardTerminalSignals(child: ChildProcess) {
+  const forwarded: Pick<SubprocessResult, 'interruptedBy'> = {};
   const listeners = TERMINAL_SIGNALS.map((signal) => {
-    const forward = () => killProcessTree(child, signal);
+    const forward = () => {
+      forwarded.interruptedBy = signal;
+      killProcessTree(child, signal);
+    };
     process.on(signal, forward);
     return { signal, forward };
   });
-  return () => {
+  const stopForwardingSignals = () => {
     for (const { signal, forward } of listeners) {
       process.off(signal, forward);
     }
   };
+  return { forwarded, stopForwardingSignals };
 }
 
 // A failed write still owns the temporary file until finish closes and discards it.

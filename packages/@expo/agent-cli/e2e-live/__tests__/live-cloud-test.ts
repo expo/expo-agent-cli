@@ -278,6 +278,14 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
       expectExit(created, 0);
       projectRoot = parseJson(created).projectRoot;
 
+      // CI's only run of `typecheck` with the real Expo CLI. It has to come before the dev server,
+      // which writes the same route types.
+      const typecheck = await runLiveEasAsync(run, projectRoot, ['typecheck', '--json'], {
+        label: 'typecheck-fresh',
+      });
+      expectExit(typecheck, 0);
+      expect(fs.existsSync(path.join(projectRoot, '.expo', 'types', 'router.d.ts'))).toBe(true);
+
       // `eas simulator` refuses a project EAS has never heard of, and a scratch scaffold is exactly
       // that. Link it to the suite's standing CI project (the same one `live-eas` deploys to)
       // instead of creating one per run: `eas init --id` is what the refusal itself suggests, but it
