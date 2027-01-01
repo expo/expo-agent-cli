@@ -131,8 +131,9 @@ Let go, one rule per binding, first match. The file action runs under the lock, 
 
 ## Lock
 
-- The lock is a directory `.lock` in the registry whose marker names the holder's pid. A `.lock` never exists without its marker, so every CLI version on the machine can tell a dead holder from a live one.
-- A waiter polls every 100 ms. It removes a dead pid's lock, and a `.lock` with no marker. No nesting.
+- The lock is a directory `.lock` in the registry whose marker names the holder's pid. It gets its name by the rename of a complete directory, so every CLI version on the machine can tell a dead holder from a live one. A `.lock` with no marker is free.
+- That rename is the only way to take the lock. A waiter polls every 100 ms, and removes a dead pid's lock. The removal does not have to work, because Windows refuses to delete a directory that another process deletes at that time. No nesting.
+- The locks of the local build store ([[0040-shared-local-development-builds]]) follow the same two rules, in the same module. `src/utils/__tests__/pidLock-test.ts` enforces them with real processes.
 - Waits: acquire and release 30 s; read verbs and the timer 5 s. The refusal names the holder's pid, the lock's age and, where `ps` exists, its command.
 - Under the lock: record reads and writes, `simctl create` (20 s timeout; a timeout kills the child and refuses `create-timeout`), and the detached emulator spawn. Every other device call runs after the section.
 
@@ -383,7 +384,7 @@ Each accepted race costs one rerun of `dev`, never a lost build or a touched hum
 
 | Contract                                                                      | Test                                                                                                                                                                                                                          |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §Invariant, §Lock                                                             | `src/deviceBinding/__tests__/acquireConcurrency-test.ts`, `registry-test.ts`                                                                                                                                                  |
+| §Invariant, §Lock                                                             | `src/deviceBinding/__tests__/acquireConcurrency-test.ts`, `registry-test.ts`, `src/utils/__tests__/pidLock-test.ts`                                                                                                           |
 | §Records, §Reap                                                               | `src/deviceBinding/__tests__/reap-test.ts`, `android-test.ts`, `records-test.ts`; `e2e/__tests__/device-lifecycle-test.ts`                                                                                                    |
 | §Lease                                                                        | `src/deviceBinding/__tests__/lifecycle-test.ts`; `src/dev/__tests__/devAsync-test.ts`, `src/start/__tests__/startAsync-test.ts`                                                                                               |
 | §Choice                                                                       | `src/deviceBinding/__tests__/ios-test.ts`, `android-test.ts`, `explicit-test.ts`                                                                                                                                              |

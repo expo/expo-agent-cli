@@ -153,7 +153,7 @@ export function fakeAndroid(
     adb,
     emulatorList,
     spawnEmulator,
-    isPidAlive: (pid) => alive.has(pid),
+    isPidAlive: (pid) => pid === process.pid || alive.has(pid),
     commandOf: (pid) => {
       if (noPs) {
         return null;

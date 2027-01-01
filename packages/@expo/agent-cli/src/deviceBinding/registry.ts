@@ -10,6 +10,7 @@ import { writeFileAtomicSync } from '../utils/atomicWrite';
 import { digestOf } from '../devLock/address';
 import { canonicalizeExistingPath } from '../utils/dir';
 import { getAgentCliHomeDirectory, getAllExpoHomeDirectories } from '../utils/expoHome';
+import { pidLockHolder, tryPidLock, type PidLockHolder } from '../utils/pidLock';
 import { registryLockedError } from './errors';
 import { event } from './events';
 import { commandOf } from './tools';
@@ -23,7 +24,6 @@ import {
 
 const LOCK_POLL_MS = 100;
 const LOCK_NAME = '.lock';
-const MARKER = /^pid-(\d+)-[0-9a-f]+$/;
 
 export function registryDirectory(): string {
   return path.join(getAgentCliHomeDirectory(), 'bindings');
@@ -103,89 +103,38 @@ export function removeBindingFile(file: string): void {
   fs.rmSync(file, { force: true });
 }
 
-/**
- * Run `work` while this process holds the registry lock.
- *
- * A temp dir holding one `pid-<pid>-<nonce>` marker is renamed to `.lock`, so a lock never exists
- * without a pid. No nesting.
- */
+/** Run `work` while this process holds the registry lock. No nesting. */
 export async function withRegistryLockAsync<T>(
   work: () => Promise<T>,
   { waitMs, tools }: { waitMs: number; tools: Pick<DeviceTools, 'isPidAlive'> }
 ): Promise<T> {
-  const directory = registryDirectory();
-  fs.mkdirSync(directory, { recursive: true });
-  const lock = path.join(directory, LOCK_NAME);
-  const marker = `pid-${process.pid}-${randomBytes(4).toString('hex')}`;
-  const temp = fs.mkdtempSync(path.join(directory, '.lock-'));
-  fs.writeFileSync(path.join(temp, marker), '');
-
-  const deadline = Date.now() + waitMs;
-  try {
-    while (!tryRename(temp, lock)) {
-      removeDeadLock(lock, tools);
-      if (Date.now() >= deadline) {
-        throw registryLockedError(describeLock(lock));
-      }
-      await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
-    }
-  } catch (error) {
-    fs.rmSync(temp, { recursive: true, force: true });
-    throw error;
-  }
-
+  const release = await takeRegistryLockAsync(waitMs, tools);
   try {
     return await work();
   } finally {
-    rmIgnoring(path.join(lock, marker), ['ENOENT']);
-    rmdirIgnoring(lock, ['ENOENT', 'ENOTEMPTY']);
+    release();
   }
 }
 
-function tryRename(from: string, to: string): boolean {
-  try {
-    fs.renameSync(from, to);
+async function takeRegistryLockAsync(
+  waitMs: number,
+  tools: Pick<DeviceTools, 'isPidAlive'>
+): Promise<() => void> {
+  const directory = registryDirectory();
+  const lock = path.join(directory, LOCK_NAME);
+  const isHolderGone = ({ pid }: PidLockHolder) => {
+    if (tools.isPidAlive(pid)) return false;
+    event('device_registry_lock_removed', { lock, pid });
     return true;
-  } catch (error: unknown) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EPERM' || code === 'EACCES') {
-      return false;
-    }
-    throw error;
-  }
-}
-
-function lockHolder(lock: string): { pid: number; marker: string } | null {
-  let names: string[];
-  try {
-    names = fs.readdirSync(lock);
-  } catch {
-    return null;
-  }
-  for (const name of names) {
-    const match = MARKER.exec(name);
-    if (match) {
-      return { pid: Number(match[1]), marker: path.join(lock, name) };
-    }
-  }
-  return null;
-}
-
-function removeDeadLock(lock: string, tools: Pick<DeviceTools, 'isPidAlive'>): void {
-  if (!fs.existsSync(lock)) {
-    return;
-  }
-  const holder = lockHolder(lock);
-  if (holder == null) {
-    rmdirIgnoring(lock, ['ENOENT', 'ENOTEMPTY']);
-    return;
-  }
-  if (tools.isPidAlive(holder.pid)) {
-    return;
-  }
-  rmIgnoring(holder.marker, ['ENOENT']);
-  if (rmdirIgnoring(lock, ['ENOENT', 'ENOTEMPTY'])) {
-    event('device_registry_lock_removed', { lock, pid: holder.pid });
+  };
+  const deadline = Date.now() + waitMs;
+  fs.mkdirSync(directory, { recursive: true });
+  for (;;) {
+    const marker = `pid-${process.pid}-${randomBytes(4).toString('hex')}`;
+    const release = tryPidLock(lock, { marker, isHolderGone });
+    if (release) return release;
+    if (Date.now() >= deadline) throw registryLockedError(describeLock(lock));
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
   }
 }
 
@@ -194,7 +143,7 @@ function describeLock(lock: string): {
   ageMs: number | null;
   command: string | null;
 } {
-  const holder = lockHolder(lock);
+  const holder = pidLockHolder(lock);
   if (holder == null) {
     return { pid: null, ageMs: null, command: null };
   }
@@ -205,26 +154,4 @@ function describeLock(lock: string): {
     // The holder gave up between the two reads.
   }
   return { pid: holder.pid, ageMs, command: commandOf(holder.pid) || null };
-}
-
-function rmIgnoring(file: string, codes: string[]): void {
-  try {
-    fs.unlinkSync(file);
-  } catch (error: unknown) {
-    if (!codes.includes((error as NodeJS.ErrnoException).code ?? '')) {
-      throw error;
-    }
-  }
-}
-
-function rmdirIgnoring(directory: string, codes: string[]): boolean {
-  try {
-    fs.rmdirSync(directory);
-    return true;
-  } catch (error: unknown) {
-    if (!codes.includes((error as NodeJS.ErrnoException).code ?? '')) {
-      throw error;
-    }
-    return false;
-  }
 }
