@@ -28,11 +28,11 @@ function portOf(server: net.Server): number {
   return (server.address() as net.AddressInfo).port;
 }
 
-async function listenLoopbackAsync(): Promise<net.Server> {
+async function listenIPv4Async(host: string): Promise<net.Server> {
   const server = net.createServer();
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
+    server.listen(0, host, () => resolve());
   });
   return server;
 }
@@ -131,7 +131,9 @@ describe(findFreePortAsync, () => {
 
   it.each([
     // A fixed port can be reserved by Windows even when nothing is listening on it.
-    ['a listener on 127.0.0.1', listenLoopbackAsync],
+    ['a listener on 127.0.0.1', () => listenIPv4Async('127.0.0.1')],
+    // [observed — macOS, 2027-01-01]: it left `::` and `127.0.0.1` bindable.
+    ['a listener on 0.0.0.0', () => listenIPv4Async('0.0.0.0')],
     // [observed — macOS, 2026-10-05]: another project's Metro on `*:8081` left `127.0.0.1:8081`
     // bindable.
     ['a dual-stack listener on the unspecified address', listenDualStackAsync],

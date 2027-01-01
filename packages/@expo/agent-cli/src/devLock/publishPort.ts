@@ -30,10 +30,11 @@ export type PublishDevServerPortOptions = ResolveDevServerPortOptions & {
  *
  * When the arguments name a port, the lock is published at the spawn with `source: 'arg'`: `dev`
  * passes `--port` on every step that serves, and the Expo CLI either binds that port or exits. A
- * named port that another project's dev server already answers on is never published; the lock
- * then waits for Metro's report, as with no port. The watch goes on for as long as the dev server
- * runs, so `onResolved` is told again with `source: 'reported'` when Metro reports, and the
- * lock then answers with the reported port and `portReported: true`. With no port in the
+ * `serving` step never publishes a named port that another project's dev server already answers on;
+ * the lock then waits for Metro's report, as with no port. A `building` step does publish it: the
+ * lock claims no server there until this project's Metro answers. The watch goes on for as long as
+ * the dev server runs, so `onResolved` is told again with `source: 'reported'` when Metro reports,
+ * and the lock then answers with the reported port and `portReported: true`. With no port in the
  * arguments, the lock waits for the report, or for the watch to give up.
  *
  * Never rejects. A run that must hold the lock takes it before the step
@@ -76,7 +77,7 @@ export async function publishDevServerPortAsync(
   const named = readPortArg(args);
   const servesAnotherProject =
     options.servesAnotherProject ?? ((port) => servesAnotherProjectAsync(projectRoot, port));
-  if (named == null || (await servesAnotherProject(named))) {
+  if (named == null || (options.phase === 'serving' && (await servesAnotherProject(named)))) {
     return await publishAsync(
       await resolveDevServerPortAsync(projectRoot, args, { ...options, onResolved: undefined })
     );
@@ -120,15 +121,17 @@ async function noteServerPidAsync(
 }
 
 /**
- * Take the run's lock on the port a step will serve on, before that step. Nothing is taken when
- * another project's dev server answers on that port.
+ * Take the run's lock on the port a step will serve on, before that step. A step that serves at
+ * once takes nothing when another project's dev server answers on that port.
  */
 export async function publishPlannedPortAsync(
   lock: RunLock,
   projectRoot: string,
   planned: Pick<DevServerLockInfo, 'port' | 'easPlatform'> & { phase: 'building' | 'serving' }
 ): Promise<PublishOutcome> {
-  if (await servesAnotherProjectAsync(projectRoot, planned.port)) return { status: 'settled' };
+  if (planned.phase === 'serving' && (await servesAnotherProjectAsync(projectRoot, planned.port))) {
+    return { status: 'settled' };
+  }
   return await lock.publishAsync({
     type: 'published',
     source: 'arg',

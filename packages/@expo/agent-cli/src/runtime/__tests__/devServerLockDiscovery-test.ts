@@ -7,7 +7,7 @@ import fs from 'fs';
 import { lockAddressFor } from '../../devLock';
 import { cleanupTempProjects, makeTempProject } from '../../devLock/__tests__/tempProject';
 import { acquireDevServerLockAsync } from '../../devLock/server';
-import type { DevServerLockHandle } from '../../devLock/types';
+import type { DevServerLockHandle, DevServerLockInfo } from '../../devLock/types';
 import { discoverDevServerAsync } from '../discoverDevServer';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
 
@@ -41,12 +41,29 @@ function mockFetchByPort(
   });
 }
 
+/** Make the server that {@link mockFetchByPort} set up answer `path` only after 150 ms. */
+function delayAnswer(path: string) {
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (new URL(String(input)).pathname === path) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      init?.signal?.throwIfAborted();
+    }
+    return await answer(input, init);
+  });
+}
+
 const held: DevServerLockHandle[] = [];
 
 /** Hold a lock naming `port` for the duration of the test. */
-async function holdLockAsync(projectRoot: string, port: number): Promise<void> {
+async function holdLockAsync(
+  projectRoot: string,
+  port: number,
+  phase: DevServerLockInfo['phase'] = 'serving'
+): Promise<void> {
   const result = await acquireDevServerLockAsync(
     lockInfo({
+      phase,
       url: `http://127.0.0.1:${port}`,
       port,
       pid: process.pid,
@@ -139,19 +156,17 @@ describe('discoverDevServerAsync — the project lock', () => {
   });
 
   // A busy Metro. The lock proves that it is this project's, so it gets no less time than a port
-  // that the project only used before, and a `/status` that is silent rejects nothing.
-  it.each(['/json/list', '/status'])('takes the URL of the lock when %s is late', async (late) => {
+  // that the project only used before, and a `/status` that is silent rejects nothing. Right after
+  // a build the lock still says `building`, and there the late `/status` must name this project.
+  it.each([
+    { late: '/json/list', phase: 'serving', namesRoot: false },
+    { late: '/status', phase: 'serving', namesRoot: false },
+    { late: '/status', phase: 'building', namesRoot: true },
+  ] as const)('takes the URL of a $phase lock when $late is late', async (row) => {
     const projectRoot = makeTempProject();
-    await holdLockAsync(projectRoot, 8090);
-    mockFetchByPort({ '8090': [target] });
-    const answer = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      if (new URL(String(input)).pathname === late) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        init?.signal?.throwIfAborted();
-      }
-      return await answer(input, init);
-    });
+    await holdLockAsync(projectRoot, 8090, row.phase);
+    mockFetchByPort({ '8090': [target] }, row.namesRoot ? { '8090': projectRoot } : {});
+    delayAnswer(row.late);
 
     const result = await discoverDevServerAsync(undefined, {
       projectRoot,
@@ -163,6 +178,27 @@ describe('discoverDevServerAsync — the project lock', () => {
       reachable: true,
       devServerUrl: 'http://127.0.0.1:8090',
       source: 'lock',
+    });
+  });
+
+  // A run that builds has no server yet. So a silent server on its port can be another project's,
+  // and `runtime:reload` would reload the app of that project.
+  it(`takes no silent server on the port of a run that builds`, async () => {
+    const projectRoot = makeTempProject();
+    await holdLockAsync(projectRoot, 8090, 'building');
+    mockFetchByPort({ '8090': [target] }, { '8090': '/other-project' });
+    delayAnswer('/status');
+
+    const result = await discoverDevServerAsync(undefined, {
+      projectRoot,
+      timeoutMs: 50,
+      statusTimeoutMs: 50,
+    });
+
+    expect(result).toMatchObject({
+      reachable: false,
+      devServerUrl: 'http://127.0.0.1:8090',
+      reason: `a dev server answered on port 8090, but its /status did not answer within 50ms, so it is not shown to serve ${projectRoot}`,
     });
   });
 

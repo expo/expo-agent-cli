@@ -244,6 +244,19 @@ describe('resolveDevServerReachAsync', () => {
     await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject(expected);
   });
 
+  // A run that builds has no server yet, so the manifest on its port is of another project.
+  it(`takes no tunnel from a manifest while the run builds`, async () => {
+    writeProject(['Starting Metro Bundler']);
+    vi.mocked(readDevServerLockAsync).mockResolvedValue(
+      lockInfo({ url: lockUrl, startedAt, projectRoot, phase: 'building' })
+    );
+    mockManifest('https://other-app-8081.exp.direct');
+
+    await expect(resolveDevServerReachAsync(projectRoot)).resolves.toMatchObject({
+      advertised: null,
+    });
+  });
+
   // The log is the dev server's own account of the run, and a second request cannot improve on it.
   it(`keeps a tunnel host the log named, and asks no manifest for it`, async () => {
     writeProject(TUNNELLED_LOG);
