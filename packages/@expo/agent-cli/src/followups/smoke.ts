@@ -224,7 +224,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
       {
         id: 'runtime-errors',
         // @ref ../runtime/runtimeAsync — falls back to the dev server's own log.
-        command: `${PROGRAM_PREFIX} runtime:errors --android --duration 5s`,
+        command: `${PROGRAM_PREFIX} runtime:errors --${input.platform} --duration 5s`,
         why: "This runtime reports nothing over the debugger, so that command falls back to the dev server's own log, which does carry the app's errors — with a code frame. It needs a dev server started with --detach.",
       },
       // Not on a cloud run: the other platform would be a session this CLI was never told about.
@@ -234,7 +234,7 @@ export function buildSmokeFollowUps(input: SmokeFollowUpInput): FollowUp[] {
             {
               id: 'smoke-other-platform',
               command: `${PROGRAM_PREFIX} smoke --${otherPlatform}${sameRoute}`,
-              why: `Expo Go on ${otherPlatform === 'ios' ? 'iOS' : 'Android'} was measured to answer the debugger, so the same gate has a runtime to read there [observed — 2026-08-25].`,
+              why: `This gate needs a runtime with a debugger, and the app on ${otherPlatform === 'ios' ? 'iOS' : 'Android'} can have one.`,
             },
           ]),
     ]);

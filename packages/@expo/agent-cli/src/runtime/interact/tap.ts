@@ -83,7 +83,7 @@ export const runtimeTapHelp: CommandHelp = {
     `--verify is the only proof offered. Without it, the claim is that a tap was made.`,
     `An invisible button is still tapped: this walks the component tree and has no geometry, so`,
     `a button behind a modal or at zero opacity is indistinguishable from a visible one.`,
-    `Nothing works on Expo Go for Android, which ships no debugger: use a development build.`,
+    `An app with no debugger cannot be tapped: use a development build.`,
     `Exit codes: 0 the handler was called · 20 nothing was called, or the app's handler threw,`,
     `or the entry bundle does not compile · 1 the app could not be read at all.`,
     `Run "${PROGRAM_PREFIX} runtime:tree" for the testIDs this screen carries.`,

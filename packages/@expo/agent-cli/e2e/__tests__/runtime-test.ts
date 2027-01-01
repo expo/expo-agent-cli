@@ -7,10 +7,11 @@
 // llp/0002 §Tier 0 doubles the dev server, not the app. Its stub inspector answers `Runtime.evaluate`
 // with a canned value or a thrown error, so this file proves the exit code of each answer, not
 // what the app computes.
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
 
 import {
   executeAgentCliAsync,
@@ -19,8 +20,10 @@ import {
   stubExpoEnv,
   waitForAsync,
 } from '../utils';
+import { detachedLogPath } from '../../src/dev/logFile';
+import { runtimeEvalHelp } from '../../src/runtime';
 import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
-import { startStubDevServerAsync, InspectorThrows } from '../stubDevServer';
+import { InspectorThrows, METHOD_NOT_FOUND, startStubDevServerAsync } from '../stubDevServer';
 import { androidBindingFixture, EMULATOR_SERIAL, installStubAdbAsync } from './installedAppStubs';
 
 /**
@@ -43,6 +46,17 @@ const EXPO_GO_TARGET = {
 
 /** A port nothing listens on, for the "no dev server" cases. */
 const DEAD_URL = 'http://127.0.0.1:1';
+
+/** Adds to the detached log what Expo CLI prints for an import that does not resolve. */
+function logFailedBundle(projectRoot: string, platform: 'ios' | 'android' | 'web') {
+  const tag = { ios: 'iOS', android: 'Android', web: 'Web' }[platform];
+  const logFile = detachedLogPath(projectRoot);
+  mkdirSync(path.dirname(logFile), { recursive: true });
+  appendFileSync(
+    logFile,
+    `${tag} Bundling failed 200ms index.js (1 module)\nUnable to resolve "./${platform}" from "index.js"\n`
+  );
+}
 
 describe('@expo/agent-cli runtime:eval', () => {
   // @ref llp/0010-agent-conventions.rfc.md §Exit codes — the tool worked and the app threw: an
@@ -359,6 +373,91 @@ describe.concurrent('@expo/agent-cli runtime:errors', () => {
     }
   );
 
+  // ENG-30328. A quiet log does not say that the app runs: an Android app gives the same answer while
+  // it loads its bundle, and when that load failed (llp/0005 §A reloading runtime …).
+  it.each(['ios', 'android'] as const)(
+    '--fail-on-error exits 22 for an app with no debugger, also when it read a quiet log (%s)',
+    async (platform) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      logFailedBundle(projectRoot, platform);
+      const stub = await startStubDevServerAsync({
+        projectRoot,
+        targets: [expoGoRuntimeTarget(platform)],
+        inspectorSocket: 'no-debugger',
+      });
+      const release = await holdLockForAsync(projectRoot, stub);
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['runtime:errors', `--${platform}`, '--duration', '400ms', '--fail-on-error', '--json'],
+          { env: stubExpoEnv(projectRoot), reject: false }
+        );
+
+        expect(result.exitCode, result.all).toBe(22);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          count: 0,
+          runtimeReadable: false,
+          appLoaded: null,
+          devServerLog: { read: true, older: 1 },
+        });
+        // Each next step ends: the log shows a failed load, and a development build has a debugger.
+        expect(result.stderr).toContain('npx @expo/agent-cli dev:logs');
+        expect(result.stderr).toContain(`npx @expo/agent-cli run:${platform}`);
+      } finally {
+        release();
+        await stub.close();
+      }
+    }
+  );
+
+  // The app answered before the reload, so the debugger alone shows no error.
+  it.each(['ios', 'android'] as const)(
+    '--fail-on-error exits 20 when the bundle of a reload fails inside the window (%s)',
+    async (platform) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      logFailedBundle(projectRoot, 'web');
+      const loaded = appRuntime({ __r() {} });
+      let ran = 0;
+      const stub = await startStubDevServerAsync({
+        projectRoot,
+        targets: [expoGoRuntimeTarget(platform)],
+        inspectorEvaluate: (expression) => {
+          if (ran === 2) return METHOD_NOT_FOUND;
+          const answer = loaded.evaluate(expression);
+          // The preflight got the first "bundle:ran", and the open of the window got the second.
+          if (answer === 'bundle:ran' && ++ran === 2) {
+            logFailedBundle(projectRoot, 'web');
+            logFailedBundle(projectRoot, platform);
+          }
+          return answer;
+        },
+      });
+      const release = await holdLockForAsync(projectRoot, stub);
+      try {
+        const result = await executeAgentCliAsync(
+          projectRoot,
+          ['runtime:errors', `--${platform}`, '--duration', '400ms', '--fail-on-error', '--json'],
+          { env: stubExpoEnv(projectRoot), reject: false }
+        );
+
+        expect(result.exitCode, result.all).toBe(20);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          endedBy: 'no-answer',
+          appLoaded: true,
+          errors: [
+            {
+              source: 'dev-server-log',
+              message: `Unable to resolve "./${platform}" from "index.js"`,
+            },
+          ],
+        });
+      } finally {
+        release();
+        await stub.close();
+      }
+    }
+  );
+
   it('exits 0 for the same window without the gate flag', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const stub = await startStubDevServerAsync({
@@ -412,9 +511,12 @@ describe.concurrent('@expo/agent-cli runtime:errors', () => {
         expect(report.durationMs).toBeGreaterThanOrEqual(250);
         expect(report.durationMs).toBeLessThan(2000);
 
-        // The follow-up asks for the window that was requested, and it is a command that works.
+        if (error) expect(report.devServerLog.reason).toContain('already reported an error');
+        else expect(cut.stderr).toContain('disconnected after');
+
+        // The follow-up is the same gate, for the window that was requested.
         const { command } = report.followups.find(({ id }: { id: string }) => id === next);
-        const again = await run([...command.split(' ').slice(2), '--fail-on-error', '--json']);
+        const again = await run([...command.split(' ').slice(2), '--json']);
         expect(again.exitCode, again.all).toBe(error ? 20 : 0);
         expect(JSON.parse(again.stdout)).toMatchObject({ endedBy: 'duration', durationMs: 2000 });
       } finally {
@@ -511,6 +613,54 @@ describe('what runtime:eval says about the runtime it evaluates in', () => {
     expect(result.stdout).toContain('expo.reloadAppAsync(reason)');
     // And the command that makes the manual call unnecessary.
     expect(result.stdout).toContain('npx @expo/agent-cli runtime:reload');
+  });
+
+  // The help examples run here as they are printed. The module table has the shape of a real one
+  // [observed — SDK 58.1.5 development bundle, 2026-12-31]. The live-cloud suite runs the same
+  // expressions in a real app.
+  it('documents expressions that list and read the modules of the app', async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    const moduleOf = (verboseName: string, exports: object) => ({
+      verboseName,
+      isInitialized: true,
+      publicModule: { exports },
+    });
+    const app = {
+      __r: {
+        getModules: () =>
+          new Map([
+            [0, moduleOf('node_modules/react/index.js', {})],
+            [7, moduleOf('src/data/store.ts', { getItems: () => ['milk', 'eggs'] })],
+          ]),
+      },
+    };
+    const stub = await startStubDevServerAsync({
+      projectRoot,
+      targets: [expoGoRuntimeTarget('ios')],
+      inspectorEvaluate: (expression) => runInNewContext(expression, app),
+    });
+    const release = await holdLockForAsync(projectRoot, stub);
+    try {
+      const examples = runtimeEvalHelp.examples.filter(({ run }) => run.includes('getModules'));
+      const values = await Promise.all(
+        examples.map(async ({ run }) => {
+          const expression = /^npx @expo\/agent-cli runtime:eval "(.+)"$/.exec(run)![1]!;
+          // A shell gives the text between double quotes unchanged only without these.
+          expect(expression).not.toMatch(/["$`\\!]/);
+          const result = await executeAgentCliAsync(projectRoot, [
+            'runtime:eval',
+            expression,
+            '--json',
+          ]);
+          return JSON.parse(result.stdout).value;
+        })
+      );
+
+      expect(values).toEqual([['src/data/store.ts'], ['milk', 'eggs']]);
+    } finally {
+      release();
+      await stub.close();
+    }
   });
 
   it('explains the reload mechanisms and same-page bundle proof in runtime:reload --help', async () => {

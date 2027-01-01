@@ -70,7 +70,7 @@ export const runtimeTreeHelp: CommandHelp = {
     `One row is one element, not one fiber, which is the unit runtime:tap --index counts.`,
     `Exit codes: 0 the screen was read · 20 a --testID matched nothing, or the entry bundle does`,
     `not compile · 1 the app could not be read — no dev server, or no app connected.`,
-    `Expo Go for Android ships no debugger: use a development build.`,
+    `An app with no debugger cannot be read: use a development build.`,
   ],
 };
 

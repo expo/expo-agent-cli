@@ -353,6 +353,7 @@ describe(buildNavigateFollowUps, () => {
     const followups = buildNavigateFollowUps({
       backend: 'cloud',
       platform: 'ios',
+      route: '/notes',
       deviceId: 'sess-1',
     });
     const screenshot = followups.find((followup) => followup.id === 'screenshot');
@@ -367,6 +368,7 @@ describe(buildNavigateFollowUps, () => {
     const followups = buildNavigateFollowUps({
       backend: 'cloud',
       platform: 'android',
+      route: '/notes',
       deviceId: 'sess-1',
     });
 
@@ -376,14 +378,22 @@ describe(buildNavigateFollowUps, () => {
   });
 
   it(`should offer the simulator screenshot and the runtime loop on iOS`, () => {
-    const followups = buildNavigateFollowUps({ platform: 'ios', deviceId: 'IOS-1' });
+    const followups = buildNavigateFollowUps({
+      platform: 'ios',
+      route: '/notes',
+      deviceId: 'IOS-1',
+    });
 
     expect(ids(followups)).toEqual(['screenshot', 'runtime-errors']);
     expect(followups[0]!.command).toBe('xcrun simctl io IOS-1 screenshot screen.png');
   });
 
   it(`should offer the adb screenshot on Android`, () => {
-    const followups = buildNavigateFollowUps({ platform: 'android', deviceId: 'emulator-5554' });
+    const followups = buildNavigateFollowUps({
+      platform: 'android',
+      route: '/notes',
+      deviceId: 'emulator-5554',
+    });
 
     expect(ids(followups)).toEqual(['screenshot', 'runtime-errors']);
     expect(followups[0]!.command).toBe('adb -s emulator-5554 exec-out screencap -p > screen.png');
@@ -392,40 +402,18 @@ describe(buildNavigateFollowUps, () => {
   // @ref llp/0009-smart-followups.rfc.md §The follow-up block — friction run 7, F79. `navigate` returns when the
   // app has *attached*, which is not when it has rendered: run immediately, the screenshot caught
   // the Expo Go splash and "Loading project…", and the screen was ready about twelve seconds later.
-  it(`says the app may still be loading when the screenshot is taken`, () => {
-    const screenshot = buildNavigateFollowUps({ platform: 'ios', deviceId: 'IOS-1' })[0]!;
-
-    expect(screenshot.why).toMatch(/still be loading|not finished loading/i);
-    // And what to wait for, which is a command rather than a number of seconds.
-    expect(screenshot.why).toContain('npx @expo/agent-cli runtime:tree');
-  });
-
-  // F104 — found live on 2026-08-27. The line above is good advice on iOS and impossible advice on
-  // Android: `runtime:tree` needs `Runtime.evaluate`, and Expo Go for Android has no CDP debugger at
-  // all (llp/0005 §Android), so following it is exit 1 every time. What can
-  // wait there is `smoke`, whose screenshot phase waits on the honest neighbouring fact — two reads
-  // of the target list naming the same ids — and then captures the screen itself.
-  it(`does not send an Android caller to a command that cannot answer there (F104)`, () => {
-    const screenshot = buildNavigateFollowUps({
-      platform: 'android',
-      deviceId: 'emulator-5554',
-    })[0]!;
-
-    expect(screenshot.why).toMatch(/still be loading|not finished loading/i);
-    // The command is still *named*, as the thing that cannot answer — what must be gone is the
-    // instruction to run it.
-    expect(screenshot.why).not.toContain('run "npx @expo/agent-cli runtime:tree" first');
-    expect(screenshot.why).toContain('npx @expo/agent-cli smoke --android');
-  });
-
-  it(`says it for a cloud session too, where the load is slower rather than faster`, () => {
+  // `runtime:tree` takes no `--eas`, so for a cloud device it can read a local app instead.
+  it(`waits for a cloud app with smoke --eas`, () => {
     const screenshot = buildNavigateFollowUps({
       backend: 'cloud',
       platform: 'ios',
+      route: '/notes',
       deviceId: 'sess-1',
     })[0]!;
 
-    expect(screenshot.why).toMatch(/still be loading|not finished loading/i);
+    expect(screenshot.why).toContain(
+      '"npx @expo/agent-cli smoke --ios --eas --route /notes --no-reload"'
+    );
   });
 });
 
@@ -451,6 +439,25 @@ describe(buildRuntimeErrorsFollowUps, () => {
     // And the rung that contradicts the reading an empty window invites: the bug this command
     // cannot see does not throw at all (F34).
     expect(followups[1]!.command).toBe('npx @expo/agent-cli typecheck');
+  });
+
+  // A longer window gets the same answer, and a command that loses the gate flag exits 0.
+  it.each([
+    [{ count: 0, refused: true }, 'npx @expo/agent-cli dev:logs'],
+    [{ count: 0 }, 'npx @expo/agent-cli runtime:errors --duration 4000 --fail-on-error'],
+    [
+      { count: 0, endedEarly: true },
+      'npx @expo/agent-cli runtime:errors --duration 2000 --fail-on-error',
+    ],
+    [{ count: 2 }, 'npx @expo/agent-cli runtime:errors --duration 2000 --fail-on-error'],
+  ])('names a next step of the gate that can end, for %j', (input, command) => {
+    const followups = buildRuntimeErrorsFollowUps({
+      durationMs: 2000,
+      failOnError: true,
+      ...input,
+    });
+
+    expect(followups.map((followup) => followup.command)).toContain(command);
   });
 
   // F103 — found live on 2026-08-27. llp/0005 §Testing records F54/F58 as "every command a

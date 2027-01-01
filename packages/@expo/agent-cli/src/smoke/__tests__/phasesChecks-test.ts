@@ -6,7 +6,7 @@
 import type { SmokeDeps } from '../contract';
 import { runSmokePhasesAsync } from '../phases';
 import type { SmokeOptions } from '../resolveOptions';
-import { RUNTIME_UNSUPPORTED_GRACE_MS } from '../timeouts';
+import { RELOAD_REFUSAL_MS } from '../../runtime/appLoaded';
 import type { SmokeOutcome, SmokePhaseId, SmokePhaseStatus } from '../types';
 import {
   options,
@@ -52,7 +52,8 @@ const notCompiling = {
 const thrown = { collectErrors: async () => ({ ok: true, records: [record()], reason: null }) };
 const noDebugger = {
   evaluate: async () => ({ ok: false, unsupported: true, reason: 'method not found' }),
-  now: steppingClock(RUNTIME_UNSUPPORTED_GRACE_MS),
+  collectErrors: async () => ({ ok: false, records: [], reason: null }),
+  now: steppingClock(RELOAD_REFUSAL_MS),
 };
 const routeRefused = { openRoute: async () => opened({ exitCode: 1 }) };
 const noScreenshot = {
@@ -215,7 +216,10 @@ describe(runSmokePhasesAsync, () => {
     ],
     [
       'is inconclusive when the runtime did not answer for another reason',
-      { evaluate: async () => ({ ok: false, unsupported: false, reason: 'socket hang up' }) },
+      {
+        evaluate: async () => ({ ok: false, unsupported: false, reason: 'socket hang up' }),
+        now: steppingClock(RELOAD_REFUSAL_MS),
+      },
       { reload: false },
       'inconclusive',
       { runtime: 'inconclusive' },

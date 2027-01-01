@@ -692,7 +692,7 @@ describe('the three commands in the help', () => {
     expect(tap.stdout).toContain('calls a prop');
     expect(tap.stdout).toContain('synthetic event');
     expect(tap.stdout).toMatch(/invisible button/i);
-    expect(tap.stdout).toContain('Expo Go for Android');
+    expect(tap.stdout).toContain('no debugger');
 
     const type = await executeAgentCliAsync(projectRoot, ['runtime:type', '--help']);
     expect(type.stdout).toContain('never focused');

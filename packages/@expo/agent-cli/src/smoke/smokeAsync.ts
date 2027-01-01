@@ -11,6 +11,7 @@ import { isRouteMissing, type RouteShown } from '../navigate/showRoute';
 import { assertEasProjectConfiguredAsync } from '../needsHuman/easProject';
 import { savedRequestArgs } from '../plan/rerun';
 import { PROGRAM_PREFIX } from '../programName';
+import { REFUSED_QUESTION_REMEDY } from '../runtime/appLoadedText';
 import { readNativeCrashesAsync } from '../runtime/nativeCrashes';
 import { describeSkippedApps, scopeJson } from '../runtime/targetSelection';
 import { createAppDeps, waitForStableTargets } from './deps/app';
@@ -198,7 +199,7 @@ function explainNextStep(
     }).how;
   }
   if (run.runtimeSupported === false) {
-    return `${notAFailure} This runtime carries no debugger, so no window read from it will ever say anything — a development build, or iOS, is what answers.`;
+    return `${notAFailure} ${REFUSED_QUESTION_REMEDY}`;
   }
   return `${notAFailure} Looking again is the honest next step, with a longer --timeout when a first build was still running.`;
 }

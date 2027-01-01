@@ -136,9 +136,9 @@ or wait. It is not a finding.
 defect and not a flake. The `runtime` phase cannot read a runtime with no debugger, and a gate that cannot measure
 exits 22, never 0 (`llp/0010` §Other gates, in brief; the Expo Go case is `llp/0005` §Android). Four phases `ok`, two `inconclusive`. A green
 `live-android` therefore does **not** mean `smoke --android` passes anywhere. It means it refuses
-correctly. It passes on a **development build**, which is `live-devclient`'s job to assert. The one
-Android gate that does return a verdict on the app is `runtime:errors --android --fail-on-error`, which
-reads the dev server's log.
+correctly. It passes on a **development build**, which is `live-devclient`'s job to assert.
+`runtime:errors --android --fail-on-error` reads the dev server's log there, so it exits 20 for an error
+in that log. With no error it exits 22, never 0.
 
 ### Three things about `live-devclient`
 
@@ -389,10 +389,9 @@ Two things this suite found that are **not** defects and are worth knowing:
   dev-server-log fallback called the records "this app's errors" when either app writes to that log).
   `llp/0005-runtime-loop-tools.rfc.md` §Android.
 - **F107, open and not skipped.** `smoke`'s `errors` phase has no dev-server-log fallback, so on Android
-  it reports `inconclusive` where `runtime:errors --android` reports a real, symbolicated observation of
-  the same window. Nothing it prints is false and the outcome would be 22 either way, so there is no
-  failing test for it. What there is instead is a suite that asserts `smoke --android` cannot decide,
-  and a note here that `runtime:errors --android --fail-on-error` is the Android gate that can.
+  it reports `inconclusive` where `runtime:errors --android --fail-on-error` reports an error of the same
+  window and exits 20. Nothing `smoke` prints is false, so there is no failing test for it. What there is
+  instead is a suite that asserts `smoke --android` cannot decide.
 
 Nothing is skipped today. The three findings this tier arrived with were all fixed in wave 22, and
 their tests run: **F93** (the package runner's install progress reported as EAS's answer), **F94**

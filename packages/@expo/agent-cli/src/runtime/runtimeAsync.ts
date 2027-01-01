@@ -22,8 +22,13 @@ import {
   type CdpEvaluateResult,
   type RuntimeAppObservation,
 } from './cdpClient';
-import type { AppLoaded } from './appLoaded';
-import { deviceFlags, NO_BUNDLE_WHY, noBundleRemedy } from './appLoadedText';
+import {
+  deviceFlags,
+  NO_BUNDLE_WHY,
+  noBundleRemedy,
+  REFUSED_QUESTION_REMEDY,
+  REFUSED_QUESTION_WHY,
+} from './appLoadedText';
 import { APP_RECONNECT_GRACE_MS } from './devServer';
 import {
   evaluateResultToJson,
@@ -31,6 +36,7 @@ import {
   formatRuntimeErrors,
   runtimeErrorsToJson,
   NO_DEV_SERVER_LOG,
+  type ErrorWindowReport,
   type RuntimeErrorsLogJson,
 } from './format';
 import { formatNativeCrashCheck, readNativeCrashesAsync } from './nativeCrashes';
@@ -43,6 +49,7 @@ import type { RuntimeEvalOptions, RuntimeErrorsOptions } from './resolveOptions'
 import { EXPO_GO_APP_ID, isValidAppId } from './appId';
 import {
   CdpRuntimeErrorCollector,
+  whyNotObserved,
   type RuntimeErrorRecord,
   type RuntimeErrorWindow,
 } from './runtimeErrorCollector';
@@ -75,23 +82,21 @@ export async function runtimeEvalAsync(
       devServerUrl: options.devServerUrl,
       platform: options.platform,
       readsEmptyRuntime: true,
+      waitOutReload: true,
     },
     context
   );
 
+  const client = new CdpClient({ metroUrl: devServerUrl, targetSelection, deviceInventory });
   let result: CdpEvaluateResult;
   try {
-    result = await new CdpClient({
-      metroUrl: devServerUrl,
-      targetSelection,
-      deviceInventory,
-    }).evaluateAsync(expression, {
+    result = await client.evaluateAsync(expression, {
       awaitPromise,
       timeoutMs,
     });
   } catch (error: unknown) {
     if (isMethodNotFoundError(error)) {
-      throw evaluateUnsupportedError(devServerUrl);
+      throw evaluateUnsupportedError(devServerUrl, client);
     }
     if (error instanceof CdpPromisePendingError) {
       throw promisePendingError(devServerUrl, expression, timeoutMs, error, options.platform);
@@ -164,35 +169,29 @@ function promisePendingError(
 }
 
 /**
- * The connected runtime has no `Runtime.evaluate` handler.
- *
- * Kept apart from `RUNTIME_EVALUATE_FAILED` because the two need opposite next steps: a failed
- * evaluate is worth retrying with a longer `--timeout`, while a missing handler never will be, and
- * a caller told to retry would loop.
- *
- * The known cause is a JavaScript engine built without the Chrome DevTools Protocol debugger, which
- * is what Expo Go for Android ships [observed — Expo Go 57.0.9, 2026-08-22]. On that runtime the
- * reading commands connect and report an empty window rather than failing, so the message says so
- * instead of promising that they work.
+ * The app answered `-32601`, also after the preflight waited out a reload (llp/0005 §A reloading
+ * runtime answers like one with no debugger). Kept apart from `RUNTIME_EVALUATE_FAILED`, which names
+ * a longer `--timeout`: more time does not help here.
  *
  * Shared with `runtime:tree`, `runtime:tap` and `runtime:type` (`./interact/`), which meet the same
  * runtime and must not describe it in a second set of words.
  */
-export function evaluateUnsupportedError(devServerUrl: string): CommandError {
+export function evaluateUnsupportedError(
+  devServerUrl: string,
+  client: Pick<CdpClient, 'selectedApp'>
+): CommandError {
+  const platform = client.selectedApp?.scope.platform?.value;
+  const readErrors = `${PROGRAM_PREFIX} runtime:errors${platform ? ` --${platform}` : ''}`;
   const error = new CommandError(
     'RUNTIME_EVALUATE_UNSUPPORTED',
     [
       `The app connected to ${devServerUrl} cannot evaluate JavaScript.`,
-      `Why: its runtime answered Runtime.evaluate with "method not found". Expo Go for Android ships a JavaScript engine built without the Chrome DevTools Protocol debugger, so nothing can be evaluated in it, and "${PROGRAM_PREFIX} runtime:errors" connects to it, is acknowledged, and reports an empty window. Expo Go on iOS answers both [observed — 2026-08-25].`,
-      // Not "npx @expo/agent-cli dev prints the plan" [friction run 6, F55]: for a project Expo Go can
-      // still serve, `dev --plan` prints the **Expo Go** path, because the plan engine only reaches
-      // the development-build steps when a native module makes Expo Go incompatible
-      // (`src/plan/decide.ts`). So the sentence names what does help instead.
-      `How: run "${PROGRAM_PREFIX} runtime:errors --android", which falls back to the dev server's own log when the runtime cannot answer — the app's errors are there, with a code frame. Expo Go on iOS answers this command directly. To leave Expo Go behind, "${PROGRAM_PREFIX} run:android" builds and installs this project's own Android app; "${PROGRAM_PREFIX} dev --plan --android" prints the Expo Go path while Expo Go can still serve this project.`,
+      `Why: it answered Runtime.evaluate with "method not found". ${REFUSED_QUESTION_WHY}`,
+      `How: ${REFUSED_QUESTION_REMEDY} ${buildRemedy(platform)} "${readErrors}" reads the app's errors from the dev server's own log.`,
     ].join('\n')
   );
   // The platform is on it, so the command a driving agent runs next reads the same app (F54).
-  error.suggestedCommand = `${PROGRAM_PREFIX} runtime:errors --android`;
+  error.suggestedCommand = readErrors;
   return error;
 }
 
@@ -230,9 +229,10 @@ export async function runtimeErrorsAsync(
 ): Promise<OutcomeExitCode> {
   const { durationMs, json, failOnError } = options;
 
-  const { devServerUrl, window, log, errors, check } = await readErrorWindowAsync(options, context);
-  const { capability, appLoaded, endedBy, endEvidence, observedMs } = window;
-  const blind = capability.blind === true;
+  const report = await readErrorWindowAsync(options, context);
+  const { devServerUrl, platform, window, log, check } = report;
+  const { errors, answer, endedBy, endEvidence, observedMs } = window;
+  const unobserved = endedBy == null ? null : whyNotObserved(window);
 
   event('runtime_errors', {
     devServerUrl,
@@ -250,19 +250,15 @@ export async function runtimeErrorsAsync(
         count: errors.length,
         durationMs,
         endedEarly: endEvidence != null,
-        platform: check?.platform ?? options.platform ?? null,
+        refused: answer === 'refused',
+        failOnError,
+        platform,
         nativeCrash: errors.some((error) => error.source === 'native-crash'),
       })
     : [];
 
   const caveat = [
-    endEvidence
-      ? `CAVEAT: ${endEvidence}. The app was not observed after that, so run this command again.`
-      : null,
-    blind ? blindRuntimeCaveat(capability.evidence, log) : null,
-    !endEvidence && !blind && !appLoaded && errors.length === 0
-      ? `CAVEAT: this command did not see that the app ran its JavaScript bundle, so an empty window means nothing about the app. Why: ${unseenBundleWhy(appLoaded)}`
-      : null,
+    unobserved ? unobservedCaveat(unobserved, errors.length, log) : null,
     check ? formatNativeCrashCheck(check) : null,
   ]
     .filter(Boolean)
@@ -272,15 +268,7 @@ export async function runtimeErrorsAsync(
     Log.log(
       JSON.stringify(
         {
-          ...runtimeErrorsToJson(devServerUrl, observedMs, errors, {
-            endedBy,
-            endEvidence,
-            runtimeReadable: capability.blind == null ? null : !blind,
-            runtimeEvidence: capability.evidence,
-            appLoaded,
-            devServerLog: log,
-            nativeCrashCheck: check,
-          }),
+          ...runtimeErrorsToJson(devServerUrl, window, log, check),
           followups,
         },
         null,
@@ -301,29 +289,21 @@ export async function runtimeErrorsAsync(
   }
   // ...and an empty window that did not observe the app to its end is not even that, so a gate must
   // not read it as a pass. `22` is llp/0010's code for "nothing was shown to be wrong and nothing
-  // was proved right". The dev server's log stands in for a runtime with no debugger.
-  const observed = endedBy === 'duration' && (blind ? log.read : appLoaded);
-  if (failOnError && !observed) {
-    Log.error(
-      endEvidence
-        ? endedEarlyError(endEvidence)
-        : blind
-          ? inconclusiveWindowError(devServerUrl, capability.evidence, log)
-          : unseenBundleError(devServerUrl, appLoaded, options.platform)
-    );
+  // was proved right". The dev server's log can show an error, but not that the app ran.
+  if (failOnError && unobserved) {
+    Log.error(unobservedError(unobserved, report));
     return EXIT_OUTCOME_TIMEOUT;
   }
   return 0;
 }
 
 /** The window of a run that could not open one, and that has a native crash to report. */
-const NO_ERROR_WINDOW = {
+const NO_ERROR_WINDOW: ErrorWindowReport = {
   errors: [],
   observedMs: 0,
   endedBy: null,
   endEvidence: null,
-  capability: { blind: null, evidence: 'the JavaScript runtime could not be read' },
-  appLoaded: null,
+  answer: null,
 };
 
 interface ErrorWindowObservation {
@@ -387,8 +367,13 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     'error' in runtime
       ? { ...NO_DEV_SERVER_LOG, reason: 'the JavaScript error window could not open' }
       : runtime.log;
-  const errors = [...window.errors, ...native.records];
-  return { devServerUrl, window, log, errors, check: native.check };
+  return {
+    devServerUrl,
+    platform: scope?.platform ?? options.platform,
+    window: { ...window, errors: [...window.errors, ...native.records] },
+    log,
+    check: native.check,
+  };
 }
 
 async function crashAppIdAsync(
@@ -477,13 +462,23 @@ async function readJavascriptErrorsAsync(
     context.projectRoot ?? null
   );
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §Android — friction run 6, F52. When the runtime has no
-  // debugger, the debugger window is silence and the dev server's own log is where the app's errors
-  // actually are. Read only then: on a runtime that answers, the log would add a second, unlabelled
-  // copy of what the window already reported.
-  const logRead = window.capability.blind
-    ? readDevServerLogWindow(context.projectRoot ?? null, logMark)
-    : { json: NO_DEV_SERVER_LOG, entries: [] };
+  // @ref llp/0005-runtime-loop-tools.rfc.md §runtime:errors — friction run 6, F52. The dev server's
+  // own log has the errors that an app with no debugger, or a bundle that failed in the window, did
+  // not report. Read only then: else the log adds a second copy of what the window reported.
+  const logRead =
+    errors.length === 0 && whyNotObserved(window) != null
+      ? readDevServerLogWindow(
+          context.projectRoot ?? null,
+          logMark,
+          scopeJson(targetSelection).platform ?? options.platform
+        )
+      : {
+          json:
+            errors.length > 0
+              ? { ...NO_DEV_SERVER_LOG, reason: 'the debugger already reported an error' }
+              : NO_DEV_SERVER_LOG,
+          entries: [],
+        };
   const log: RuntimeErrorsLogJson = logRead.json.read
     ? { ...logRead.json, otherPlatformsConnected }
     : logRead.json;
@@ -494,60 +489,70 @@ async function readJavascriptErrorsAsync(
   };
 }
 
-/** The line that has to sit above an empty window from a runtime that cannot report anything. */
-function blindRuntimeCaveat(evidence: string | null, log: RuntimeErrorsLogJson): string {
-  // F105: on a dev server with an app on another platform too, the second half of this sentence used
-  // to be false. The log is not a per-app channel — Expo's logger prefixes a platform only for an
-  // app that is not bridgeless, and every modern app is — so the honest form names the other app.
+/** The line above a window that is no proof of a healthy app. */
+function unobservedCaveat(why: string, count: number, log: RuntimeErrorsLogJson): string {
+  const result =
+    count === 0
+      ? 'an empty window means nothing about the app'
+      : 'the app can have more errors than these';
+  return [`CAVEAT: ${why}, so ${result}.`, logClause(log)].join(' ');
+}
+
+/** What the dev server's own log added to a window that is no proof. */
+function logClause(log: RuntimeErrorsLogJson): string {
+  if (!log.read) return `The dev server's log was not read: ${log.reason}.`;
+  const older = log.older > 0 ? `, and ${log.older} from before this window` : '';
+  if (log.count === 0) return `The dev server's log (${log.logFile}) has no new error${older}.`;
+  // F105: the log is not a per-app channel — Expo's logger prefixes a platform only for an app that is
+  // not bridgeless, and every modern app is — so this names the other app.
   const ambiguity =
     log.otherPlatformsConnected.length > 0
       ? ` That log does not say which app wrote a line, and the ${log.otherPlatformsConnected.join(' and ')} app on this same dev server writes to it too — so a record below may be from ${log.otherPlatformsConnected.length === 1 ? 'that app' : 'one of those apps'} rather than this one.`
       : '';
-  const readClause = log.read
-    ? ` The errors below marked "dev server log" were read from ${log.logFile} instead, which is where a bridgeless app's errors do arrive${log.older > 0 ? `; ${log.older} more ${log.older === 1 ? 'was' : 'were'} already in that log before this window opened` : ''}.${ambiguity}`
-    : ` ${log.reason ?? 'No dev server log was available to read instead.'}`;
-  return `CAVEAT: this runtime cannot report errors over the debugger protocol, so an empty window from it means nothing about the app. Why: ${evidence ?? 'it answered no debugger call'}.${readClause}`;
+  return `The dev server's log (${log.logFile}) has the errors below that are marked "dev server log"${older}.${ambiguity}`;
 }
 
-/** The what / why / how for a gate whose window ended before the time it asked for. */
-function endedEarlyError(endEvidence: string): string {
-  return [
-    `--fail-on-error has nothing to judge: the app was not observed for the whole window.`,
-    `Why: ${endEvidence}. Exiting 0 here would report health that nothing observed.`,
-    `How: run this command again. It waits a few seconds for an app that reloads or starts again, and it says what to do when there is no app.`,
-  ].join('\n');
+/**
+ * `run:<platform>` and not `dev --plan` [friction run 6, F55]: for a project Expo Go can still serve,
+ * the plan is the Expo Go path.
+ */
+function buildRemedy(platform: NavigatePlatform | undefined): string {
+  const commands = (platform ? [platform] : ['ios', 'android'])
+    .map((name) => `"${PROGRAM_PREFIX} run:${name}"`)
+    .join(' or ');
+  return `${commands} builds and installs one.`;
 }
 
-/** The what / why / how for a gate that was given no observation to gate on. */
-function inconclusiveWindowError(
-  devServerUrl: string,
-  evidence: string | null,
-  log: RuntimeErrorsLogJson
-): string {
-  return [
-    `--fail-on-error has nothing to judge: the runtime connected to ${devServerUrl} reports no errors, whatever the app does.`,
-    `Why: ${evidence ?? 'the runtime answered no debugger call'}. Expo Go for Android ships a JavaScript engine with no Chrome DevTools Protocol debugger, so it acknowledges the calls that open this window and then sends nothing. Exiting 0 here would report health that nothing observed. ${log.reason ?? ''}`.trim(),
-    `How: start the dev server detached ("${PROGRAM_PREFIX} dev --ios|--android --detach"), which captures its log — this command reads the app's errors out of it when the runtime cannot answer. Or open the app in a development build, or on iOS, either of which carries a debuggable engine.`,
-  ].join('\n');
-}
-
-/** Why an empty window says nothing about an app that was not seen to run its bundle. */
-function unseenBundleWhy(appLoaded: AppLoaded): string {
-  return appLoaded === false
-    ? `its runtime answered that no bundle ran in it. ${NO_BUNDLE_WHY}`
-    : 'its runtime did not say whether a bundle ran in it.';
-}
-
-function unseenBundleError(
-  devServerUrl: string,
-  appLoaded: AppLoaded,
-  platform: NavigatePlatform | undefined
+/** The what / why / how for a gate on a window that is no proof of a healthy app. */
+function unobservedError(
+  why: string,
+  {
+    devServerUrl,
+    platform,
+    window: { endEvidence, answer },
+    log,
+  }: Awaited<ReturnType<typeof readErrorWindowAsync>>
 ): string {
   const flags = deviceFlags({ platform, cloud: false });
+  const [states, how] =
+    endEvidence != null
+      ? [
+          '',
+          'run this command again. It waits a few seconds for an app that reloads or starts again, and it says what to do when there is no app.',
+        ]
+      : answer === 'none'
+        ? [
+            ` ${NO_BUNDLE_WHY}`,
+            `run this command again when the bundle has loaded. "${PROGRAM_PREFIX} navigate /${flags}" waits for the bundle inside --attach-timeout. ${noBundleRemedy(flags)}`,
+          ]
+        : [
+            ` ${REFUSED_QUESTION_WHY}`,
+            `if the app was reloading, run this command again. ${REFUSED_QUESTION_REMEDY} ${buildRemedy(platform)}`,
+          ];
   return [
-    `--fail-on-error has nothing to judge: this command did not see that the app connected to ${devServerUrl} ran its JavaScript bundle.`,
-    `Why: ${unseenBundleWhy(appLoaded)}`,
-    `How: run this command again when the bundle has loaded. "${PROGRAM_PREFIX} navigate /${flags}" waits for the bundle inside --attach-timeout. ${noBundleRemedy(flags)}`,
+    `--fail-on-error has nothing to judge: the app connected to ${devServerUrl} was not seen to run its JavaScript bundle until the end of the window.`,
+    `Why: ${why}.${states} ${logClause(log)}`,
+    `How: ${how}`,
   ].join('\n');
 }
 
@@ -563,7 +568,8 @@ function markDevServerLog(projectRoot: string | null): number | null {
 /** The errors the detached dev server log gained during the window. */
 function readDevServerLogWindow(
   projectRoot: string | null,
-  mark: number | null
+  mark: number | null,
+  platform: NativePlatform | undefined
 ): { json: RuntimeErrorsLogJson; entries: DevServerLogEntry[] } {
   if (projectRoot == null) {
     return {
@@ -583,13 +589,17 @@ function readDevServerLogWindow(
       json: {
         ...NO_DEV_SERVER_LOG,
         logFile: detachedLogPath(projectRoot),
-        reason: `this project has no detached dev server log (${detachedLogPath(projectRoot)}), so there was nowhere else to read the app's errors from — start the dev server with "${PROGRAM_PREFIX} dev --ios|--android --detach" to get one`,
+        reason: `this project has no detached dev server log (${detachedLogPath(projectRoot)}), so there was nowhere else to read the app's errors from — start the dev server with "${PROGRAM_PREFIX} dev --${platform ?? 'ios|--android'} --detach" to get one`,
       },
       entries: [],
     };
   }
 
-  const { errors, older } = readDevServerLogErrors(read.lines, mark ?? 0);
+  const { errors, older } = readDevServerLogErrors(
+    read.lines,
+    mark ?? 0,
+    platform ? [platform] : ['ios', 'android']
+  );
   return {
     json: {
       read: true,

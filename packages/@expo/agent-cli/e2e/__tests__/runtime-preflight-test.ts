@@ -17,7 +17,13 @@ import path from 'node:path';
 import { digestOf } from '../../src/devLock/address';
 import { hostPlatform } from '../../src/smoke/suggest';
 import { canonicalizeExistingPath } from '../../src/utils/dir';
-import { appRuntime, expoGoRuntimeTarget, losingAnswers } from '../runtimeTargetFixtures';
+import { devToolsHook, routerScreen } from '../../src/runtime/interact/__tests__/fiberTree';
+import {
+  appRuntime,
+  expoGoRuntimeTarget,
+  losingAnswers,
+  reloadingRuntime,
+} from '../runtimeTargetFixtures';
 import {
   executeAgentCliAsync,
   expoHomeOf,
@@ -315,6 +321,23 @@ describe('a dev server whose app ran no bundle', () => {
     expect(error.suggestedCommand).toBe(`npx @expo/agent-cli navigate / --${platform}`);
   });
 
+  it('does not say that the empty app quit when the dev server does not answer', async () => {
+    const runtime = appRuntime({});
+    const stub = await startStubDevServerAsync({
+      targets: () =>
+        runtime.answers().includes('bundle:none') ? null : [expoGoRuntimeTarget('ios')],
+      inspectorEvaluate: runtime.evaluate,
+    });
+    try {
+      const result = await runAsync([...tree![1], '--ios'], stub.url);
+
+      expect(result.exitCode, result.all).toBe(22);
+      expect(JSON.parse(result.stdout).error.code).toBe('APP_NOT_LOADED');
+    } finally {
+      await stub.close();
+    }
+  });
+
   it.concurrent.each([
     [errors![0], 'android', errors![1]] as const,
     [tree![0], 'ios', tree![1]] as const,
@@ -364,6 +387,7 @@ describe('a dev server whose app ran no bundle', () => {
       runtime: losingAnswers(appRuntime({}), (question) => question === 0),
       exitCode: 22,
       output: { error: { code: 'APP_NOT_LOADED' } },
+      why: 'ran no JavaScript bundle',
     },
     {
       app: 'says only inside the window that no bundle ran',
@@ -371,6 +395,7 @@ describe('a dev server whose app ran no bundle', () => {
       runtime: losingAnswers(appRuntime({}), (question) => question > 0),
       exitCode: 22,
       output: { count: 0, appLoaded: false },
+      why: 'ran no JavaScript bundle',
     },
     {
       app: 'says nothing',
@@ -378,6 +403,7 @@ describe('a dev server whose app ran no bundle', () => {
       runtime: losingAnswers(appRuntime({}), () => false),
       exitCode: 22,
       output: { count: 0, appLoaded: null },
+      why: 'did not answer',
     },
     {
       app: 'says only inside the window that its bundle ran',
@@ -385,14 +411,16 @@ describe('a dev server whose app ran no bundle', () => {
       runtime: losingAnswers(appRuntime({ __r() {} }), (question) => question > 0),
       exitCode: 0,
       output: { count: 0, appLoaded: true },
+      why: '',
     },
   ] as const)(
     '--fail-on-error exits $exitCode for an app that $app (--$platform)',
-    async ({ platform, runtime, exitCode, output }) => {
+    async ({ platform, runtime, exitCode, output, why }) => {
       const result = await runOnAsync(platform, failOnError[1], runtime);
 
       expect(result.exitCode, result.all).toBe(exitCode);
       expect(JSON.parse(result.stdout)).toMatchObject(output);
+      expect(result.stderr).toContain(why);
     }
   );
 
@@ -719,3 +747,42 @@ async function bindToSessionAsync(): Promise<string> {
   );
   return cloudBinding;
 }
+
+// @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
+describe('a dev server whose app reloads', () => {
+  it.concurrent.each(
+    (['ios', 'android'] as const).flatMap((platform) => [
+      [platform, ['runtime:eval', 'typeof globalThis.__r'], { value: 'function' }] as const,
+      [
+        platform,
+        ['runtime:tree', '--all', '--no-bundle-check'],
+        { focusedScreen: 'index' },
+      ] as const,
+      [
+        platform,
+        ['smoke', '--no-reload', '--no-start', '--no-screenshot', '--window', '300ms'],
+        { runtimeSupported: true, outcome: 'passed' },
+      ] as const,
+    ])
+  )('--%s %j waits for the new runtime and reads it', async (platform, argv, output) => {
+    const runtime = appRuntime({
+      __r() {},
+      __REACT_DEVTOOLS_GLOBAL_HOOK__: devToolsHook([
+        routerScreen('Screen', 'index', true, [{ name: 'RCTView' }]),
+      ]),
+    });
+    const stub = await startStubDevServerAsync({
+      projectRoot,
+      targets: [expoGoRuntimeTarget(platform)],
+      inspectorEvaluate: reloadingRuntime(runtime, 6).evaluate,
+    });
+    try {
+      const result = await runAsync([...argv, `--${platform}`], stub.url);
+
+      expect(result.exitCode, result.all).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject(output);
+    } finally {
+      await stub.close();
+    }
+  });
+});

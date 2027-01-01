@@ -84,7 +84,7 @@ export const smokeHelp: CommandHelp = {
     `This run stops exactly what it started, and brings its own environment: it starts a dev`,
     `server and boots a device when there is none. A cold start it caused is not --timeout's.`,
     `It builds the development build when the project has none, and says so before it waits.`,
-    `A runtime with no debugger never passes: Expo Go for Android reports an empty window — 22.`,
+    `A runtime with no debugger never passes: its error window is empty whatever the app does — 22.`,
     `The window is a window: an error thrown before it opened is not in it. --window buys more.`,
     `--web loads the route in headless Chrome (EXPO_AGENT_CLI_CHROME) and leaves the server it starts up.`,
     DURATION_HELP_NOTE,

@@ -7,8 +7,7 @@ export function makeErrorWindow(overrides: Partial<RuntimeErrorWindow> = {}): Ru
     observedMs: 2000,
     endedBy: 'duration',
     endEvidence: null,
-    capability: { blind: false, evidence: 'the runtime answered Runtime.evaluate' },
-    appLoaded: true,
+    answer: 'ran',
     ...overrides,
   };
 }

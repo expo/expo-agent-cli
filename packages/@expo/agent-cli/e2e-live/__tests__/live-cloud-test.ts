@@ -57,7 +57,7 @@
 //
 // The wall that is left is narrower and upstream: the `/message` reload broadcast does not reload Expo
 // Go on a cloud simulator over a proxied origin, and it takes the app's command-socket client with it.
-// There is deliberately no `runtime:eval --cloud` test, because the flag does not exist — correctly.
+// `runtime:eval` and `runtime:errors` take no `--eas`: they read the session's app on the dev server.
 // What this suite pins is that the CLI reaches the rung that works and is honest about what it saw.
 //
 // Cost: an EAS Simulator session bills from start to stop. Hence two opt-ins — `test:live:cloud` and
@@ -159,6 +159,7 @@ const PROXY_ORIGIN = (process.env.AGENT_CLI_LIVE_PUBLIC_ORIGIN ?? '').replace(/\
 const CLOUD_BUILD_ID = process.env.AGENT_CLI_LIVE_CLOUD_BUILD_ID ?? '';
 /** The dev-build app's URL scheme, declared in `apps/eas-example/app.json`. */
 const EAS_EXAMPLE_SCHEME = 'easexample';
+const onDevBuild = CLOUD_MODE === 'expo-go' ? it.skip : it;
 
 /** A route that the app does not start on: the lab screen of the scaffold, or one of the example. */
 const SECOND_ROUTE = CLOUD_MODE === 'dev-build' ? '/explore' : '/lab';
@@ -692,7 +693,21 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
       expect(report.attachAlert).not.toBeNull();
       expect(report.attachAlert.checked).toBe(true);
       expect(typeof report.attachAlert.reason).toBe('string');
+      return;
     }
+    // @ref llp/0009-smart-followups.rfc.md §Examples per command — the screenshot follow-up names a
+    // command that waits for this app, so that command has to run on this session.
+    const waitCommand = /"npx @expo\/agent-cli ([^"]+)"/.exec(report.followups[0].why)?.[1];
+    expect(waitCommand).toBe(`smoke --${CLOUD_PLATFORM} --eas --route / --no-reload`);
+    const waited = parseJson(
+      await runLiveEasAsync(run, projectRoot, [...waitCommand!.split(' '), '--json'], {
+        label: 'navigate-cloud-wait',
+        env: suiteEnv(),
+      })
+    );
+    console.log(`the wait that navigate names: ${JSON.stringify(waited.phases)}`);
+    expect(waited.deviceBackend).toBe('cloud');
+    expect(waited.reload.disposition).toBe('declined');
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
@@ -809,6 +824,28 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     }
   });
 
+  // The form that `runtime:eval --help` documents. The registry belongs to the Metro require of a real
+  // Expo bundle, which no stub has.
+  it('runtime:eval reads an export of a module of the app', async () => {
+    const appListed = await appIsListedAsync();
+    const result = await runLiveEasAsync(
+      run,
+      projectRoot,
+      [
+        'runtime:eval',
+        `typeof [...__r.getModules().values()].find(m => m.verboseName === 'src/app/_layout.tsx').publicModule.exports.default`,
+        `--${CLOUD_PLATFORM}`,
+        '--json',
+      ],
+      { label: 'eval-module-cloud', env: suiteEnv() }
+    );
+    expectExit(result, appListed ? 0 : 22);
+    const report = parseJson(result);
+    expect(appListed ? report.value : report.error.code).toBe(
+      appListed ? 'function' : 'NO_APP_CONNECTED'
+    );
+  });
+
   it('runtime:reload --eas --route puts the app on the route it names', async () => {
     await waitForCloudPeersSettledAsync('before-reload-route');
 
@@ -864,6 +901,41 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
         expect(followup.command).not.toMatch(otherFlag);
       }
     }
+  });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
+  // A stub chooses what a reloading app answers, and when; only a real app shows it. Not in Expo Go,
+  // which closes on this call.
+  onDevBuild('runtime:eval never reads the empty runtime of a reload in silence', async () => {
+    const evaluate = (expression: string, label: string) =>
+      runLiveEasAsync(
+        run,
+        projectRoot,
+        ['runtime:eval', expression, `--${CLOUD_PLATFORM}`, '--json'],
+        { label, env: suiteEnv() }
+      );
+    await evaluate(`expo.reloadAppAsync('live-cloud')`, 'eval-reload-cloud');
+
+    const answers: unknown[] = [];
+    const isBack = await waitForAsync(async () => {
+      const startedAt = Date.now();
+      const result = await evaluate('typeof globalThis.__r', 'eval-in-reload-cloud');
+      const report = parseJson(result);
+      const warned = result.stderr.includes('ran no JavaScript bundle');
+      const ms = Date.now() - startedAt;
+      answers.push({
+        exit: result.exitCode,
+        value: report.value,
+        code: report.error?.code,
+        warned,
+        ms,
+      });
+      if (report.value === 'undefined') expect(warned, result.all).toBe(true);
+      return report.value === 'function';
+    }, BOUND_MS);
+    // Printed, because EAS keeps no artifact and this is the only record of what a real app does.
+    console.log(`answers of an app that reloads: ${JSON.stringify(answers)}`);
+    expect(isBack).toBe(true);
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early. A stub closes the socket at a

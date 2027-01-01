@@ -7,7 +7,7 @@
 import type CdpMessageType from 'devtools-protocol';
 import { type WebSocket } from 'ws';
 
-import { APP_LOADED_EXPRESSION, appLoadedFromAnswer, type AppLoaded } from './appLoaded';
+import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from './appLoaded';
 import {
   CdpClient,
   RPC_METHOD_NOT_FOUND,
@@ -107,8 +107,8 @@ export type CdpRuntimeErrorCollectorConfig = CdpClientOptions & {
   durationMs?: number;
 
   /**
-   * How long to wait for the debugger connection to open, and for the runtime's answer at the end
-   * of the window, in milliseconds (default: 2000).
+   * How long to wait for the debugger connection to open, and for the app to say at the end of the
+   * window that its bundle ran, in milliseconds (default: 2000).
    */
   timeoutMs?: number;
 };
@@ -122,20 +122,13 @@ interface CdpMessage {
 }
 
 /**
- * Whether the runtime has a debugger, from its answers to `Runtime.evaluate`.
+ * The last answer of the app to "did a bundle run?". Null: it answered nothing.
  *
  * @ref llp/0005-runtime-loop-tools.rfc.md §Android.
- * A runtime with no debugger **acknowledges** the calls that open a window and then sends nothing,
- * so an empty window from it is not evidence of a healthy app. `Runtime.evaluate` is the call that
- * tells the two apart: it answers `-32601`. A runtime that reloads also answers `-32601` until it is
- * back, so one value outweighs each `-32601` of the same window.
+ * `refused`: it answered only "method not found". Such an app acknowledges the calls that open a
+ * window and then sends nothing. One value outweighs each refusal of the same window.
  */
-export interface RuntimeDebuggerCapability {
-  /** The runtime has no debugger. Null when it answered nothing. */
-  blind: boolean | null;
-  /** One clause naming what said so, for a report that has to justify a caveat. */
-  evidence: string | null;
-}
+export type BundleAnswer = 'ran' | 'none' | 'refused' | null;
 
 /** @ref llp/0005-runtime-loop-tools.rfc.md §A window that ends early */
 export interface RuntimeErrorWindow {
@@ -143,7 +136,7 @@ export interface RuntimeErrorWindow {
   /** How long the app was observed, in milliseconds. */
   observedMs: number;
   /**
-   * - `duration`: the window ran to its end, and the runtime replied then.
+   * - `duration`: the window ran to its end, and the app was there.
    * - `no-answer`: the runtime was gone at the end. The socket can stay open for an app that went:
    *   `@react-native/dev-middleware` before 0.89 keeps it when the app registers a new page.
    * - `disconnect`: the debugger connection closed first.
@@ -151,60 +144,56 @@ export interface RuntimeErrorWindow {
   endedBy: 'duration' | 'no-answer' | 'disconnect';
   /** One clause that says why the window ended early. Null for `duration`. */
   endEvidence: string | null;
-  capability: RuntimeDebuggerCapability;
-  /** Whether the app last said that it ran a bundle. Null when it did not say. */
-  appLoaded: AppLoaded;
+  answer: BundleAnswer;
 }
 
-/** Whether an empty window says something about the app: it ran its bundle, to the end. */
-export function observedToTheEnd({ endedBy, appLoaded }: RuntimeErrorWindow): boolean {
-  return endedBy === 'duration' && appLoaded === true;
+/** Why an empty window is no proof of a healthy app, in one clause. Null: the app ran its bundle to the end. */
+export function whyNotObserved({
+  endEvidence,
+  answer,
+}: Pick<RuntimeErrorWindow, 'endEvidence' | 'answer'>): string | null {
+  if (endEvidence != null) return endEvidence;
+  if (answer === 'ran') return null;
+  return answer === 'none'
+    ? 'the app answered that it ran no JavaScript bundle, and did not say before the end of the window that one ran'
+    : 'the app answered Runtime.evaluate only with "method not found"';
 }
 
-/** The question of one window to the runtime: did a bundle run? Each answer also says "here". */
-class RuntimeProbe {
-  /** The last answer. Null before the first one. */
-  appLoaded: AppLoaded = null;
-  /** When the runtime first said that a bundle ran. */
+/** The question of one window to the app: did a bundle run? Each answer also says "here". */
+class BundleQuestion {
+  answer: BundleAnswer = null;
+  /** When the app first said that a bundle ran. */
   answeredAt?: number;
-  private questionId = 0;
-  private refused = false;
+  private id = 0;
 
   constructor(private readonly send: (method: string, params: object) => number) {}
 
+  /** The app answered, and never that a bundle ran. */
+  get saidNoBundle(): boolean {
+    return this.answer != null && this.answeredAt == null;
+  }
+
   ask() {
     const params = { expression: APP_LOADED_EXPRESSION, returnByValue: true };
-    this.questionId = this.send('Runtime.evaluate', params);
+    this.id = this.send('Runtime.evaluate', params);
   }
 
-  /** Whether the runtime is there, when `message` is its reply to the last question. */
-  read(message: CdpMessage): 'present' | 'gone' | null {
-    if (message.id !== this.questionId) {
-      return null;
+  /** What `message` says about the last question. Null when it is not the reply. */
+  read(message: CdpMessage): BundleAnswer | 'error' {
+    if (message.id !== this.id) return null;
+    const loaded = appLoadedFromAnswer(message.result?.result?.value);
+    if (loaded != null) {
+      if (loaded) this.answeredAt ??= Date.now();
+      return (this.answer = loaded ? 'ran' : 'none');
     }
-    const answer = appLoadedFromAnswer(message.result?.result?.value);
-    if (answer != null) {
-      this.appLoaded = answer;
-      if (answer) this.answeredAt ??= Date.now();
-      return 'present';
-    }
-    if (message.error?.code !== RPC_METHOD_NOT_FOUND) {
-      return 'gone';
-    }
-    this.refused = true;
-    // A runtime that gave a value before has a debugger, so its `-32601` is a reload.
-    return this.appLoaded == null ? 'present' : 'gone';
-  }
-
-  get capability(): RuntimeDebuggerCapability {
-    if (this.appLoaded != null) {
-      const evidence = 'the runtime answered Runtime.evaluate, so it does carry a debugger';
-      return { blind: false, evidence };
-    }
-    const evidence = `the runtime answered Runtime.evaluate with "method not found" (${RPC_METHOD_NOT_FOUND})`;
-    return this.refused ? { blind: true, evidence } : { blind: null, evidence: null };
+    if (message.error?.code !== RPC_METHOD_NOT_FOUND) return 'error';
+    this.answer ??= 'refused';
+    return 'refused';
   }
 }
+
+/** How often an app that did not say that its bundle ran is asked again. */
+const BUNDLE_POLL_MS = 250;
 
 /**
  * Collects runtime errors from the running app over a time window, over the debugger protocol.
@@ -215,11 +204,11 @@ class RuntimeProbe {
 export class CdpRuntimeErrorCollector {
   public readonly name = 'cdp-runtime-errors';
   private client?: CdpClient;
-  private probe?: RuntimeProbe;
+  private question?: BundleQuestion;
 
   get observation(): RuntimeAppObservation | undefined {
     const app = this.client?.selectedApp;
-    return app && { ...app, answeredAt: this.probe?.answeredAt };
+    return app && { ...app, answeredAt: this.question?.answeredAt };
   }
 
   constructor(private readonly config: CdpRuntimeErrorCollectorConfig) {}
@@ -254,20 +243,24 @@ export class CdpRuntimeErrorCollector {
     let openedAt = 0;
     let lastHeardAt = 0;
     let ending = false;
+    /** The last reply after the end of the window. */
+    let endReply: ReturnType<BundleQuestion['read']> = null;
 
     const send = (method: string, params?: object) => {
       ws.send(JSON.stringify({ id: ++requestId, method, params }));
       return requestId;
     };
-    const probe = new RuntimeProbe(send);
-    this.probe = probe;
+    const question = new BundleQuestion(send);
+    this.question = question;
     /** The part of the window up to `at`. */
     const observedUntil = (at: number) => Math.min(at - openedAt, durationMs);
 
     return new Promise<RuntimeErrorWindow>((resolve, reject) => {
       let timer: NodeJS.Timeout;
+      let pollTimer: NodeJS.Timeout | undefined;
       const stop = () => {
         clearTimeout(timer);
+        clearTimeout(pollTimer);
         ws.close();
       };
       // Only the first end counts: a promise settles once.
@@ -276,17 +269,15 @@ export class CdpRuntimeErrorCollector {
         observedMs: number,
         endEvidence: string | null
       ) => {
-        const { capability, appLoaded } = probe;
-        resolve({ errors, observedMs, endedBy, endEvidence, capability, appLoaded });
+        resolve({ errors, observedMs, endedBy, endEvidence, answer: question.answer });
         stop();
       };
-      const endUnanswered = () => {
+      const endAtLimit = () => {
+        if (endReply != null && endReply === question.answer) {
+          return endWindow('duration', durationMs, null);
+        }
         const heardMs = observedUntil(lastHeardAt);
-        endWindow(
-          'no-answer',
-          heardMs,
-          `the runtime did not answer at the end of the ${durationMs}ms window, and it was last heard after ${heardMs}ms`
-        );
+        endWindow('no-answer', heardMs, noAnswerEvidence(endReply, durationMs, heardMs));
       };
 
       timer = setTimeout(() => {
@@ -302,12 +293,16 @@ export class CdpRuntimeErrorCollector {
         clearTimeout(timer);
         openedAt = lastHeardAt = Date.now();
         send('Runtime.enable');
-        probe.ask();
+        question.ask();
 
         timer = setTimeout(() => {
+          clearTimeout(pollTimer);
+          // An app that said only that it has no bundle gets no more time: a bundle that runs now
+          // proves nothing about the window.
+          if (question.saidNoBundle) return endWindow('duration', durationMs, null);
           ending = true;
-          timer = setTimeout(endUnanswered, timeoutMs);
-          probe.ask();
+          timer = setTimeout(endAtLimit, timeoutMs);
+          question.ask();
         }, durationMs);
       });
 
@@ -329,14 +324,15 @@ export class CdpRuntimeErrorCollector {
         try {
           const message: CdpMessage = JSON.parse(data.toString());
 
-          const reply = probe.read(message);
-          if (reply !== 'gone') {
+          const reply = question.read(message);
+          if (reply == null || reply === question.answer) {
             lastHeardAt = Date.now();
           }
-          if (ending && reply === 'present') {
-            endWindow('duration', durationMs, null);
-          } else if (ending && reply === 'gone') {
-            endUnanswered();
+          if (ending) endReply = reply ?? endReply;
+          if (ending && (reply === 'ran' || question.saidNoBundle)) {
+            endAtLimit();
+          } else if (reply != null && reply !== 'ran') {
+            pollTimer = setTimeout(() => question.ask(), BUNDLE_POLL_MS);
           }
 
           const record = parseRuntimeErrorMessage(message);
@@ -351,6 +347,19 @@ export class CdpRuntimeErrorCollector {
       });
     });
   }
+}
+
+/** Why a window ended with no proof, when the last reply of the app at its end was `reply`. */
+function noAnswerEvidence(
+  reply: ReturnType<BundleQuestion['read']>,
+  durationMs: number,
+  heardMs: number
+): string {
+  const gone =
+    reply == null
+      ? `the runtime did not answer at the end of the ${durationMs}ms window`
+      : `the app had no JavaScript runtime at the end of the ${durationMs}ms window, as an app that reloads`;
+  return `${gone}, and it was last heard after ${heardMs}ms`;
 }
 
 const ERROR_CONSOLE_TYPES = new Set(['error', 'assert']);

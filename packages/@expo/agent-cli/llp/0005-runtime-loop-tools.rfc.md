@@ -53,7 +53,11 @@ An expression that does not compile inside the wrapper (a statement such as `var
 
 Rejected: the CDP `awaitPromise` flag. React Native's `Promise` polyfill looks like an ordinary object to CDP, so CDP does not wait.
 
-Expo Go for Android has no CDP debugger: `RUNTIME_EVALUATE_UNSUPPORTED` (§Android).
+An expression reaches the globals of the app and, in a development bundle, its modules: `__r.getModules()` is a Map whose entries have `verboseName` (the path from the project root) and `publicModule.exports`. The help shows how to list the modules and how to read an export of one; `e2e/__tests__/runtime-test.ts` "documents expressions that list and read the modules of the app" runs both examples.
+
+Rejected: a `--module <path>` option, because it is a second way to write one expression. Rejected: `__r(id)` in the help, because it runs a module that the app did not run yet, and a read must not change the app. `__r("<path>")` throws: Expo's require has no lookup by name.
+
+An app that answers only `-32601` for 5 s is `RUNTIME_EVALUATE_UNSUPPORTED` (§Android).
 
 ## runtime:errors
 
@@ -64,12 +68,20 @@ Expo Go for Android has no CDP debugger: `RUNTIME_EVALUATE_UNSUPPORTED` (§Andro
 | No `--fail-on-error`                                                           | 0    |
 | `--fail-on-error`, one error or more                                           | 20   |
 | `--fail-on-error`, an empty window that ended early                            | 22   |
-| `--fail-on-error`, a runtime that cannot answer, no dev-server log read        | 22   |
+| `--fail-on-error`, a runtime that cannot answer, no error in the log           | 22   |
 | `--fail-on-error`, an app that did not say that its bundle ran (§A loaded app) | 22   |
 
 An empty window means that nothing happened while the CLI watched, not that the app is healthy. Only `runtime:errors` has `--fail-on-error`; a report on the app does not gate on itself ([[0010-agent-conventions]] §Exit codes).
 
-When the runtime cannot answer, `runtime:errors` reads the detached dev server's log, from a line mark taken before the window. Records carry `source: 'dev-server-log'`, and a caveat sits above the count. `devServerLog` holds `read`, `logFile`, `count`, `older` (errors from before the window, counted and not reported), `reason` and `otherPlatformsConnected`. The log names no platform, so `otherPlatformsConnected` names the other platforms whose app writes to it. `smoke`'s `errors` phase has no log fallback.
+When the debugger reported no error and the window is no proof of a healthy app, `runtime:errors` reads the detached dev server's log, from a line mark taken before the window. The log can show an error, but not that the app runs: an app that still loads its bundle, and an app whose load failed before the window, leave it empty too. Records carry `source: 'dev-server-log'`, and a caveat sits above the count. `devServerLog` holds `read`, `logFile`, `count`, `older` (errors from before the window, counted and not reported), `reason` and `otherPlatformsConnected`. An error of an app names no platform in the log, so `otherPlatformsConnected` names the other platforms whose app writes to it. Expo CLI writes a tag before a failed bundle, so a failed bundle of a website, of a server or of the other platform does not count. `smoke`'s `errors` phase has no log fallback.
+
+| Rule                                                                                                            | Test                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A bundle that fails inside the window is an error of its platform only, also when the app answered before it.   | `e2e/__tests__/runtime-test.ts` "--fail-on-error exits 20 when the bundle of a reload fails inside the window"; `src/dev/__tests__/logErrors-test.ts` "counts a failed bundle with the tag …" |
+| A failed bundle is read from the log of the real Expo CLI, also when Expo CLI prints its error with no level.   | `src/dev/__tests__/logErrors-test.ts` "reads the failed bundles of …"                                                                                                                         |
+| The next step for an app that answers only `-32601` is the log, and a repeated command keeps `--fail-on-error`. | `src/followups/__tests__/commands-test.ts` "names a next step of the gate that can end, …"                                                                                                    |
+
+Gap in Expo CLI: it prints a failed import as plain text, with no level and no code. A documented machine-readable result for each bundle would replace the parser.
 
 Native crashes from the bound local device appear as `source: 'native-crash'`. See [[0038-native-crash-evidence]] for the scan scope and report contract.
 
@@ -77,24 +89,30 @@ Beside the preflight's wait, the command waits up to 3 s more when target select
 
 ### A window that ends early
 
-An empty window proves something only when the app was there until its end. An open debugger socket does not prove that: before `@react-native/dev-middleware` 0.89, the dev server keeps the socket when the app registers a new page, and sends nothing on it. So the window asks the runtime whether a bundle ran (§A loaded app) when it opens and again when its time is over. `endedBy` holds the result, and `durationMs` holds the time that the app was observed.
+An empty window proves something only when the app was there until its end. An open debugger socket does not prove that: before `@react-native/dev-middleware` 0.89, the dev server keeps the socket when the app registers a new page, and sends nothing on it. So the window asks the runtime whether a bundle ran (§A loaded app) until the app says so, and again when its time is over:
 
-| `endedBy`    | What happened                                                   | `durationMs`                  |
-| ------------ | --------------------------------------------------------------- | ----------------------------- |
-| `duration`   | the runtime replied at the end of the window                    | the requested time            |
-| `no-answer`  | the runtime did not reply at the end: it went, hangs or reloads | until the runtime's last sign |
-| `disconnect` | the debugger connection closed                                  | until the connection closed   |
-| `null`       | no window opened; the report holds a native crash               | 0                             |
+- An app that said only that it has no bundle, or only `-32601`, is not asked again after the end: a bundle that runs then proves nothing about the window.
+- An app that said that its bundle ran, and is gone at the end, is asked again for up to 2 s, because its reload can end just after the window.
+- An app that said nothing in the window gets 2 s to answer, because its JavaScript thread can be busy.
+
+`endedBy` holds the result, and `durationMs` holds the time that the app was observed.
+
+| `endedBy`    | What happened                                                                                   | `durationMs`                  |
+| ------------ | ----------------------------------------------------------------------------------------------- | ----------------------------- |
+| `duration`   | the app was there until the end of the window                                                   | the requested time            |
+| `no-answer`  | the app went, hangs or reloads: 2 s after the end it gave no reply, or a weaker one than before | until the runtime's last sign |
+| `disconnect` | the debugger connection closed                                                                  | until the connection closed   |
+| `null`       | no window opened; the report holds a native crash                                               | 0                             |
 
 `endEvidence` says why the window ended early, with the close code and reason that the dev server sent. The caller decides to watch again, so the first follow-up repeats the requested window.
 
-| Rule                                                                                                            | Test                                                                                                      |
-| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| An error in a window that ended early is still an error: `20`.                                                  | `e2e/__tests__/runtime-test.ts` "reports the observed time when the debugger disconnects after …"         |
-| An empty window that ended early is `22` with `--fail-on-error`, and the follow-up command watches again.       | same test                                                                                                 |
-| `smoke` does not pass on a window that ended early.                                                             | `e2e/__tests__/smoke-test.ts` "does not pass when the … app disconnects during the error window"          |
-| `dev --wait-ready` says that it could not read the errors.                                                      | `e2e/__tests__/dev-device-test.ts` "--wait-ready on iOS exits 0 with a warning for an app that then goes" |
-| The replies at the open and at the end decide between "ended early", "no debugger", "no bundle" and "observed". | `src/runtime/__tests__/runtimeErrorCollector-test.ts` "reads a runtime that …"                            |
+| Rule                                                                                                              | Test                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| An error in a window that ended early is still an error: `20`.                                                    | `e2e/__tests__/runtime-test.ts` "reports the observed time when the debugger disconnects after …"         |
+| An empty window that ended early is `22` with `--fail-on-error`, and the follow-up command watches again.         | same test                                                                                                 |
+| `smoke` does not pass on a window that ended early.                                                               | `e2e/__tests__/smoke-test.ts` "does not pass when the … app disconnects during the error window"          |
+| `dev --wait-ready` says that it could not read the errors.                                                        | `e2e/__tests__/dev-device-test.ts` "--wait-ready on iOS exits 0 with a warning for an app that then goes" |
+| The replies in the window and at its end decide between "ended early", "no debugger", "no bundle" and "observed". | `src/runtime/__tests__/runtimeErrorCollector-test.ts` "reads a runtime that …"                            |
 
 Rejected:
 
@@ -300,11 +318,11 @@ The runtime gives one of three answers. Only the second answer changes a verdict
 | ------------- | ------------------------- | -------------------------------- |
 | a bundle ran  | loaded                    | none                             |
 | no bundle ran | attached, not loaded      | the command waits, then exits 22 |
-| cannot ask    | the command does not know | none: the command does not wait  |
+| cannot ask    | the command does not know | none                             |
 
-"Cannot ask" is each of these: no own target that reloads natively; a debugger socket that refuses the connection or sends no answer; a runtime with no debugger (`-32601`, as Expo Go for Android has); an answer that is not one of the two expected values. Such a runtime gets the verdicts that it gets without the question, with one exception: `runtime:errors --fail-on-error` passes an empty window only when the app said that a bundle ran.
+"Cannot ask" is each of these: no own target that reloads natively; a debugger socket that refuses the connection or sends no answer; a runtime that answers `-32601`; an answer that is not one of the two expected values. Such a runtime gets the verdicts that it gets without the question, and no command waits for it, with three exceptions. A command that sends an expression waits out `-32601` for 5 s (§A reloading runtime answers like one with no debugger). An open that loaded or reloaded the app waits before the route link (§Loading the app is not navigating it). And `runtime:errors --fail-on-error` passes an empty window only when the app said that a bundle ran.
 
-No answer is not "a bundle ran". A later question with no answer does not take back an earlier "no bundle ran", so the wait goes on, and at its end the command exits 22. When the app left the target list before that end, a `runtime:*` command says that no app is connected. An app that gave no answer before the error window gets the same question inside it. `--json` has `appLoaded`: `true`, `false`, or `null` when the app did not say.
+No answer is not "a bundle ran". A later question with no answer does not take back an earlier "no bundle ran", so the wait goes on, and at its end the command exits 22. When the dev server says before that end that the app left the target list, a `runtime:*` command says that no app is connected. An app that gave no answer before the error window gets the same question inside it. `--json` has `appLoaded`: `true`, `false`, or `null` when the app did not say.
 
 States of a development build on an iOS simulator [observed, 2026-11-18]:
 
@@ -338,14 +356,14 @@ Contracts:
 | `runtime:eval` evaluates in an attached app that ran no bundle, exits as the expression decides, and says on stderr that no bundle ran.                                                                                                      | same file, "runtime:eval evaluates in an app that ran no bundle, and says so"                                                                                                                                                     |
 | `navigate` does not stop and reopen an Android app that ran no bundle, also when the app leaves the target list before the wait ends: a stop discards the load in progress.                                                                  | `e2e/__tests__/navigate-target-selection-test.ts` "does not stop an Android app that ran no bundle"                                                                                                                               |
 | `runtime:stop` stops an attached app that ran no bundle.                                                                                                                                                                                     | `e2e/__tests__/runtime-preflight-test.ts` "runtime:stop stops an app that ran no bundle"                                                                                                                                          |
-| `runtime:errors --fail-on-error` exits 0 only for an app that said inside the window that its bundle ran. A runtime with no debugger is §Android.                                                                                            | same file, "--fail-on-error exits … for an app that …"                                                                                                                                                                            |
+| `runtime:errors --fail-on-error` exits 0 only for an app that said inside the window that its bundle ran. A runtime with no debugger cannot say it.                                                                                          | same file, "--fail-on-error exits … for an app that …"                                                                                                                                                                            |
 | A question with no answer does not take back an earlier "no bundle ran".                                                                                                                                                                     | same file, "--fail-on-error exits 22 for an app that says that no bundle ran, and then nothing"; `e2e/__tests__/navigate-test.ts` "exits 22 when no bundle ran inside the attach wait (ios, then no answer)"                      |
-| A `runtime:*` command says that no app is connected when an app that ran no bundle quits inside the wait.                                                                                                                                    | same file, "says that no app is connected when the empty app quits"                                                                                                                                                               |
-| A reader command continues when the bundle runs inside the reconnect wait.                                                                                                                                                                   | same file, "waits for a bundle that runs inside the wait"                                                                                                                                                                         |
+| A `runtime:*` command says that no app is connected when an app that ran no bundle quits inside the wait, and not when the dev server gives no list.                                                                                         | `runtime-preflight-test.ts` "says that no app is connected when the empty app quits", "does not say that the empty app quit when the dev server does not answer"                                                                  |
+| A reader command continues when the bundle runs inside the reconnect wait.                                                                                                                                                                   | `runtime-preflight-test.ts` "waits for a bundle that runs inside the wait"                                                                                                                                                        |
 | `navigate` exits 22 with `attached: true`, `appLoaded: false` and no follow-ups when no bundle ran inside the attach wait, with and without a launcher open. The text result has the line `App attached, not loaded`.                        | `e2e/__tests__/navigate-test.ts` "exits 22 when no bundle ran inside the attach wait", "prints the App line as attached, not loaded"                                                                                              |
 | `navigate` waits inside `--attach-timeout` and exits 0 when the bundle runs.                                                                                                                                                                 | same file, "waits inside --attach-timeout and exits 0 when the bundle runs"                                                                                                                                                       |
 | `smoke` is never `passed` for an app that ran no bundle: the `runtime` phase is `inconclusive`, exit 22.                                                                                                                                     | `e2e/__tests__/smoke-app-loaded-test.ts` "smoke is inconclusive"                                                                                                                                                                  |
-| A command does not refuse and does not wait because a runtime cannot answer the question.                                                                                                                                                    | `runtime-preflight-test.ts` "%s gets past the preflight"; `navigate-test.ts` "an app whose runtime cannot be asked is attached"; `runtime-test.ts` "exits 0 for the same window without the gate flag"                            |
+| A command does not refuse because a runtime cannot answer the question. It waits only for `-32601`, or before the route link of an app that it loaded.                                                                                       | `runtime-preflight-test.ts` "%s gets past the preflight"; `navigate-test.ts` "an app whose runtime cannot be asked is attached"; `runtime-test.ts` "exits 0 for the same window without the gate flag"                            |
 | `dev --detach --wait-ready` exits 0 only after an app of the run's scope is attached, and reports `app`. With none attached in the app wait it exits 22 `DEV_DETACH_APP_NOT_ATTACHED`, the dev server runs on, and the How names `navigate`. | `e2e/__tests__/dev-eas-test.ts` "--wait-ready waits for the app of the session", "--wait-ready exits 22 when no app of the session attaches"                                                                                      |
 | With an app attached that ran no bundle in the app wait, `dev --detach --wait-ready` exits 22 `APP_NOT_LOADED`, says that the dev server runs on, and names `navigate`. On iOS as on Android.                                                | `e2e/__tests__/dev-device-test.ts` "--wait-ready on iOS exits 22 APP_NOT_LOADED for an app that ran no bundle", "--wait-ready on iOS exits 0 for an app that ran its bundle"                                                      |
 | An EAS re-run on a running dev server waits for the app the same way, and only with `--wait-ready`.                                                                                                                                          | `e2e/__tests__/dev-eas-test.ts` "an EAS re-run on a running server waits for the app only with --wait-ready"                                                                                                                      |
@@ -360,7 +378,7 @@ Rejected:
 - Attached includes the bundle. `smoke` boots a device and opens an app when nothing is attached, and both `navigate` recoveries fire on the same count. An app that loads would look like no app.
 - `RN$isRuntimeReady()` as the question. It answers `false` after a crash at module top level, so `runtime:errors` would refuse an app whose crash it can report.
 - A longer question near the deadline. A runtime can always be slower than the limit.
-- "Cannot ask" counts as not loaded. Expo Go for Android always answers `-32601`, and a stale target would cost each command its full wait.
+- "Cannot ask" counts as not loaded. A runtime with no debugger always answers `-32601`. That runtime, or a stale target, would cost each command its full wait.
 - A reader refuses at once. Each reload has an empty runtime for about 165 ms [observed].
 - One answer from all own targets. A read command reads one target, so the fact must be about that target.
 
@@ -427,7 +445,7 @@ The entry-bundle check runs before any rung (rows 2 and 3 of the exit table in �
 
 `delivered: true` beside `ok` marks an attempt whose action reached the app, whether or not it worked. An attempt that reached nothing has no `delivered` key.
 
-Expo Go for Android holds a `/message` client, so it takes rung 1; it has no CDP debugger, so it cannot keep the `Page.reload` marker (§Android).
+An app with no CDP debugger still holds a `/message` client, so it takes rung 1. It cannot keep the `Page.reload` marker (§Android).
 
 Rejected: `--method runtime` in `auto`. On Expo Go the call closes the app, and no target field tells the two runtimes apart.
 
@@ -455,7 +473,7 @@ Each target keeps its outcome in the attempt's `outcomes`:
 | Outcome              | Trigger                                                                                                                                | Test                                                                                                                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `unsupported`        | the target cannot take `Page.reload`; nothing is sent                                                                                  | none (Risk 12)                                                                                                                                                             |
-| `unmarkable`         | the context did not keep the marker, or answered a CDP error (Expo Go for Android: `-32601`); nothing is sent                          | e2e runtime-target-selection-test "sends no Page.reload…"; contextReplacedTransport-test                                                                                   |
+| `unmarkable`         | the context did not keep the marker, or answered a CDP error (with no debugger: `-32601`); nothing is sent                             | e2e runtime-target-selection-test "sends no Page.reload…"; contextReplacedTransport-test                                                                                   |
 | `not-delivered`      | the mark got no answer, the `Page.reload` answer was lost and no read proved it, or the action failed                                  | rungOneTargets-test "reports a mark…", "reports a Page.reload whose answer was lost…"                                                                                      |
 | `delivered-unproved` | `Page.reload` answered and the marker stayed, or the marker is gone and the new context answered that no bundle ran until the deadline | rungOneTargets-test "watches an own target…"; e2e runtime-reload-test "does not prove a reload by a context with no bundle"                                                |
 | `context-replaced`   | the marker is gone on the same target id, and the new context did not answer that no bundle ran                                        | rungOneTargets-test "sends Page.reload to every own target…"; e2e runtime-reload-test "proves a reload when the new context runs a bundle after it answered that none ran" |
@@ -524,7 +542,7 @@ One function opens each link of `navigate`, `smoke`, `dev` and `runtime:reload`.
 
 An app can take the route link when it is loaded, or when its runtime cannot be asked. An app can also run the project and never attach. Expo Go 58.0.9 for iOS does that on an EAS session. The manifest gives an `http` bundle URL with no port, and React Native for iOS then opens the debugger socket to port 8081 of the tunnel host. That connection times out [observed — device log of an EAS session, 2026-12-31]. So an app that did not attach gets the route link when that link names the dev server, as each link of Expo Go does. A loaded app goes to the route, and another app loads the project. The report stays honest: `attached: false`, exit 22. The route link of a development build names no server, so it is not sent: the dev launcher would lose the route.
 
-When this run loads or reloads the app and a route link follows, a runtime that gives no answer gets 15 s before step 6, because a runtime that loads a bundle answers late. An app that says it has no debugger gets 5 s (§A reloading runtime answers like one with no debugger). When the caller names no route (`smoke` without `--route`), step 6 does not follow a load link. It runs for `/`, because an app can come back on its last screen.
+When this run loads or reloads the app and a route link follows, a runtime that gives no answer gets 15 s before step 6, because a runtime that loads a bundle answers late. An app that answers `-32601` gets 5 s (§A reloading runtime answers like one with no debugger). When the caller names no route (`smoke` without `--route`), step 6 does not follow a load link. It runs for `/`, because an app can come back on its last screen.
 
 With no wait (`--no-wait-attach`, and the open of `dev`), the run sends one link. An app that is not attached gets the load link when it is a development build with `expo-dev-client`. The first screen is then what opens, so a route other than `/` is **not opened**: `routeSent: false`, exit 22, and the How line is the same command with the wait. Rejected: the route link alone, which shows the dev launcher and exits 0.
 
@@ -940,14 +958,14 @@ A development-build open that still shows the launcher lists no debugger target 
 
 ## Android
 
-The rules below are about a runtime with no CDP debugger: Expo Go for Android. A development build on Android answers the debugger, and the runtime commands and `smoke --android` read it as on iOS ([[0022-live-tier]] §live-devclient).
+The rules below are about a runtime with no CDP debugger. The CLI asks each runtime, and no text says that a product or a platform has no debugger: Expo Go 57 for Android had none, and Expo Go 58 for Android has one. A development build on Android answers the debugger, and the runtime commands and `smoke --android` read it as on iOS ([[0022-live-tier]] §live-devclient).
 
-Expo Go for Android acknowledges `Runtime.enable`, `Log.enable`, `Network.enable` and `Debugger.enable`, then sends nothing; `Runtime.evaluate` answers `-32601`. An empty window there is silence, not health. The error window asks the runtime when it opens and when it ends, and a runtime that answers only `-32601` has no debugger. The verdict comes from asking, never from the platform. The engine also announces on `Log.entryAdded` that it "does not support debugging", but only as text, and only for a runtime that answers `-32601` too, so the CLI does not read it.
+Such a runtime acknowledges `Runtime.enable`, `Log.enable`, `Network.enable` and `Debugger.enable`, then sends nothing; `Runtime.evaluate` answers `-32601`. An empty window there is silence, not health. The error window asks the runtime when it opens and when it ends, and an app that answers only `-32601` cannot report over the debugger. The verdict comes from asking, never from the platform. The engine also announces on `Log.entryAdded` that it "does not support debugging", but only as text, and only for a runtime that answers `-32601` too, so the CLI does not read it.
 
 On such a runtime:
 
-- `runtime:eval`, `runtime:tree`, `runtime:tap` and `runtime:type` exit 1 with `RUNTIME_EVALUATE_UNSUPPORTED`. The How line names `runtime:errors --android`.
-- `runtime:errors` falls back to the dev server's log (§runtime:errors).
+- `runtime:eval`, `runtime:tree`, `runtime:tap` and `runtime:type` exit 1 with `RUNTIME_EVALUATE_UNSUPPORTED`. An app that did not load its bundle answers the same (§A reloading runtime answers like one with no debugger), so the Why line names both causes. The How line names `runtime:errors` for the platform of the app.
+- `runtime:errors` falls back to the dev server's log, and `--fail-on-error` never exits 0 (§runtime:errors).
 - A reload is still proved without the debugger (§How it reloads).
 - `smoke --android` ends 22 on a working app, because `passed` needs the runtime to evaluate `1` (Risk 7).
 
@@ -963,9 +981,22 @@ Whether a device has an app has three answers: installed, not installed, and cou
 
 ### A reloading runtime answers like one with no debugger
 
-A development build on Android also answers `Runtime.evaluate` with `-32601` for a short time after a reload, on the same target id, until its new runtime exists. The target list does not change, so the settle wait does not cover the gap. So for an app this run opened or reloaded, each command asks again for 5 s after the first `-32601`, and only then takes it as a runtime with no debugger. A route link that comes in the gap is lost, so `smoke` asks before the route too. An app that nothing moved is asked once.
+A development build on Android also answers `Runtime.evaluate` with `-32601` while it has no JavaScript runtime, on the same target id. React Native for Android makes the new runtime only after the whole bundle is downloaded. So three states give the same answer: an engine with no debugger, a load in progress, and a load that failed. The target list does not change, so the settle wait does not cover the gap. A route link that comes in the gap is lost. So `navigate`, `runtime:reload --route` and `smoke` ask an app that this run opened or reloaded again for 5 s before the route link.
 
-Rejected: ending the wait on the `Log.entryAdded` announcement that the engine "does not support debugging". No command reads that text (§Android).
+After the last `-32601` the new runtime exists for a moment before its bundle runs. An expression sent then reads an empty runtime. So the wait ends on the answer to "did a bundle run" (§A loaded app), and the command sends its expression after that. An app whose bundle did not run 3 s after its last `-32601` gets the verdict of §A loaded app: `runtime:eval` reads it and warns, and each other command exits 22.
+
+| Rule                                                                                                                                                                                                                                                                 | Test                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `runtime:eval`, `runtime:tree`, `runtime:tap`, `runtime:type` and `smoke` ask an app that answers `-32601` again for 5 s, also when this run did not reload the app. They read the new runtime after its bundle ran, also when a question before that got no answer. | `e2e/__tests__/runtime-preflight-test.ts` "--%s %j waits for the new runtime and reads it"  |
+| `runtime:errors` opens its window at once, because an error of the load is an error of the window.                                                                                                                                                                   | `e2e/__tests__/runtime-test.ts` "--fail-on-error exits 22 for an app with no debugger, …"   |
+| An app that gave one value and then `-32601` is an app that reloads. Its expression does not run again.                                                                                                                                                              | `src/runtime/__tests__/cdpClient-test.ts` "should count a "method not found" as a reload …" |
+| A text about an app that answers only `-32601` names each of the three states.                                                                                                                                                                                       | `src/runtime/__tests__/runtimeAsync-test.ts` "should report an unsupported evaluate …"      |
+
+Rejected:
+
+- The wait in the debugger client, around the expression. It ends when the new runtime answers, which is before the bundle runs.
+- Ending the wait on the `Log.entryAdded` announcement that the engine "does not support debugging". No command reads that text (§Android).
+- Exit 22 after the 5 s. An engine with no debugger gives the same answer each time, so an agent that runs the command again makes a loop.
 
 ## Cloud simulator
 
@@ -1058,7 +1089,7 @@ The file is `{hash, fingerprintVersion, sources}`. Anything else (absent, empty,
 4. An EAS Android session's app is skipped beside an attached local emulator of the same model (§Which app a run reads).
 5. With no platform in scope and no placed app, the bundle check builds for `ios` only, so an Android-only break is not found; the report says `bundlePlatformSource: "default"` (§Which app a run reads).
 6. `hostType` is `tunnel` for any host name that is not loopback and not an IP literal, for example `mymac.local`. Such a URL passes the EAS refusal. A tunnel whose transport has died is still advertised (§Where a device reaches the dev server).
-7. Expo Go for Android cannot pass `smoke`: the run ends 22 on a working app. It also pays the 5 s `-32601` grace on almost every run, because a reload is the default and every opened or reloaded app counts as moved (§Android, §A reloading runtime answers like one with no debugger).
+7. A runtime with no debugger cannot pass `smoke`: the run ends 22 on a working app. Each command that sends an expression to such a runtime also pays the 5 s `-32601` wait (§Android, §A reloading runtime answers like one with no debugger).
 8. The Expo Go version check runs only on a local device, and `unknown` says nothing. An EAS session that the CLI did not start, or one kept across an SDK change, can hold another SDK's Expo Go, and the run does not name it. Offline, a stale Expo Go is not named, and on Android "no Expo Go" and "`adb` could not run" both read as `unknown` (§The Expo Go on the device is not the Expo Go the SDK wants).
 9. Under `--no-wait-attach`, `navigate /` counts the load link as the route. An app that comes back on its last screen then does not show `/` (§Loading the app is not navigating it).
 10. A refused link with no `appMismatchKind` puts `navigate` in the follow-ups, first or after the `dev` restart. The device refuses `navigate` in the same way (§A refused link is a device without the app).

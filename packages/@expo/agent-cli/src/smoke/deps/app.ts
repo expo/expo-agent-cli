@@ -4,13 +4,13 @@ import { openRouteAsync } from '../../navigate/openRoute';
 import { readRebuildNeedAsync } from '../../plan/rebuildNeed';
 import { checkExpoGoCompatibilityAsync, decidesAgainstExpoGo } from '../../project/expoGo';
 import { APP_LOADED_EXPRESSION, appLoadedFromAnswer } from '../../runtime/appLoaded';
-import { NO_BUNDLE_STATES } from '../../runtime/appLoadedText';
+import { NO_BUNDLE_STATES, REFUSED_QUESTION_WHY } from '../../runtime/appLoadedText';
 import { CdpClient, isMethodNotFoundError } from '../../runtime/cdpClient';
 import { probeDevServerAsync } from '../../runtime/devServer';
 import { markBundleSignalSync } from '../../runtime/reload/bundleSignal';
 import { observeReloadAsync } from '../../runtime/reload/evidence';
 import { prepareRungOneAsync, runRungOneAsync, settleRungOne } from '../../runtime/reload/rungOne';
-import { CdpRuntimeErrorCollector, observedToTheEnd } from '../../runtime/runtimeErrorCollector';
+import { CdpRuntimeErrorCollector, whyNotObserved } from '../../runtime/runtimeErrorCollector';
 import { symbolicateRuntimeErrorsAsync } from '../../runtime/symbolicate';
 import { readShownScreenAsync } from '../../runtime/shownScreen';
 import type { TargetSelection } from '../../runtime/targetSelection';
@@ -217,13 +217,12 @@ async function evaluate(
         readShownScreenAsync((expression) => evaluateOrNothing(answered, expression)),
     };
   } catch (error: unknown) {
-    // Expo Go Android: no CDP debugger, so the error window will report nothing either.
     if (isMethodNotFoundError(error)) {
       return {
         ok: false,
         observation: client?.selectedApp,
         unsupported: true,
-        reason: 'the runtime answered Runtime.evaluate with "method not found"',
+        reason: `the app answered Runtime.evaluate with "method not found". ${REFUSED_QUESTION_WHY}`,
       };
     }
     return {
@@ -263,15 +262,12 @@ async function collectErrors(
       deviceInventory,
     });
     const window = await collector.collectAsync();
+    const reason = whyNotObserved(window);
     return {
-      ok: observedToTheEnd(window),
+      ok: reason == null,
       observation: collector.observation,
       records: await symbolicateRuntimeErrorsAsync(window.errors, devServerUrl, ctx.projectRoot),
-      reason:
-        window.endEvidence ??
-        (window.appLoaded === false
-          ? 'the app answered that no JavaScript bundle ran in it'
-          : null),
+      reason,
     };
   } catch (error: unknown) {
     return {

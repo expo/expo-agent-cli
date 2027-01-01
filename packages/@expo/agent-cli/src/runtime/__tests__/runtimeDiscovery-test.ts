@@ -21,7 +21,10 @@ vi.mock('../cdpClient', async () => ({
   ...(await vi.importActual('../cdpClient')),
   CdpClient: vi.fn(),
 }));
-vi.mock('../runtimeErrorCollector', () => ({ CdpRuntimeErrorCollector: vi.fn() }));
+vi.mock('../runtimeErrorCollector', async () => ({
+  ...(await vi.importActual('../runtimeErrorCollector')),
+  CdpRuntimeErrorCollector: vi.fn(),
+}));
 
 const projectRoot = '/project';
 

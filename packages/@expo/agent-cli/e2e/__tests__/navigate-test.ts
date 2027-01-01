@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { devClientConnectUrl } from '../../src/navigate/connectUrl';
+import { devToolsHook, routerScreen } from '../../src/runtime/interact/__tests__/fiberTree';
 import {
   appRuntime,
   expoGoRuntimeTarget,
@@ -19,6 +20,7 @@ import {
 import {
   executeAgentCliAsync,
   holdDevLockAsync,
+  holdLockForAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
   stubExpoEnv,
@@ -509,42 +511,50 @@ describe.concurrent('the bundle of the attached app', () => {
   async function navigateAsync({
     platform,
     fixture = 'go-app',
+    route = fixture === 'go-app' ? '/' : '/profile/42',
     stub: stubOptions,
     flags = [],
+    runWaitCommand = false,
   }: {
     platform: Platform;
     fixture?: string;
+    route?: string;
     stub: (projectRoot: string) => StubDevServerOptions;
     flags?: string[];
+    /** Also run the command that the screenshot follow-up names, against the same app. */
+    runWaitCommand?: boolean;
   }) {
     const projectRoot = await setupFixtureAsync(fixture);
     const xcrun = await installStubXcrunAsync(projectRoot, {
       simulators: platform === 'ios' ? [BOOTED_SIMULATOR] : [],
     });
-    const adbEnv =
+    const adb =
       platform === 'android'
-        ? (await installStubAdbAsync(projectRoot, expoGoRuntimeTarget('android').appId)).env
-        : {};
+        ? await installStubAdbAsync(projectRoot, expoGoRuntimeTarget('android').appId)
+        : null;
     const stub = await startStubDevServerAsync({ projectRoot, ...stubOptions(projectRoot) });
+    const release = runWaitCommand ? await holdLockForAsync(projectRoot, stub) : () => {};
+    const options = { env: { ...stubExpoEnv(projectRoot), ...adb?.env }, reject: false };
     try {
       const result = await executeAgentCliAsync(
         projectRoot,
-        [
-          'navigate',
-          fixture === 'go-app' ? '/' : '/profile/42',
-          `--${platform}`,
-          '--dev-server-url',
-          stub.url,
-          ...flags,
-        ],
-        { env: { ...stubExpoEnv(projectRoot), ...adbEnv }, reject: false }
+        ['navigate', route, `--${platform}`, '--dev-server-url', stub.url, ...flags],
+        options
       );
-      const openedUrls = xcrun
-        .calls()
-        .filter((args) => args[1] === 'openurl')
-        .map((args) => args[3]);
-      return { result, openedUrls };
+      const waitCommand = runWaitCommand
+        ? /"npx @expo\/agent-cli ([^"]+)"/.exec(JSON.parse(result.stdout).followups[0].why)![1]!
+        : null;
+      const waited =
+        waitCommand == null
+          ? null
+          : await executeAgentCliAsync(projectRoot, [...waitCommand.split(' '), '--json'], options);
+      const openedUrls = [
+        ...xcrun.calls().filter((args) => args[1] === 'openurl'),
+        ...(adb?.calls() ?? []).filter((args) => args.includes('android.intent.action.VIEW')),
+      ].map((args) => args.find((arg) => arg.includes('://')));
+      return { result, openedUrls, waitCommand, waited };
     } finally {
+      release();
       await stub.close();
     }
   }
@@ -668,6 +678,57 @@ describe.concurrent('the bundle of the attached app', () => {
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ attached: true, appLoaded: null });
   });
+
+  // @ref llp/0009-smart-followups.rfc.md §Examples per command — the command to wait with before the
+  // screenshot depends on what the runtime answered, not on the platform.
+  it.each(['ios', 'android'] as const)(
+    'names runtime:tree for an app that answers, and runtime:tree reads it (%s)',
+    async (platform) => {
+      const { waitCommand, waited } = await navigateAsync({
+        platform,
+        stub: () => ({
+          targets: [expoGoRuntimeTarget(platform)],
+          inspectorEvaluate: appRuntime({
+            __r() {},
+            __REACT_DEVTOOLS_GLOBAL_HOOK__: devToolsHook([
+              routerScreen('Screen', 'index', true, [{ name: 'RCTView' }]),
+            ]),
+          }).evaluate,
+        }),
+        flags: ['--json'],
+        runWaitCommand: true,
+      });
+
+      expect(waitCommand).toBe(`runtime:tree --${platform}`);
+      expect(waited!.exitCode, waited!.all).toBe(0);
+    }
+  );
+
+  it.each<{ platform: Platform; stub: StubDevServerOptions }>([
+    { platform: 'ios', stub: { inspectorEvaluate: () => undefined } },
+    { platform: 'android', stub: { inspectorSocket: 'no-debugger' } },
+  ])(
+    'names a smoke that keeps the route for an app that cannot be asked ($platform)',
+    async ({ platform, stub }) => {
+      const { result, waitCommand, waited, openedUrls } = await navigateAsync({
+        platform,
+        route: '/anything',
+        stub: () => ({ targets: [expoGoRuntimeTarget(platform)], ...stub }),
+        flags: ['--json'],
+        runWaitCommand: true,
+      });
+
+      expect(waitCommand).toBe(`smoke --${platform} --route /anything --no-reload`);
+      // `navigate` did not measure a debugger, so it makes no claim about one.
+      expect(result.stdout).not.toContain('no debugger');
+      const report = JSON.parse(waited!.stdout);
+      expect(report.route).toBe('/anything');
+      expect(openedUrls.length).toBeGreaterThan(0);
+      for (const url of openedUrls) expect(url).toContain('/anything');
+      expect(report.reload.disposition).toBe('declined');
+      expect(report.phases).toContainEqual(expect.objectContaining({ id: 'app', status: 'ok' }));
+    }
+  );
 });
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §Pointing an app at this dev server — issue #84. A

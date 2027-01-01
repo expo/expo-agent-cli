@@ -22,6 +22,10 @@ export interface RuntimeErrorsFollowUpInput {
    * different app than the one that was just read.
    */
   platform?: 'ios' | 'android' | null;
+  /** The app answered only "method not found", so a longer window gives the same answer. */
+  refused?: boolean;
+  /** The run was a gate, so the commands that replace it are gates too. */
+  failOnError?: boolean;
 }
 
 export function buildRuntimeErrorsFollowUps({
@@ -30,8 +34,12 @@ export function buildRuntimeErrorsFollowUps({
   durationMs,
   endedEarly,
   platform,
+  refused,
+  failOnError,
 }: RuntimeErrorsFollowUpInput): FollowUp[] {
   const flag = platform == null ? '' : ` --${platform}`;
+  const errorsAgain = (ms: number) =>
+    `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${ms}${failOnError ? ' --fail-on-error' : ''}`;
 
   if (nativeCrash) return nativeCrashFollowUps(`${PROGRAM_PREFIX} smoke${flag}`);
 
@@ -49,7 +57,7 @@ export function buildRuntimeErrorsFollowUps({
       },
       {
         id: 'runtime-errors-rerun',
-        command: `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${durationMs}`,
+        command: errorsAgain(durationMs),
         why: 'Reproduce the same steps against the reloaded app, and confirm this window stays empty.',
       },
     ]);
@@ -63,14 +71,20 @@ export function buildRuntimeErrorsFollowUps({
     endedEarly
       ? {
           id: 'runtime-errors-again',
-          command: `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${durationMs}`,
+          command: errorsAgain(durationMs),
           why: 'This window ended before its time, so watch the app again and reproduce the problem in the new window.',
         }
-      : {
-          id: 'runtime-errors-reproduce',
-          command: `${PROGRAM_PREFIX} runtime:errors${flag} --duration ${durationMs * 2}`,
-          why: 'Errors thrown before this window are not captured, so reproduce the problem while a longer window listens.',
-        },
+      : refused
+        ? {
+            id: 'runtime-errors-log',
+            command: `${PROGRAM_PREFIX} dev:logs`,
+            why: 'The app answers no question of the debugger. The log shows a bundle that is still building or that failed.',
+          }
+        : {
+            id: 'runtime-errors-reproduce',
+            command: errorsAgain(durationMs * 2),
+            why: 'Errors thrown before this window are not captured, so reproduce the problem while a longer window listens.',
+          },
     {
       id: 'runtime-errors-typecheck',
       command: `${PROGRAM_PREFIX} typecheck`,

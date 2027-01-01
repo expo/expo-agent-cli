@@ -423,9 +423,9 @@ describeAndroid('live-android: the loop on a real Android emulator', () => {
     const report = parseJson(result);
     expect(report.error.code).toBe(NO_DEBUGGER_CODE);
     // What / why / how, and the why has to be the real cause rather than "the app did not answer":
-    // no retry and no longer timeout makes this work, so a message that implied one would be a trap.
-    expect(report.error.message).toContain('Expo Go for Android');
-    expect(report.error.message).toContain('Chrome DevTools Protocol');
+    // no longer timeout makes this work, so a message that implied one would be a trap.
+    expect(report.error.message).toContain('method not found');
+    expect(report.error.message).toContain('no debugger');
     expect(report.error.message).not.toMatch(/--timeout/);
     // The one command that does answer here, with the flag this run had.
     expect(report.error.suggestedCommand).toBe('npx @expo/agent-cli runtime:errors --android');
@@ -444,15 +444,14 @@ describeAndroid('live-android: the loop on a real Android emulator', () => {
     expectExit(result, 0);
     const report = parseJson(result);
     expect(report.runtimeReadable).toBe(false);
-    expect(report.runtimeEvidence).toContain('does not support debugging over the Chrome DevTools');
+    expect(report.runtimeEvidence).toContain('method not found');
     expect(report.untrusted).toContain('errors');
     // F52: the channel was never missing, only the one it was read from. A detached dev server has a
     // log, and that log is where a bridgeless Android app's errors arrive.
     expect(report.devServerLog.read).toBe(true);
     expect(fs.existsSync(report.devServerLog.logFile)).toBe(true);
-    // F103: both commands named carry the platform this window was about.
-    const commands = report.followups.map((followup: any) => followup.command);
-    expect(commands).toContain('npx @expo/agent-cli runtime:errors --android --duration 6000');
+    // A longer window gets the same answer, so the next step is the log.
+    expect(report.followups[0].command).toBe('npx @expo/agent-cli dev:logs');
   });
 
   it('runtime:errors --fail-on-error exits 20 for an error the log caught inside the window', async () => {
@@ -497,33 +496,18 @@ describeAndroid('live-android: the loop on a real Android emulator', () => {
     }
   }, 120_000);
 
-  it('a gate with no window and no log exits 22, never 0', async () => {
-    // The state of every project whose dev server was started in the foreground: there is no detached
-    // log, so the fallback has nothing to read and the blind window is *no observation*. Reproduced by
-    // moving this run's log aside rather than by starting a second dev server, and restored after —
-    // the file is the only difference between the two states, and `readDetachedLogSync` is what reads
-    // it. @ref llp/0005 §runtime:errors.
-    const logFile = path.join(projectRoot, '.expo', 'dev', 'logs', 'dev-detached.log');
-    const parked = `${logFile}.parked`;
-    fs.renameSync(logFile, parked);
-    try {
-      const result = await runLiveAsync(
-        run,
-        projectRoot,
-        ['runtime:errors', '--android', '--fail-on-error', '--duration', '2s', '--json'],
-        { label: 'errors-inconclusive' }
-      );
-      // 22 is llp/0010's "nothing was shown to be wrong and nothing was proved right". The exit-code
-      // table's rule that the `no-debugger` stub pins, now against the runtime it was written from.
-      expectExit(result, 22, 'a gate given no observation must not report health');
-      expect(result.exitCode).not.toBe(0);
-      const report = parseJson(result);
-      expect(report.runtimeReadable).toBe(false);
-      expect(report.devServerLog.read).toBe(false);
-      expect(report.devServerLog.reason).toContain('--detach');
-    } finally {
-      fs.renameSync(parked, logFile);
-    }
+  // @ref llp/0005-runtime-loop-tools.rfc.md §runtime:errors. The quiet log does not show that the app runs.
+  it('runtime:errors --fail-on-error exits 22, never 0, for a quiet app', async () => {
+    const result = await runLiveAsync(
+      run,
+      projectRoot,
+      ['runtime:errors', '--android', '--fail-on-error', '--duration', '2s', '--json'],
+      { label: 'errors-inconclusive' }
+    );
+    expectExit(result, 22, 'a gate given no observation must not report health');
+    const report = parseJson(result);
+    expect(report.runtimeReadable).toBe(false);
+    expect(report.devServerLog.read).toBe(true);
   });
 
   // --- the reload rung that needs no debugger -----------------------------------------------------
@@ -772,7 +756,7 @@ describeAndroid('live-android: the loop on a real Android emulator', () => {
       expectExit(onAndroid, 0);
       const fromAndroid = parseJson(onAndroid);
       expect(fromAndroid.runtimeReadable).toBe(false);
-      expect(fromAndroid.runtimeEvidence).toContain('Chrome DevTools Protocol');
+      expect(fromAndroid.runtimeEvidence).toContain('method not found');
 
       const onIos = await runLiveAsync(
         run,

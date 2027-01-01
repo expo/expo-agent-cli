@@ -6,7 +6,10 @@ import { screenshotLine } from '../device/screenshot';
 import { openInPhrase } from '../navigate/connectUrl';
 import type { DeviceBackend, NavigatePlatform } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
+import { deviceFlags } from '../runtime/appLoadedText';
+import type { AppLoaded } from '../runtime/appLoaded';
 import { hostPlatform } from '../smoke/suggest';
+import { shellWord } from '../utils/shellLine';
 import { capFollowUps, type FollowUp } from './types';
 
 export interface NavigateFollowUpInput {
@@ -20,6 +23,9 @@ export interface NavigateFollowUpInput {
    */
   backend?: DeviceBackend;
   platform: NavigatePlatform;
+  /** The route that was opened, and whether it was checked against the project's routes. */
+  route: string;
+  routeCheck?: boolean;
   /** Simulator UDID or `adb` serial the link was opened on. */
   deviceId: string;
   /**
@@ -31,6 +37,8 @@ export interface NavigateFollowUpInput {
    * resolution has.
    */
   adbPath?: string;
+  /** Whether the app's runtime answered that it ran a bundle. Null when it could not be asked. */
+  loaded?: AppLoaded;
 }
 
 export interface PrintUrlFollowUpInput {
@@ -119,10 +127,15 @@ export function buildPrintUrlFollowUps({
 export function buildNavigateFollowUps({
   backend,
   platform,
+  route,
+  routeCheck = true,
   deviceId,
   adbPath = 'adb',
+  loaded = null,
 }: NavigateFollowUpInput): FollowUp[] {
   const on = backend ?? (platform === 'ios' ? 'local-ios' : 'local-android');
+  const onDevice = deviceFlags({ platform, cloud: on === 'cloud' });
+  const onRoute = ` --route ${shellWord(route)}${routeCheck ? '' : ' --no-route-check'}`;
   return capFollowUps([
     {
       id: 'screenshot',
@@ -139,15 +152,14 @@ export function buildNavigateFollowUps({
           ? 'Captures the screen this route opened on the cloud simulator and downloads it here, so the change can be checked as it renders. '
           : 'Captures the screen this route opened, so the change can be checked as it renders. ') +
         'The app may still be loading its bundle: this route was opened a moment ago, and a cold start takes seconds, so ' +
-        // F104 — the wait to name is one the caller's platform can actually run. `runtime:tree`
-        // needs `Runtime.evaluate`, and Expo Go for Android has no CDP debugger at all
-        // (llp/0005 §Android) — so on Android the line above was an
-        // instruction that exits 1 every time it is followed. `smoke` is what waits there: its
-        // screenshot phase waits on the honest neighbouring fact — two reads of the dev server's
-        // target list naming the same ids (F57) — and then captures the screen itself.
-        (platform === 'android'
-          ? `wait with "${PROGRAM_PREFIX} smoke --android", which waits for the app and captures the screen itself — this runtime has no debugger, so "runtime:tree" cannot answer there. Otherwise the picture is of the splash.`
-          : `run "${PROGRAM_PREFIX} runtime:tree" first and capture once it lists the screen — otherwise the picture is of the splash.`),
+        // F104 — the wait to name is one this app can answer. `runtime:tree` needs a runtime that
+        // evaluates, and it takes no `--eas`, so it is named only for a local app that answered. The
+        // screenshot phase of `smoke` waits for two reads of the dev server's target list that name
+        // the same ids (F57), and needs no debugger. It opens an app that is not attached yet, so it
+        // gets the route too.
+        (loaded && on !== 'cloud'
+          ? `run "${PROGRAM_PREFIX} runtime:tree --${platform}" first and capture once it lists the screen — otherwise the picture is of the splash.`
+          : `wait with "${PROGRAM_PREFIX} smoke${onDevice}${onRoute} --no-reload", which waits for the app, opens the route again and captures the screen itself. Otherwise the picture is of the splash.`),
     },
     {
       id: 'runtime-errors',

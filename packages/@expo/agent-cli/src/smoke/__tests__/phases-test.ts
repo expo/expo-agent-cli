@@ -4,6 +4,7 @@
 // The core of the outcome table, the environment the run brings, and the exit codes. The other
 // `phases*-test.ts` files hold the rest, one topic each.
 
+import { RELOAD_REFUSAL_MS } from '../../runtime/appLoaded';
 import { READ_EVERY_TARGET } from '../../runtime/targetSelection';
 import type { SmokeDeps } from '../contract';
 import { runSmokePhasesAsync, smokeExitCode } from '../phases';
@@ -22,6 +23,7 @@ import {
   reasonOf,
   statusOf,
   statuses,
+  steppingClock,
 } from './phasesFixtures';
 
 const unreachable = { discoverDevServer: async () => discovery({ reachable: false }) };
@@ -108,6 +110,7 @@ describe(runSmokePhasesAsync, () => {
             reason: null,
             observation: { ...selection, answeredAt: windowAt },
           }),
+          now: steppingClock(RELOAD_REFUSAL_MS),
         }),
         options({ reload: false })
       );

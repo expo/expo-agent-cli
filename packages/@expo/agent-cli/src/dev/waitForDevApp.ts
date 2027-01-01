@@ -9,7 +9,7 @@ import type { CdpTarget } from '../runtime/cdpClient';
 import { resolveScopeAsync } from '../runtime/resolveTargetSelection';
 import {
   CdpRuntimeErrorCollector,
-  observedToTheEnd,
+  whyNotObserved,
   type RuntimeErrorRecord,
 } from '../runtime/runtimeErrorCollector';
 import { scopedAppReaderAsync } from '../runtime/scopedAppReader';
@@ -162,7 +162,7 @@ async function readStartupErrorsAsync(
   });
   try {
     const window = await collector.collectAsync();
-    return window.errors.length > 0 || observedToTheEnd(window) ? window.errors : null;
+    return window.errors.length > 0 || whyNotObserved(window) == null ? window.errors : null;
   } catch {
     return null;
   }

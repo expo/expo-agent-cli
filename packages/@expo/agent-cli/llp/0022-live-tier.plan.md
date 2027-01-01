@@ -164,13 +164,14 @@ out of a render body.
 ### live-android
 
 The same loop on a real Android emulator running the real Expo Go APK. It is not
-`live-local` with a different device. Expo Go for Android ships a Hermes built without
-the Chrome DevTools Protocol debugger ([[0005-runtime-loop-tools]]). Five of the seven
-runtime commands cannot answer there. What this suite asserts is what they do instead.
+`live-local` with a different device. Its Expo Go 57 ships a Hermes built without the
+Chrome DevTools Protocol debugger ([[0005-runtime-loop-tools]] §Android). Five of the
+seven runtime commands cannot answer there. What this suite asserts is what they do
+instead. Expo Go 58 for Android has a debugger, so the suite needs an SDK 57 project.
 
 What it proves: the refusal from real Hermes (exit 1 for the four reading commands, 0
 for `runtime:errors` without a gate flag, 20 when the log fallback caught something, 22
-when there was no log). A reload verified with no debugger anywhere in it, via the
+when the log was quiet). A reload verified with no debugger anywhere in it, via the
 `/message` socket. Two platforms on one dev server, which is the block that is
 conditional on a booted iOS simulator being there as well. `smoke --android` exits 22 on
 a working Expo Go app: the `runtime` phase cannot measure, and a gate that cannot

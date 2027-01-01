@@ -189,6 +189,11 @@ describe(buildSmokeFollowUps, () => {
       { runtimeSupported: false, outcome: 'inconclusive', platform: 'android' },
       ['runtime:errors --android --duration 5s', 'smoke --ios'],
     ],
+    [
+      'an iOS runtime with no debugger, which the other platform answers',
+      { runtimeSupported: false, outcome: 'inconclusive', platform: 'ios' },
+      ['runtime:errors --ios --duration 5s', 'smoke --android'],
+    ],
     // On EAS the other platform is another session, which this run was never told about.
     [
       'a runtime with no debugger on EAS',

@@ -152,6 +152,11 @@ export interface RuntimePreflightOptions {
    */
   readsEmptyRuntime?: boolean;
   /**
+   * Wait for the new runtime of an app that reloads. For a command that sends an expression: an app
+   * between two runtimes refuses it (llp/0005 §A reloading runtime answers like one with no debugger).
+   */
+  waitOutReload?: boolean;
+  /**
    * The caller passed `--eas`, so every command in the ladder keeps the flag.
    *
    * @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — F5x and S5. A
@@ -204,6 +209,7 @@ export async function preflightRuntimeAsync(
     cloud = false,
     retryMs,
     readsEmptyRuntime = false,
+    waitOutReload = false,
     deviceInventory: knownDeviceInventory,
   }: RuntimePreflightOptions,
   context: RuntimeContext = {}
@@ -304,7 +310,7 @@ export async function preflightRuntimeAsync(
     );
   }
   if (need === 'debugger-target') {
-    await bundleStepAsync(base, unspentMs, readsEmptyRuntime, { cloud, platform });
+    await bundleStepAsync(base, unspentMs, { readsEmptyRuntime, waitOutReload, cloud, platform });
   }
   reportScope(targetSelection, classifiedTargets);
   return base;
@@ -332,15 +338,18 @@ function noAppInScopeError(
 async function bundleStepAsync(
   { devServerUrl, targets, targetSelection, deviceInventory }: RuntimeConnection,
   waitMs: number,
-  readsEmptyRuntime: boolean,
-  flags: Pick<RuntimePreflightOptions, 'cloud' | 'platform'>
+  {
+    readsEmptyRuntime,
+    waitOutReload,
+    ...flags
+  }: Pick<RuntimePreflightOptions, 'readsEmptyRuntime' | 'waitOutReload' | 'cloud' | 'platform'>
 ): Promise<void> {
   const startedAt = Date.now();
   const wait = await waitForLoadedAppAsync(
     devServerUrl,
     async (listed) => classifyTargets(listed, targetSelection, deviceInventory),
     startedAt + waitMs,
-    { firstTargets: targets }
+    { firstTargets: targets, waitOutReload }
   );
   // The command itself reports an app that went away.
   if (wait.kind !== 'not-loaded' || !wait.listed) return;
