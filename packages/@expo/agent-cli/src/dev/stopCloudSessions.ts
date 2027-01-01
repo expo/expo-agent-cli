@@ -2,9 +2,10 @@
 import { isLive, probeCloudSessionAsync } from '../device/cloudSimulator';
 import { live, readCloudBindings } from '../deviceBinding/cloud';
 import { releaseCloudSessionsAsync } from '../deviceBinding/cloudRelease';
-import { deviceUnavailableError } from '../deviceBinding/errors';
+import { deviceUnavailableError, isRegistryUnwritable } from '../deviceBinding/errors';
 import { deviceReport } from '../deviceBinding/records';
 import type { ReleasedDevice } from '../deviceBinding';
+import { firstLine } from '../utils/text';
 import { debugEvent } from './events';
 
 export async function stopCloudSessionsAsync(projectRoot: string) {
@@ -27,7 +28,12 @@ export async function stopCloudSessionsAsync(projectRoot: string) {
   let session = {
     id: primaryId,
     stopped: false,
-    reason: probe.state === 'unknown' || probe.state === 'unavailable' ? probe.reason : null,
+    reason:
+      probe.state === 'unknown' || probe.state === 'unavailable'
+        ? probe.reason
+        : !primary && unreadable[0]
+          ? unreadable[0].fault.why
+          : null,
     platform: primary?.platform ?? null,
   };
   let deviceError: string | null = null;
@@ -37,24 +43,28 @@ export async function stopCloudSessionsAsync(projectRoot: string) {
     [...ids],
     'dev:stop --eas'
   );
-  for (const release of releases) {
-    const { id, ok, reason } = release;
-    // A release whose lock failed removed nothing and names no binding; the read above still does.
-    const binding = release.binding ?? bindings.find(({ device }) => device.id === id);
+  const unwritable = isRegistryUnwritable(lockError);
+  // A lock that was not taken removed nothing: a stop that worked leaves its record.
+  const recordStays = unwritable
+    ? `stopped, but its record stays: ${firstLine(lockError.message)}`
+    : lockError?.message;
+  for (const { id, ok, reason } of releases) {
+    const binding = bindings.find(({ device }) => device.id === id);
     const platform = binding?.device.platform ?? (id === primary?.id ? primary.platform : null);
     debugEvent('stop_session', { sessionId: id, ok, platform });
     if (!ok) deviceError ??= reason ?? `Could not stop EAS session ${id}`;
     if (id === primaryId) session = { id, stopped: ok, reason, platform };
-    else if (binding)
+    const kept = ok && recordStays;
+    if (binding && (kept || id !== primaryId))
       devices.push({
         ...deviceReport(binding),
-        // A lock that was not taken removed nothing: the stop worked and the binding stays.
-        released: ok && lockError ? null : ok,
+        released: kept ? null : ok,
         shutDown: ok,
-        reason: ok && lockError ? lockError : reason,
+        reason: kept || reason,
       });
   }
-  deviceError ??= lockError;
   if (unreadable[0]) deviceError ??= deviceUnavailableError('unreadable', unreadable[0]).message;
+  // A stopped session does not bill, so a record that no command can remove here is not a failure.
+  if (lockError && !unwritable) deviceError ??= lockError.message;
   return { session, devices, deviceError };
 }

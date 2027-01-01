@@ -8,10 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { detachedPidLine } from '../../src/dev/logFile';
+import { cloudBindingFile } from '../stubEas';
 import { androidBindingFixture, BOOTED_SIMULATOR, bindingFixture } from './installedAppStubs';
 import {
   documentedJsonKeys,
   executeAgentCliAsync,
+  expoHomeOf,
   holdDevLockAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
@@ -143,6 +145,19 @@ describe('@expo/agent-cli status', () => {
           next: (port, file) => ({
             command: `rm -f '${file}' && ${dev} --port ${port} --detach --wait-ready`,
             why: `The binding file ${file} does not parse; a newer CLI may have written it.`,
+          }),
+        },
+        {
+          name: 'keeps an EAS binding file that does not parse, because a local dev does not read it',
+          setup: async (projectRoot) => {
+            const file = cloudBindingFile(expoHomeOf(projectRoot), projectRoot, platform);
+            await fs.promises.mkdir(path.dirname(file), { recursive: true });
+            await fs.promises.writeFile(file, '{');
+            return {};
+          },
+          next: (port) => ({
+            command: `${dev} --port ${port} --detach --wait-ready`,
+            why: unbound,
           }),
         },
         {

@@ -94,7 +94,7 @@ function refuse(
     }
     const error = noBoundDeviceError(
       inspection.state as 'unreadable' | 'unknown' | 'not-up' | 'gone',
-      { platform: rungPlatform, cause: inspection.cause, path: inspection.path }
+      { platform: rungPlatform, cause: inspection.cause, fault: inspection.fault }
     );
     if (inspection.state === 'gone') {
       refusal ??= error;

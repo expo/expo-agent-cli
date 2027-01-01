@@ -17,6 +17,12 @@ export function directoryExistsSync(file: string): boolean {
     ?.isDirectory();
 }
 
+/** The first directory on the way to `target` that does not exist, or `target` when it exists. */
+export function firstMissingDirectory(target: string): string {
+  const parent = path.dirname(target);
+  return parent === target || fs.existsSync(parent) ? target : firstMissingDirectory(parent);
+}
+
 export async function directoryExistsAsync(file: string): Promise<boolean> {
   return (await fs.promises.stat(file).catch(() => null))?.isDirectory() ?? false;
 }

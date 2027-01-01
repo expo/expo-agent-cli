@@ -50,13 +50,7 @@ export async function runCleanupAsync(
   const reports: CleanupReport[] = [];
   const uncheckedRoots = new Set<string>();
   for (const item of actions) {
-    const report: CleanupReport = {
-      ...deviceReport(item.binding),
-      reason: item.reason,
-      ...(item.reaped
-        ? { projectRoot: item.binding.projectRoot, devServerCleanup: 'not-checked' as const }
-        : {}),
-    };
+    const report = cleanupReport(item);
     let gone: string | null = null;
     try {
       const result = await actAsync(item, tools);
@@ -86,6 +80,28 @@ export async function runCleanupAsync(
     reports.push(report);
   }
   return reports;
+}
+
+/** Report devices that stay as they are, because their release cannot be recorded. */
+export function reportKept(actions: Cleanup[], why: string): CleanupReport[] {
+  return actions.flatMap((item) => {
+    const step = manualStep(item);
+    if (!step) return [];
+    const report = cleanupReport(item);
+    const reason = withHow(`${item.reason}: ${why}`, step);
+    Log.error(`Kept ${report.name}: ${reason}`);
+    return [{ ...report, released: null, reason }];
+  });
+}
+
+function cleanupReport(item: Cleanup): CleanupReport {
+  return {
+    ...deviceReport(item.binding),
+    reason: item.reason,
+    ...(item.reaped
+      ? { projectRoot: item.binding.projectRoot, devServerCleanup: 'not-checked' as const }
+      : {}),
+  };
 }
 
 /** Writes back a binding whose device action failed; returns the text to add to the error. */

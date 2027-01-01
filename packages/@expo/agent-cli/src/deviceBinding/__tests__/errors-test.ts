@@ -1,5 +1,10 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Output and errors
-import { deviceUnavailableError, noBoundDeviceError, registryLockedError } from '../errors';
+import {
+  deviceUnavailableError,
+  noBoundDeviceError,
+  registryLockedError,
+  registryUnwritableError,
+} from '../errors';
 
 // exit-codes-per-reason
 describe('exit codes per reason', () => {
@@ -17,13 +22,19 @@ describe('exit codes per reason', () => {
       'NO_BOUND_DEVICE',
       'unreadable',
       7,
-      noBoundDeviceError('unreadable', { platform: 'ios', path: '/p' }),
+      noBoundDeviceError('unreadable', {
+        platform: 'ios',
+        fault: { file: '/p', why: '', remove: null },
+      }),
     ],
     [
       'DEVICE_UNAVAILABLE',
       'unreadable',
       7,
-      deviceUnavailableError('unreadable', { platform: 'ios', path: '/p' }),
+      deviceUnavailableError('unreadable', {
+        platform: 'ios',
+        fault: { file: '/p', why: '', remove: null },
+      }),
     ],
     [
       'DEVICE_UNAVAILABLE',
@@ -61,6 +72,12 @@ describe('exit codes per reason', () => {
       'locked',
       22,
       registryLockedError({ pid: 7, ageMs: 4_000, command: 'node' }),
+    ],
+    [
+      'DEVICE_REGISTRY_UNWRITABLE',
+      'unwritable',
+      7,
+      registryUnwritableError('/home/bindings', Object.assign(new Error(), { code: 'EROFS' })),
     ],
   ])('%s %s exits %i', (code, reason, exitCode, error) => {
     expect(error.code).toBe(code);

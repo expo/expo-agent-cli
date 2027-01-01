@@ -657,10 +657,12 @@ function keptSessionFollowUp(
     return easStopFollowUp(
       `pid ${report.pid} is still starting its EAS Simulator session and binds it to this worktree when the start returns. A session it keeps bills until this ends it.`
     );
-  const unchecked = cloudRows.find((d) => d.released == null);
-  if (unchecked)
+  const recorded = cloudRows.find((d) => d.released == null);
+  if (recorded)
     return easStopFollowUp(
-      `EAS Simulator session ${unchecked.id} is recorded for this worktree and was not checked. If it still runs, it bills until this ends it.`
+      recorded.shutDown
+        ? `EAS Simulator session ${recorded.id} is stopped, but its record stays. This removes the record when the device registry can be written.`
+        : `EAS Simulator session ${recorded.id} is recorded for this worktree and was not checked. If it still runs, it bills until this ends it.`
     );
   return null;
 }
@@ -688,7 +690,7 @@ function printHumanReport(report: DevStopResultJson, finishing: boolean): void {
   if (report.session) {
     lines.push(
       report.session.id == null
-        ? chalk`{bold Session} ${chalk.dim(report.session.reason ? `none found — ${report.session.reason}` : 'none in progress for this project')}`
+        ? chalk`{bold Session} ${chalk.dim(report.session.reason ? `none known · ${report.session.reason}` : 'none in progress for this project')}`
         : chalk`{bold Session} ${report.session.id}${
             report.session.stopped
               ? chalk.dim(' · stopped')

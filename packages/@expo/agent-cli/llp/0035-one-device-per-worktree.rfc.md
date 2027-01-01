@@ -100,7 +100,7 @@ The inventory is read before the lock and may be seconds stale. iOS acquisition 
 
 One file per worktree, platform and backend, named `<digest>-<platform>-<backend>.json`, so a worktree has at most four. Code that acts on an existing file uses the root stored in it, never a recomputed digest, because a deleted worktree's canonical path can change. `dev` at a moved path gets a new device. A binding stores the device, the root, `boundAt` (the session-cap clock; a cloud reuse keeps it) and `expiresAt`. The binding of a session that this CLI started also stores the app it started with (§Preserved sessions).
 
-**States.** A binding file is absent, `unreadable`, live or expired; stale is derived (Glossary). Acquire and the cloud bind write a live file. A renew keeps a live file live and writes nothing for a lost one (§Lease); the one exception is the EAS open's provisional renew (§Session binding). Local release and the reap apply the let-go table below: release parks own `created` and `explicit` bindings, a reap parks other worktrees' `created` ones, and every other row removes the file. A failed device action writes back the file it removed, unchanged, unless another binding took the file; a failed Android release kill writes it back expired. An `unreadable` file refuses the verbs that read it, and its How line removes it. A device no binding names is never touched by a later run, except a session the dotenv names, which `dev:stop --eas` stops. A run stops a session it started and could not bind, or lost to a concurrent start, itself (§Session binding), unless it keeps it (§Entry points, Cloud release). Other such devices come from, for example, a leaked create (Risk 4), a start that died before it returned an id (§Session start), a rebind that replaced a session id (§Not built), or a failed delete, kill or stop whose file another binding took (Risk 15); the failure names the device.
+**States.** A binding file is absent, `unreadable`, live or expired; stale is derived (Glossary). Acquire and the cloud bind write a live file. A renew keeps a live file live and writes nothing for a lost one (§Lease); the one exception is the EAS open's provisional renew (§Session binding). Local release and the reap apply the let-go table below: release parks own `created` and `explicit` bindings, a reap parks other worktrees' `created` ones, and every other row removes the file. A failed device action writes back the file it removed, unchanged, unless another binding took the file; a failed Android release kill writes it back expired. An `unreadable` file refuses the verbs that read it, and its How line mends it. A device no binding names is never touched by a later run, except a session the dotenv names, which `dev:stop --eas` stops. A run stops a session it started and could not bind, or lost to a concurrent start, itself (§Session binding), unless it keeps it (§Entry points, Cloud release). Other such devices come from, for example, a leaked create (Risk 4), a start that died before it returned an id (§Session start), a rebind that replaced a session id (§Not built), or a failed delete, kill or stop whose file another binding took (Risk 15); the failure names the device.
 
 Let go, one rule per binding, first match. The file action runs under the lock, the device action after it. "Reap needs" is the inventory a reap must hold to act on the row; `dev:stop` and the cloud bind hold none.
 
@@ -119,13 +119,13 @@ Let go, one rule per binding, first match. The file action runs under the lock, 
 - **Instance check.** The pid is alive and, where `ps` exists, its arguments name `-avd <avd>` and `-ports <port>,<port+1>`. Never the binary name: the `emulator` launcher execs `qemu-system-<arch>`, so the pid stays and the name does not. A failed check means the instance already exited; nothing is signalled.
 - **Explicit Android.** Release does not ask `adb` about an `explicit` serial, because `adb` does not list a phone that is off.
 - **Session stop.** A `started` session stops under the binding's root, or under the caller's root when that root is deleted, because eas-cli reads the project and account from its directory. A failed stop is reported with the session id; the idle timeout or the session cap ends it.
-- **Parsing.** A foreign file with an unknown version, backend or origin is skipped. An own file that does not parse is `unreadable` (§Output and errors).
+- **Parsing.** A foreign file with an unknown version, backend or origin is skipped. An own file that does not parse, or that the command may not read, is `unreadable` (§Output and errors).
 - **Names.** A created simulator is named `agent-cli <first 8 chars of the digest>`. Names are never identity.
 
 ## Lease
 
 - 60 min, renewed every 5 min by a running Metro or build step. A renewal of a live lease writes a new `expiresAt`; an expired or missing one, or, for a read verb, a file that now names another device, is **lost**, and nothing is written.
-- A read verb renews with a 5 s lock wait. A lock timeout warns and goes on; a lost lease refuses `gone`.
+- A read verb renews with a 5 s lock wait. A renewal that cannot take the lock or write warns and goes on; a lost lease refuses `gone`.
 - Metro (for `dev`, the detached child and `start`) and the build steps of a plan run inside a renewal timer. Each tick renews every file of the worktree that exists, so a cloud binding made after Metro started and a parked simulator that `dev --detach` revived are both kept alive. Under `AGENT_CLI_NO_DEVICE=1` the timer renews cloud bindings only, so a session that `dev --eas` bound stays leased while Metro runs. A tick that cannot take the lock in 5 s is skipped. The timer warns once per change to lost, with the `dev` command of §Output and errors (`--eas` for a cloud file), and never throws.
 - The foreground `dev` exit and the detached child touch no local binding; the lease expires on its own.
 
@@ -133,9 +133,28 @@ Let go, one rule per binding, first match. The file action runs under the lock, 
 
 - The lock is a directory `.lock` in the registry whose marker names the holder's pid. It gets its name by the rename of a complete directory, so every CLI version on the machine can tell a dead holder from a live one. A `.lock` with no marker is free.
 - That rename is the only way to take the lock. A waiter polls every 100 ms, and removes a dead pid's lock. The removal does not have to work, because Windows refuses to delete a directory that another process deletes at that time. No nesting.
-- The locks of the local build store ([[0040-shared-local-development-builds]]) follow the same two rules, in the same module. `src/utils/__tests__/pidLock-test.ts` enforces them with real processes.
+- The locks of the local build store ([[0040-shared-local-development-builds]]) follow the same two rules. `src/utils/__tests__/pidLock-test.ts` enforces them with real processes.
 - Waits: acquire and release 30 s; read verbs and the timer 5 s. The refusal names the holder's pid, the lock's age and, where `ps` exists, its command.
 - Under the lock: record reads and writes, `simctl create` (20 s timeout; a timeout kills the child and refuses `create-timeout`), and the detached emulator spawn. Every other device call runs after the section.
+
+### Unwritable registry
+
+An agent sandbox can let a command read the Expo home and not write it. A command that needs the lock gets `DEVICE_REGISTRY_UNWRITABLE` at once. Its How line names the directory that the sandbox must let it write, which is the first missing one when the registry does not exist. `e2e/__tests__/unwritable-home-test.ts` enforces this table.
+
+| Command                                                            | In an Expo home that cannot be written                                                                               |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `dev` that must bind a device                                      | refuses: without a record, two worktrees can drive one device                                                        |
+| `dev --eas`                                                        | starts no session, because no command would find it to stop it; the dev server stays up                              |
+| `smoke`                                                            | fails the phase that takes the device or the session, with the same refusal                                          |
+| a read verb                                                        | drives the bound device, and warns that the lease was not extended                                                   |
+| `dev:stop` with no stale binding, `dev:stop --eas` with no session | takes no lock and writes nothing                                                                                     |
+| `dev:stop` with stale bindings of other worktrees                  | keeps their devices (`released: null`); each `reason` ends with the command that ends the device; exit 0             |
+| `dev:stop --eas`                                                   | stops the sessions, because they bill, and says that their records stay (`released: null`, `shutDown: true`); exit 0 |
+| `dev:stop --release` with a local device of this worktree          | keeps the device and reports the refusal in `deviceError`; exit 20, because the command did not do what it was told  |
+
+`dev:stop --release` of a device that is already released has nothing to write, so it exits 0. On macOS it makes no simulator report, and `simulators.error` says why.
+
+An own record that cannot be read is different, in each home: it can name a device or a session that still runs. `dev:stop` names the first one in `deviceError` and exits 20. The record can be good, so no message tells the user to remove it.
 
 ## Choice
 
@@ -163,7 +182,7 @@ The choice is a pure function of the own binding, the other worktrees' bindings 
 | Condition                                                                                         | `state`                     | Rung loop                                                                                                     |
 | ------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | no own file                                                                                       | `none`                      | next rung                                                                                                     |
-| own file does not parse                                                                           | `unreadable`                | refuse, exit 7                                                                                                |
+| own file does not parse, or cannot be read                                                        | `unreadable`                | refuse, exit 7                                                                                                |
 | the device tool cannot run or fails                                                               | `unknown`                   | with a platform flag: throw the tool error; without: next rung, throw the first tool error after the EAS rung |
 | the device check timed out                                                                        | `unknown`                   | refuse, exit 22                                                                                               |
 | cloud, lease live                                                                                 | `recorded`                  | the EAS rung decides                                                                                          |
@@ -219,29 +238,32 @@ A listed simulator gets a verdict when its name is a created name. A binding mat
 - `dev:stop` JSON always has `devices`: what `--release` let go of, or, on a plain stop, the kept bindings and the session of the dotenv (§Session cleanup) with `released: null`. `false` is a release that failed.
 - `dev:stop --json` always has `simulators`: `{ verdicts, unreadableFiles, error }` for a `--release` on macOS, else `null` (§Simulator report).
 - `status --json` has `binding`, one entry per readable file of the worktree (an unreadable file has none) (`platform`, `backend`, `id`, `name`, `origin`, `state`, `expiresAt`), cloud bindings unprobed.
-- A `DEVICE_UNAVAILABLE`, `DEVICE_REGISTRY_LOCKED` or `NO_BOUND_DEVICE` error from the detached child reaches the agent unchanged: code, exit, data and How line.
+- A `DEVICE_UNAVAILABLE`, `DEVICE_REGISTRY_LOCKED`, `DEVICE_REGISTRY_UNWRITABLE` or `NO_BOUND_DEVICE` error from the detached child reaches the agent unchanged: code, exit, data and How line.
 - The `dev` command of a How line is `<cli> dev --<platform> --detach --wait-ready`, with `--eas` for a cloud binding.
 - The agent guide has a `## Devices` heading: run `dev` before a device verb, and never boot, shut down or delete an `agent-cli …` simulator yourself.
 
-| Code                     | Reason                    | Exit | How                                                                                                             |
-| ------------------------ | ------------------------- | ---- | --------------------------------------------------------------------------------------------------------------- |
-| `NO_BOUND_DEVICE`        | `none`, `gone`, `not-up`  | 20   | the `dev` command; a queued EAS session: retry in a minute                                                      |
-| `NO_BOUND_DEVICE`        | `unknown` (timeout)       | 22   | run the command again                                                                                           |
-| `NO_BOUND_DEVICE`        | `unreadable`              | 7    | `rm -f '<path>'`, then the `dev` command                                                                        |
-| `DEVICE_UNAVAILABLE`     | `unreadable`              | 7    | `rm -f '<path>'`, then the same command                                                                         |
-| `DEVICE_UNAVAILABLE`     | `no-ios-runtime`          | 7    | `xcodebuild -downloadPlatform iOS`                                                                              |
-| `DEVICE_UNAVAILABLE`     | `no-avd`                  | 7    | create one in Android Studio's Device Manager                                                                   |
-| `DEVICE_UNAVAILABLE`     | `no-free-port`            | 20   | `<cli> dev:stop --release` in one of the listed worktrees                                                       |
-| `DEVICE_UNAVAILABLE`     | `explicit-bound`          | 20   | the caller's `dev` without `--device`                                                                           |
-| `DEVICE_UNAVAILABLE`     | `explicit-not-found`      | 1    | the same command with `--device <first match>`; none: `xcrun simctl list devices available` or `adb devices -l` |
-| `DEVICE_UNAVAILABLE`     | `explicit-not-ready`      | 7    | allow USB debugging or reconnect, then the same command                                                         |
-| `DEVICE_UNAVAILABLE`     | `own-explicit-over-owned` | 1    | `<cli> dev:stop --release`                                                                                      |
-| `DEVICE_UNAVAILABLE`     | `create-timeout`          | 22   | run the command again                                                                                           |
-| `DEVICE_UNAVAILABLE`     | `binding-changed` (iOS)   | 22   | run the command again                                                                                           |
-| `DEVICE_UNAVAILABLE`     | `spawn-failed`            | 22   | run the command again                                                                                           |
-| `DEVICE_UNAVAILABLE`     | `boot-failed`             | 20   | run the command again                                                                                           |
-| `DEVICE_UNAVAILABLE`     | `stale-session-app`       | 20   | `<cli> dev:stop --eas && <the caller's own dev command>`                                                        |
-| `DEVICE_REGISTRY_LOCKED` | `locked`                  | 22   | run the command again, or `kill <pid>` when it repeats                                                          |
+| Code                         | Reason                    | Exit | How                                                                                                             |
+| ---------------------------- | ------------------------- | ---- | --------------------------------------------------------------------------------------------------------------- |
+| `NO_BOUND_DEVICE`            | `none`, `gone`, `not-up`  | 20   | the `dev` command; a queued EAS session: retry in a minute                                                      |
+| `NO_BOUND_DEVICE`            | `unknown` (timeout)       | 22   | run the command again                                                                                           |
+| `NO_BOUND_DEVICE`            | `unreadable`              | 7    | `rm -f '<path>'`, then the `dev` command; a file that cannot be read: let the command read its directory        |
+| `DEVICE_UNAVAILABLE`         | `unreadable`              | 7    | `rm -f '<path>'`, then the same command; a file that cannot be read: let the command read its directory         |
+| `DEVICE_UNAVAILABLE`         | `no-ios-runtime`          | 7    | `xcodebuild -downloadPlatform iOS`                                                                              |
+| `DEVICE_UNAVAILABLE`         | `no-avd`                  | 7    | create one in Android Studio's Device Manager                                                                   |
+| `DEVICE_UNAVAILABLE`         | `no-free-port`            | 20   | `<cli> dev:stop --release` in one of the listed worktrees                                                       |
+| `DEVICE_UNAVAILABLE`         | `explicit-bound`          | 20   | the caller's `dev` without `--device`                                                                           |
+| `DEVICE_UNAVAILABLE`         | `explicit-not-found`      | 1    | the same command with `--device <first match>`; none: `xcrun simctl list devices available` or `adb devices -l` |
+| `DEVICE_UNAVAILABLE`         | `explicit-not-ready`      | 7    | allow USB debugging or reconnect, then the same command                                                         |
+| `DEVICE_UNAVAILABLE`         | `own-explicit-over-owned` | 1    | `<cli> dev:stop --release`                                                                                      |
+| `DEVICE_UNAVAILABLE`         | `create-timeout`          | 22   | run the command again                                                                                           |
+| `DEVICE_UNAVAILABLE`         | `binding-changed` (iOS)   | 22   | run the command again                                                                                           |
+| `DEVICE_UNAVAILABLE`         | `spawn-failed`            | 22   | run the command again                                                                                           |
+| `DEVICE_UNAVAILABLE`         | `boot-failed`             | 20   | run the command again                                                                                           |
+| `DEVICE_UNAVAILABLE`         | `stale-session-app`       | 20   | `<cli> dev:stop --eas && <the caller's own dev command>`                                                        |
+| `DEVICE_REGISTRY_LOCKED`     | `locked`                  | 22   | run the command again, or `kill <pid>` when it repeats                                                          |
+| `DEVICE_REGISTRY_UNWRITABLE` | `unwritable`              | 7    | let the command write to the directory, then run it again                                                       |
+
+Before `rm -f` of an EAS binding file, the How of each other command names `<cli> dev:stop --eas`, because no command finds the session of a removed file.
 
 ## How `dev` uses it
 
@@ -281,7 +303,7 @@ A listed simulator gets a verdict when its name is a created name. A binding mat
 
 ## Lifecycle output
 
-- With no live binding on the platform, `status`'s next action is the `dev` command, plus the plan's own flags such as `--eas`. An unreadable binding prefixes `rm -f '<path>' &&`. Beside a live own dev-server lock, a local request prefixes `dev:stop &&`; when that server runs an EAS session of the other platform, `dev:stop --eas &&`, and the `why` says the session ends.
+- With no live binding on the platform, `status`'s next action is the `dev` command, plus the plan's own flags such as `--eas`. A binding file that does not parse prefixes `rm -f '<path>' &&`; for one that cannot be read, the `why` says to let the CLI read it. Beside a live own dev-server lock, a local request prefixes `dev:stop &&`; when that server runs an EAS session of the other platform, `dev:stop --eas &&`, and the `why` says the session ends.
 - While this project's server runs with an app connected, and where `dev` binds no device (`AGENT_CLI_NO_DEVICE=1`, iOS off macOS, Android with no `adb`), `status` keeps the plan's next action.
 - `status` chooses the platform from an explicit flag, then the EAS platform of this worktree's running server, then the last `dev` request, then a sole bound platform, then the project default. An explicit flag for another platform discards the saved request. The recovery port is the port `status` was pointed at, else the own lock's, else the last request's, unless another project serves it. The last request (`.expo/agent-cli-last-dev.json`: platform, port, device, build backend, app target) is written before a real `dev` startup, never by a dry run. It is a preference, not evidence of a live process.
 
@@ -319,7 +341,7 @@ An EAS session belongs to the worktree that started it. The registry records whi
 
 ### Session cleanup
 
-- `dev:stop --eas` stops the probe's session (active or queued, bound or dotenv) and every other cloud binding of this worktree, expired ones included. It needs no `--release`. A stop that worked while the lock was not taken leaves the binding with `released: null` and says the record remains. `deviceError` names a failed stop, a lock error or an unreadable cloud file. When the probe is `unknown`, it also stops the session that the dotenv names, because no answer does not prove that this session ended. A probe that is `unknown` or `unavailable` reports its reason in `session.reason`, not `deviceError`, so the stop exits 0 when every known session stopped.
+- `dev:stop --eas` stops the probe's session (active or queued, bound or dotenv) and every other cloud binding of this worktree, expired ones included. It needs no `--release`. A stop that worked while the lock was busy leaves the binding with `released: null` and says the record remains; for a registry that cannot be written, see §Unwritable registry. `deviceError` names a failed stop, a lock error or an unreadable cloud file. When the probe is `unknown`, it also stops the session that the dotenv names, because no answer does not prove that this session ended. A probe that is `unknown` or `unavailable` reports its reason in `session.reason`, not `deviceError`, so the stop exits 0 when every known session stopped.
 - A plain `dev:stop` keeps cloud bindings and reports each as recorded, not checked ([[0021-honest-reports]]), with `dev:stop --eas` next. A session that only the dotenv names is reported in the same way, and first, until the dotenv is older than the session cap: a start that EAS did not name (§Session start) leaves only that record. Its `platform` is null.
 - A reap that stops a deleted worktree's `started` session (§Records) says why: "Stopped EAS Simulator session <id>: its worktree <path> no longer exists, so no other command can stop it."
 - `status` names the `started` sessions of deleted worktrees inside the session cap from their files, with no `eas` call and no lock: a `billing` line says they are recorded, not checked, and may still bill, and `--json` has `orphanSessions`. The command is `dev:stop`, whose reap stops them. Beside a running dev server of this worktree, and under `AGENT_CLI_NO_DEVICE=1` (where `dev:stop` runs no reap), it is `eas simulator:stop --id <id>`; that leaves the record until a `dev --eas` run (its cloud bind reaps under the flag), or a `dev` or `dev:stop` without the flag.

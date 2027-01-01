@@ -12,8 +12,6 @@ import type { DeviceTools } from './types';
 
 export interface CloudRelease {
   id: string;
-  /** This worktree's binding of the session, null for a session with no binding. */
-  binding: CloudBinding | null;
   ok: boolean;
   reason: string | null;
 }
@@ -28,9 +26,10 @@ export async function releaseCloudSessionsAsync(
   ids: string[],
   reason: string,
   tools: DeviceTools = defaultTools()
-): Promise<{ releases: CloudRelease[]; lockError: string | null }> {
+): Promise<{ releases: CloudRelease[]; lockError: Error | null }> {
+  if (ids.length === 0) return { releases: [], lockError: null };
   const removed = new Map<string, { file: string; binding: CloudBinding }>();
-  let lockError: string | null = null;
+  let lockError: Error | null = null;
   try {
     await withRegistryLockAsync(
       async () => {
@@ -45,15 +44,14 @@ export async function releaseCloudSessionsAsync(
     );
   } catch (error) {
     // The sessions still bill: stop them, and keep their bindings for the next stop.
-    lockError = error instanceof Error ? error.message : String(error);
+    lockError = error instanceof Error ? error : new Error(String(error));
   } finally {
     clearInspectCache();
   }
   const releases: CloudRelease[] = [];
   for (const id of ids) {
-    const entry = removed.get(id);
-    const result = await stopReleasedAsync(projectRoot, id, reason, tools, entry);
-    releases.push({ id, binding: entry?.binding ?? null, ...result });
+    const result = await stopReleasedAsync(projectRoot, id, reason, tools, removed.get(id));
+    releases.push({ id, ...result });
   }
   return { releases, lockError };
 }
@@ -102,7 +100,8 @@ export async function releaseStartedSessionAsync(
         const binding = bindings.find(({ device }) => device.id === id);
         if (binding?.device.origin === 'dotenv')
           return { kept: 'another run in this worktree recorded it' };
-        if (unreadable[0]) return { kept: `the binding at ${unreadable[0].path} cannot be read` };
+        if (unreadable[0])
+          return { kept: `the binding at ${unreadable[0].fault.file} cannot be read` };
         if (!binding) return {};
         const file = bindingPathFor(projectRoot, binding.device.platform, 'cloud');
         removeBindingFile(file);

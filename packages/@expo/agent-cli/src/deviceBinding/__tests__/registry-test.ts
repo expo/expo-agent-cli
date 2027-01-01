@@ -125,7 +125,7 @@ describe(readBindingFile, () => {
     fs.mkdirSync(registryDirectory(), { recursive: true });
 
     fs.writeFileSync(file(), 'nope');
-    expect(readBindingFile(file())).toEqual({ kind: 'unreadable' });
+    expect(readBindingFile(file())).toMatchObject({ kind: 'unreadable' });
   });
 
   it.each([
@@ -145,6 +145,6 @@ describe(readBindingFile, () => {
     fs.mkdirSync(registryDirectory(), { recursive: true });
     fs.writeFileSync(file(), JSON.stringify(record));
 
-    expect(readBindingFile(file())).toEqual({ kind: 'unreadable' });
+    expect(readBindingFile(file())).toMatchObject({ kind: 'unreadable' });
   });
 });

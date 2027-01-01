@@ -4,15 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import {
-  defaultTools,
-  devicesDisabled,
-  deviceIdOf,
-  localBackendOf,
-  WRITE_LOCK_WAIT_MS,
-} from '../deviceBinding';
+import { devicesDisabled, deviceIdOf, localBackendOf } from '../deviceBinding';
 import { isStale } from '../deviceBinding/lease';
-import { bindingPathFor, readBindingFile, withRegistryLockAsync } from '../deviceBinding/registry';
+import { bindingPathFor, readBindingFile } from '../deviceBinding/registry';
 import type { Binding, DevicePlatform } from '../deviceBinding/types';
 import { readDevServerLockAsync } from '../devLock';
 import { runAdbAsync } from '../device/adb';
@@ -167,16 +161,11 @@ async function rememberObservation(
   timestamp: number
 ) {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await withRegistryLockAsync(
-    async () => {
-      if (!bindingIsCurrent(bindingFile, binding)) return;
-      // A long-running check can finish after a later check. Keep the newer observation.
-      if ((await readObservation(file, identity)) < timestamp) {
-        await writeFileAtomicAsync(file, `${identity}\n${timestamp}\n`);
-      }
-    },
-    { waitMs: WRITE_LOCK_WAIT_MS, tools: defaultTools() }
-  );
+  if (!bindingIsCurrent(bindingFile, binding)) return;
+  // A long-running check can finish after a later check. Keep the newer observation.
+  if ((await readObservation(file, identity)) < timestamp) {
+    await writeFileAtomicAsync(file, `${identity}\n${timestamp}\n`);
+  }
 }
 
 export function formatNativeCrashCheck(check: NativeCrashCheck): string {

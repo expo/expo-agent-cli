@@ -199,14 +199,19 @@ it('releases only the requested internal platform once its own server is absent'
 });
 
 it('release reports an unreadable binding file instead of succeeding', async () => {
+  const file = '/expo-home/agent-cli/bindings/x.json';
+  const fault = { file, why: `${file} does not parse.`, remove: `rm -f '${file}'` };
   vi.mocked(unreadableBindingFiles).mockReturnValueOnce([
-    { platform: 'ios', backend: 'local-ios', file: '/expo-home/agent-cli/bindings/x.json' },
+    { platform: 'ios', backend: 'local-ios', file, fault },
   ]);
+  // Only `deviceError` can name the file. `devices` names a device that was not released.
+  vi.mocked(keptDevices).mockReturnValue([android]);
+  releaseOn('android', { released: false, reason: 'the kill failed' });
 
   const { code, report } = await stopAsync(['--release']);
 
   expect(code).toBe(20);
-  expect(report.deviceError).toContain('/expo-home/agent-cli/bindings/x.json does not parse');
+  expect(report.deviceError).toContain(fault.why);
 });
 
 it('release keeps an earlier platform released when a later one throws', async () => {

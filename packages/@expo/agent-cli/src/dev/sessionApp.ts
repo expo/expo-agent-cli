@@ -97,7 +97,7 @@ export async function readPlanSessionNeedAsync(
   if (!platform) return 'none';
   const { bindings, unreadable } = readCloudBindings(projectRoot);
   const broken = unreadable.find((file) => file.platform === platform);
-  if (broken) throw new Error(`the EAS binding at ${broken.path} cannot be read`);
+  if (broken) throw new Error(`the EAS binding at ${broken.fault.file} cannot be read`);
   const probe = await probeCloudSessionAsync({
     projectRoot,
     platform,

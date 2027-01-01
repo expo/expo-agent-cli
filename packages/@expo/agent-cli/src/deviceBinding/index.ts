@@ -31,9 +31,8 @@ export {
   inspectBindingCachedAsync,
   useBoundDeviceAsync,
 } from './inspect';
-export { releaseWorktreeDevicesAsync, WRITE_LOCK_WAIT_MS } from './release';
+export { releaseWorktreeDevicesAsync } from './release';
 export { findBoundDeviceAsync, type BoundDeviceSearch } from './rungs';
-export { defaultTools } from './tools';
 export { deviceIdOf, deviceNameOf, localBackendOf } from './types';
 export type * from './types';
 
@@ -205,7 +204,7 @@ async function bindIosAsync(projectRoot: string, { tools, explicit }: SectionOpt
       async (actions) => {
         const read = readBindingFile(file);
         if (read.kind === 'unreadable') {
-          throw deviceUnavailableError('unreadable', { platform: 'ios', path: file });
+          throw deviceUnavailableError('unreadable', { platform: 'ios', fault: read.fault });
         }
         if (bindingIdentity(read) !== bindingIdentity(before)) return null;
         if (explicit === undefined) return bindIosSectionAsync(projectRoot, { inventory, tools });

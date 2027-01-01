@@ -149,7 +149,7 @@ function inspectionReason(inspection: Inspection, platform: NavigatePlatform): s
     case 'none':
       return `no ${noun} is bound to this worktree`;
     case 'unreadable':
-      return `the binding file ${inspection.path} does not parse`;
+      return `the binding file ${inspection.path} cannot be read`;
     case 'unknown':
       return inspection.cause === 'timeout'
         ? `the ${noun} check timed out`

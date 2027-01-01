@@ -4,8 +4,10 @@
 
 import { killEmulatorIfOurs } from './android';
 import { clearInspectCache } from './inspect';
+import { isExpired } from './lease';
 import { killStep, withHow } from './manualStep';
 import { listSimulatorAsync, shutdownSimulatorAsync } from './ios';
+import { deviceReport } from './records';
 import {
   bindingPathFor,
   readBindingFile,
@@ -68,30 +70,32 @@ async function releaseIosAsync(
   if (expected && !sameBinding(before.binding, expected)) return null;
   const { udid, name, origin } = before.binding.device;
   const listing = await listSimulatorAsync(tools, udid);
+  const missing = listing.kind === 'missing';
+  const isOff = listing.kind === 'listed' && listing.state === 'Shutdown';
+  const shutdown = origin === 'created' && !missing && !isOff;
+  if (!missing && !shutdown && isExpired(before.binding, tools.now()))
+    return alreadyReleased(before.binding);
 
   const letGo = await withRegistryLockAsync(
     async () => {
       const read = readBindingFile(file);
       if (read.kind !== 'binding' || !sameBinding(read.binding, before.binding)) {
-        return null;
+        return false;
       }
-      if (listing.kind === 'missing') {
+      if (missing) {
         removeBindingFile(file);
-        return { shutdown: false };
+      } else {
+        expireLease(file, read.binding, tools);
       }
-      expireLease(file, read.binding, tools);
-      return {
-        shutdown:
-          origin === 'created' && !(listing.kind === 'listed' && listing.state === 'Shutdown'),
-      };
+      return true;
     },
     { waitMs: WRITE_LOCK_WAIT_MS, tools }
   );
   clearInspectCache();
-  if (letGo == null) {
+  if (!letGo) {
     return null;
   }
-  const stopped = letGo.shutdown ? await shutdownSimulatorAsync(tools, udid) : null;
+  const stopped = shutdown ? await shutdownSimulatorAsync(tools, udid) : null;
   return {
     backend: 'local-ios',
     platform: 'ios',
@@ -116,6 +120,8 @@ async function releaseAndroidAsync(
   }
   if (expected && !sameBinding(before.binding, expected)) return null;
   const { serial, origin } = before.binding.device;
+  if (origin.kind === 'explicit' && isExpired(before.binding, tools.now()))
+    return alreadyReleased(before.binding);
   const letGo = await withRegistryLockAsync(
     async () => {
       const read = readBindingFile(file);
@@ -173,6 +179,11 @@ export async function restoreBindingIfGoneAsync(
     },
     { waitMs: WRITE_LOCK_WAIT_MS, tools }
   );
+}
+
+/** Nothing is left to write, so this needs no lock and works in a registry that cannot be written. */
+function alreadyReleased(binding: Binding): ReleasedDevice {
+  return { ...deviceReport(binding), released: true };
 }
 
 function expireLease(file: string, binding: Binding, tools: DeviceTools): void {

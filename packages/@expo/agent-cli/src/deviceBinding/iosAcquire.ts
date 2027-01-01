@@ -29,7 +29,7 @@ export async function bindIosSectionAsync(
   const file = bindingPathFor(projectRoot, 'ios', 'local-ios');
   const read = readBindingFile(file);
   if (read.kind === 'unreadable') {
-    throw deviceUnavailableError('unreadable', { platform: 'ios', path: file });
+    throw deviceUnavailableError('unreadable', { platform: 'ios', fault: read.fault });
   }
   const own = read.kind === 'binding' ? read.binding : null;
   const choice = chooseIosDevice({ own, inventory, digest: digestForRoot(projectRoot) });

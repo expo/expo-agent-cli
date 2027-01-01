@@ -90,7 +90,7 @@ export async function bindAndroidSectionAsync(
   const file = bindingPathFor(projectRoot, 'android', 'local-android');
   const read = readBindingFile(file);
   if (read.kind === 'unreadable') {
-    throw deviceUnavailableError('unreadable', { platform: 'android', path: file });
+    throw deviceUnavailableError('unreadable', { platform: 'android', fault: read.fault });
   }
   const own = read.kind === 'binding' ? read.binding : null;
   const ownDevice = own?.device.backend === 'local-android' ? own.device : null;

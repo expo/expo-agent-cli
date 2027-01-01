@@ -1,8 +1,10 @@
 // @ref llp/0035-one-device-per-worktree.rfc.md §Reap
 import fs from 'fs';
 
+import { firstLine } from '../utils/text';
 import type { IosInventory } from './choose';
-import { runCleanupAsync, type Cleanup, type CleanupReport } from './cleanup';
+import { reportKept, runCleanupAsync, type Cleanup, type CleanupReport } from './cleanup';
+import { isRegistryUnwritable } from './errors';
 import { clearInspectCache } from './inspect';
 import { isExpired } from './lease';
 import { ownBindingFiles } from './records';
@@ -57,6 +59,35 @@ export function deletedWorktreeSessions(projectRoot: string, now: Date): CloudBi
   );
 }
 
+/**
+ * The stale bindings of other worktrees, each with what the reap does to it. Reads files only, and
+ * throws when it cannot list them.
+ */
+function staleBindings(
+  projectRoot: string,
+  tools: DeviceTools,
+  inventory?: IosInventory
+): { file: string; cleanup: Cleanup }[] {
+  const own = new Set(ownBindingFiles(projectRoot).map(({ file }) => file));
+  const strict = { strict: true };
+  const files = [
+    ...listBindingFiles('ios', 'local-ios', strict),
+    ...listBindingFiles('android', 'local-android', strict),
+    ...listBindingFiles('ios', 'cloud', strict),
+    ...listBindingFiles('android', 'cloud', strict),
+  ];
+  return files.flatMap((file) => {
+    if (own.has(file)) return [];
+    const read = readBindingFile(file);
+    if (read.kind !== 'binding') return [];
+    const binding = read.binding;
+    const deleted = rootDeleted(binding.projectRoot);
+    if (!deleted && !isExpired(binding, tools.now())) return [];
+    const cleanup = chooseCleanup(binding, deleted, projectRoot, tools, inventory);
+    return cleanup ? [{ file, cleanup }] : [];
+  });
+}
+
 /** Called under the registry lock, after the caller's write. No device subprocesses here. */
 export function reapSection(
   projectRoot: string,
@@ -64,24 +95,9 @@ export function reapSection(
   inventory?: IosInventory,
   actions: Cleanup[] = []
 ): Cleanup[] {
-  const own = new Set(ownBindingFiles(projectRoot).map(({ file }) => file));
-  const files = [
-    ...listBindingFiles('ios', 'local-ios'),
-    ...listBindingFiles('android', 'local-android'),
-    ...listBindingFiles('ios', 'cloud'),
-    ...listBindingFiles('android', 'cloud'),
-  ];
-  for (const file of files) {
-    if (own.has(file)) continue;
-    const read = readBindingFile(file);
-    if (read.kind !== 'binding') continue;
-    const binding = read.binding;
-    const deleted = rootDeleted(binding.projectRoot);
-    if (!deleted && !isExpired(binding, tools.now())) continue;
-    const cleanup = chooseCleanup(binding, deleted, projectRoot, tools, inventory);
-    if (!cleanup) continue;
+  for (const { file, cleanup } of staleBindings(projectRoot, tools, inventory)) {
     if (cleanup.action === 'shutdown') {
-      writeBindingFile(file, { ...binding, expiresAt: tools.now().toISOString() });
+      writeBindingFile(file, { ...cleanup.binding, expiresAt: tools.now().toISOString() });
       actions.push(cleanup);
     } else {
       removeBindingFile(file);
@@ -137,12 +153,14 @@ function chooseCleanup(
   return null;
 }
 
+/** Takes no lock when no binding is stale. A registry that cannot be written keeps the devices. */
 export async function reapDevicesAsync(
   projectRoot: string,
   { tools = defaultTools() }: { tools?: DeviceTools } = {}
-) {
+): Promise<{ reports: CleanupReport[]; error: string | null }> {
+  const stale = staleBindings(projectRoot, tools);
+  if (stale.length === 0) return { reports: [], error: null };
   const actions: Cleanup[] = [];
-  let reports: CleanupReport[] = [];
   let error: string | null = null;
   try {
     await withRegistryLockAsync(async () => reapSection(projectRoot, tools, undefined, actions), {
@@ -150,13 +168,15 @@ export async function reapDevicesAsync(
       waitMs: WRITE_LOCK_WAIT_MS,
     });
   } catch (cause) {
+    if (isRegistryUnwritable(cause)) {
+      const kept = stale.map(({ cleanup }) => cleanup);
+      return { reports: reportKept(kept, firstLine(cause.message)), error: null };
+    }
     error = cause instanceof Error ? cause.message : String(cause);
-  } finally {
-    clearInspectCache();
-    // A later file failure must not abandon an earlier queued emulator kill.
-    reports = await runCleanupAsync(actions, tools);
   }
-  return { reports, error };
+  clearInspectCache();
+  // A later file failure must not abandon an earlier queued emulator kill.
+  return { reports: await runCleanupAsync(actions, tools), error };
 }
 
 /** Reap even a refused choice, then run every queued action outside the lock. */

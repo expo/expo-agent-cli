@@ -382,6 +382,10 @@ async function openAppOnEasForRunAsync(
     return report;
   }
   const { state, how } = notOpenedText({ on: 'eas', platform }, failedOpenOf(report));
-  Log.warn(report.refusal?.message ?? `${state} The dev server is up. How: ${how}`);
+  Log.warn(
+    report.refusal
+      ? `The app was not opened on an EAS Simulator session.\n${report.refusal.message}`
+      : `${state} The dev server is up. How: ${how}`
+  );
   return report;
 }

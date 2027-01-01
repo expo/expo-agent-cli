@@ -10,16 +10,9 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
-import {
-  executeAgentCliAsync,
-  setupFixtureAsync,
-  holdLockForAsync,
-  stubExpoEnv,
-  waitForAsync,
-} from '../utils';
+import { executeAgentCliAsync, setupFixtureAsync, holdLockForAsync, stubExpoEnv } from '../utils';
 import { detachedLogPath } from '../../src/dev/logFile';
 import { runtimeEvalHelp } from '../../src/runtime';
 import { appRuntime, expoGoRuntimeTarget, runtimeTarget } from '../runtimeTargetFixtures';
@@ -256,20 +249,7 @@ describe.concurrent('@expo/agent-cli runtime:errors', () => {
         'epoch',
       ]);
       attached = true;
-      // Another worktree holds the device registry lock through the debugger's recovery reply.
-      const registryLock = path.join(path.dirname(bindingFile), '.lock');
-      await fs.mkdir(registryLock);
-      await fs.writeFile(path.join(registryLock, `pid-${process.pid}-abcdef`), '');
-      const recovering = runErrors();
-      try {
-        // The first "bundle:ran" is for the preflight, and the second is for the window.
-        const windowRead = () => loaded.answers().filter((a) => a === 'bundle:ran').length > 1;
-        expect(await waitForAsync(windowRead, 10_000)).toBe(true);
-        await delay(1_000);
-      } finally {
-        await fs.rm(registryLock, { recursive: true });
-      }
-      const recovered = await recovering;
+      const recovered = await runErrors();
       expect(recovered.exitCode, recovered.all).toBe(0);
       expect(JSON.parse(recovered.stdout)).toMatchObject({
         runtimeReadable: true,
