@@ -63,7 +63,7 @@ A wrapper's own failures use the table above. A forwarded `7` is the child's own
 
 The exception to forwarding is `doctor`, which adds a verdict of its own ([[0016-v1-scope]] §Doctor's exit code).
 
-A bare `install` in an Expo app with a declared package that does not resolve runs the package manager's plain install. It runs in the workspace root or the project, as `@expo/package-manager` resolves it, never in an unrelated parent folder. It is not frozen, because `npm ci` deletes the workspace root's `node_modules`, which every member shares. The other states:
+A bare `install` in an Expo app with a declared package that does not resolve runs the package manager's plain install, with the flags after `--`. It runs in the workspace root or the project, as `@expo/package-manager` resolves it, never in an unrelated parent folder. It is not frozen, because `npm ci` deletes the workspace root's `node_modules`, which every member shares. The other states:
 
 | State                                               | Stop                                                  |
 | --------------------------------------------------- | ----------------------------------------------------- |

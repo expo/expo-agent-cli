@@ -16,19 +16,22 @@ import type { InstallReport } from './types';
  * Output follows `expo install`'s: inherited for a person, captured and sent to stderr under
  * `--json`, whose stdout holds one object.
  *
+ * @param flags the arguments for the package manager. A clone cannot apply them, so they stop it.
  * @returns the bootstrap method and its exit code.
  * @throws {CommandError} `PACKAGE_MANAGER_NOT_FOUND` when the manager could not be started, and
  * `DEPENDENCIES_NOT_INSTALLED` when it exited 0 and a declared package still does not resolve.
  */
 export async function runBareInstallAsync(
   projectRoot: string,
-  json: boolean
+  json: boolean,
+  flags: string[]
 ): Promise<Pick<InstallReport, 'method' | 'exitCode'>> {
   const cwd = resolveWorkspaceRoot(projectRoot) ?? projectRoot;
   // Its own log goes to stdout, so it is replaced by the line below.
   const manager = createForProject(projectRoot, { cwd, silent: json, log: () => {} });
   if (
     manager.bin === 'npm' &&
+    !flags.length &&
     cwd === projectRoot &&
     (await tryCloneWorktreeDependenciesAsync(cwd))
   ) {
@@ -36,12 +39,12 @@ export async function runBareInstallAsync(
     return { exitCode: 0, method: 'worktree-clone' };
   }
 
-  const command = `${manager.bin} install`;
+  const command = [manager.bin, 'install', ...flags].join(' ');
   (json ? Log.error : Log.log)(`Installing the dependencies with ${command} in ${cwd}`);
 
   let exitCode: number;
   try {
-    printCaptured(json, await manager.installAsync());
+    printCaptured(json, await manager.installAsync(flags));
     exitCode = 0;
   } catch (error) {
     const failure = asSpawnFailure(error);

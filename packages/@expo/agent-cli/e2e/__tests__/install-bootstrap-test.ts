@@ -186,6 +186,13 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
         expect(fs.existsSync(path.join(noBins, 'node_modules', '.bin', 'expo'))).toBe(false);
         fs.writeFileSync(config, '');
 
+        fs.rmSync(path.join(noBins, 'node_modules'), { recursive: true });
+        const withFlag = await executeAgentCliAsync(noBins, [...args, '--', '--no-bin-links'], {
+          env,
+        });
+        expect(JSON.parse(withFlag.stdout)).toMatchObject({ method: 'package-manager' });
+        expect(fs.existsSync(path.join(noBins, 'node_modules', '.bin', 'expo'))).toBe(false);
+
         await execAsync('npm', ['shrinkwrap'], {
           cwd: shrinkwrap,
           env: { ...process.env, ...env },
@@ -347,7 +354,17 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
     expect(error.message).toContain('"npm install" exited 0');
   });
 
-  it.each([[['expo-sqlite']], [['--check']], [['--fix']], [['--', '--verbose']]])(
+  it(`should give the flags after -- to the package manager`, async () => {
+    const { projectRoot, env, calls } = await setupUninstalledProjectAsync();
+
+    await executeAgentCliAsync(projectRoot, ['install', '--json', '--', '--json', '--verbose'], {
+      env,
+    });
+
+    expect(calls().map(({ args }) => args)).toEqual([['install', '--json', '--verbose']]);
+  });
+
+  it.each([[['expo-sqlite']], [['--check']], [['--fix']], [['--npm', '--', '--verbose']]])(
     `should refuse %j, which needs expo install, and name the bare install`,
     async (args) => {
       const { projectRoot, env, calls } = await setupUninstalledProjectAsync();

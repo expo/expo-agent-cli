@@ -40,7 +40,8 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   // form runs: it installs the lockfile, which is the one answer to this state, and every other
   // form is `expo install`, which cannot read the SDK on a fresh clone.
   const missing = missingDependenciesSync(projectRoot);
-  if (missing.length && plan.expoArgs.length > 0) {
+  const [first = '--', ...managerFlags] = plan.expoArgs;
+  if (missing.length && first !== '--') {
     throw dependenciesNotInstalledError(missing, 'nothing was installed or checked');
   }
   // `--check` installs a named version of `expo`, and what a person accepts in its prompt.
@@ -51,7 +52,7 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   const before = installs && !missing.length ? readNpmStateSync(projectRoot, plan.expoArgs) : null;
   const { exitCode, method, checkPayload, checkOutput } = missing.length
     ? {
-        ...(await runBareInstallAsync(projectRoot, plan.json)),
+        ...(await runBareInstallAsync(projectRoot, plan.json, managerFlags)),
         checkPayload: null,
         checkOutput: null,
       }
