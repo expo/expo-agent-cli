@@ -12,7 +12,7 @@ import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { matchProjectRoot, readReportedProjectRootAsync } from '../runtime/projectRootHeader';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
-import { startPortArgs } from './deps/startArgs';
+import { START_DEV_SERVER_ARGV, startPortArgs } from './deps/startArgs';
 import { smokeExitCode } from './phases';
 import type { WebSmokeOptions } from './resolveOptions';
 import { devCommand } from './suggest';
@@ -68,7 +68,7 @@ async function findServerAsync(projectRoot: string, options: WebSmokeOptions): P
     try {
       const run = await devDetachAsync(
         projectRoot,
-        resolveDevOptions(['--web', '--detach', '--wait-ready', ...portArgs]),
+        resolveDevOptions(['--web', ...START_DEV_SERVER_ARGV, ...portArgs]),
         { print: false, reuseRunning: true, preserveEasRequest: true }
       );
       started = run.run === 'started';

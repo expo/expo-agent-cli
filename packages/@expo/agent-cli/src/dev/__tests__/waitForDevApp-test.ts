@@ -82,4 +82,29 @@ describe(assertAppBundleAsync, () => {
       expect(statuses).toEqual([500, 200]);
     }
   );
+
+  it('says that the page does not render when the server fails to render it', async () => {
+    vi.useFakeTimers();
+    const overlay = JSON.stringify({ logs: [{ message: { content: 'window is not defined' } }] });
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(`<script id="_expo-static-error">${overlay}</script>`, { status: 500 })
+    );
+
+    const checked = assertAppBundleAsync(
+      '/project',
+      lockInfo(),
+      { on: 'local', platform: 'web', byRun: true },
+      { timeoutMs: 120_000, rerun: 'dev' }
+    ).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await checked).toMatchObject({
+      code: 'DEV_BUNDLE_FAILED',
+      message: expect.stringMatching(
+        /the page \/ of this project does not render[\s\S]*window is not/
+      ),
+    });
+  });
 });

@@ -315,10 +315,8 @@ async function reuseRunningAsync(
     boundPlatform: device?.platform ?? null,
     open: options.open,
   };
-  const spentMs =
-    context.onRunning === 'reuse'
-      ? 0
-      : await checkBundleAsync(context, lock, childOpens, !reopens || followsSession);
+  if (context.onRunning !== 'reuse')
+    await checkBundleAsync(context, lock, childOpens, !reopens || followsSession);
   // @ref llp/0035-one-device-per-worktree.rfc.md §Preserved sessions
   // A reopen beside a child still starting its session would start a second one, or exit 1 on a
   // queued one.
@@ -332,7 +330,7 @@ async function reuseRunningAsync(
   if (session.kind === 'reopened') {
     recordLastDevRequest(projectRoot, options, { easOpened: easOpenPlatform(options) != null });
   }
-  const app = await appWaitAsync(context, lock, run, spentMs, {
+  const app = await appWaitAsync(context, lock, run, {
     ...(context.onRunning === 'follow-build'
       ? childOpens
       : { kind: 'reused', easPlatform: easOpenPlatform(options), session }),
@@ -538,7 +536,7 @@ async function reportServingChildAsync(
     open: options.open,
   };
   if (appWaitOf(options.waitReady, opens) == null) await openPlatformGraceAsync(context, lock, run);
-  const spentMs = await checkBundleAsync(context, lock, opens, true);
+  await checkBundleAsync(context, lock, opens, true);
   // Checked after the bundle, whose first compile can outlast the run.
   await assertServingAsync(context, lock, run, ready);
 
@@ -558,7 +556,7 @@ async function reportServingChildAsync(
     if (sessionId == null) throw await goneAsync(context, run, lock, { answered: true });
     eas = { sessionId };
   }
-  const app = await appWaitAsync(context, lock, run, spentMs, opens);
+  const app = await appWaitAsync(context, lock, run, opens);
 
   return reportDetached(projectRoot, options, {
     lock,
@@ -636,24 +634,19 @@ async function openPlatformGraceAsync(
   await waitForRunEndAsync(run, Math.min(OPEN_PLATFORM_GRACE_MS, remainingMs(context)));
 }
 
-/**
- * The bundle check of a run that opens an app or the web page. It spends the budget of the app wait.
- *
- * @returns the time that it took, in milliseconds.
- */
+/** The bundle check of a run that opens an app or the web page. */
 async function checkBundleAsync(
   context: DetachContext,
   lock: DevServerLockInfo,
   opens: DevRun,
   byRun: boolean
-): Promise<number> {
+): Promise<void> {
   const { projectRoot, options } = context;
   const opened =
     options.platform === 'web' && options.waitReady && options.open
       ? ({ on: 'local', platform: 'web' } as const)
       : appWaitOf(options.waitReady, opens);
-  if (opened == null) return 0;
-  const startedAt = Date.now();
+  if (opened == null) return;
   await assertAppBundleAsync(
     projectRoot,
     lock,
@@ -663,7 +656,6 @@ async function checkBundleAsync(
       rerun: rerunDevCommand(options.platform, options.callerArgv),
     }
   );
-  return Date.now() - startedAt;
 }
 
 /**
@@ -677,7 +669,6 @@ async function appWaitAsync(
   context: DetachContext,
   lock: DevServerLockInfo,
   run: WatchedRun,
-  spentMs: number,
   devRun: DevRun
 ): Promise<DevAppReport | null> {
   const opened = appWaitOf(context.options.waitReady, devRun);
@@ -685,7 +676,7 @@ async function appWaitAsync(
   const result = await waitForDevAppAsync(context.projectRoot, {
     lock,
     opened,
-    budgetMs: waitBudgetMs(context, env.AGENT_CLI_DEV_APP_WAIT_MS - spentMs, APP_READ_MIN_MS),
+    budgetMs: waitBudgetMs(context, env.AGENT_CLI_DEV_APP_WAIT_MS, APP_READ_MIN_MS),
     rerun: rerunDevCommand(context.options.platform, context.options.callerArgv),
     stillWanted: () => !run.hasExited(),
   });

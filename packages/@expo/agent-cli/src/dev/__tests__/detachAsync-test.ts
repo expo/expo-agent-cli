@@ -38,6 +38,7 @@ import { reopenEasAsync } from '../reopenEas';
 import { resolveDevOptions, type DevOptions } from '../resolveOptions';
 import { writeRunErrorSync } from '../runError';
 import { DEV_LOCK_HELD } from '../runningDevServer';
+import { assertAppBundleAsync, waitForDevAppAsync } from '../waitForDevApp';
 
 vi.mock('../../devLock', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../devLock')>()),
@@ -709,6 +710,16 @@ describe('the EAS session under --wait-ready', () => {
       }
     }
   );
+
+  it('gives the app its whole budget after a slow bundle', async () => {
+    vi.mocked(assertAppBundleAsync).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(resolve, 100_000))
+    );
+    bindLater('sess-new', 103_000);
+
+    expect(await start()).toMatchObject({ code: 0 });
+    expect(vi.mocked(waitForDevAppAsync).mock.lastCall![1].budgetMs).toBe(120_000);
+  });
 
   it('does not wait without --wait-ready, and the Session row says what waits for it', async () => {
     expect(await start(['--ios', '--eas', '--detach'])).toMatchObject({ code: 0 });

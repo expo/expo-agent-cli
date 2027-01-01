@@ -437,7 +437,9 @@ it.concurrent.each([0, 1500])(
       started: false,
       errors: [expect.stringMatching(/^The plan stopped at .*"npx expo start .*" exited 1\.\n/)],
       followups: [
-        expect.objectContaining({ command: `npx @expo/agent-cli dev --web --port ${port}` }),
+        expect.objectContaining({
+          command: `npx @expo/agent-cli dev --web --no-open --port ${port}`,
+        }),
       ],
     });
   }
@@ -489,6 +491,39 @@ it.concurrent('is inconclusive when the browser stops, and says why', async () =
     expect(JSON.parse(result.stdout).errors).toEqual([expect.stringContaining('bad option')]);
   } finally {
     server.close();
+  }
+});
+
+// The page `/` of this server does not compile, and the browser must check the route that was asked.
+it.concurrent('leaves the check of the page to the browser when it starts the server', async () => {
+  const projectRoot = await setupFixtureAsync('go-app');
+  const port = await freePortAsync();
+  const bundleError = path.join(projectRoot, 'bundle-error.json');
+  await fs.promises.writeFile(bundleError, JSON.stringify({ message: 'Unable to resolve ./gone' }));
+  try {
+    const result = await executeAgentCliAsync(
+      projectRoot,
+      ['smoke', '--web', '--port', `${port}`, '--json'],
+      {
+        env: {
+          ...startedDevServerEnv(port),
+          STUB_EXPO_BUNDLE_ERROR: bundleError,
+          STUB_EXPO_WEB_PAGE: '<script src="/index.bundle?platform=web"></script>',
+          EXPO_AGENT_CLI_CHROME: process.execPath,
+        },
+        reject: false,
+      }
+    );
+    expect(result.exitCode, result.all).toBe(22);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      started: true,
+      errors: [expect.stringContaining('bad option')],
+      followups: expect.arrayContaining([
+        expect.objectContaining({ command: 'npx @expo/agent-cli dev:stop' }),
+      ]),
+    });
+  } finally {
+    await cleanUpDetachedAsync(projectRoot);
   }
 });
 

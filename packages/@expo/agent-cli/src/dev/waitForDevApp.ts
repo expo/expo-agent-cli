@@ -219,12 +219,17 @@ export async function assertAppBundleAsync(
     : platform === 'web'
       ? [smokeCommand('web'), 'checks the page']
       : [`${PROGRAM_PREFIX} navigate / --${platform}`, 'opens the app and waits for it'];
+  // The server renders the page before the page can name its bundle.
+  const broken =
+    platform === 'web' && check.url == null
+      ? 'the page / of this project does not render'
+      : `the ${platform} bundle of this project does not compile`;
   const error = new CommandError(
     'DEV_BUNDLE_FAILED',
     [
-      `The dev server is up on ${lock.url} (pid ${lock.pid}), and the ${platform} bundle of this project does not compile.`,
+      `The dev server is up on ${lock.url} (pid ${lock.pid}), and ${broken}.`,
       wrapUntrustedAppOutput([said, failure.snippet].filter(Boolean).join('\n')),
-      `Why: the ${platform === 'web' ? 'page' : 'app'} loads this bundle, so it cannot load now. The dev server still runs${eas && byRun ? ', and its run still starts the EAS Simulator session, which bills from its start' : ''}.`,
+      `Why: the ${platform === 'web' ? 'page' : 'app'} cannot load before this error is gone. The dev server still runs${eas && byRun ? ', and its run still starts the EAS Simulator session, which bills from its start' : ''}.`,
       `How: fix the error, then run "${next}", which ${does}. "${PROGRAM_PREFIX} dev:stop${eas ? ' --eas' : ''}" stops the run.`,
     ].join('\n')
   );
