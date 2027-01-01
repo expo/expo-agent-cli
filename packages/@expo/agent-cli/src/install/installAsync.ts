@@ -3,7 +3,9 @@ import { refreshDocsAfterInstallAsync } from '../docs/autoSync';
 import { buildInstallFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
 import type { FollowUp } from '../followups/types';
 import * as Log from '../log';
+import { PROGRAM_PREFIX } from '../programName';
 import { dependenciesNotInstalledError, missingDependenciesSync } from '../project/expoApp';
+import { parsePackageName } from '../project/nodeModules';
 import type { InstallImpactReport } from '../project/types';
 import {
   autoSyncSkillsAsync,
@@ -12,15 +14,20 @@ import {
 } from '../skills/skillsAsync';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
+import { shellLine } from '../utils/shellLine';
 import { diagnoseCheckedPackagesAsync, type InstallCheckReport } from './checkReport';
 import { runBareInstallAsync } from './bareInstall';
 import { reportInstallImpactAsync } from './impactReport';
-import { readNpmStateSync, undoUninstalledEntriesSync } from './npmManifest';
+import { readManagerFilesSync, readManagerRunSync } from './managerFiles';
+import { isRequestedVersion, readNamedPackagesSync } from './namedPackages';
+import { readManifestStateSync, undoUninstalledEntriesSync } from './npmManifest';
 import type { InstallPlan } from './resolveOptions';
 import type { InstallReport } from './types';
 
 /** What an `expo install` subprocess left: its code, and the `--check` report when there is one. */
 interface InstallRun extends Pick<InstallReport, 'method' | 'exitCode'> {
+  /** The signal that asked this command to stop. */
+  signal: NodeJS.Signals | null;
   checkPayload: unknown;
   checkOutput: string | null;
 }
@@ -33,7 +40,8 @@ interface InstallRun extends Pick<InstallReport, 'method' | 'exitCode'> {
  * best-effort and never throw, so neither a skill problem nor an unclassifiable package can fail
  * a good install.
  *
- * @returns the exit code of the install subprocess.
+ * @returns the exit code of the install run (llp/0010 §Forwarded codes), or 1 when that is 0 and the
+ * project does not have the packages.
  */
 export async function installAsync(projectRoot: string, plan: InstallPlan): Promise<number> {
   // @ref llp/0010-agent-conventions.rfc.md §Forwarded codes, and the exception — only the bare
@@ -51,32 +59,70 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
     !plan.check ||
     plan.packages.some((spec) => spec.startsWith('expo@')) ||
     (!plan.json && isInteractive());
-  const before = installs && !missing.length ? readNpmStateSync(projectRoot, plan.expoArgs) : null;
-  const { exitCode, method, checkPayload, checkOutput } = missing.length
+  const files =
+    installs && !missing.length ? readManagerFilesSync(projectRoot, plan.expoArgs) : null;
+  const manifest = files?.manager === 'npm' ? readManifestStateSync(projectRoot) : null;
+  const run: InstallRun = missing.length
     ? {
         ...(await runBareInstallAsync(projectRoot, {
           json: plan.json,
           flags: managerFlags,
           canAsk: !plan.json && process.stdin.isTTY,
         })),
+        signal: null,
         checkPayload: null,
         checkOutput: null,
       }
-    : await runInstallAsync(projectRoot, plan);
+    : await watchSignalsAsync(() => runInstallAsync(projectRoot, plan));
+  const { method, signal, checkPayload, checkOutput } = run;
+  const managerRun = files && readManagerRunSync(projectRoot, files);
   // @ref llp/0010-agent-conventions.rfc.md §A failed install leaves package.json as it was
-  const undone = before
-    ? undoUninstalledEntriesSync(projectRoot, before, { ...plan, exitCode })
-    : [];
+  const undone =
+    managerRun && manifest
+      ? undoUninstalledEntriesSync(projectRoot, manifest, managerRun, {
+          ...plan,
+          exitCode: run.exitCode,
+        })
+      : [];
+
+  // @ref llp/0010-agent-conventions.rfc.md §The project says what is installed
+  const named = plan.check ? [] : readNamedPackagesSync(projectRoot, plan.packages);
+  const isFix = plan.expoArgs.includes('--fix');
+  const isExpo = (spec: string) => parsePackageName(spec) === 'expo';
+  const isSuccess = run.exitCode === 0 && !signal;
+  const absent = named.filter(
+    (item) =>
+      item.version == null ||
+      // `--fix` skips a package that package.json does not list, and a version that the SDK does not
+      // want. It installs `expo` first, and then the version of `expo` that the SDK wants.
+      (isFix && !isExpo(item.spec) && (!item.isListed || !isRequestedVersion(item)))
+  );
+  // The step after the install can fail. With `--fix`, and for `expo` with other packages, the Expo
+  // CLI makes more than one install, so a completed install does not show that each one completed.
+  const isOneInstall = !isFix && (plan.packages.length < 2 || !plan.packages.some(isExpo));
+  const isInstalledAnyway = !plan.check && isOneInstall && managerRun?.isCompleted === true;
+  const ok = !undone.length && !absent.length && (isSuccess || isInstalledAnyway);
+  const exitCode = ok ? run.exitCode : run.exitCode || 1;
+
   if (undone.length) {
     Log.error(
       `npm did not install ${undone.map(({ name, range }) => `${name}@${range}`).join(', ')}, so this command undid those changes to package.json.`
     );
+  } else if (!ok && (signal || run.exitCode === 0)) {
+    // The Expo CLI exits 0 on a signal too, so it did not say that something is wrong.
+    const names = absent.map(({ spec }) => spec).join(', ');
+    const command = shellLine(['install', ...plan.expoArgs.filter((arg) => arg !== '--fix')]);
+    Log.error(
+      signal
+        ? `${signal} stopped this command before it was complete. Run it again.`
+        : `The Expo CLI exited 0 and did not install ${names}.${isFix ? ` Run "${PROGRAM_PREFIX} ${command}".` : ''}`
+    );
   }
-  if (exitCode !== 0 || undone.length) {
+  if (!ok) {
     // The install did not finish, so there is nothing to classify and nothing to link — but a caller
     // that asked for JSON still gets one object, the way a successful run does.
     await reportAsync(projectRoot, plan, {
-      ok: false,
+      ok,
       exitCode,
       method,
       impact: [],
@@ -120,6 +166,25 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
 }
 
 /**
+ * Add the signal that asked this command to stop. The Expo CLI exits 0 on a signal, so the exit code
+ * of a run with the terminal does not show it. `runAsync` must send the signal to its child, because
+ * nothing here stops it.
+ */
+async function watchSignalsAsync(runAsync: () => Promise<InstallRun>): Promise<InstallRun> {
+  let signal: NodeJS.Signals | null = null;
+  const onSignal = (received: NodeJS.Signals) => {
+    signal = received;
+  };
+  process.on('SIGINT', onSignal).on('SIGTERM', onSignal);
+  try {
+    const run = await runAsync();
+    return { ...run, signal: run.signal ?? signal };
+  } finally {
+    process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
+  }
+}
+
+/**
  * Run `expo install`, and read the `--check` report out of it when there is one.
  *
  * The subprocess inherits this terminal for a human run, because watching an install is the point
@@ -133,6 +198,7 @@ async function runInstallAsync(projectRoot: string, plan: InstallPlan): Promise<
   if (!plan.json) {
     return {
       exitCode: await runExpoAsync(projectRoot, args),
+      signal: null,
       method: 'expo',
       checkPayload: null,
       checkOutput: null,
@@ -154,6 +220,7 @@ async function runInstallAsync(projectRoot: string, plan: InstallPlan): Promise<
   }
   return {
     exitCode,
+    signal: result.signal ?? null,
     method: 'expo',
     checkPayload,
     checkOutput: plan.check && checkPayload == null ? printed || null : null,
@@ -213,7 +280,7 @@ async function reportAsync(
     checkPayload,
     checkOutput,
   }: {
-    /** The run finished, and did what the plan says. */
+    /** The project has what the plan says, or the check passed. */
     ok: boolean;
     exitCode: number;
     method: InstallReport['method'];

@@ -116,7 +116,7 @@ export function missingDependenciesSync(projectRoot: string): string[] {
  * A package with its package.json, or a symlink to a folder: a `link:` dependency may point to a
  * folder with no package.json, and pnpm, yarn and bun install it as that symlink.
  */
-function isInstalledSync(projectRoot: string, name: string): boolean {
+export function isInstalledSync(projectRoot: string, name: string): boolean {
   if (resolvePackageRootSync(projectRoot, name) != null) {
     return true;
   }

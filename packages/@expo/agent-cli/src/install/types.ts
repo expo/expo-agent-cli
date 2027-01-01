@@ -12,9 +12,15 @@ export interface InstallReport {
   projectRoot: string;
   /** Package specs named on the command line, e.g. `['expo-clipboard']`. */
   packages: string[];
-  /** Whether `expo install` finished successfully. */
+  /**
+   * Whether the project has the packages after the run. It can be true when `exitCode` is not 0: a
+   * step after the install failed, such as the one that adds a config plugin. False for `--check`.
+   */
   installed: boolean;
-  /** The exit code of the `expo install` subprocess, forwarded as this command's own. */
+  /**
+   * The exit code of this command: the one of the `expo install` run (llp/0010 §Forwarded codes), or
+   * 1 when that is 0 and the packages are not installed.
+   */
   exitCode: number;
   /** How the command installed or checked the dependencies. */
   method: 'worktree-clone' | 'package-manager' | 'expo';

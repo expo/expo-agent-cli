@@ -59,6 +59,8 @@ Two other states stay `1`, because neither changes within a second and the fix i
 - The package manager of the bare install gives `128` plus the signal number too. One that still exits `0` finished its install.
 - Any child that no rule above names gives `1`.
 
+`install` gives `1` where its child gave `0` and the project does not have the packages (§The project says what is installed).
+
 `dev` does not forward a signal code. It follows the signal rule of §Exit codes: `DEV_INTERRUPTED` and `128` plus the signal number, except a `SIGINT` or `SIGTERM` that ends the dev-server step, which is exit `0`. A failed step is §Needs-human protocol's `PLAN_STEP_FAILED`.
 
 A wrapper's own failures use the table above. A forwarded `7` is the child's own code: only a non-null `needsHuman`, or the `Needs a human` block, means a person must act.
@@ -81,18 +83,40 @@ So `install` undoes each change to `package.json` that npm did not install. npm 
 
 npm selects the folder of these files: the project, or a workspace above it. So the files that npm wrote show the folder, and no second rule selects it here. If another npm run in a folder above completes at the same time, a failed install looks complete, and its range stays.
 
-| The run                                                        | `package.json` after it                                                |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| npm fails                                                      | as before the command                                                  |
-| npm installs `expo`, then fails in its next run                | keeps the new `expo`, and no other change                              |
-| npm installs, then a later step fails, such as a `postinstall` | keeps the new entries: the packages are there                          |
-| a signal stops the first npm run (exit code: §Forwarded codes) | as before the command, and `installed: false` when that undid a change |
-| npm installs a part with `package-lock=false`, then fails      | keeps each change: npm wrote no copy of the file to go back to         |
-| another `install` changes the file at the same time            | keeps the changes of that `install`, except with `--fix` or `--check`  |
-| `--check` with no prompt, and no `expo@<version>`              | no change                                                              |
-| bun, pnpm or yarn does the install                             | what that manager left. It writes last                                 |
+| The run                                                        | `package.json` after it                                               |
+| -------------------------------------------------------------- | --------------------------------------------------------------------- |
+| npm fails                                                      | as before the command                                                 |
+| npm installs `expo`, then fails in its next run                | keeps the new `expo`, and no other change                             |
+| npm installs, then a later step fails, such as a `postinstall` | keeps the new entries: the packages are there                         |
+| a signal stops the first npm run (exit code: §Forwarded codes) | as before the command                                                 |
+| npm installs a part with `package-lock=false`, then fails      | keeps each change: npm wrote no copy of the file to go back to        |
+| another `install` changes the file at the same time            | keeps the changes of that `install`, except with `--fix` or `--check` |
+| `--check` with no prompt, and no `expo@<version>`              | no change                                                             |
+| bun, pnpm or yarn does the install                             | what that manager left. It writes last                                |
 
 The right place for the fix is `@expo/package-manager`, which can give the versions to npm in place of the edit. A project runs the version of its own SDK, so this rule stays until the oldest supported SDK has that change.
+
+### The project says what is installed
+
+`installed` in the report of `install` comes from the project after the run. The exit code of `expo install` cannot give it: that code can be `0` after a signal, it is `0` after a `--fix` that installs nothing, and it is `1` when only the step after the install fails.
+
+A package is installed when it resolves from the project. This is the same rule as the one that stops the other commands (§Forwarded codes), so the report and the next command agree. After `--fix`, `package.json` must list the package too, because `--fix` skips a package that is not listed. Without `--fix` it is not necessary, so an install with `-- --no-save` is not a failure. Neither the list nor the version is checked for `expo` with `--fix`, because that command installs the named version and then the one that the SDK wants.
+
+| `expo install`                                                                           | `installed` | Exit code of `install`                              |
+| ---------------------------------------------------------------------------------------- | ----------- | --------------------------------------------------- |
+| exits `0`, and each named package is installed                                           | `true`      | `0`                                                 |
+| exits `0`, and a named package is not installed                                          | `false`     | `1`                                                 |
+| exits `0` after `--fix`, and the installed version is not the named one (not for `expo`) | `false`     | `1`                                                 |
+| a signal stops it before each of its installs completes                                  | `false`     | `1`, and with `--json` `128` plus the signal number |
+| a signal stops it after the install completes                                            | `true`      | `0`, and with `--json` `128` plus the signal number |
+| fails after the install, for example because of a dynamic config                         | `true`      | the code of the child                               |
+| fails with `--fix`, because a part of the upgrade can be missing                         | `false`     | the code of the child                               |
+| fails for `expo` with other packages, which are a second install                         | `false`     | the code of the child                               |
+| fails before the package manager completes                                               | `false`     | the code of the child                               |
+
+After a failure or a signal, the files of the package manager show if it completed: each one writes a file at the end of an install, and not in an install that fails. A second install writes the file again, so it gives the same answer as the first. Yarn 2 and later write it only when something changed, so there a second install that fails after the install says `false`.
+
+With `true` and a code other than `0`, `install` prints the impact and the next steps, because the app has the packages. After a failure, the output of the Expo CLI says which step failed.
 
 ### The fourth: `typecheck`
 

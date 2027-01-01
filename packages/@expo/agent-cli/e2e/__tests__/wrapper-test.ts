@@ -51,7 +51,11 @@ describe('@expo/agent-cli install', () => {
   // `expo install` and the wrapper's own report existed only as prose.
   describe('--json', () => {
     it('prints one object with a stable key set, and nothing else', async () => {
-      const result = await executeAgentCliAsync(projectRoot, ['install', 'expo-camera', '--json']);
+      const result = await executeAgentCliAsync(projectRoot, [
+        'install',
+        'fake-module-plain',
+        '--json',
+      ]);
 
       expect(result.exitCode).toBe(0);
       const report = JSON.parse(result.stdout);
@@ -70,13 +74,16 @@ describe('@expo/agent-cli install', () => {
         'skillPackages',
       ]);
       expect(report).toMatchObject({
-        packages: ['expo-camera'],
+        packages: ['fake-module-plain'],
         installed: true,
         exitCode: 0,
         method: 'expo',
       });
       // `--json` is this wrapper's flag now, so the Expo CLI — which rejects it — never sees it.
-      expect(readStubExpoInvocations(projectRoot)[0]?.args).toEqual(['install', 'expo-camera']);
+      expect(readStubExpoInvocations(projectRoot)[0]?.args).toEqual([
+        'install',
+        'fake-module-plain',
+      ]);
     });
 
     it('carries the impact classification the human output prints', async () => {
@@ -105,7 +112,7 @@ describe('@expo/agent-cli install', () => {
   it('forwards the packages to the expo CLI', async () => {
     const result = await executeAgentCliAsync(projectRoot, [
       'install',
-      'expo-camera',
+      'fake-module-plain',
       '--no-agent-skills',
     ]);
 
@@ -113,7 +120,7 @@ describe('@expo/agent-cli install', () => {
 
     const invocations = readStubExpoInvocations(projectRoot);
     expect(invocations).toHaveLength(1);
-    expect(invocations[0]?.args).toEqual(['install', 'expo-camera']);
+    expect(invocations[0]?.args).toEqual(['install', 'fake-module-plain']);
     // The wrapper's own flag is not part of the expo CLI surface.
     expect(invocations[0]?.args).not.toContain('--no-agent-skills');
   });

@@ -36,12 +36,39 @@ function report(overrides: Partial<InstallImpactReport> = {}): InstallImpactRepo
   };
 }
 
+/** Send SIGINT to the command while the Expo CLI runs, which then exits 0. A captured run gives 130. */
+function stopWithSignal(installs: () => void = () => {}) {
+  const listeners = process.listeners('SIGINT');
+  vi.mocked(runExpoAsync).mockImplementation(async () => {
+    installs();
+    for (const listener of process.listeners('SIGINT')) {
+      if (!listeners.includes(listener)) listener('SIGINT');
+    }
+    return 0;
+  });
+  vi.mocked(spawnExpoAsync).mockImplementation(async () => {
+    installs();
+    return {
+      cli: { command: 'expo', args: [] },
+      result: { exitCode: 130, signal: 'SIGINT', stdout: '', stderr: '' },
+    };
+  });
+}
+
 beforeEach(() => {
   // A project whose dependencies are installed: `installAsync` runs `expo install` only then.
   vol.reset();
+  const installed = ['expo', 'expo-sqlite', 'react-native-fancy', '@expo/ui'];
   vol.fromJSON({
-    [path.join(projectRoot, 'package.json')]: '{"dependencies":{"expo":"1.0.0"}}',
-    [path.join(projectRoot, 'node_modules', 'expo', 'package.json')]: '{"name":"expo"}',
+    [path.join(projectRoot, 'package.json')]: JSON.stringify({
+      dependencies: Object.fromEntries(installed.map((name) => [name, '1.0.0'])),
+    }),
+    ...Object.fromEntries(
+      installed.map((name) => [
+        path.join(projectRoot, 'node_modules', name, 'package.json'),
+        JSON.stringify({ name, version: '1.0.0' }),
+      ])
+    ),
   });
   // `clearMocks` empties the call log but keeps implementations, so every mock whose *answer*
   // matters is given its default back here — otherwise one test's answer leaks into the next.
@@ -100,6 +127,89 @@ describe(installAsync, () => {
 
     await expect(installAsync(projectRoot, resolveInstallPlan(['expo-sqlite']))).resolves.toBe(1);
     expect(autoSyncSkillsAsync).not.toHaveBeenCalled();
+  });
+
+  // The Expo CLI exits 0 when a signal stops it. The package can be there before the run.
+  it.each([
+    { args: ['expo-sqlite'], exitCode: 1 },
+    { args: ['expo-sqlite', '--bun'], exitCode: 1 },
+    { args: ['--fix'], exitCode: 1 },
+    { args: ['--check'], exitCode: 1 },
+    { args: ['expo-sqlite', '--json'], exitCode: 130 },
+  ])(
+    `should exit $exitCode when a signal stops an install with $args`,
+    async ({ args, exitCode }) => {
+      const listeners = process.listeners('SIGINT');
+      stopWithSignal();
+
+      await expect(installAsync(projectRoot, resolveInstallPlan(args))).resolves.toBe(exitCode);
+
+      expect(printed(Log.error)).toContain('SIGINT stopped');
+      expect(reportInstallImpactAsync).not.toHaveBeenCalled();
+      expect(process.listeners('SIGINT')).toEqual(listeners);
+    }
+  );
+
+  it.each([
+    { args: ['expo-sqlite'], exitCode: 0 },
+    { args: ['expo-sqlite', '--json'], exitCode: 130 },
+  ])(
+    `should report the package when the signal comes after npm completed the install with $args`,
+    async ({ args, exitCode }) => {
+      stopWithSignal(() =>
+        vol.fromJSON({ [path.join(projectRoot, 'node_modules/.package-lock.json')]: '{}' })
+      );
+
+      await expect(installAsync(projectRoot, resolveInstallPlan(args))).resolves.toBe(exitCode);
+
+      expect(reportInstallImpactAsync).toHaveBeenCalled();
+    }
+  );
+
+  it(`should fail when expo exits 0 and the project does not have the package`, async () => {
+    await expect(installAsync(projectRoot, resolveInstallPlan(['zustand']))).resolves.toBe(1);
+
+    expect(printed(Log.error)).toContain('zustand');
+    // The same command gives the same result.
+    expect(printed(Log.error)).not.toContain('Run "');
+    expect(reportInstallImpactAsync).not.toHaveBeenCalled();
+  });
+
+  // For example `-- --no-save`: the package manager installs the package and does not list it.
+  it(`should trust exit code 0 for a package that is only in node_modules`, async () => {
+    vol.fromJSON({ [path.join(projectRoot, 'node_modules/zustand/package.json')]: '{}' });
+
+    const plan = resolveInstallPlan(['zustand', '--', '--no-save']);
+    await expect(installAsync(projectRoot, plan)).resolves.toBe(0);
+    // `--fix` skips a package that package.json does not list.
+    await expect(installAsync(projectRoot, resolveInstallPlan(['--fix', 'zustand']))).resolves.toBe(
+      1
+    );
+  });
+
+  // `--fix` installs the version of the SDK, not the version that the command names.
+  it.each([
+    ['expo-sqlite@2.0.0', 1],
+    ['expo-sqlite@^1.0.0', 0],
+    ['expo-sqlite@latest', 0],
+    ['expo-sqlite', 0],
+    // The Expo CLI installs this version, and then `--fix` installs the version of the SDK.
+    ['expo@2.0.0', 0],
+  ])(`should compare the version of "--fix %s" with the installed one`, async (spec, code) => {
+    await expect(installAsync(projectRoot, resolveInstallPlan(['--fix', spec]))).resolves.toBe(
+      code
+    );
+  });
+
+  // The package manager reads the name of these from the package, and the command does not show it.
+  it.each([
+    './local.tgz',
+    'github:expo/status',
+    'expo/status',
+    'git@github.com:expo/status.git',
+    'https://example.com/a.tgz',
+  ])(`should trust the exit code for %s`, async (spec) => {
+    await expect(installAsync(projectRoot, resolveInstallPlan([spec]))).resolves.toBe(0);
   });
 
   it(`should report the impact of the installed packages`, async () => {
