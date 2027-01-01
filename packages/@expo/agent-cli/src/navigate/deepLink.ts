@@ -9,6 +9,7 @@ import path from 'path';
 import { adbNotRunnableError, resolveAdb, type AdbResolution } from '../device/adb';
 import { approveSchemeForUrlAsync } from '../device/approveScheme';
 import { easCliMissingError, openUrlOnCloudSimulatorAsync } from '../device/cloudSimulator';
+import { controllerMessageOf } from '../device/controllerAnswer';
 import { PROGRAM_PREFIX } from '../programName';
 import {
   configOf,
@@ -460,7 +461,7 @@ export async function openUrlOnDeviceAsync(params: OpenUrlParams): Promise<OpenU
     }
     return {
       command: result.command,
-      stdout: result.stdout,
+      stdout: controllerMessageOf(result),
       stderr: result.stderr,
       exitCode: result.exitCode,
     };

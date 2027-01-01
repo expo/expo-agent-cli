@@ -27,6 +27,7 @@ import {
   CLOUD_SIMULATOR_WAITLIST_URL,
   buildAvailabilityArgs,
   cloudExecArgs,
+  cloudSessionListCommand,
   buildCloudOpenUrlArgs,
   buildCloudScreenshotArgs,
   buildCloudStopAppArgs,
@@ -35,8 +36,7 @@ import {
   openUrlOnCloudSimulatorAsync,
   probeCloudSessionAsync,
   readCloudSessionIdSync,
-  readControllerError,
-  type CloudRunResult,
+  type CloudVerbResult,
 } from '../cloudSimulator';
 import {
   DRIVABLE_SESSION_TYPE,
@@ -53,6 +53,8 @@ import {
   cloudVerbFailedError,
   cloudVerbNotSupportedError,
 } from '../cloudErrors';
+import { readControllerAnswer } from '../controllerAnswer';
+import { controllerRefusal } from './controllerRefusal';
 import { LIVE_SESSION_STATUSES, sessionPhase } from '../cloudSessionList';
 import { mockSpawnAlways, mockSpawnQueue, type SpawnCall } from '../../utils/__tests__/fakeSpawn';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -488,39 +490,6 @@ describe(selectCloudSession, () => {
   });
 });
 
-// @ref llp/0005 §Cloud simulator. The controller's own refusal
-// has to be told apart from a verb this CLI got wrong, or a reader is sent to `--help` for a
-// command that was already correct.
-describe(readControllerError, () => {
-  it.each([
-    ['Error (COMMAND_FAILED): Simulator device failed to open myapp://.', 'COMMAND_FAILED'],
-    ['Error (SESSION_NOT_FOUND): No active session. Run open first.', 'SESSION_NOT_FOUND'],
-  ])(`reads %s`, (line, code) => {
-    expect(readControllerError(line)?.code).toBe(code);
-  });
-
-  // The real output has npm noise and a diagnostics block around it.
-  it(`finds it among everything else the controller printed`, () => {
-    const output = [
-      'npm warn exec The following package was not found and will be installed: agent-device@0.20.10',
-      'Building Apple runner...',
-      'Error (COMMAND_FAILED): Simulator device failed to open myapp://.',
-      'Hint: Retry with --debug and inspect diagnostics log for details.',
-      'Diagnostic ID: mt9x7nns-fbd904d9',
-    ].join('\n');
-
-    expect(readControllerError(output)).toEqual({
-      code: 'COMMAND_FAILED',
-      message: 'Simulator device failed to open myapp://.',
-    });
-  });
-
-  it(`answers null for output that is not the controller refusing`, () => {
-    expect(readControllerError('Remote daemon is unavailable')).toBeNull();
-    expect(readControllerError('')).toBeNull();
-  });
-});
-
 describe(sessionPhase, () => {
   it.each([
     [LIVE_SESSION_STATUSES['in-progress'], 'up'],
@@ -912,9 +881,10 @@ describe(openUrlOnCloudSimulatorAsync, () => {
     expect(spawned[0]!.args).toEqual(
       easArgv(
         guardedCloudArgs(
-          cloudExecArgs(
-            buildCloudOpenUrlArgs({ url: 'exp://tunnel.example/--/?', platform: 'ios' })
-          ),
+          cloudExecArgs([
+            ...buildCloudOpenUrlArgs({ url: 'exp://tunnel.example/--/?', platform: 'ios' }),
+            '--json',
+          ]),
           'sess-1'
         )
       )
@@ -973,9 +943,10 @@ describe(captureCloudScreenshotAsync, () => {
     expect(spawned[0]!.args).toEqual(
       easArgv(
         guardedCloudArgs(
-          cloudExecArgs(
-            buildCloudScreenshotArgs({ filePath: '/project/.expo/agent-cli/shot.png' })
-          ),
+          cloudExecArgs([
+            ...buildCloudScreenshotArgs({ filePath: '/project/.expo/agent-cli/shot.png' }),
+            '--json',
+          ]),
           'sess-1'
         )
       )
@@ -1056,13 +1027,18 @@ describe(cloudNeedsTunnelError, () => {
 });
 
 describe(cloudVerbFailedError, () => {
-  const base: CloudRunResult = {
+  const base: CloudVerbResult = {
     command: 'eas simulator:exec npx agent-device@latest open exp://x',
     stdout: '',
     stderr: '',
     exitCode: 1,
     spawnError: null,
     binPath: '/usr/local/bin/eas',
+    controller: null,
+  };
+  const refused = (error: Parameters<typeof controllerRefusal>[0]): CloudVerbResult => {
+    const run = controllerRefusal(error);
+    return { ...base, ...run, controller: readControllerAnswer(run.stdout) };
   };
 
   it(`quotes what the tool printed`, () => {
@@ -1098,50 +1074,53 @@ describe(cloudVerbFailedError, () => {
     expect(error.message).toContain('spawn eas ENOENT');
   });
 
-  // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — live run S14.
-  //
-  // `DEVICE_IN_USE` means the device is **held**, and the caller's `how` said the opposite: "a
-  // session can end between the moment it was listed and the moment a verb reaches it. Start a new
-  // one if it has." Starting a second session bills a second machine and leaves this one held.
-  const inUse = {
-    ...base,
-    stderr: 'Error (DEVICE_IN_USE): Device is already in use by session "default".',
-  };
-
-  it(`says the device is held rather than that the session may have ended`, () => {
-    const error = cloudVerbFailedError(inUse, {
-      what: 'the deep link was not opened.',
-      how: 'Check the session is still running with "npx --yes eas-cli simulator:list --status in-progress" — a session can end between the moment it was listed and the moment a verb reaches it. Start a new one if it has.',
-    });
-
-    expect(error.code).toBe('CLOUD_SIMULATOR_DEVICE_REFUSED');
-    expect(error.message).toContain('DEVICE_IN_USE');
-    expect(error.message).not.toMatch(/start a new one/i);
-    expect(error.message).toMatch(/did not end|still up|holding/i);
-  });
-
-  it(`names the session that holds the device, which the controller said`, () => {
-    const error = cloudVerbFailedError(inUse, { what: 'nothing was opened.', how: 'Check it.' });
-
-    expect(error.message).toContain('"default"');
-    expect(error.message).toContain('--session default');
-  });
-
-  it(`never suggests starting a session, because that bills a second machine`, () => {
-    const error = cloudVerbFailedError(inUse, { what: 'nothing was opened.', how: 'Check it.' });
-
-    expect(error.message).not.toContain('simulator:start');
-    expect(error.suggestedCommand).not.toContain('simulator:start');
-  });
-
-  it(`leaves every other controller refusal with the caller's own how`, () => {
+  it(`says that no command went to the device when the controller says so`, () => {
     const error = cloudVerbFailedError(
-      { ...base, stderr: 'Error (COMMAND_FAILED): Simulator device failed to open myapp://.' },
+      refused({
+        code: 'COMMAND_FAILED',
+        message: 'Remote daemon is unavailable',
+        details: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+      }),
+      { what: 'the deep link was not opened.', how: 'Check the session.' }
+    );
+
+    expect(error.code).toBe('CLOUD_SIMULATOR_COMMAND_FAILED');
+    expect(error.data).toMatchObject({
+      controller: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+    });
+    expect(error.message).toContain('did not run on the cloud simulator');
+    expect(error.message).toContain('it sent no command to the device');
+  });
+
+  // A failure with no dispatch fact can be the device, the app or the controller.
+  it(`names no layer for another failure, and keeps the caller's how`, () => {
+    const error = cloudVerbFailedError(
+      refused({
+        code: 'COMMAND_FAILED',
+        message: 'Simulator device failed to open myapp://.',
+      }),
       { what: 'nothing was opened.', how: 'Check the scheme is registered.' }
     );
 
-    expect(error.message).toContain('Check the scheme is registered.');
-    expect(error.message).not.toContain('--session');
+    expect(error.message).toContain('COMMAND_FAILED: "Simulator device failed to open myapp://."');
+    expect(error.message).not.toMatch(/to the device|on the cloud simulator/);
+    expect(error.message).toContain('How: Check the scheme is registered.');
+  });
+
+  // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator — live run S14. The caller's `how` can
+  // say to start a session. That bills a second machine and leaves this one held.
+  it.each([
+    ['names the session that holds the device', { session: 'default' }, '--session default'],
+    ['names no session when the controller names none', undefined, 'wait for it to let go'],
+  ])(`%s, and never says to start one`, (_, details, advice) => {
+    const error = cloudVerbFailedError(
+      refused({ code: 'DEVICE_IN_USE', message: 'Device is already in use.', details }),
+      { what: 'the deep link was not opened.', how: 'Start a new one if it has ended.' }
+    );
+
+    expect(error.message).toContain(advice);
+    expect(error.message).not.toMatch(/start a new one/i);
+    expect(error.suggestedCommand).toBe(cloudSessionListCommand());
   });
 });
 

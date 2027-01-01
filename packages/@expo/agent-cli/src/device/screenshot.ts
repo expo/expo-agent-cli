@@ -31,8 +31,9 @@ import {
   cloudExecCommand,
   captureCloudScreenshotAsync,
   openAppOnCloudSimulatorAsync,
-  readControllerError,
+  type CloudVerbResult,
 } from './cloudSimulator';
+import { controllerErrorOf, describeControllerError } from './controllerAnswer';
 
 /** Platforms a screenshot can be taken on: the two with a device tool this CLI already spawns. */
 export type ScreenshotPlatform = 'ios' | 'android';
@@ -305,12 +306,7 @@ async function runCloudScreenshotAsync(
   try {
     let result = await captureCloudScreenshotAsync({ ...options, filePath });
     // @ref llp/0027-everything-on-eas.rfc.md §Attach the controller after a smoke session starts
-    if (
-      appId &&
-      result.exitCode !== 0 &&
-      !result.spawnError &&
-      readControllerError(`${result.stderr}\n${result.stdout}`)?.code === 'SESSION_NOT_FOUND'
-    ) {
+    if (appId && controllerErrorOf(result)?.code === 'SESSION_NOT_FOUND') {
       const opened = await openAppOnCloudSimulatorAsync({ ...options, appId, platform });
       if (opened.exitCode !== 0 || opened.spawnError) {
         return {
@@ -418,8 +414,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** What a cloud run printed, as the one line that a reason has room for. */
-function quoteEas(result: { stdout: string; stderr: string }): string {
+/** Why a cloud verb failed, as the one line that a reason has room for. */
+function quoteEas(result: CloudVerbResult): string {
+  const controller = controllerErrorOf(result);
+  if (controller) return describeControllerError(controller);
   const said = readEasFailure(result);
   return said.kind === 'text' ? said.text : said.kind === 'runner-only' ? said.runnerLine : '';
 }

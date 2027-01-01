@@ -2,6 +2,7 @@ import { vol } from 'memfs';
 import path from 'path';
 
 import { buildStopAppCommand, looksLikeNotRunning, stopAppOnDeviceAsync } from '../appProcess';
+import { controllerRefusal } from '../../device/__tests__/controllerRefusal';
 import { mockSpawnAlways, mockSpawnQueue } from '../../utils/__tests__/fakeSpawn';
 
 describe(buildStopAppCommand, () => {
@@ -101,6 +102,11 @@ describe('what an Android stop can establish about the app it stopped', () => {
 
 // @ref llp/0005-runtime-loop-tools.rfc.md §Cloud simulator
 describe('stopping the app on a cloud simulator session', () => {
+  const NO_SESSION = controllerRefusal({
+    code: 'SESSION_NOT_FOUND',
+    message: 'No active session. Run open first.',
+  });
+
   afterEach(() => vol.reset());
 
   /**
@@ -170,51 +176,36 @@ describe('stopping the app on a cloud simulator session', () => {
     });
   });
 
-  // The controller's own wording, which the live run gave: `Error (CODE): sentence`.
-  it(`quotes the controller's own refusal when it gave one`, async () => {
+  it(`quotes the controller's error when the controller answered`, async () => {
     cloudProject();
-    mockSpawnAlways({
-      exitCode: 1,
-      stderr: 'Error (SESSION_NOT_FOUND): No active session. Run open first.',
-    });
+    mockSpawnAlways(NO_SESSION);
 
     await expect(stopAppOnDeviceAsync(cloudParams)).resolves.toMatchObject({
       ok: false,
       reason:
-        "the session's controller answered SESSION_NOT_FOUND: No active session. Run open first.",
+        'the session\'s controller answered SESSION_NOT_FOUND: "No active session. Run open first."',
     });
   });
 
-  // On Android the controller runs `am force-stop` and then waits for the app to go, refusing with
-  // `android-app-close-timeout` in one of three sentences (agent-device 0.21.34). On an EAS Android
+  // On Android the controller runs `am force-stop` and then waits for the app to go. On an EAS Android
   // Expo Go session that wait runs out in about 1 stop of 3 [observed — workflow 01a17cd8,
   // 2026-10-27], so a close that only ran out of time is asked once more. Any other refusal is the
   // answer.
   const CLOSED = { stdout: '{"success":true,"data":{"app":"host.exp.exponent"}}' };
-  const STILL_RUNNING = {
-    exitCode: 1,
-    stderr:
-      'Error (COMMAND_FAILED): Android app host.exp.exponent process remained running after close',
-  };
-  const STILL_FOREGROUND = {
-    exitCode: 1,
-    stderr: 'Error (COMMAND_FAILED): Android app host.exp.exponent remained foreground after close',
-  };
-  const STILL_EXITING = {
-    exitCode: 1,
-    stderr:
-      'Error (COMMAND_FAILED): Android app host.exp.exponent process that ran before close did not exit',
-  };
-  const NO_SESSION = {
-    exitCode: 1,
-    stderr: 'Error (SESSION_NOT_FOUND): No active session. Run open first.',
-  };
+  const TIMEOUT = controllerRefusal({
+    code: 'COMMAND_FAILED',
+    message: 'Android app host.exp.exponent process remained running after close',
+    details: { reason: 'android-app-close-timeout' },
+  });
+  const NO_PROBE = controllerRefusal({
+    code: 'COMMAND_FAILED',
+    message: 'Android app host.exp.exponent process remained running after close',
+    details: { reason: 'android-process-probe-unavailable' },
+  });
   it.each([
-    ['a process still running, then closed', [STILL_RUNNING, CLOSED], true, 2],
-    ['an app still in the foreground, then closed', [STILL_FOREGROUND, CLOSED], true, 2],
-    ['a process that did not exit, then closed', [STILL_EXITING, CLOSED], true, 2],
-    ['a process still running twice', [STILL_RUNNING, STILL_RUNNING], false, 2],
-    ['a refusal that is not a timeout', [NO_SESSION, CLOSED], false, 1],
+    ['a timeout, then closed', [TIMEOUT, CLOSED], true, 2],
+    ['a timeout twice', [TIMEOUT, TIMEOUT], false, 2],
+    ['another reason of the same code', [NO_PROBE, CLOSED], false, 1],
   ])(
     `asks the controller once more only after a close timeout: %s`,
     async (_, answers, ok, closes) => {

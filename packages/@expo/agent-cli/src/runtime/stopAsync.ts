@@ -193,7 +193,12 @@ export async function runtimeStopAsync(
       'DEVICE_STOP_REFUSED',
       buildStopFailureMessage(result, resolved, device)
     );
-    error.data = { bundleId: resolved.appId, command: result.command, reason: result.reason };
+    error.data = {
+      bundleId: resolved.appId,
+      command: result.command,
+      reason: result.reason,
+      ...(result.controller && { controller: result.controller }),
+    };
     throw error;
   }
 

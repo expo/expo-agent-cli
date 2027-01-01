@@ -4,17 +4,20 @@ import { firstLine } from '../utils/text';
 import {
   AGENT_DEVICE_SPEC,
   runCloudVerbAsync,
-  type CloudRunResult,
   type CloudVerbOptions,
+  type CloudVerbResult,
 } from './cloudSimulator';
+import { controllerDataOf, controllerErrorOf, describeControllerError } from './controllerAnswer';
 
-export interface VisibleAlert {
+interface VisibleAlert {
   status: 'visible';
   title: string | null;
   message: string | null;
   buttons: string[];
   /** iOS gives this answer also for an open sheet or popover, which can be the app's own. */
   canBeSheet: boolean;
+  /** The controller marks this as the prompt of iOS to open a link, in each language of the device. */
+  isOpenPrompt: boolean;
 }
 
 /** `unknown` is a read that gave no answer. It never means that there is no dialog. */
@@ -26,11 +29,9 @@ interface CloudAlertRead {
   command: string;
 }
 
-/** `agent-device alert <action> --json`. No `--platform`: a session has one device. */
+/** `agent-device alert <action>`. No `--platform`: a session has one device. */
 function buildCloudAlertArgs(action: 'get' | 'accept'): string[] {
-  // A named value, so that `src/lint/foreignFlags.ts` sees the option.
-  const alertArgs = ['alert', action, '--json'];
-  return alertArgs;
+  return ['alert', action];
 }
 
 /** Read the dialog. Never throws: a controller that cannot answer is `unknown`. */
@@ -73,10 +74,10 @@ export async function readCloudDialogAsync(
 
 /** `--raw`, because the regular tree leaves out an alert that has no title. Never throws. */
 async function isAlertOnScreenAsync(options: CloudVerbOptions): Promise<boolean> {
-  const snapshotArgs = ['snapshot', '--raw', '--json'];
+  // A named value, so that `src/lint/foreignFlags.ts` sees the option.
+  const snapshotArgs = ['snapshot', '--raw'];
   try {
-    const { stdout } = await runCloudVerbAsync(snapshotArgs, options);
-    return hasAlertElement(stdout);
+    return hasAlertElement(await runCloudVerbAsync(snapshotArgs, options));
   } catch {
     return false;
   }
@@ -87,8 +88,8 @@ async function isAlertOnScreenAsync(options: CloudVerbOptions): Promise<boolean>
  * an iOS screen. One gives an alert the type `Alert`. The other gives it the type `Group`, and only
  * the UIKit class in `role` names it, so the selector `role=alert` does not find it.
  */
-export function hasAlertElement(stdout: string): boolean {
-  const nodes = field(field(parseEnvelope(stdout), 'data'), 'nodes');
+export function hasAlertElement(run: Pick<CloudVerbResult, 'controller'>): boolean {
+  const nodes = controllerDataOf(run)?.nodes;
   return (
     Array.isArray(nodes) &&
     nodes.some(
@@ -113,13 +114,9 @@ export async function acceptCloudAlertAsync(options: CloudVerbOptions): Promise<
  * The answer of `agent-device` 0.22.22, read from its source. A visible dialog has two shapes:
  * Android `{status, alert: {title, message, buttons}}`, and iOS `{message: <title>, items: <buttons>}`.
  */
-export function parseAlert(
-  run: Pick<CloudRunResult, 'stdout' | 'stderr' | 'exitCode'>
-): CloudAlert {
-  const data = field(parseEnvelope(run.stdout), 'data');
-  const status = field(data, 'status');
-  const alert = field(data, 'alert');
-  const items = field(data, 'items');
+export function parseAlert(run: FailedRun): CloudAlert {
+  const data = controllerDataOf(run);
+  const { status, alert, items } = data ?? {};
   if (status === 'none') {
     return { status };
   }
@@ -127,7 +124,11 @@ export function parseAlert(
     return visibleAlert(field(alert, 'title'), field(alert, 'message'), field(alert, 'buttons'));
   }
   if (Array.isArray(items)) {
-    return { ...visibleAlert(field(data, 'message'), null, items), canBeSheet: true };
+    return {
+      ...visibleAlert(data?.message, null, items),
+      canBeSheet: true,
+      isOpenPrompt: data?.launchConfirmationPrompt === true,
+    };
   }
   return {
     status: 'unknown',
@@ -145,44 +146,17 @@ function visibleAlert(title: unknown, message: unknown, buttons: unknown): Visib
     message: text(message),
     buttons: Array.isArray(buttons) ? buttons.filter((label) => typeof label === 'string') : [],
     canBeSheet: false,
+    isOpenPrompt: false,
   };
 }
 
-/**
- * Whether the dialog is iOS that asks to open a URL in a named app: `Open in "Expo Go"?`.
- *
- * A permission prompt also names the app, so the title must say `open` too: to answer another
- * dialog grants something that the caller did not ask for (llp/0008).
- *
- * @param appLabel the display name or the bundle id. The last part of the id also matches.
- */
-export function isOpenInAppAlert({ title }: VisibleAlert, appLabel: string): boolean {
-  const words = title?.toLowerCase() ?? '';
-  const names = [appLabel, appLabel.split('.').pop() ?? appLabel]
-    .map((name) => name.trim().toLowerCase())
-    .filter((name) => name.length >= 3);
-  return words.includes('open') && names.some((name) => words.includes(name));
-}
+type FailedRun = Pick<CloudVerbResult, 'controller' | 'stderr' | 'exitCode'>;
 
-function refusalOf({
-  stdout,
-  stderr,
-  exitCode,
-}: Pick<CloudRunResult, 'stdout' | 'stderr' | 'exitCode'>): string {
+function refusalOf(run: FailedRun): string {
   // The deadline of a verb ends its process.
-  if (exitCode == null) return 'it gave no answer in time';
-  return (
-    text(field(field(parseEnvelope(stdout), 'error'), 'message')) ??
-    (firstLine(stderr) || `exit ${exitCode}`)
-  );
-}
-
-function parseEnvelope(stdout: string): unknown {
-  try {
-    return JSON.parse(stdout);
-  } catch {
-    return null;
-  }
+  if (run.exitCode == null) return 'it gave no answer in time';
+  const error = controllerErrorOf(run);
+  return error ? describeControllerError(error) : firstLine(run.stderr) || `exit ${run.exitCode}`;
 }
 
 function field(value: unknown, key: string): unknown {

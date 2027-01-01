@@ -238,6 +238,7 @@ it.each(['ios', 'android'] as const)(
       devClientConnectUrl('myapp', 'new.tunnel.example', 'tunnel', true),
       '--platform',
       platform,
+      '--json',
     ]);
     expect(stubEasArgs(root).filter((args) => args[0] === 'simulator')).toHaveLength(0);
     expect(readBinding(root, platform)).toMatchObject({
