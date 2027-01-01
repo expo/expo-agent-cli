@@ -13,17 +13,27 @@ import {
 } from '../utils';
 
 /** The ranges that the stub Expo SDK wants. */
-const SDK = { 'gone-lib': '9.0.0' };
+const SDK = { 'gone-lib': '9.0.0', 'new-lib': '~1.0.2' };
 
 /**
  * `expo install <package...>`: `expo` first and in its own npm run, as the Expo CLI does. With
- * `--fix`, the packages of {@link SDK} come after `expo`.
+ * `--fix`, the packages of {@link SDK} come after `expo`. `--check --json` reports them.
  */
 const STUB_EXPO = `const { createForProject } = require(${JSON.stringify(require.resolve('@expo/package-manager'))});
 const SDK = ${JSON.stringify(SDK)};
 const args = process.argv.slice(3);
 const { dependencies } = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
-const specs = args.filter((arg) => !arg.startsWith('-'));
+const own = args.slice(0, args.includes('--') ? args.indexOf('--') : undefined);
+const specs = own.filter((arg) => !arg.startsWith('-')).map((spec) => (SDK[spec] ? spec + '@' + SDK[spec] : spec));
+if (args.includes('--check') && !specs.some((spec) => spec.startsWith('expo@'))) {
+  const outdated = Object.keys(SDK).filter((name) => dependencies[name] && dependencies[name] !== SDK[name]);
+  console.log(JSON.stringify({
+    dependencies: outdated.map((packageName) => ({
+      packageName, packageType: 'dependencies', expectedVersionOrRange: SDK[packageName], actualVersion: dependencies[packageName],
+    })),
+  }));
+  process.exit(outdated.length ? 1 : 0);
+}
 if (args.includes('--fix')) {
   specs.push(...Object.keys(SDK).filter((name) => dependencies[name]).map((name) => name + '@' + SDK[name]));
 }
@@ -39,21 +49,39 @@ const isExpo = (spec) => spec.startsWith('expo@');
 `;
 
 /**
- * A package manager whose registry has only the versions 1.x. A good install writes node_modules
- * and the lockfiles, and then runs the root \`postinstall\`, which STUB_POSTINSTALL_CODE can fail.
+ * A package manager whose registry has only the versions 1.x. With STUB_MIN_RELEASE_AGE it refuses
+ * ~1.0.2 and accepts 1.0.1. A good install writes node_modules and the lockfiles, and then runs the
+ * root \`postinstall\`, which STUB_POSTINSTALL_CODE can fail.
  */
 const STUB_MANAGER = `const fs = require('fs');
 const path = require('path');
 const [command, ...specs] = process.argv.slice(2);
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\\n');
+const age = process.env.STUB_MIN_RELEASE_AGE;
+const isRefused = (range) => range.startsWith('9.') || (age && range === '~1.0.2');
+
+if (command === 'config') {
+  // npm refuses this command in the folder of a workspace.
+  if (process.env.STUB_LOCK_ROOT && process.env.STUB_LOCK_ROOT !== process.cwd()) process.exit(1);
+  console.log('min-release-age=' + (age || null) + '\\nbefore=null');
+  process.exit();
+}
+if (command === 'pack') {
+  const range = specs.find((spec) => !spec.startsWith('-')).split('@')[1];
+  const isNewest = specs.includes('--min-release-age=0') && !range.startsWith('9.');
+  const code = !isNewest && isRefused(range) ? 'ETARGET' : specs.includes('./no-such-folder') && 'ENOENT';
+  console.log(JSON.stringify(code ? { error: { code } } : [{ version: '1.0.1' }]));
+  process.exit(code ? 1 : 0);
+}
+
 const pkg = read('package.json');
 if (command === 'add') {
   for (const spec of specs) pkg.dependencies[spec.slice(0, spec.lastIndexOf('@'))] = spec.slice(spec.lastIndexOf('@') + 1);
 }
 const { dependencies, devDependencies } = pkg;
 const ranges = Object.entries({ ...dependencies, ...devDependencies });
-if (ranges.some(([, range]) => range.startsWith('9.'))) {
+if (ranges.some(([, range]) => isRefused(range))) {
   console.error('npm error code ETARGET');
   process.exit(1);
 }
@@ -73,6 +101,16 @@ if (command === 'add') {
   }
 }
 process.exit(Number(process.env.STUB_POSTINSTALL_CODE || 0));
+`;
+
+/** `expo-doctor --verbose` with one check, which asks the Expo CLI. */
+const STUB_DOCTOR = `const { status } = require('child_process').spawnSync(
+  process.execPath, [require('path').join(__dirname, 'expo.js'), 'install', '--check']);
+const name = 'Check that packages match versions required by installed Expo SDK';
+console.log('Running 1 checks on your project...');
+console.log((status ? '✖ ' : '✔ ') + name);
+console.log('\\n' + (status ? '0/1 checks passed. 1 checks failed. Possible issues detected:\\n\\n✖ ' + name : '1/1 checks passed. No issues detected!'));
+process.exit(status);
 `;
 
 async function setupProjectAsync({
@@ -108,21 +146,26 @@ async function setupProjectAsync({
     await installStubBinAsync(dir, name, path.join(binDir, `${name}.js`));
   };
   await installBin(path.join(projectRoot, 'node_modules', '.bin'), 'expo', STUB_EXPO);
+  await installBin(path.join(projectRoot, 'node_modules', '.bin'), 'expo-doctor', STUB_DOCTOR);
   await installBin(binDir, 'npm', STUB_MANAGER);
   await installBin(binDir, 'pnpm', STUB_MANAGER);
+
+  const runAsync = (args: string[], env: Record<string, string> = {}) =>
+    executeAgentCliAsync(projectRoot, args, {
+      reject: false,
+      env: {
+        ...pathEnvVars(`${binDir}${path.delimiter}${process.env.PATH}`),
+        ...(workspace && { STUB_LOCK_ROOT: fs.realpathSync.native(parent) }),
+        ...env,
+      },
+    });
 
   return {
     readManifest: () => fs.readFileSync(manifest, 'utf8'),
     readRanges: () => JSON.parse(fs.readFileSync(manifest, 'utf8')).dependencies,
-    installAsync: (args: string[], env: Record<string, string> = {}) =>
-      executeAgentCliAsync(projectRoot, ['install', '--no-agent-skills', ...args], {
-        reject: false,
-        env: {
-          ...pathEnvVars(`${binDir}${path.delimiter}${process.env.PATH}`),
-          ...(workspace && { STUB_LOCK_ROOT: fs.realpathSync.native(parent) }),
-          ...env,
-        },
-      }),
+    runAsync,
+    installAsync: (args: string[], env?: Record<string, string>) =>
+      runAsync(['install', '--no-agent-skills', ...args], env),
   };
 }
 
@@ -204,5 +247,55 @@ describe('@expo/agent-cli install that fails in npm', () => {
 
     expect(JSON.parse(stdout)).toMatchObject({ installed: true });
     expect(readRanges()).toHaveProperty('new-lib', '1.0.0');
+  });
+});
+
+describe("npm's min-release-age", () => {
+  const AGE = { STUB_MIN_RELEASE_AGE: '7' };
+  const NOTE =
+    "npm's min-release-age setting refuses versions that are less than 7 days old: new-lib@~1.0.2. npm accepts these versions now: new-lib@1.0.1.";
+
+  it.each<[string[], string?]>([
+    [['install', 'new-lib']],
+    [['install', 'new-lib'], 'go-app'],
+    [['install', '--check']],
+    [['install', '--fix']],
+    [['doctor']],
+  ])(
+    '%j names the setting and the version that npm accepts, in workspace %s',
+    async (command, workspace) => {
+      const { runAsync, installAsync } = await setupProjectAsync({ workspace });
+      await installAsync(['new-lib@1.0.0']);
+
+      const result = await runAsync([...command, '--json'], AGE);
+
+      expect(result.exitCode).toBe(command[0] === 'doctor' ? 20 : 1);
+      expect(result.all).toContain(NOTE);
+      // Without the setting, the same command does not name it.
+      expect((await runAsync([...command, '--json'])).all).not.toContain('min-release-age');
+    }
+  );
+
+  it('names the version in the command, and not the other packages that are out of date', async () => {
+    const { installAsync } = await setupProjectAsync();
+    await installAsync(['new-lib@1.0.0']);
+
+    const { stderr } = await installAsync(['expo@~1.0.2', '--fix'], AGE);
+
+    expect(stderr).toContain(NOTE.replaceAll('new-lib', 'expo'));
+  });
+
+  // The setting of npm does not apply to another package manager.
+  it.each([
+    ['a version that does not exist', 'package-lock.json', ['new-lib@9.0.0']],
+    ['a pnpm project', 'pnpm-lock.yaml', ['--check']],
+  ])('is not blamed for %s', async (_, lockfile, args) => {
+    const { installAsync } = await setupProjectAsync({ lockfile });
+    await installAsync(['new-lib@1.0.0']);
+
+    const { exitCode, stderr } = await installAsync(args, AGE);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).not.toContain('min-release-age');
   });
 });

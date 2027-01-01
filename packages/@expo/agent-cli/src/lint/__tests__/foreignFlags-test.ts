@@ -162,17 +162,24 @@ describe('the flags this CLI writes onto a command line', () => {
     // `open dev.expo.easexample --udid <udid>` and `--serial emulator-5554` printed the screen with
     // its refs, and `press @e10 --settle` toggled a switch; each exited 0]. `open --foreground`
     // answered `Unknown flag` and exited 1.
+    //
+    // The `src/install/releaseAge.ts` rows are `npm pack`, also with `--min-release-age=0`, and
+    // `expo install --check --json` [observed — live, 2027-01-01: npm 11.21.3 and 12.2.3, and
+    // @expo/cli 58.1.23, answer in JSON].
     expect(sweep.foreignFlags.map(({ flag, file }) => `${flag}  ${file}`).sort())
       .toMatchInlineSnapshot(`
         [
           "--cached  src/patch/patchPackage.ts",
+          "--check  src/install/releaseAge.ts",
           "--check  src/patch/patchPackage.ts",
           "--detach  src/smoke/deps/startArgs.ts",
           "--device  src/device/installDevBuild.ts",
           "--disable-background-networking  src/smoke/webBrowser.ts",
+          "--dry-run  src/install/releaseAge.ts",
           "--edit-dir  src/patch/backends.ts",
           "--edit-dir  src/patch/backends.ts",
           "--example  src/new/createExpo.ts",
+          "--fetch-retries=0  src/install/releaseAge.ts",
           "--headless  src/smoke/webBrowser.ts",
           "--help  src/cli.ts",
           "--help  src/patch/backends.ts",
@@ -184,6 +191,8 @@ describe('the flags this CLI writes onto a command line', () => {
           "--json  src/docs/autoSync.ts",
           "--json  src/impact/runtimeVersion.ts",
           "--json  src/install/cloneWorktreeDependencies.ts",
+          "--json  src/install/releaseAge.ts",
+          "--json  src/install/releaseAge.ts",
           "--json  src/needsHuman/preflight.ts",
           "--json  src/patch/backends.ts",
           "--json  src/patch/patchPackage.ts",

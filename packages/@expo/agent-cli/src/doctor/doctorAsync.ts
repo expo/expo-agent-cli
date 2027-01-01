@@ -15,6 +15,7 @@
 import { event } from '../events';
 import { EXIT_OK, EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { buildDoctorCheckFollowUps, followUpsEnabled, reportFollowUps } from '../followups';
+import { explainReleaseAgeAsync } from '../install/releaseAge';
 import * as Log from '../log';
 import { runDoctorCheckAsync } from './checkAsync';
 import { formatDoctorReport } from './format';
@@ -47,13 +48,15 @@ export async function printDoctorCheckAsync(
     exitCode: report.exitCode,
   });
 
+  const releaseAge = report.exitCode === 0 ? null : await explainReleaseAgeAsync(projectRoot);
+  const notes = releaseAge ? [releaseAge] : [];
   const followups = followUpsEnabled(options.followups) ? buildDoctorCheckFollowUps(report) : [];
 
   if (options.json) {
-    const payload: DoctorReportPayload = { ...report, followups };
+    const payload: DoctorReportPayload = { ...report, notes, followups };
     Log.log(JSON.stringify(payload, null, 2));
   } else {
-    Log.log(formatDoctorReport(report));
+    Log.log([formatDoctorReport(report), ...notes].join('\n\n'));
   }
 
   reportFollowUps('doctor:check', followups, { json: !!options.json });

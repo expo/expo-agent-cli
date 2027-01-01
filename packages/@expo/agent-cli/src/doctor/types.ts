@@ -52,5 +52,7 @@ export interface DoctorReport extends ParsedDoctorOutput {
 
 /** What the command prints under `--json`. */
 export interface DoctorReportPayload extends DoctorReport {
+  /** What expo-doctor does not know: the versions that npm refuses because of their age. */
+  notes: string[];
   followups: FollowUp[];
 }
