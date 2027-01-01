@@ -42,7 +42,20 @@ The first row that matches decides. `rule` is the plan's `rule` in `--json`. Row
 
 On an EAS device, a stale row whose fingerprint EAS already has a finished simulator build for plans `*-fresh` instead, and the session installs that build ([[0027-everything-on-eas]] §Reuse). "Build" on the local route is `expo run:<platform> --no-bundler`: it builds, installs and launches a development build and exits, and `expo start --dev-client` serves it. An app without `expo-dev-client` cannot be moved to another server after launch, so it keeps one `expo run:<platform>` step that builds and serves on the port `dev` gives it (Risk 9); the EAS route is `eas build` then `expo start --dev-client`, with no prebuild, and with `eas build:configure` first when the project has no `eas.json` and the device is not on EAS ([[0015-backend-selection-and-config]]).
 
-"Checked-in" means present and not gitignored: `expo prebuild` writes `ios/` and `android/` that the template `.gitignore` covers, and those are still CNG. Freshness is the probe's fingerprint against `.expo/agent-cli-last-build.json`, per platform. A build is recorded when the app reaches the device: when a `--no-bundler` build step ends, before the dev server starts (e2e `dev-detach-record-test.ts`), and on the `› Installing` line of `@expo/cli` when a step fails after it. A `--no-bundler` step whose launch fails after the install does not stop the run, because the dev server's open replaces the launch. The one serving step of an app without `expo-dev-client` is recorded when it ends (Risk 9). The recorded hash is the probe's hash from before the build. An unrecorded project is stale, so the table over-plans a build at worst.
+"Checked-in" means present and not gitignored: `expo prebuild` writes `ios/` and `android/` that the template `.gitignore` covers, and those are still CNG. Freshness is the probe's fingerprint against `.expo/agent-cli-last-build.json`, per platform. The recorded hash is the probe's hash from before the build. An unrecorded project is stale, so the table over-plans a build at worst.
+
+**A build is recorded when the app is on the device, and at no other time.** The Expo CLI says so with the event `run:install`, which it sends after the installer returned. Its exit code and its text cannot say it: `› Installing` comes before the install, a signal ends a build with exit 0, and a launch that fails after the install exits 1. The event does not need the output of the step, so a terminal run and a captured run follow one rule:
+
+| The `expo run:<platform>` step                | The build record                      | The run                                                   |
+| --------------------------------------------- | ------------------------------------- | --------------------------------------------------------- |
+| installed the app, with `--no-bundler`        | written, before the dev server starts | goes on, also when the launch failed: `dev` opens the app |
+| installed the app, and serves it              | written at the event, while it serves | ends with the step                                        |
+| ended and installed nothing, also with exit 0 | not written                           | stops; the next plan builds again                         |
+
+- `@expo/cli` 57 sends no such event. A captured run then reads the text, and a terminal run reads the exit code. A bound device that does not have the app overrules both. A stop before the dev server answers also overrules both, because this Expo CLI ends with exit 0 when a signal stops it. The next plan then builds again.
+- An `eas build` or an installer that a signal stopped is a failed step, with exit code 128 plus the signal number.
+
+The tests are e2e `dev-test.ts` ("a rebuild after the native surface changed"), `dev-detach-record-test.ts`, `dev-shared-local-build-test.ts` and `dev-eas-test.ts` ("at a killed cloud build").
 
 ### A current build is not an installed app
 
@@ -53,10 +66,11 @@ The answer is `present`, `missing` or `unknown`. **Only `missing` moves a plan.*
 The question is asked only where the answer is acted on:
 
 - Only a serving draft: a plan that builds ends in `expo run:*`, which installs what it built. `expo-go` and `web` have no development build to look for.
-- Only a run that opens the app: a typed `--ios` or `--android`, and not `--no-open`. `smoke` spawns `dev --no-open` and installs in its own phase. `status` passes no typed platform, so it never asks.
+- Only a run that opens the app: a typed `--ios` or `--android`, and not `--no-open`. `smoke` spawns `dev --no-open` and installs in its own phase.
+- `status` asks nothing more: the answer comes from its `installed` section. So when that section says that the app is not installed, the plan has the install step and `next` leads to it.
 - Only a local device and a local build backend: a caller who routed builds to EAS did not ask for a local compile. On `missing`, a machine without the platform toolchain keeps the serve-only plan.
 
-The install step is pinned to the bound device with `--device` before the plan is printed. A non-zero exit after output that shows the app reached the device is a warning, not a stopped plan: the launch can fail on the macOS Automation grant that the install does not need. The plan runner treats the `--no-bundler` step as a build step, not a dev-server step.
+The install step is pinned to the bound device with `--device` before the plan is printed. A non-zero exit after the install is a warning, not a stopped plan: the launch can fail on the macOS Automation grant that the install does not need. The plan runner treats the `--no-bundler` step as a build step, not a dev-server step.
 
 ### A stale build is two questions
 
@@ -380,22 +394,24 @@ Test: `e2e/__tests__/dev-port-owner-test.ts`.
 
 **Decision.** In this state every next step is one command line: `dev:stop && dev --<platform> …`. `dev` does not stop the server itself.
 
-**When the app must be built again.** Two answers decide it, and each fails in its own way. The plan reads the build record, which is behind the app while the run that built the app still serves (§Decision table). The installed check reads the fingerprint in the app, and cannot answer for every device (§What this cannot see). So the plan says whether `dev` would build, and the installed check can only veto it:
+**When the app must be built again.** Two answers decide it, and each fails in its own way. The plan reads the build record, which does not know a build made outside this CLI. The installed check reads the fingerprint in the app, and cannot answer for every device (§What this cannot see). So the plan says whether `dev` would build, and the installed check can only veto it:
 
-| The plan | The installed app                   | `rebuild` |
-| -------- | ----------------------------------- | --------- |
-| builds   | carries another fingerprint         | `proven`  |
-| builds   | not asked, or the device cannot say | `likely`  |
-| builds   | carries the project's fingerprint   | `none`    |
-| serves   | any                                 | `none`    |
+| The plan                    | The installed app                   | `rebuild` |
+| --------------------------- | ----------------------------------- | --------- |
+| builds                      | carries another fingerprint         | `proven`  |
+| builds                      | not asked, or the device cannot say | `likely`  |
+| installs a stored build     | does not match, or cannot say       | `stored`  |
+| installs the recorded build | is not there                        | `missing` |
+| builds or installs          | carries the project's fingerprint   | `none`    |
+| serves                      | any                                 | `none`    |
 
 **A server for the other app.** A plan that builds nothing can still open another app than the running server: `dev --go` beside a server for a development build, or a development build beside a server that started with `--go`. Its links and `smoke` read the wrong app, so `rebuild` is `other-app` and the Next command is the same restart. The lock says `expoGo`; without it, `expo-dev-client` means a development build, as in `expo start`; without both, the app is the one that `smoke` opens. Only a run for a local device asks. A plan that `dev` refuses, because nobody chose its EAS route, is `none`: a restart would only stop the server (unit `runningDevServer-test.ts`).
 
 A stale app under a plan that only serves is `none`: `dev` would not build it, so the restart would change nothing. A plan whose EAS build route was detected and not chosen is `none` too: a bare `dev` refuses that route, and no Next command spends EAS credits unasked ([[0015-backend-selection-and-config]] §The selection). The `installed` section of `status` names the command for that case.
 
-**Who reads it.** `proven` and `likely` change the Next command. `other-app` changes it for `dev` and `dev --plan`. Only `proven` changes a verdict.
+**Who reads it.** Each answer but `none` changes the Next command; `other-app` does so only for `dev` and `dev --plan`. Only `proven` changes a verdict.
 
-| Reader                                      | `likely` or `proven`                                                                                                        |
+| Reader                                      | Any answer but `none`                                                                                                       |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `status`                                    | `next` is `dev:stop && dev --<platform> …`, with the saved request's flags and port                                         |
 | `dev --plan`                                | the steps of the restart, `devServerPort.rebuild`, a reason, and the follow-up `dev-server-restart`                         |
@@ -432,14 +448,14 @@ When it opens the session itself, the detached run judges the recorded app first
 
 With no session up, the plan decides as for a local device: a current local build record says `none`, and else the EAS build list decides. The table is for a server with a tunnel. The detached run refuses a server with no tunnel before it reads the session, and names `dev:stop`. The plan reads the tunnel only when this worktree records a session on another platform.
 
-The device is asked only when the plan builds, so a current project pays nothing. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read has one deadline of 20 s; past it the refusal names `smoke`, and the plan also says that the check did not finish.
+A plan that serves asks the bound device one question: is the app there (§A current build is not an installed app). Only a plan that builds or installs reads the fingerprint in the app. In `status`, an expired session lease and a binding file that does not parse keep their own `next`. The installed check reads the device bound to this worktree, because the restart builds for that device. So `status --device <other>` gives `likely`, not that device's verdict, and `smoke` judges only when it reads the bound device. The `status` rule needs the dev server on the lock's own port. The read has one deadline of 20 s; past it the refusal names `smoke`, and the plan also says that the check did not finish.
 
 **An old app on an EAS session is a wrong result.** `dev --eas` opens the app on the session, and `smoke` reads the app there. Both compare the app that the session recorded with the project. The plan decides Expo Go or a build, and the fingerprint decides if a build is current. The flags of an earlier run decide nothing. Both name `dev:stop --eas`, and the refusal of `dev` says that this ends the session and how to keep it.
 
 **Rejected.**
 
 - **`dev` stops its own server and builds.** One command would do. But `dev:stop` stops the server for every platform, and an agent that typed `dev` twice would lose a healthy server for the minutes a build takes. A stop stays a command the caller sees.
-- **Read the plan only.** The record is behind the app for as long as the building run serves, so every build would end with a wrong restart.
+- **Read the plan only.** A build made outside this CLI has no record, so each such build would end with a wrong restart.
 - **Read the installed app only.** A stale app under a plan that serves is not fixed by `dev`, and a device that cannot answer would hide the state.
 - **`smoke` rebuilds the app.** `smoke` installs with `expo run:<platform> --no-bundler`, which does not prebuild. A changed config plugin or app config needs a prebuild.
 
@@ -506,11 +522,12 @@ The verdict is the `installed` section of `status`: one row per platform, the st
 2. A stale generated native directory can match the installed fingerprint (§What this cannot see).
 3. A later run can write over an orphan's run record; that server then needs `dev:stop --force` (§Daemonization).
 4. A port can be taken between the bind test and Metro's bind twice in a row; the run then stops with `PORT_TAKEN_AFTER_RETRY`.
-5. An event log this process cannot read back gives no port report, so the lock confirms its port only after 20 s.
+5. An event log this process cannot read back gives no port report, so the lock confirms its port only after 20 s. It gives no install report either, so a build step is read as a step of `@expo/cli` 57.
 6. Beside a lock that is `starting`, `status` reads the lock's `serving` and can name a `dev --port <n>`. That `dev` stops and names `status`.
 7. In `status`, the probe's fingerprint run and the `expo config` of the OTA verdict have no deadline, so a hung one hangs `status`.
 8. `expo run:<platform> --no-bundler` launches the app with the dev-client URL of port 8081, the Expo CLI default, and refuses `--port`. When another project serves on 8081, the app starts to load from it; on Android a foreign bundle kept the app from attaching to this run's dev server. So `dev` stops the app on the bound device right after a `--no-bundler` build or install step, and its open starts the app cold (e2e `dev-device-test.ts` "stops the app the … build step launched, before it opens it"). With `--no-open` the app stays stopped until something opens it, which beats an app running another project's code; `smoke` opens it in its own phase. The stop uses the app id from the app config, which a bare project can set apart from its native project. A released `@expo/cli` that takes `--port` with `--no-bundler` removes the 8081 launch.
-9. A bare app without `expo-dev-client` is built by one serving `expo run:<platform>`, because `--no-bundler` compiles port 8081 into it. Its build is recorded when that step ends, at `dev:stop`, so `status` compares against the previous record while it serves. This lasts until a released `@expo/cli` takes `--port` with `--no-bundler`.
+9. A bare app without `expo-dev-client` is built by one serving `expo run:<platform>`, because `--no-bundler` compiles port 8081 into it. A launch that fails ends that run, because no later step opens the app. This lasts until a released `@expo/cli` takes `--port` with `--no-bundler`.
+10. `expo prebuild` ends with exit 0 when a signal stops it, and it sends no event. The run then builds from an incomplete native project.
 
 ## Open questions
 
@@ -522,7 +539,7 @@ The decision table is pure, so it is unit-tested with no model and no device (ti
 
 | Section                                      | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §Decision table                              | `src/plan/__tests__/decide-test.ts` (every row, no project or device); `e2e/__tests__/dev-test.ts`, `plan-test.ts`                                                                                                                                                                                                                                                                                                                                                           |
+| §Decision table                              | `src/plan/__tests__/decide-test.ts` (every row, no project or device); `src/dev/__tests__/installEvidence-test.ts`; `e2e/__tests__/dev-test.ts`, `plan-test.ts`, `dev-detach-record-test.ts`, `dev-shared-local-build-test.ts`                                                                                                                                                                                                                                               |
 | §A current build is not an installed app     | `src/device/__tests__/appPresence-test.ts`; `src/plan/__tests__/resolveAsync-test.ts`, `resolveDevice-test.ts`, `decide-test.ts`; `e2e/__tests__/dev-test.ts`                                                                                                                                                                                                                                                                                                                |
 | §A stale build is two questions              | `src/impact/__tests__/classify-test.ts`, `fromRecord-test.ts`; `src/plan/__tests__/decide-test.ts`; `e2e/__tests__/dev-test.ts`                                                                                                                                                                                                                                                                                                                                              |
 | §Not an Expo app                             | `e2e/__tests__/project-shapes-test.ts`; `src/project/__tests__/expoApp-test.ts`                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -534,7 +551,7 @@ The decision table is pure, so it is unit-tested with no model and no device (ti
 | §Dev-server lock                             | `src/devLock/__tests__/runState-test.ts` (one case per cell of the transition table), `runLock-test.ts`, `lock-test.ts`, `address-test.ts`, `port-test.ts`, `publishPort-test.ts`; `src/dev/__tests__/stopAsync-test.ts`; `e2e/__tests__/wrapper-test.ts` ("answers with the port the dev server reported"), `dev-eas-test.ts`, `dev-detach-test.ts`, `dev-test.ts` (`building` through `expo run:*` on iOS and Android), `status-devices-test.ts`, `status-expo-go-test.ts` |
 | §Daemonization                               | `e2e/__tests__/dev-detach-test.ts`, `dev-eas-test.ts`, `dev-logs-test.ts`, `stop-test.ts` ("after a SIGKILL of a foreground dev"), `dev-test.ts` (signal exits); `src/dev/__tests__/detach-test.ts`, `detachAsync-test.ts`, `detachRunningServer-test.ts`, `childVerdict-test.ts`, `untrackedDevServer-test.ts`; `src/devLock/__tests__/lock-test.ts`, `publishPort-test.ts` (the run record)                                                                                |
 | §A busy port                                 | `e2e/__tests__/dev-port-owner-test.ts`; `src/dev/__tests__/runningDevServer-test.ts`, `portCollision-test.ts`, `devAsync-test.ts`, `detachAsync-test.ts`; `src/runtime/__tests__/waitReady-test.ts` (the root rule); `e2e/__tests__/dev-test.ts`, `dev-detach-test.ts`, `stop-test.ts`                                                                                                                                                                                       |
-| §A native change beside a running dev server | `src/plan/__tests__/rebuildNeed-test.ts` (the table); `src/dev/__tests__/runningDevServer-test.ts`, `devAsync-test.ts`; `src/status/__tests__/nextAction-test.ts`; `e2e/__tests__/dev-detach-test.ts` ("names dev:stop and then dev, not smoke"), `cloud-binding-test.ts`, `dev-eas-test.ts`, `dev-device-test.ts`, `smoke-binding-test.ts`                                                                                                                                  |
+| §A native change beside a running dev server | `src/plan/__tests__/rebuildNeed-test.ts` (the table); `src/dev/__tests__/runningDevServer-test.ts`, `devAsync-test.ts`; `src/status/__tests__/nextAction-test.ts`; `e2e/__tests__/dev-detach-test.ts` ("names dev:stop and then dev, not smoke"), `dev-test.ts` ("the device lost it beside the own server"), `cloud-binding-test.ts`, `dev-eas-test.ts`, `dev-device-test.ts`, `smoke-binding-test.ts`                                                                      |
 | §What the answer is                          | `src/installedApp/__tests__/installedAppAsync-test.ts`; `src/project/__tests__/sourceDiff-test.ts`; `src/status/__tests__/installed-test.ts`; `e2e/__tests__/status-installed-test.ts`, `status-unbound-simulators-test.ts`                                                                                                                                                                                                                                                  |
 | §Reported by status                          | `e2e/__tests__/status-installed-test.ts`, `status-unbound-simulators-test.ts`, `subprocess-deadline-test.ts`                                                                                                                                                                                                                                                                                                                                                                 |
 | §What this cannot see                        | `src/installedApp/__tests__/embedSupport-test.ts`, `installedAppAsync-test.ts`; `e2e/__tests__/status-installed-test.ts`                                                                                                                                                                                                                                                                                                                                                     |

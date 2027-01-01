@@ -8,6 +8,7 @@ vi.mock('../../installedApp/installedAppAsync', () => ({ checkInstalledAppAsync:
 
 const builds = { buildLocation: localBuildLocation('ios', null) };
 const serves = { buildLocation: null };
+const installs = { buildLocation: null, steps: [{ id: 'install' }, { id: 'start' }] };
 const chosenEas = {
   buildLocation: easBuildLocation('ios', {
     runsOn: 'eas',
@@ -34,8 +35,9 @@ describe(rebuildNeed, () => {
     ],
     ['the plan builds and the device could not say', builds, 'unknown', 'likely'],
     ['the plan builds and the device was not asked', builds, null, 'likely'],
-    // The build record lags behind a build whose dev server still runs.
+    // A build made outside this CLI has no record.
     ['the plan builds and the app carries the project fingerprint', builds, 'up-to-date', 'none'],
+    ['the plan installs and the device does not have the app', installs, 'unknown', 'missing'],
     ['the plan only serves and the app is stale', serves, 'rebuild-required', 'none'],
     ['the plan builds on EAS by detection alone', implicitEas, 'rebuild-required', 'none'],
     [

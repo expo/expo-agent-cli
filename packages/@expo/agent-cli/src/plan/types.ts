@@ -187,4 +187,4 @@ export interface PlanEasBuild {
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A native change beside a running dev server
  */
-export type RebuildNeed = 'none' | 'likely' | 'proven' | 'stored' | 'other-app';
+export type RebuildNeed = 'none' | 'likely' | 'proven' | 'stored' | 'missing' | 'other-app';

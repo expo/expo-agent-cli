@@ -5,8 +5,6 @@ import {
   deviceIdOf,
   devicesDisabled,
   hostBindsPlatform,
-  inspectBindingAsync,
-  localBackendOf,
   type AcquireResult,
   type DevicePlatform,
 } from '../deviceBinding';
@@ -53,7 +51,7 @@ import { isDevServerStep, withDevice, withForwardedExpoArgs } from './forwardedA
 import { recordLastDevRequest } from './lastRequest';
 import { claimDetachedLog } from './logFile';
 import { mayHaveOtherPlatformSession } from './openAppEas';
-import { devPlanRequest } from './planRequest';
+import { devPlanRequest, inspectOwnDeviceAsync } from './planRequest';
 import { easOpenRefusalAsync } from './reopenEas';
 import { easOpenPlatform, localOpenPlatform, type DevOptions } from './resolveOptions';
 import { PLANNED, resolveRunFollowUpsAsync } from './runFollowUps';
@@ -129,7 +127,7 @@ async function planOrRunAsync(
   });
   // @ref llp/0035-one-device-per-worktree.rfc.md §How `dev` uses it — the resolver binds the device
   // for a draft that builds nothing, before its presence probe.
-  const acquireDevice = deviceCallbackFor(projectRoot, options, lock, orphan.claim.claimedPort);
+  const acquireDevice = deviceCallbackFor(projectRoot, options, orphan.claim.claimedPort);
   // @ref llp/0015-backend-selection-and-config.rfc.md §The selection
   const {
     plan: forwardedPlan,
@@ -380,21 +378,15 @@ function warnDroppedExpoArgs(plan: StartPlan, dropped: string[]): void {
 function deviceCallbackFor(
   projectRoot: string,
   options: DevOptions,
-  lock: DevServerLockInfo | null,
   claimedPort: number | null // a killed run's dev server's port, busy until this run replaces it
 ): (draft: StartPlan) => Promise<AcquireResult | null> {
   return async (draft) => {
-    if (lock) {
-      return null;
-    }
     const platform = boundPlatform(options);
     if (platform == null) {
       return null;
     }
     if (options.mode === 'plan') {
-      return options.device === undefined
-        ? await inspectOwnDeviceAsync(projectRoot, platform)
-        : null;
+      return await inspectOwnDeviceAsync(projectRoot, platform, options);
     }
     if (options.port != null && options.port !== claimedPort && draft.steps.some(isDevServerStep)) {
       if (await isPortTakenAsync(projectRoot, options.port)) {
@@ -440,17 +432,6 @@ function deviceNotBindableError(options: DevOptions): CommandError {
   );
   error.suggestedCommand = command;
   return error;
-}
-
-/** `--plan`'s read of the own binding: the device as `reused` when it is up or down, else null. */
-async function inspectOwnDeviceAsync(
-  projectRoot: string,
-  platform: DevicePlatform
-): Promise<AcquireResult | null> {
-  const inspection = await inspectBindingAsync(projectRoot, platform, localBackendOf(platform));
-  return inspection.binding && (inspection.state === 'up' || inspection.state === 'not-up')
-    ? { device: inspection.binding.device, justBooted: false, action: 'reused' }
-    : null;
 }
 
 /** The `--plan` view: the steps pinned to the bound device, or the reason none is pinned yet. */

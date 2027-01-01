@@ -30,7 +30,7 @@ import { CommandError } from '../utils/errors';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { WAITS_BESIDE_PLANNING_RUN } from './childVerdict';
 import { isDevServerStep } from './forwardedArgs';
-import { devPlanRequest } from './planRequest';
+import { devPlanRequest, inspectOwnDeviceAsync } from './planRequest';
 import type { DevOptions } from './resolveOptions';
 import { RUN_PHASE, runningRow } from './runPhase';
 
@@ -127,19 +127,18 @@ export async function devServerRunningStopAsync(
   const running = await runningDevServerAsync(projectRoot, lock, {
     probeTimeoutMs,
     readRebuildNeed: async () => {
-      if (eas || options.platform === 'web') return 'none';
+      const { platform } = options;
+      if (eas || platform === 'web') return 'none';
+      const bindsDevice = !devicesDisabled() && hostBindsPlatform(platform);
       const state = await probeReadyProjectAsync(projectRoot, {
         fingerprintCache: options.fingerprintCache,
       });
-      const { plan } = await resolveStartPlanAsync(
-        projectRoot,
-        state,
-        devPlanRequest(projectRoot, options)
-      );
-      const localPlan =
-        !devicesDisabled() && hostBindsPlatform(options.platform)
-          ? await previewLocalBuildAsync(plan, state, options)
-          : plan;
+      const { plan } = await resolveStartPlanAsync(projectRoot, state, {
+        ...devPlanRequest(projectRoot, options),
+        acquireDevice: async () =>
+          bindsDevice ? await inspectOwnDeviceAsync(projectRoot, platform, options) : null,
+      });
+      const localPlan = bindsDevice ? await previewLocalBuildAsync(plan, state, options) : plan;
       return readServerNeedAsync(projectRoot, lock, localPlan, options);
     },
   });
@@ -163,11 +162,13 @@ export function devServerRunningReason(
       ? unknown
       : rebuild === 'stored'
         ? ' The dev server must stop before dev installs the stored development build.'
-        : rebuild === 'other-app'
-          ? ' That dev server opens the other app: Expo Go or a development build.'
-          : eas && rebuild === 'proven'
-            ? ' The app on the EAS Simulator session does not match this project, and a session keeps its app.'
-            : ' The plan must build, and no build runs beside that dev server.'
+        : rebuild === 'missing'
+          ? ' The dev server must stop before dev installs the development build.'
+          : rebuild === 'other-app'
+            ? ' That dev server opens the other app: Expo Go or a development build.'
+            : eas && rebuild === 'proven'
+              ? ' The app on the EAS Simulator session does not match this project, and a session keeps its app.'
+              : ' The plan must build, and no build runs beside that dev server.'
   }`;
 }
 

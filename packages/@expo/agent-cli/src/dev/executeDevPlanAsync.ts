@@ -1,4 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
+import os from 'os';
+
 import { outputTail } from '../deploy/parseOutput';
 import { deviceIdOf, type AcquireResult } from '../deviceBinding';
 import { withLeaseExtendedAsync } from '../deviceBinding/renew';
@@ -17,6 +19,7 @@ import { needsHumanErrorFrom } from '../needsHuman/error';
 import { lastNonEmptyLine } from '../needsHuman/promptShape';
 import { event as planEvent } from '../plan/events';
 import { recordLastBuildFingerprint } from '../plan/lastBuild';
+import { rerunDevCommand } from '../plan/rerun';
 import type { NativePlatform, PlanPlatform } from '../plan/types';
 import { PROGRAM_NAME, PROGRAM_PREFIX } from '../programName';
 import { clearFingerprintMemo, generateFingerprintAsync } from '../project/fingerprint';
@@ -31,18 +34,23 @@ import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { readConfiguredAppId } from '../runtime/appId';
 import { stopAppOnDeviceAsync } from '../runtime/appProcess';
 import { ensureSimulatorProfileSync } from '../utils/easJson';
+import { EXIT_ERROR } from '../exitCodes';
 import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
-import { spawnSubprocessAsync, type SubprocessOutput } from '../utils/subprocess';
+import {
+  spawnSubprocessAsync,
+  type SubprocessOutput,
+  type SubprocessResult,
+} from '../utils/subprocess';
 import {
   looksLikeWrapperCrash,
   wrapperCrashDetail,
   type WrapperCrashTool,
 } from '../utils/wrapperCrash';
-import { appReachedDevice } from './buildEvidence';
 import { event as devEvent } from './events';
 import { isDevServerStep, resolveBuildPlatform } from './forwardedArgs';
+import { watchInstallAsync } from './installEvidence';
 import { prepareBuildLog, removeBuildLog } from './logFile';
 import type { SessionBuild } from './openAppEas';
 import type { DevOptions } from './resolveOptions';
@@ -67,6 +75,8 @@ interface StepFailure {
   args: string[];
   devServerStep: boolean;
   exitCode: number;
+  /** The Expo CLI ended with exit 0, as it does on a signal, and installed no app. */
+  stoppedBeforeInstall: boolean;
   buildRecorded: boolean;
   stdout: string;
   stderr: string;
@@ -183,12 +193,21 @@ export async function executeDevPlanAsync(
   );
   if (outcome.status === 'failed') {
     const { failure } = outcome;
+    if (failure.stoppedBeforeInstall) throw stoppedBeforeInstallError(failure, options);
     throw planStepFailedError(failure, output, failure.exitCode, options.platform);
   }
   return {
     plan: planAsRun(ran, outcome.serving),
     devServer: outcome.serving?.result ?? null,
   };
+}
+
+interface PlanScope {
+  lock: RunLock;
+  steps: RunSteps;
+  acquired: AcquireResult | null;
+  storeBuild?: { key: LocalBuildKey; release(): void };
+  releaseStoredBuild?: () => void;
 }
 
 async function runPlanStepsAsync(
@@ -198,13 +217,7 @@ async function runPlanStepsAsync(
   options: DevOptions,
   output: SubprocessOutput,
   server: DevServerStepRunner,
-  scope: {
-    lock: RunLock;
-    steps: RunSteps;
-    acquired: AcquireResult | null;
-    storeBuild?: { key: LocalBuildKey; release(): void };
-    releaseStoredBuild?: () => void;
-  }
+  scope: PlanScope
 ): Promise<
   { status: 'completed'; serving: ServingStep | null } | { status: 'failed'; failure: StepFailure }
 > {
@@ -227,26 +240,30 @@ async function runPlanStepsAsync(
     prepareEasBuildStep(projectRoot, step, options);
     const buildFingerprint = await easBuildFingerprintAsync(projectRoot, step, options);
     const devServerStep = isDevServerStep(step);
-    let result: StepResult;
+    const platform = resolveBuildPlatform(step);
+    let ended: { result: StepResult; installed: boolean };
     if (devServerStep) {
-      const attempt = await server.runAsync(step, args, easBuild, scope);
-      serving = { index, ...attempt };
-      args = attempt.args;
-      result = attempt.result;
+      ended = await runRecordedAsync(projectRoot, step, state, output, scope, async () => {
+        const attempt = await server.runAsync(step, args, easBuild, scope);
+        serving = { index, ...attempt };
+        args = attempt.args;
+        return attempt.result;
+      });
     } else {
-      result = await scope.steps.stepAsync((signal) =>
+      ended = await scope.steps.stepAsync((signal) =>
         withLeaseExtendedAsync(projectRoot, async () => {
-          const platform = resolveBuildPlatform(step);
-          const store = platform && step.argv.includes('--no-bundler') ? scope.storeBuild : null;
-          const outcome = await runStepAsync(projectRoot, step, args, output, signal);
-          if (store && platform && outcome.exitCode === 0 && !signal.aborted) {
+          const store = platform ? scope.storeBuild : null;
+          const outcome = await runRecordedAsync(projectRoot, step, state, output, scope, () =>
+            runStepAsync(projectRoot, step, args, output, signal)
+          );
+          if (store && platform && outcome.installed && !signal.aborted) {
             await saveSharedBuildAsync(
               projectRoot,
               platform,
               state.fingerprint.hash,
               store.key,
-              `${outcome.stdout}
-${outcome.stderr}`
+              `${outcome.result.stdout}
+${outcome.result.stderr}`
             );
           }
           store?.release();
@@ -255,25 +272,19 @@ ${outcome.stderr}`
       );
       scope.steps.assertNotInterrupted();
     }
-    planEvent('start_plan_step_exit', { id: step.id, code: result.exitCode });
+    planEvent('start_plan_step_exit', { id: step.id, code: ended.result.exitCode });
     const failure = settleStepFailure(
-      projectRoot,
       step,
+      { args, devServerStep, installed: ended.installed, ...ended.result },
       state,
-      {
-        args,
-        devServerStep,
-        ...result,
-      },
-      options.platform
+      { platform: options.platform, interrupted: scope.steps.interrupted }
     );
     if (failure) return { status: 'failed', failure };
     if (step.id === 'install-stored-build') {
-      const platform = scope.acquired?.device.platform;
-      if (platform) recordFingerprint(projectRoot, platform, state);
+      const installedOn = scope.acquired?.device.platform;
+      if (installedOn) recordFingerprint(projectRoot, installedOn, state);
       scope.releaseStoredBuild?.();
     }
-    recordBuildOf(projectRoot, step, state);
     await stopLaunchedAppAsync(projectRoot, step, scope.acquired);
     if (step.id === 'eas-build') {
       dropEasNoneEntry(projectRoot, resolveEasBuildPlatform(step));
@@ -286,6 +297,29 @@ ${outcome.stderr}`
     clearFingerprintCache(projectRoot);
   }
   return { status: 'completed', serving };
+}
+
+/** Run one step. When it is a native build, record the build as soon as the app is on the device. */
+async function runRecordedAsync(
+  projectRoot: string,
+  step: PlanStep,
+  state: ProjectState,
+  output: SubprocessOutput,
+  { lock, steps, acquired }: PlanScope,
+  run: () => Promise<StepResult>
+): Promise<{ result: StepResult; installed: boolean }> {
+  const platform = resolveBuildPlatform(step);
+  if (!platform) return { result: await run(), installed: false };
+  return await watchInstallAsync(
+    projectRoot,
+    { platform, device: acquired?.device ?? null },
+    {
+      captured: output !== 'inherit',
+      stoppedInBuild: () => steps.interrupted && lock.state.phase !== 'serving',
+      onInstalled: () => recordFingerprint(projectRoot, platform, state),
+    },
+    run
+  );
 }
 
 // @ref llp/0027-everything-on-eas.rfc.md §The build is a simulator build
@@ -316,16 +350,21 @@ async function easBuildFingerprintAsync(
   return hash;
 }
 
+/** The failure that ends the plan at this step, or null for a step that did its work. */
 function settleStepFailure(
-  projectRoot: string,
   step: PlanStep,
+  {
+    installed,
+    ...run
+  }: StepResult & { args: string[]; devServerStep: boolean; installed: boolean },
   state: ProjectState,
-  run: StepResult & { args: string[]; devServerStep: boolean },
-  platform: PlanPlatform
+  { platform, interrupted }: { platform: PlanPlatform; interrupted: boolean }
 ): StepFailure | null {
-  if (run.exitCode === 0) return null;
-  // A build or install that ran without a bundler: the dev server step opens the app itself.
-  if (step.argv.includes('--no-bundler') && appReachedDevice(`${run.stdout}\n${run.stderr}`)) {
+  const stoppedBeforeInstall =
+    run.exitCode === 0 && resolveBuildPlatform(step) != null && !installed && !interrupted;
+  if (run.exitCode === 0 && !stoppedBeforeInstall) return null;
+  // An install that ran without a bundler: the dev server step opens the app itself.
+  if (installed && !run.devServerStep) {
     Log.warn(
       `The ${step.argv[1]} install put the app on the device, then exited with ${run.exitCode} — most likely the launch, which the dev server's own open replaces. Continuing.`
     );
@@ -334,7 +373,9 @@ function settleStepFailure(
   const failure: StepFailure = {
     ...run,
     step,
-    buildRecorded: recordBuildReachedDevice(projectRoot, step, state, run),
+    exitCode: run.exitCode || EXIT_ERROR,
+    stoppedBeforeInstall,
+    buildRecorded: installed && state.fingerprint.hash != null,
     binPath: run.binPath ?? null,
   };
   if (step.id !== 'install-stored-build') assertNotNeedsHuman(failure, platform);
@@ -399,7 +440,7 @@ async function runStepAsync(
     });
     if (result.timedOut)
       return { exitCode: 1, stdout: '', stderr: 'installer timed out after 120 seconds', binPath };
-    return { ...result, exitCode: result.exitCode ?? 1, binPath };
+    return { ...result, exitCode: stepExitCode(result), binPath };
   }
   if (step.argv[0] === 'eas') {
     return await runEasStepAsync(projectRoot, args, output, signal);
@@ -439,11 +480,16 @@ async function runEasStepAsync(
     signal,
   });
   return {
-    exitCode: result.exitCode ?? 1,
+    exitCode: stepExitCode(result),
     stdout: result.stdout,
     stderr: result.stderr,
     binPath: easCli.command,
   };
+}
+
+/** A signal ends a dev server well, so the subprocess layer calls it 0. It ends no other step well. */
+function stepExitCode({ exitCode, signal }: SubprocessResult): number {
+  return signal ? 128 + os.constants.signals[signal] : (exitCode ?? 1);
 }
 
 function assertNotNeedsHuman(failure: StepFailure, platform: PlanPlatform): void {
@@ -534,6 +580,22 @@ function firstLineMatching(failure: StepFailure, pattern: RegExp): string | null
   );
 }
 
+/** The Expo CLI exits 0 on a signal, so this failure has no exit code to quote. */
+function stoppedBeforeInstallError(failure: StepFailure, options: DevOptions): CommandError {
+  const command = rerunDevCommand(options.platform, options.callerArgv);
+  const error = new CommandError(
+    'PLAN_STEP_FAILED',
+    [
+      `The plan stopped at "${failure.step.id}": "${invocationOf(failure)}" ended before it installed the app.`,
+      'Why: the Expo CLI reported no install and exited 0, which it also does when a signal stops it. No build was recorded.',
+      `How: run "${command}" again.`,
+    ].join('\n')
+  );
+  error.suggestedCommand = command;
+  error.exitCode = failure.exitCode;
+  return error;
+}
+
 // @ref llp/0010-agent-conventions.rfc.md §Exit codes
 function planStepFailedError(
   failure: StepFailure,
@@ -604,11 +666,6 @@ function resolveEasBuildPlatform(step: PlanStep): NativePlatform {
 }
 
 // @ref llp/0011-impact-and-freshness.rfc.md §The record has to hold the sources
-function recordBuildOf(projectRoot: string, step: PlanStep, state: ProjectState): void {
-  const platform = resolveBuildPlatform(step);
-  if (platform) recordFingerprint(projectRoot, platform, state);
-}
-
 function recordFingerprint(
   projectRoot: string,
   platform: NativePlatform,
@@ -645,27 +702,6 @@ async function stopLaunchedAppAsync(
     appId,
   });
   devEvent('launched_app_stopped', { platform, appId, ok: stopped.ok });
-}
-
-/**
- * `expo run:*` can fail at launch after the app was installed. Use the install evidence.
- *
- * @ref llp/0004-smart-start-and-project-state.rfc.md §Decision table
- */
-function recordBuildReachedDevice(
-  projectRoot: string,
-  step: PlanStep,
-  state: ProjectState,
-  result: StepResult
-): boolean {
-  if (resolveBuildPlatform(step) == null) {
-    return false;
-  }
-  if (!appReachedDevice(`${result.stdout}\n${result.stderr}`)) {
-    return false;
-  }
-  recordBuildOf(projectRoot, step, state);
-  return state.fingerprint.hash != null;
 }
 
 const RUNNABLE_CLIS = ['expo', 'eas'];

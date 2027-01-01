@@ -205,19 +205,26 @@ describe('@expo/agent-cli dev — the EAS route', () => {
     expect(readLastBuildFile(projectRoot)).toBeNull();
   });
 
-  it('stops at a failing cloud build, forwards its exit code, and names the EAS CLI', async () => {
-    const projectRoot = await setupAsync();
+  it.each([
+    ['failing', { STUB_EAS_BUILD_EXIT: '3' }, 3],
+    // Windows has no signals: `process.kill` ends the stub with exit 1.
+    ['killed', { STUB_EAS_BUILD_KILLED: '1' }, process.platform === 'win32' ? 1 : 143],
+  ])(
+    'stops at a %s cloud build, forwards its exit code, and names the EAS CLI',
+    async (_case, env, exitCode) => {
+      const projectRoot = await setupAsync();
 
-    const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--eas'], {
-      env: { STUB_EAS_BUILD_EXIT: '3' },
-      reject: false,
-    });
+      const result = await executeAgentCliAsync(projectRoot, ['dev', '--ios', '--eas'], {
+        env,
+        reject: false,
+      });
 
-    expect(result.exitCode).toBe(3);
-    expect(result.all).toContain(`the EAS CLI's own`);
-    expect(result.all).not.toContain(`the Expo CLI's own`);
-    expect(expoInvocationArgs(projectRoot)).toEqual([['config', '--json']]);
-  });
+      expect(result.exitCode).toBe(exitCode);
+      expect(result.all).toContain(`the EAS CLI's own`);
+      expect(result.all).not.toContain(`the Expo CLI's own`);
+      expect(expoInvocationArgs(projectRoot)).toEqual([['config', '--json']]);
+    }
+  );
 
   // @ref llp/0012-build-explain.rfc.md §What ships
   it('deletes the local build log of the platform it builds on EAS', async () => {
