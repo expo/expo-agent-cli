@@ -25,7 +25,7 @@ For a person at a terminal, the Simulator window is surfaced with `open -a Simul
 
 ## A failed open
 
-A run opens its app one time. The run knows how that open ended, so it writes the outcome on its lock: opened, or the reason of the tool that refused. Each reader takes the outcome from there, and no reader waits for an app that nobody opens.
+A run opens its app one time. The run knows how that open ended, so it writes the outcome on its lock: opened, or the reason of the tool that refused. Each reader takes the outcome from there. After a failed open a reader waits 10 s more and no longer: `simctl openurl` can time out while the app still starts.
 
 | The open failed                | The next command                 | Why                                               |
 | ------------------------------ | -------------------------------- | ------------------------------------------------- |
@@ -33,7 +33,7 @@ A run opens its app one time. The run knows how that open ended, so it writes th
 | on EAS, and a session is up    | `navigate / --eas --<platform>`  | the session is there                              |
 | on EAS, and no session started | the caller's `dev --eas` command | `navigate` starts no session, so it has no device |
 
-- The warning of the run and the error of `dev --detach --wait-ready` (`DEV_APP_NOT_OPENED`, exit 20) say the same cause and the same command. The dev server keeps running.
+- The warning of the run and the error of `dev --detach --wait-ready` (`DEV_APP_NOT_OPENED`, exit 20) say the same cause and the same command. A `dev --eas` that opens the app again beside a running server gives the same error. The dev server keeps running.
 - The text names a session only when that session is up. Tests: `dev-detach-outcome-test.ts`, which also runs the command that the text names; `reopenEas-test.ts`.
 
 Rejected: a parent that waits out its app budget and then says that the open "may have failed". The run knew the cause two minutes before.

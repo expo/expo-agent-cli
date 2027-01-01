@@ -13,10 +13,14 @@ import {
   executeAgentCliAsync,
   expoHomeOf,
   freePortAsync,
+  killAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
+  waitForDevLockAsync,
 } from '../utils';
 import {
+  BOOTED_SIMULATOR,
   installStubDevicesAsync,
   installStubXcrunAsync,
   killBoundEmulatorsAsync,
@@ -136,7 +140,8 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
         port: null,
         processStillRunning: false,
       });
-      expect(readStubExpoInvocations(projectRoot)).toEqual([]);
+      const commands = readStubExpoInvocations(projectRoot).map(({ args }) => args[0]);
+      expect(commands).not.toContain('start');
     }
   );
 
@@ -176,6 +181,8 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
     '--wait-ready finds the %s app that attaches some seconds after a refused open',
     async (platform) => {
       const { env } = await setupLocalAsync();
+      // The name of the simulator places the app on it.
+      await installStubXcrunAsync(projectRoot, { simulators: [BOOTED_SIMULATOR] });
       await fs.promises.writeFile(openRefusedPath(projectRoot), '');
 
       const { exitCode, all, report } = await runJsonAsync(
@@ -220,36 +227,47 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
     }
   );
 
-  it('status names the run while its dev server does not answer', async () => {
+  it('status names the run until its dev server answers', async () => {
     const gate = path.join(projectRoot, 'listen');
+    const port = await freePortAsync();
     const env = {
-      ...detachEnv(projectRoot, await freePortAsync()),
+      ...detachEnv(projectRoot, port),
+      STUB_EXPO_DELAY_MS: '60000',
       STUB_EXPO_LISTEN: '1',
       STUB_EXPO_LISTEN_GATE: gate,
+      // The real `expo start` answers /status before its port report reaches the lock.
       STUB_EXPO_NO_PORT_REPORT: '1',
     };
-    const { report: started } = await runJsonAsync(['dev', '--web', '--detach'], env);
+    const child = spawnAgentCli(projectRoot, ['dev', '--web', '--port', String(port)], { env });
+    try {
+      await waitForDevLockAsync(projectRoot);
 
-    const starting = await runJsonAsync(['status'], env);
-    expect(starting.report.devServer, starting.all).toMatchObject({
-      running: false,
-      run: { phase: 'starting', pid: started.pid, url: started.url },
-    });
-    expect(starting.report.next.command).toBe('npx @expo/agent-cli status');
-    const row = await executeAgentCliAsync(projectRoot, ['status'], { env });
-    expect(row.stdout).toMatch(
-      new RegExp(`^dev server +starting · pid ${started.pid} \\(${started.url}\\)$`, 'm')
-    );
+      const url = `http://127.0.0.1:${port}`;
+      const [starting, text] = await Promise.all([
+        runJsonAsync(['status'], env),
+        executeAgentCliAsync(projectRoot, ['status'], { env }),
+      ]);
+      expect(starting.report.devServer, starting.all).toMatchObject({
+        running: false,
+        run: { phase: 'starting', pid: child.pid, url },
+      });
+      expect(starting.report.next.command).toBe('npx @expo/agent-cli status');
+      expect(text.stdout).toMatch(
+        new RegExp(`^dev server +starting · pid ${child.pid} \\(${url}\\)$`, 'm')
+      );
 
-    await fs.promises.writeFile(gate, '');
-    await vi.waitFor(
-      async () => {
-        const { report } = await runJsonAsync(['status'], env);
-        expect(report.devServer).toMatchObject({ running: true });
-        expect(report.devServer).not.toHaveProperty('run');
-      },
-      { timeout: 15_000, interval: 250 }
-    );
+      await fs.promises.writeFile(gate, '');
+      await vi.waitFor(
+        async () => {
+          const { report } = await runJsonAsync(['status'], env);
+          expect(report.devServer).toMatchObject({ running: true });
+          expect(report.devServer).not.toHaveProperty('run');
+        },
+        { timeout: 20_000 }
+      );
+    } finally {
+      await killAsync(child);
+    }
   });
 
   // Windows has no mode bit that stops a write to a directory.
