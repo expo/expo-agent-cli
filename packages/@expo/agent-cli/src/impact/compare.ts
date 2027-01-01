@@ -6,6 +6,7 @@ import { diffFingerprintsAsync } from '../project/fingerprint';
 import type { FingerprintDiffItem, FingerprintSource } from '../project/fingerprint';
 import { easCliArgs, easCliLabel, type EasCli } from '../utils/easCli';
 import { spawnSubprocessAsync } from '../utils/subprocess';
+import { findEasBlockerAsync } from '../needsHuman/easBlocker';
 import { readEasFailure } from '../utils/easFailure';
 import { looksLikeWrapperCrash, runnerCrashDetail, runnerNoiseReason } from '../utils/wrapperCrash';
 import type { ComparisonSide } from './types';
@@ -81,8 +82,7 @@ export async function compareWithEasBuildAsync(
     // F93: a spawn that printed only the runner's install progress never reached the CLI, so
     // "check the id, check your sign-in" is advice about a problem this run does not have.
     const said = result.spawnError ? null : readEasFailure(result);
-    const quoted =
-      said?.kind === 'cause' ? said.cause.summary : said?.kind === 'line' ? said.line : null;
+    const blocker = result.spawnError ? null : await findEasBlockerAsync(projectRoot, result);
     return {
       base: baseSide,
       head: headSide,
@@ -105,12 +105,15 @@ export async function compareWithEasBuildAsync(
             : [
                 `Could not compare against EAS build ${buildId}.`,
                 `Why: "${[easCliLabel(easCli), ...args].join(' ')}" ${describeExit(result.exitCode, result.spawnError)}${
-                  quoted ? `: ${quoted}` : ''
+                  said?.kind === 'text' ? `: ${said.text}` : ''
                 }`,
-                said?.kind === 'cause'
-                  ? `How: ${said.cause.how}`
+                blocker ? `A check after that failure found that ${blocker.why}` : '',
+                blocker
+                  ? `How: ${blocker.how}`
                   : `How: check the id with "${easCommandPrefix()} build:list --limit 5 --json --non-interactive", and that this machine is signed in to the account that owns it.`,
-              ].join('\n'),
+              ]
+                .filter(Boolean)
+                .join('\n'),
     };
   }
 

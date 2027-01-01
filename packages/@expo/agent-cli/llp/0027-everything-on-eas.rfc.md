@@ -110,25 +110,41 @@ A `--eas` run's follow-ups aim at the session: `navigate / --eas`, `runtime:erro
 
 ## What EAS said
 
-For an unlinked project, the first line of the EAS CLI's refusal cuts off the `eas init` commands that follow it. So every surface that quotes an `eas` refusal reads the whole output through one classifier, which returns a summary, the cause and the fix: the `status` build lookup, the session listing of every `--eas` device command, a failed `eas` step of `dev`, and `deploy`. Output the classifier does not recognise keeps its first line.
+A failed `eas` run prints sentences for a person, among notices and progress. None of them is a contract, and a new notice changes which line comes first. So this CLI treats the text as a quote and never as an input to a decision.
 
-The needs-human scenario `eas-project-unlinked` (`EAS_PROJECT_NOT_LINKED`) comes before the generic `eas-prompt` row, because the refusal says "non-interactive mode" and is not a waiting prompt. The handoff is exit 7, because the account a project belongs to is a person's decision ([[0007-deploy-and-headless]] §deploy). When the EAS CLI lists exactly one account, the handoff names it.
+- **The quote is all of it.** A report quotes every line that EAS printed, without the lines of the package runner. EAS prints the error last, so a long text loses its start.
+- **The cause is a state, and a state has a source.** After a failure, this CLI asks the two questions whose answer a person must act on:
+
+| Question                   | Source                                                                      | Handoff                                                   |
+| -------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Is an account signed in?   | `eas whoami --json`, else the project's `expo whoami`                       | `eas-login`, or `expo-token-rejected` for a refused token |
+| Is the project linked?     | `extra.eas.projectId` of the app config, asked only for a signed-in account | `eas-project-unlinked`                                    |
+| Which account can link it? | the `owner` of the app config, else the only account of `eas whoami --json` | the handoff command names it                              |
+
+- **No answer is no claim.** When nothing answers who is signed in, the report has the quote alone.
+- **A true state can be a second problem.** A project can be unlinked and also have an invalid `eas.json`. So a report always has both the state and the quote.
+
+A session command of a device asks after a failed `simulator:list` only. A listing that worked proved the login and the link, so a later `simulator:exec` failure is about the session.
+
+The handoff for an unlinked project is exit 7, because the account a project belongs to is a person's decision ([[0007-deploy-and-headless]] §deploy).
+
+Rejected: a table of EAS sentences. Each new sentence, notice or version needs a new row, and a missed row gives wrong advice with no error.
 
 `eas init` and `eas *:configure` are not wrapped [Kudo, 2026-09-08]: they run once, they prompt, and the account is the person's choice. This CLI names them.
 
 ## Testing
 
-| Contract                                                 | Test                                                                                               |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| The EAS device plan, the profile write, the build lookup | `src/plan/__tests__/decide-test.ts`, `resolveAsync-test.ts`, `src/utils/__tests__/easJson-test.ts` |
-| §The dev server is tunnelled                             | `src/dev/__tests__/resolveOptions-test.ts`                                                         |
-| §The open is a session                                   | `src/dev/__tests__/openAppEas-test.ts`                                                             |
-| §Check the EAS project before starting the environment   | `e2e/__tests__/eas-preflight-test.ts`                                                              |
-| `dev --eas` end to end: build, reuse, open, Expo Go      | `e2e/__tests__/dev-eas-test.ts`, `dev-eas-foreground-test.ts`                                      |
-| §smoke                                                   | `src/smoke/__tests__/phasesAttach-test.ts`, `e2e/__tests__/smoke-test.ts`                          |
-| §Attach the controller after a smoke session starts      | `src/device/__tests__/screenshot-test.ts`                                                          |
-| §dev:stop                                                | `src/dev/__tests__/stopAsync-test.ts`, `e2e/__tests__/cloud-simulator-test.ts`                     |
-| §What EAS said                                           | `src/utils/__tests__/easFailure-test.ts`, `src/needsHuman/__tests__/easProject-test.ts`            |
-| On a real session                                        | `e2e-live/__tests__/live-cloud-test.ts`                                                            |
+| Contract                                                 | Test                                                                                                                             |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| The EAS device plan, the profile write, the build lookup | `src/plan/__tests__/decide-test.ts`, `resolveAsync-test.ts`, `src/utils/__tests__/easJson-test.ts`                               |
+| §The dev server is tunnelled                             | `src/dev/__tests__/resolveOptions-test.ts`                                                                                       |
+| §The open is a session                                   | `src/dev/__tests__/openAppEas-test.ts`                                                                                           |
+| §Check the EAS project before starting the environment   | `e2e/__tests__/eas-preflight-test.ts`                                                                                            |
+| `dev --eas` end to end: build, reuse, open, Expo Go      | `e2e/__tests__/dev-eas-test.ts`, `dev-eas-foreground-test.ts`                                                                    |
+| §smoke                                                   | `src/smoke/__tests__/phasesAttach-test.ts`, `e2e/__tests__/smoke-test.ts`                                                        |
+| §Attach the controller after a smoke session starts      | `src/device/__tests__/screenshot-test.ts`                                                                                        |
+| §dev:stop                                                | `src/dev/__tests__/stopAsync-test.ts`, `e2e/__tests__/cloud-simulator-test.ts`                                                   |
+| §What EAS said                                           | `src/utils/__tests__/easFailure-test.ts`, `src/needsHuman/__tests__/easBlocker-test.ts`, e2e `deploy-test.ts`, `dev-eas-test.ts` |
+| On a real session                                        | `e2e-live/__tests__/live-cloud-test.ts`                                                                                          |
 
 The e2e tier runs against the stub `eas` ([[0002-testing-and-evals]]). A change to the EAS path is proven only on a real session (`AGENTS.md`, "Check the EAS path on EAS"). On a real session, `smoke`'s `app` phase can be inconclusive, as [[0005-runtime-loop-tools]] §Cloud simulator records. A live run on the shared `expo-ci` account [observed — 2026-09-08] showed why a session must be chosen per worktree: `dev --ios --eas` reused a session that a CI job had started, and that session refused the deep link. [[0035-one-device-per-worktree]] lists this among the problems it solves.

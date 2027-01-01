@@ -7,9 +7,6 @@ import { classifySubprocessFailure, type SubprocessFailure } from '../detect';
  * table is only worth as much as the samples are real.
  */
 const SAMPLES = {
-  /** eas-cli 22.2.0, `build/user/SessionManager.js`. */
-  easNotLoggedIn:
-    'Either log in with eas login or set the EXPO_TOKEN environment variable if you’re using EAS CLI on CI (https://docs.expo.dev/accounts/programmatic-access/)',
   /** `packages/@expo/cli/src/utils/prompts.ts`. */
   expoNonInteractive:
     "Input is required, but 'npx expo' is in non-interactive mode.\nRequired input:\n> Which platform?",
@@ -18,9 +15,6 @@ const SAMPLES = {
   /** eas-cli, the App Store Connect key setup. */
   ascApiKey:
     'A new App Store Connect API Key cannot be created in non-interactive mode. Provide one with EXPO_ASC_API_KEY_PATH.',
-  /** create-launch, when nobody is signed in. */
-  launchUnauthenticated:
-    'You need to be authenticated with Expo before launching in non-interactive',
   /**
    * `expo start --ios` on a Mac that has granted no Automation permission
    * [observed live, 2026-08-23]. The `-1743` line is osascript's own; the Expo CLI usually shows
@@ -38,18 +32,6 @@ function failure(overrides: Partial<SubprocessFailure> = {}): SubprocessFailure 
 }
 
 describe(classifySubprocessFailure, () => {
-  it('recognises the EAS CLI auth error', () => {
-    expect(classifySubprocessFailure(failure({ stderr: SAMPLES.easNotLoggedIn }))).toEqual({
-      scenario: 'eas-login',
-      need: 'Sign in to an Expo account on this machine.',
-      command: 'npx @expo/agent-cli login',
-      url: 'https://expo.dev/settings/access-tokens',
-      unattendedEnv: ['EXPO_TOKEN'],
-      resumable: true,
-      detectedBy: 'exit-signature',
-    });
-  });
-
   it('recognises the Expo CLI non-interactive stop, and names the command that stopped', () => {
     const needsHuman = classifySubprocessFailure(
       failure({
@@ -109,14 +91,6 @@ describe(classifySubprocessFailure, () => {
     });
   });
 
-  it('recognises the launch CLI refusing for lack of a login', () => {
-    expect(
-      classifySubprocessFailure(
-        failure({ tool: 'create-launch', stderr: SAMPLES.launchUnauthenticated })
-      )
-    ).toMatchObject({ scenario: 'expo-login', command: 'npx @expo/agent-cli login' });
-  });
-
   it('never matches a signature against another tool’s output', () => {
     // The generic EAS signature would match this text; the tool it belongs to did not run.
     expect(
@@ -136,7 +110,7 @@ describe(classifySubprocessFailure, () => {
 
   it('answers null for a tool that succeeded, whatever it printed', () => {
     expect(
-      classifySubprocessFailure(failure({ exitCode: 0, stderr: SAMPLES.easNotLoggedIn }))
+      classifySubprocessFailure(failure({ exitCode: 0, stderr: SAMPLES.easNonInteractive }))
     ).toBeNull();
   });
 
@@ -165,38 +139,5 @@ describe(classifySubprocessFailure, () => {
         failure({ tool: 'create-launch', exitCode: null, promptHang: 'Password:' })
       )
     ).toBeNull();
-  });
-});
-
-// @ref llp/0027-everything-on-eas.rfc.md §What EAS said
-describe('an unlinked project is not a prompt', () => {
-  it(`is its own handoff, naming eas init with the account, rather than a question in a terminal`, () => {
-    expect(
-      classifySubprocessFailure({
-        tool: 'eas',
-        invocation: 'npx --yes eas-cli build --platform ios',
-        exitCode: 1,
-        stdout:
-          'EAS project not configured. This command cannot configure it in non-interactive mode. Run one of the following, then re-run this command:\n  eas init --account <account-name> --non-interactive\nAccounts you can create projects in: bob\n',
-        stderr: 'Error: build command failed.\n',
-      })
-    ).toMatchObject({
-      scenario: 'eas-project-unlinked',
-      command: 'npx --yes eas-cli init --account bob --non-interactive',
-      detectedBy: 'exit-signature',
-    });
-  });
-
-  it(`still hands a signed-out machine to a person`, () => {
-    expect(
-      classifySubprocessFailure({
-        tool: 'eas',
-        invocation: 'npx --yes eas-cli build --platform ios',
-        exitCode: 1,
-        stdout: '',
-        stderr:
-          'Either log in with "eas login" or set the EXPO_TOKEN environment variable to authenticate.\n',
-      })?.scenario
-    ).toBe('eas-login');
   });
 });

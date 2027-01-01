@@ -42,7 +42,6 @@ import {
 } from './cloudSessionList';
 import path from 'path';
 
-import { classifySubprocessFailure } from '../needsHuman/detect';
 import { PROGRAM_PREFIX } from '../programName';
 import { shellLine } from '../utils/shellLine';
 import {
@@ -346,10 +345,9 @@ export type CloudSessionProbe =
       /**
        * The EAS CLI run that failed, when one did.
        *
-       * Kept so the failure raised for this probe can run the same layer-3 classification a device
-       * verb does: a signed-out account is a step only a person can complete whether it was found
-       * while *driving* the session or while *asking about* it, and answering the second with exit
-       * `1` would hand an agent a broken-tool story for a login (llp/0010 §Needs-human protocol).
+       * Kept so that the error raised for this probe can ask for the state behind it: a signed-out
+       * account or an unlinked project is a step for a person, not a broken tool (llp/0010
+       * §Needs-human protocol).
        */
       failure: CloudRunResult | null;
     };
@@ -568,12 +566,8 @@ async function noUsableSessionAsync({
   wrongType: CloudSessionInfo[];
 }): Promise<CloudSessionProbe> {
   const availability = await runEasAsync(cli, buildAvailabilityArgs(), { projectRoot, timeoutMs });
-  // A check that stopped because nobody is signed in has established nothing about the account's
-  // access — and the next step for it is a person, not a session. Answered as `unknown` with the
-  // run attached, so the caller raises the handoff rather than "this project has no session".
-  if (easNeedsHuman(availability)) {
-    return unknownSession(preferredId, 'no Expo account is signed in', availability);
-  }
+  // A check that failed says nothing about the access. The listing answered, so the account is
+  // signed in and "no session" is true.
   const { available, waitlistUrl } = availability.spawnError
     ? { available: null, waitlistUrl: null }
     : parseAvailabilityJson(availability.stdout);
@@ -780,15 +774,4 @@ function unknownSession(
   failure: CloudRunResult | null = null
 ): CloudSessionProbe {
   return { state: 'unknown', sessionId: sessionId || null, reason, failure };
-}
-
-/** The needs-human step a failed EAS CLI run stopped on, or null when a person is not the fix. */
-export function easNeedsHuman(result: CloudRunResult) {
-  return classifySubprocessFailure({
-    tool: 'eas',
-    invocation: result.command,
-    exitCode: result.exitCode,
-    stdout: result.stdout,
-    stderr: result.stderr,
-  });
 }

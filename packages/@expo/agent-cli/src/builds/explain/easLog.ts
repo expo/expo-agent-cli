@@ -5,6 +5,7 @@
 import { Readable } from 'node:stream';
 import { createBrotliDecompress } from 'node:zlib';
 
+import { findEasBlockerAsync, type EasBlocker } from '../../needsHuman/easBlocker';
 import type { NativePlatform } from '../../plan/types';
 import { PROGRAM_PREFIX } from '../../programName';
 import { easCliLabel, resolveEasCliOrThrow, type EasCli } from '../../utils/easCli';
@@ -14,7 +15,6 @@ import {
   runBuildViewAsync,
   type EasBuildView,
 } from '../../utils/easBuildView';
-import { readEasFailure, type EasFailureCause } from '../../utils/easFailure';
 import { CommandError } from '../../utils/errors';
 import { looksLikeWrapperCrash, runnerCrashReason } from '../../utils/wrapperCrash';
 import { looksLikeText } from './readLog';
@@ -117,11 +117,9 @@ async function viewBuildAsync(
         runnerCrashReason({ tool: 'eas', exitCode: result.exitCode }, label)
       );
     }
-    const said = readEasFailure(result);
-    if (said.kind === 'cause') {
-      throw refused(buildId, said.cause);
-    }
-    throw notFound(easCli, buildId, describeLookupFailure(result, label));
+    const why = describeLookupFailure(result, label);
+    const blocker = await findEasBlockerAsync(projectRoot, result);
+    throw blocker ? blocked(buildId, why, blocker) : notFound(easCli, buildId, why);
   }
   const build = parseBuildView(result.stdout);
   if (!build) {
@@ -226,17 +224,17 @@ function notFound(easCli: EasCli, buildId: string, why: string): CommandError {
   return error;
 }
 
-/** A refusal the EAS CLI explained, such as an unlinked project, answered with its fix. */
-function refused(buildId: string, cause: EasFailureCause): CommandError {
+/** A lookup that a person must unblock first, such as one in an unlinked project. */
+function blocked(buildId: string, why: string, blocker: EasBlocker): CommandError {
   const error = new CommandError(
     'EAS_BUILD_NOT_FOUND',
     [
-      `EAS build ${buildId} could not be read, because the EAS CLI refused to look it up.`,
-      `Why: ${cause.why}`,
-      `How: ${cause.how}`,
+      `EAS build ${buildId} could not be read: ${why.replace(/\.$/, '')}.`,
+      `Why: a check after that failure found that ${blocker.why}`,
+      `How: ${blocker.how}`,
     ].join('\n')
   );
-  error.suggestedCommand = cause.command ?? undefined;
+  error.suggestedCommand = blocker.needsHuman.command ?? undefined;
   return error;
 }
 

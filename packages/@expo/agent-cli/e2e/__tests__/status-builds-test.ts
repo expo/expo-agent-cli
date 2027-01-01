@@ -486,8 +486,8 @@ describe('@expo/agent-cli status', () => {
       });
     });
 
-    // The live case: `notesapp` has no EAS link, and the CLI refuses on stdout with exit 1.
-    it('reports a project with no EAS link as unknown, and still exits 0', async () => {
+    // eas-cli 25 printed its explanation on stdout and one `Error:` line on stderr.
+    it('reports a refused lookup as unknown with what EAS said, and still exits 0', async () => {
       const projectRoot = await setupWithEasAsync();
       const result = await executeAgentCliAsync(
         projectRoot,
@@ -495,19 +495,15 @@ describe('@expo/agent-cli status', () => {
         {
           env: {
             STUB_EAS_BUILD_LIST_EXIT: '1',
-            STUB_EAS_BUILD_LIST_STDOUT:
-              'EAS project not configured. This command cannot configure it in non-interactive mode.',
+            STUB_EAS_BUILD_LIST_STDOUT: 'The service is in maintenance mode.',
           },
         }
       );
 
       expect(result.exitCode).toBe(0);
       const report: StatusReport = JSON.parse(result.stdout);
-      // @ref llp/0027-everything-on-eas.rfc.md §What EAS said — in this CLI's words, with the fix,
-      // rather than the first line of the EAS CLI's explanation with the rest cut off.
       expect(iosOf(report)).toMatchObject({ state: 'unknown' });
-      expect(iosOf(report).reason).toContain('not linked to an EAS project');
-      expect(iosOf(report).reason).toContain('npx --yes eas-cli init --account');
+      expect(iosOf(report).reason).toContain('The service is in maintenance mode.');
       expect(report.errors).toEqual({});
     });
 
@@ -515,7 +511,7 @@ describe('@expo/agent-cli status', () => {
     it('reports a signed-out machine as unknown without calling eas build:list', async () => {
       const projectRoot = await setupWithEasAsync();
 
-      const report = await reportInAsync(projectRoot, [], { STUB_EAS_WHOAMI_EXIT: '1' });
+      const report = await reportInAsync(projectRoot, [], { STUB_EAS_WHOAMI: 'signed-out' });
 
       expect(report.auth?.loggedIn).toBe(false);
       expect(iosOf(report)).toMatchObject({ state: 'unknown' });

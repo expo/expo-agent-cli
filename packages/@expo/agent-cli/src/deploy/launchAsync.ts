@@ -5,7 +5,7 @@
 // submission need a person, so the URL *is* the result of this command.
 
 import { event } from './events';
-import { runCreateLaunchAsync, type CreateLaunchCli } from './launchCli';
+import { runCreateLaunchAsync, type RunCreateLaunchOptions } from './launchCli';
 import type { LaunchDeployResult } from './types';
 
 /**
@@ -17,19 +17,9 @@ import type { LaunchDeployResult } from './types';
  */
 export const LAUNCH_LINK_EXPIRY_HOURS = 8;
 
-export interface LaunchProjectOptions {
-  cli: CreateLaunchCli;
-  /** Directory the launch CLI runs in, which is the directory it uploads. */
-  uploadRoot: string;
-  /** Path of the app inside that directory, posix separated, for a monorepo. */
-  projectPath?: string;
-  /** The command owns stdout, so the progress of the CLI is not printed. */
-  json: boolean;
-}
-
 /** Create the launch for the native platforms, and report what has to be opened. */
 export async function launchProjectAsync(
-  options: LaunchProjectOptions
+  options: RunCreateLaunchOptions
 ): Promise<LaunchDeployResult> {
   const launch = await runCreateLaunchAsync(options);
 

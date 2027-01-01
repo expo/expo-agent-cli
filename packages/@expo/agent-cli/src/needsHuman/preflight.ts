@@ -45,6 +45,8 @@ export interface AuthPreflight {
  */
 export const AUTH_PREFLIGHT_TIMEOUT_MS = 4000;
 
+const WHOAMI_ARGS = ['whoami', '--json'];
+
 /** One answer per project per process: the account does not change while a command runs. */
 const cache = new Map<string, Promise<AuthPreflight>>();
 
@@ -66,9 +68,30 @@ export function readAuthPreflightAsync(
   if (cached) {
     return cached;
   }
-  const answer = probeAsync(projectRoot, timeoutMs);
+  const answer = probeAsync(projectRoot, { timeoutMs, mayDownload: false }).then(
+    ({ auth }) => auth
+  );
   cache.set(projectRoot, answer);
   return answer;
+}
+
+/** Who is signed in, with the accounts that login belongs to. Empty when they are not known. */
+export interface SignIn {
+  auth: AuthPreflight;
+  accounts: string[];
+}
+
+/** How long the question after a failure may take: the runner starts before the EAS CLI does. */
+const SIGN_IN_TIMEOUT_MS = 15_000;
+
+/**
+ * Who this machine is signed in as **now**, asked after a run failed. Never throws.
+ *
+ * Not cached, because the failure can be news about the login. The EAS CLI may be downloaded: after
+ * a failed `eas` run it is on the machine already.
+ */
+export function readSignInAsync(projectRoot: string): Promise<SignIn> {
+  return probeAsync(projectRoot, { timeoutMs: SIGN_IN_TIMEOUT_MS, mayDownload: true });
 }
 
 /** Forget what was answered, for tests and for a command that changed the login itself. */
@@ -78,26 +101,32 @@ export function resetAuthPreflightCache(): void {
 
 /** A CLI ran and said nothing about who is signed in: a network failure, a stop, a timeout. */
 const UNVERIFIED = 'unverified';
-type Asked = AuthPreflight | typeof UNVERIFIED | null;
+type Asked = SignIn | typeof UNVERIFIED | null;
 
-async function probeAsync(projectRoot: string, timeoutMs: number): Promise<AuthPreflight> {
-  const fromEas = await askEasAsync(projectRoot, timeoutMs);
+interface AskOptions {
+  timeoutMs: number;
+  /** Whether the question may install the EAS CLI. */
+  mayDownload: boolean;
+}
+
+async function probeAsync(projectRoot: string, options: AskOptions): Promise<SignIn> {
+  const fromEas = await askEasAsync(projectRoot, options);
   if (fromEas && fromEas !== UNVERIFIED) {
     return fromEas;
   }
   // The EAS CLI gave no answer. The project's own Expo CLI reads the same session file, and it is
   // the rung `@expo/agent-cli whoami` uses (`passthrough/auth.ts` §resolveAuthCliAsync), so the two
   // commands stop disagreeing about who this machine is (F65).
-  const fromExpo = await askProjectExpoAsync(projectRoot, timeoutMs);
+  const fromExpo = await askProjectExpoAsync(projectRoot, options.timeoutMs);
   if (fromExpo && fromExpo !== UNVERIFIED) {
     return fromExpo;
   }
   // A CLI that ran and could not verify the account most likely failed on that very token, so
   // the bare variable is no answer then.
   if (fromEas === UNVERIFIED || fromExpo === UNVERIFIED) {
-    return { loggedIn: null, user: null, source: null };
+    return { auth: { loggedIn: null, user: null, source: null }, accounts: [] };
   }
-  return fromTokenAlone();
+  return { auth: fromTokenAlone(), accounts: [] };
 }
 
 /**
@@ -108,19 +137,21 @@ async function probeAsync(projectRoot: string, timeoutMs: number): Promise<AuthP
  * exactly the way a signed-out one does, and reading that as "signed out" would hand the user a
  * login they do not need — and, worse, would stop a command that had every right to run.
  *
- * Ask EAS only for a project pin or a global install, so an unpinned runner stays off the network.
+ * Without `mayDownload`, only a project pin or a global install is asked, so an unpinned runner stays
+ * off the network. A pin below eas-cli 28 has no JSON answer, so the project's `expo` answers.
  */
-async function askEasAsync(projectRoot: string, timeoutMs: number): Promise<Asked> {
+async function askEasAsync(
+  projectRoot: string,
+  { timeoutMs, mayDownload }: AskOptions
+): Promise<Asked> {
   const cli = resolveEasCli(projectRoot);
-  if (!cli || mayDownloadEasCli(cli)) return null;
-  const args = easCliArgs(cli, ['whoami']);
-  if (cli.supportsWhoamiJson) args.push('--json');
-  const result = await spawnSubprocessAsync(cli.command, args, {
+  if (!cli || (!mayDownload && mayDownloadEasCli(cli))) return null;
+  const result = await spawnSubprocessAsync(cli.command, easCliArgs(cli, WHOAMI_ARGS), {
     cwd: projectRoot,
     output: 'capture',
     timeoutMs,
   });
-  return fromWhoami(result, cli.supportsWhoamiJson ? 'eas-json' : 'eas');
+  return fromWhoami(result, 'eas');
 }
 
 /**
@@ -155,16 +186,16 @@ async function askProjectExpoAsync(projectRoot: string, timeoutMs: number): Prom
  * is signed in. A rejected `EXPO_TOKEN` is "signed out", which is exactly the case a bare "the
  * variable is set" would get wrong.
  */
-function fromWhoami(result: SubprocessResult, format: 'eas-json' | 'eas' | 'expo'): Asked {
-  const source = format === 'expo' ? 'expo whoami' : 'eas whoami';
-  const answer = readWhoamiAnswer(result, format);
+function fromWhoami(result: SubprocessResult, tool: 'eas' | 'expo'): Asked {
+  const source = `${tool} whoami` as const;
+  const answer = readWhoamiAnswer(result, tool);
   switch (answer.status) {
     case 'signed-in':
-      return { loggedIn: true, user: answer.user, source };
+      return { auth: { loggedIn: true, user: answer.user, source }, accounts: answer.accounts };
     case 'signed-out':
-      return { loggedIn: false, user: null, source };
+      return { auth: { loggedIn: false, user: null, source }, accounts: [] };
     case 'token-rejected':
-      return { loggedIn: false, user: null, source, tokenRejected: true };
+      return { auth: { loggedIn: false, user: null, source, tokenRejected: true }, accounts: [] };
     case 'unavailable':
       return null;
     case 'failed':

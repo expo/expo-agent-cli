@@ -83,10 +83,10 @@ type ExplainReport = {
  */
 const BUILD_ID = '2f1c9f0e-6b1e-4a3d-9c1a-0b6f1e2d3c4a';
 
-async function setupEasProjectAsync(): Promise<string> {
+async function setupEasProjectAsync({ linked = true } = {}): Promise<string> {
   const projectRoot = await setupFixtureAsync('go-app');
-  await installStubEasAsync(projectRoot);
-  await installStubPackageAsync(projectRoot, 'eas-cli', '^22.0.0', 'devDependencies');
+  await installStubEasAsync(projectRoot, { linked });
+  await installStubPackageAsync(projectRoot, 'eas-cli', '^28.0.0', 'devDependencies');
   return projectRoot;
 }
 
@@ -454,13 +454,6 @@ describe('@expo/agent-cli inspect:build-log <build-id>', () => {
     expect(result.stdout).toContain(`EAS build ${BUILD_ID} (1 log file, fetched from EAS)`);
   });
 
-  const UNLINKED = [
-    'EAS project not configured. This command cannot configure it in non-interactive mode. Run one of the following, then re-run this command:',
-    '  eas init --account <account-name> --non-interactive',
-    'Accounts you can create projects in: e2e-user',
-    '    Error: build:view command failed.',
-  ].join('\n');
-
   it.each([
     {
       name: 'a build of the other platform',
@@ -482,9 +475,10 @@ describe('@expo/agent-cli inspect:build-log <build-id>', () => {
     },
     {
       name: 'a project not linked to EAS',
+      linked: false,
       args: [],
       files: {},
-      env: () => ({ STUB_EAS_BUILD_VIEW_EXIT: '1', STUB_EAS_BUILD_VIEW_STDERR: UNLINKED }),
+      env: () => ({ STUB_EAS_BUILD_VIEW_EXIT: '1' }),
       exitCode: 1,
       code: 'EAS_BUILD_NOT_FOUND',
       says: 'eas-cli init --account e2e-user --non-interactive',
@@ -525,8 +519,8 @@ describe('@expo/agent-cli inspect:build-log <build-id>', () => {
       code: 'LOG_NOT_TEXT',
       says: `eas-cli build:view ${BUILD_ID}`,
     },
-  ])('exits $exitCode for $name', async ({ args, files, env, exitCode, code, says }) => {
-    const projectRoot = await setupEasProjectAsync();
+  ])('exits $exitCode for $name', async ({ linked, args, files, env, exitCode, code, says }) => {
+    const projectRoot = await setupEasProjectAsync({ linked });
 
     const result = await withLogServerAsync(files, (origin) =>
       executeAgentCliAsync(projectRoot, ['inspect:build-log', ...args, BUILD_ID, '--json'], {

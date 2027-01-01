@@ -235,6 +235,19 @@ describe('the shared stub eas', () => {
     expect(fs.realpathSync(invocation!.cwd)).toBe(fs.realpathSync(cwd));
   });
 
+  // The two forms of eas-cli 28. Each state the CLI acts on comes from the JSON one.
+  it.each([
+    [{}, 0, { status: 'signed-in', accounts: [{ name: 'e2e-user' }] }, 'e2e-user'],
+    [{ STUB_EAS_WHOAMI: 'signed-out' }, 1, { status: 'signed-out' }, 'Not logged in'],
+  ])('answers whoami with %j as JSON and as text', (env, code, json, text) => {
+    const asJson = eas(['whoami', '--json'], env);
+    expect(asJson.code).toBe(code);
+    expect(JSON.parse(asJson.stdout)).toMatchObject(json);
+    const asText = eas(['whoami'], env);
+    expect(asText.code).toBe(code);
+    expect((asText.stdout + asText.stderr).trim()).toBe(text);
+  });
+
   it('filters build:list by platform, status, fingerprint and profile, the way the service does', () => {
     const builds = [
       {

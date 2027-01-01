@@ -20,6 +20,7 @@ import fs from 'fs';
 import path from 'path';
 
 import type { DeviceBackend } from '../navigate/device';
+import { readEasFailure } from '../utils/easFailure';
 import { shellLine, shellWord } from '../utils/shellLine';
 import { resolveSpawnTarget } from '../utils/windowsShim';
 import { resolveAdb, type AdbResolution } from './adb';
@@ -245,7 +246,7 @@ export async function captureScreenshotAsync({
     return {
       ...base,
       reason: `"${command.display}" exited ${run.exitCode ?? 'on a signal'}${
-        run.stderr.trim() ? `: ${failureLine(run.stderr)}` : ''
+        run.stderr.trim() ? `: ${run.stderr.trim().split('\n')[0]}` : ''
       }`,
     };
   }
@@ -315,7 +316,7 @@ async function runCloudScreenshotAsync(
         return {
           exitCode: opened.exitCode,
           stderr: `opening ${appId} to bind the controller failed: ${
-            opened.spawnError ?? (opened.stderr.trim() || opened.stdout.trim())
+            opened.spawnError ?? quoteEas(opened)
           }`,
           spawnError: opened.spawnError ?? undefined,
         };
@@ -324,9 +325,7 @@ async function runCloudScreenshotAsync(
     }
     return {
       exitCode: result.exitCode,
-      // Both streams, because the EAS CLI reports a dead session on either one and the reason line
-      // below is all a reader gets of it.
-      stderr: result.stderr.trim() || result.stdout.trim(),
+      stderr: quoteEas(result),
       spawnError: result.spawnError ?? undefined,
     };
   } catch (error) {
@@ -419,21 +418,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const EAS_NOTICE =
-  /is now available|To upgrade|npm install -g eas-cli|Proceeding with outdated version/;
-
-/**
- * The line that says why a tool failed. The controller's `Error (CODE)` line and its `Hint` come
- * first; the EAS CLI's update banner never does.
- */
-function failureLine(text: string): string {
-  const lines = text.trim().split('\n');
-  const error = lines.find((line) => /^\s*Error \([A-Z_]+\):/.test(line));
-  if (error) {
-    const hint = lines.find((line) => /^\s*Hint:/.test(line));
-    return hint ? `${error.trim()} ${hint.trim()}` : error.trim();
-  }
-  return (lines.find((line) => line.trim() && !EAS_NOTICE.test(line)) ?? lines[0]!).trim();
+/** What a cloud run printed, as the one line that a reason has room for. */
+function quoteEas(result: { stdout: string; stderr: string }): string {
+  const said = readEasFailure(result);
+  return said.kind === 'text' ? said.text : said.kind === 'runner-only' ? said.runnerLine : '';
 }
 
 /**

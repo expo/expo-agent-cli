@@ -34,9 +34,9 @@ A bundler that cannot export is a project defect. `deploy` reports it, names `Tr
 
 ### An unlinked project
 
-The diagnosis is the EAS CLI's own `EAS project not configured` sentence. That sentence decides the `Why:` and the `How:`.
+The app config decides it: after a failed deploy, a signed-in account and no `extra.eas.projectId` is an unlinked project ([[0027-everything-on-eas]] §What EAS said). The `Why:` also quotes what EAS printed.
 
-1. The fix is the non-interactive form: `eas init --account <name> --non-interactive` to create, `eas init --id <project-id> --non-interactive` to link. Both are in the `How:`. The account is read from `Accounts you can create projects in:`. When it names exactly one, the command is filled in.
+1. The fix is the non-interactive form: `eas init --account <name> --non-interactive` to create, `eas init --id <project-id> --non-interactive` to link. Both are in the `How:`. The account is the `owner` of the app config, else the only account of `eas whoami --json`. With more than one account, the `How:` lists them (e2e `deploy-test.ts`).
 2. A generic needs-human row must not overwrite a fix the site already knows. `handoffOr` prefers the diagnosis's own command when there is one.
 
 ## new

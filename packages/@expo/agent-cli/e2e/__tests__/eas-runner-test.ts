@@ -23,6 +23,7 @@ import {
   linkFixtureToEasAsync,
   setupFixtureAsync,
 } from '../utils';
+import { STUB_EAS_WHOAMI_SCRIPT } from '../stubEas';
 
 /**
  * A stub package runner: records the argv it was handed, then answers as the EAS CLI would.
@@ -45,7 +46,7 @@ const command = args.find((arg) => !arg.startsWith('-') && !arg.startsWith('eas-
 if (command === 'build:list') {
   process.stdout.write('[]\\n');
 } else if (command === 'whoami') {
-  process.stdout.write('e2e-user\\n');
+  require(${JSON.stringify(STUB_EAS_WHOAMI_SCRIPT)})(args);
 } else if (command === 'fingerprint:compare') {
   process.stdout.write('{}\\n');
 } else {
@@ -95,7 +96,9 @@ try {
   if (command === 'build:list') {
     process.stdout.write('[]\\n');
   } else if (command === 'whoami') {
-    process.stdout.write('e2e-user\\n');
+    // This answer exits the process, so the hold ends here.
+    fs.rmSync(scratch, { recursive: true, force: true });
+    require(${JSON.stringify(STUB_EAS_WHOAMI_SCRIPT)})(args);
   } else if (command === 'fingerprint:compare') {
     process.stdout.write('{}\\n');
   } else {
@@ -380,7 +383,7 @@ describe('a machine with no eas-cli installed', () => {
 
 // @ref src/utils/easCli.ts §findGlobalEasCli
 // The rung above the runner: a global `eas-cli` the developer already installed answers without a
-// runner and without the registry, but only when it is the package and at 25.0.0 or newer.
+// runner and without the registry, but only when it is the package and at 28.0.0 or newer.
 //
 // Skipped on Windows, where `findGlobalEasCli` is not supported.
 describe.skipIf(process.platform === 'win32')('a machine with a global eas-cli installed', () => {
@@ -425,8 +428,8 @@ describe.skipIf(process.platform === 'win32')('a machine with a global eas-cli i
     };
   }
 
-  it('runs the global eas directly when it is 25.0.0 or newer', async () => {
-    const planted = await plantGlobalAsync('25.0.0');
+  it('runs the global eas directly when it is 28.0.0 or newer', async () => {
+    const planted = await plantGlobalAsync('28.0.0');
 
     const result = await executeAgentCliAsync(planted.directory, ['whoami'], {
       env: pathEnv(planted.binDir),
@@ -438,8 +441,8 @@ describe.skipIf(process.platform === 'win32')('a machine with a global eas-cli i
     expect(planted.runs()).toEqual({ runner: [], global: [['whoami']] });
   });
 
-  it('passes over a global eas older than 25.0.0 for the runner', async () => {
-    const planted = await plantGlobalAsync('24.9.0');
+  it('passes over a global eas older than 28.0.0 for the runner', async () => {
+    const planted = await plantGlobalAsync('27.11.0');
 
     const result = await executeAgentCliAsync(planted.directory, ['whoami'], {
       env: pathEnv(planted.binDir),
@@ -450,8 +453,8 @@ describe.skipIf(process.platform === 'win32')('a machine with a global eas-cli i
     expect(planted.runs()).toEqual({ runner: [['--yes', 'eas-cli', 'whoami']], global: [] });
   });
   // Under nvm, asdf/mise or the nodejs.org installer, Node's own directory is npm's global bin.
-  it("keeps a test on its stub runner when a global eas 25 sits in Node's directory", async () => {
-    const planted = await plantGlobalAsync('25.0.0', { separateGlobalBin: true });
+  it("keeps a test on its stub runner when a global eas 28 sits in Node's directory", async () => {
+    const planted = await plantGlobalAsync('28.0.0', { separateGlobalBin: true });
 
     const result = await executeAgentCliAsync(planted.directory, ['whoami'], {
       env: {
@@ -467,8 +470,8 @@ describe.skipIf(process.platform === 'win32')('a machine with a global eas-cli i
   });
 
   // A test that sets no `PATH` inherits the machine's, where a developer's global install is.
-  it('keeps a test that inherits PATH on its stub runner when the machine has a global eas 25', async () => {
-    const planted = await plantGlobalAsync('25.0.0', { separateGlobalBin: true });
+  it('keeps a test that inherits PATH on its stub runner when the machine has a global eas 28', async () => {
+    const planted = await plantGlobalAsync('28.0.0', { separateGlobalBin: true });
     vi.stubEnv('PATH', [planted.binDir, planted.globalBinDir, pathFromEnv()].join(path.delimiter));
 
     try {

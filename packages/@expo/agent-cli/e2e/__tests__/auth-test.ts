@@ -17,7 +17,7 @@ import {
   pathEnvVars,
   setupFixtureAsync,
 } from '../utils';
-import { wrapUntrustedAppOutput } from '../../src/runtime/untrusted';
+import { STUB_EAS_WHOAMI_SCRIPT } from '../stubEas';
 
 /** One recorded invocation of a stub bin. */
 type StubInvocation = { bin: string; args: string[]; cwd: string };
@@ -27,9 +27,7 @@ const LOG_NAME = 'auth-invocations.jsonl';
 /**
  * A stub that records what it was asked and answers the way the CLI it stands for answers.
  *
- * `eas whoami` prints the name, the email and an account list; `expo whoami` prints the name
- * alone [observed — 2026-08-26, both CLIs live]. Keeping them different is what lets a test tell
- * which one answered from the output rather than only from the log.
+ * `expo whoami` prints the name alone.
  */
 function stubScriptFor(bin: 'expo' | 'eas'): string {
   return `#!/usr/bin/env node
@@ -41,11 +39,7 @@ fs.appendFileSync(
   JSON.stringify({ bin: ${JSON.stringify(bin)}, args, cwd: process.cwd() }) + '\\n'
 );
 if (args[0] === 'whoami') {
-  process.stdout.write(${
-    bin === 'eas'
-      ? "'alice\\nalice@example.com\\n\\nAccounts:\\n• alice (Role: Owner)\\n'"
-      : "'alice\\n'"
-  });
+  process.stdout.write('alice\\n');
 }
 process.exit(0);
 `;
@@ -94,24 +88,14 @@ fs.appendFileSync(
 const rest = args[0] === '--yes' ? args.slice(1) : args;
 const spec = rest[0] || '';
 const verb = rest[1];
-// The answers eas-cli 27.7.2 gave when it could not name an account [observed — 2026-11-23].
-if (verb === 'whoami' && process.env.STUB_WHOAMI === 'signed-out') {
-  process.stdout.write('Not logged in\\n');
-  process.exit(1);
-}
-if (verb === 'whoami' && process.env.STUB_WHOAMI === 'bad-token') {
-  process.stderr.write('The bearer token is invalid.\\n    Error: GraphQL request failed.\\n');
-  process.exit(1);
-}
-if (verb === 'whoami' && process.env.STUB_WHOAMI === 'network') {
-  process.stderr.write('request to https://api.expo.dev/graphql failed, reason: getaddrinfo ENOTFOUND api.expo.dev\\n');
-  process.exit(1);
-}
-if (verb === 'whoami' && process.env.STUB_WHOAMI === 'killed') {
+if (verb === 'whoami' && process.env.STUB_EAS_WHOAMI === 'killed') {
   process.kill(process.pid, 'SIGTERM');
 }
 if (spec.startsWith('eas-cli') && verb === 'whoami') {
-  process.stdout.write('alice\\nalice@example.com\\n\\nAccounts:\\n• alice (Role: Owner)\\n');
+  process.env.STUB_EAS_USER = 'alice';
+  // An argument after \`--\` is not a flag of the EAS CLI.
+  const end = args.indexOf('--');
+  require(${JSON.stringify(STUB_EAS_WHOAMI_SCRIPT)})(end < 0 ? args : args.slice(0, end));
 }
 if (spec === 'expo' && verb === 'whoami') {
   process.stdout.write('alice\\n');
@@ -183,29 +167,39 @@ describe('auth commands outside an Expo project', () => {
     expect(result.stderr).not.toContain(path.join(os.homedir(), '.expo', 'state.json'));
   });
 
+  // eas-cli 28.0.0 is the first with `whoami --json`, so an older global install is passed over.
   it.skipIf(process.platform === 'win32').each([
-    ['27.11.0', 'alice', ['whoami']],
-    ['28.0.0', 'Zoë Robot', ['whoami', '--json']],
-  ] as const)('uses global EAS %s for whoami --json', async (version, user, args) => {
-    const dir = await setupBareDirAsync([]);
-    const pkg = path.join(dir, 'global', 'eas-cli');
-    const entry = path.join(pkg, 'bin', 'run');
-    await fs.promises.mkdir(path.dirname(entry), { recursive: true });
-    await fs.promises.writeFile(
-      path.join(pkg, 'package.json'),
-      JSON.stringify({ name: 'eas-cli', version, bin: { eas: 'bin/run' } })
-    );
-    const script = `#!/usr/bin/env node
+    ['27.11.0', 'alice', 'npx', ['--yes', 'eas-cli', 'whoami', '--json']],
+    ['28.0.0', 'Zoë Robot', 'installed-eas', ['whoami', '--json']],
+  ] as const)(
+    'answers whoami --json with a global EAS %s as %s',
+    async (version, user, bin, args) => {
+      const dir = await setupBareDirAsync([]);
+      const pkg = path.join(dir, 'global', 'eas-cli');
+      const entry = path.join(pkg, 'bin', 'run');
+      await fs.promises.mkdir(path.dirname(entry), { recursive: true });
+      await fs.promises.writeFile(
+        path.join(pkg, 'package.json'),
+        JSON.stringify({ name: 'eas-cli', version, bin: { eas: 'bin/run' } })
+      );
+      const script = `#!/usr/bin/env node
       const args = process.argv.slice(2);
       require('fs').appendFileSync(${JSON.stringify(path.join(dir, LOG_NAME))}, JSON.stringify({bin:'installed-eas', args}) + '\\n');
-      console.log(args.includes('--json') ? JSON.stringify({status:'signed-in',actor:{displayName:'Zoë Robot'}}) : 'alice');
+      console.log(JSON.stringify({status:'signed-in',actor:{displayName:'Zoë Robot'}}));
     `;
-    await fs.promises.writeFile(entry, script, { mode: 0o755 });
-    await fs.promises.symlink(entry, path.join(dir, 'path-bin', 'eas'));
-    const result = await executeAgentCliAsync(dir, ['whoami', '--json'], { env: isolatedEnv(dir) });
-    expect(JSON.parse(result.stdout)).toMatchObject({ loggedIn: true, user, source: 'eas whoami' });
-    expect(readInvocations(dir)).toEqual([{ bin: 'installed-eas', args }]);
-  });
+      await fs.promises.writeFile(entry, script, { mode: 0o755 });
+      await fs.promises.symlink(entry, path.join(dir, 'path-bin', 'eas'));
+      const result = await executeAgentCliAsync(dir, ['whoami', '--json'], {
+        env: isolatedEnv(dir),
+      });
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        loggedIn: true,
+        user,
+        source: 'eas whoami',
+      });
+      expect(readInvocations(dir)).toMatchObject([{ bin, args }]);
+    }
+  );
 
   it(`should answer whoami --json with one object`, async () => {
     const dir = await setupBareDirAsync(['eas']);
@@ -221,8 +215,7 @@ describe('auth commands outside an Expo project', () => {
       sessionFile: path.join(os.homedir(), '.expo', 'state.json'),
       cli: expect.stringContaining('eas'),
     });
-    // The runner's eventual EAS version is unknown.
-    expect(readInvocations(dir)[0]?.args).toEqual(['--yes', 'eas-cli', 'whoami']);
+    expect(readInvocations(dir)[0]?.args).toEqual(['--yes', 'eas-cli', 'whoami', '--json']);
   });
 
   // A `--json` after `--` belongs to the forwarded CLI, as it does for every other command
@@ -234,7 +227,7 @@ describe('auth commands outside an Expo project', () => {
       env: realHomeEnv(dir),
     });
 
-    expect(result.stdout).toContain('alice@example.com');
+    expect(result.stdout.trim()).toBe('alice');
     expect(readInvocations(dir)[0]?.args).toEqual(['--yes', 'eas-cli', 'whoami', '--', '--json']);
   });
 
@@ -247,25 +240,23 @@ describe('auth commands outside an Expo project', () => {
         stub: 'signed-out',
         exitCode: 7,
         code: 'EAS_LOGIN_REQUIRED',
-        // The child's words travel fenced, below this CLI's own sentences.
-        says: wrapUntrustedAppOutput('Not logged in'),
+        says: 'No Expo account is signed in',
         handoff: { scenario: 'eas-login', command: 'npx @expo/agent-cli login' },
       },
       // eas-cli refuses `login` while EXPO_TOKEN is set, so this handoff names no command.
       {
-        stub: 'bad-token',
+        stub: 'token-rejected',
         exitCode: 7,
         code: 'EXPO_TOKEN_INVALID',
         says: 'or unset it',
         handoff: { scenario: 'expo-token-rejected', command: null },
       },
       {
-        stub: 'network',
+        stub: 'indeterminate',
         exitCode: 1,
         code: 'WHOAMI_FAILED',
-        says: wrapUntrustedAppOutput(
-          'request to https://api.expo.dev/graphql failed, reason: getaddrinfo ENOTFOUND api.expo.dev'
-        ),
+        // The child's words travel fenced, below this CLI's own sentences.
+        says: 'Could not determine the account: request to https://api.expo.dev/graphql failed',
         handoff: null,
       },
       { stub: 'killed', exitCode: 1, code: 'WHOAMI_FAILED', says: 'SIGTERM', handoff: null },
@@ -277,7 +268,7 @@ describe('auth commands outside an Expo project', () => {
       const dir = await setupBareDirAsync(['eas']);
 
       const result = await executeAgentCliAsync(dir, ['whoami', '--json'], {
-        env: { ...realHomeEnv(dir), STUB_WHOAMI: stub },
+        env: { ...realHomeEnv(dir), STUB_EAS_WHOAMI: stub },
         reject: false,
       });
 

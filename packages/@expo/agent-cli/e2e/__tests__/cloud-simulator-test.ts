@@ -281,16 +281,15 @@ describe.concurrent('@expo/agent-cli navigate --eas', () => {
     expect(result.stderr).not.toContain('simulator:start');
   });
 
-  // Layer 3 of the needs-human protocol: signed out is a person's step, not a broken command, and
-  // the exit code is the band an agent reads before it reads a word (llp/0010 §Exit codes).
+  // Signed out is a person's step, not a broken command, and the exit code is the band an agent reads before it reads a word (llp/0010 §Exit codes).
   it(`exits 7 and names the login when nobody is signed in`, async () => {
     const projectRoot = await setupAsync('go-app');
     await writeSessionFileAsync(projectRoot, 'sess-e2e');
 
     const result = await navigateCloud(projectRoot, [], {
       STUB_SIM_GET_EXIT: '1',
-      STUB_SIM_STDERR:
-        'An Expo user account is required. Either log in with "eas login" or set the EXPO_TOKEN environment variable.',
+      STUB_SIM_STDERR: 'An account is necessary for this.',
+      STUB_EAS_WHOAMI: 'signed-out',
     });
 
     expect(result.exitCode).toBe(7);
@@ -1592,22 +1591,22 @@ describe('@expo/agent-cli dev:stop --eas', () => {
 
 // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
 describe('an --eas command on a project EAS does not know', () => {
-  it(`says the project is not linked, and names eas init, instead of the cut-off first line`, async () => {
-    const projectRoot = await setupAsync('go-app');
+  it(`says the project is not linked, and names eas init`, async () => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    await installStubEasAsync(projectRoot, { linked: false });
 
     const result = await executeAgentCliAsync(projectRoot, ['runtime:stop', '--eas', '--json'], {
       reject: false,
       env: {
         STUB_SIM_GET_EXIT: '1',
-        STUB_SIM_STDERR:
-          'EAS project not configured. This command cannot configure it in non-interactive mode. Run one of the following, then re-run this command:\nAccounts you can create projects in: e2e-user',
+        STUB_SIM_STDERR: 'Set this project up first.',
       },
     });
 
     expect(result.exitCode).not.toBe(0);
     const envelope = JSON.parse(result.stdout);
     expect(envelope.error.message).toContain('not linked to an EAS project');
-    expect(envelope.error.message).not.toMatch(/re-run this command:\s*\./);
+    expect(envelope.error.message).toContain('Set this project up first.');
     expect(envelope.error.suggestedCommand).toBe(
       'npx --yes eas-cli init --account e2e-user --non-interactive'
     );

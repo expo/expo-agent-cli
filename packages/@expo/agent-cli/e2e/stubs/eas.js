@@ -22,8 +22,7 @@
 //   101 with a Rust backtrace and no Expo vocabulary (`src/utils/wrapperCrash.ts`)
 //
 // `whoami`
-// - STUB_EAS_USER: the account named (default `e2e-user`)
-// - STUB_EAS_WHOAMI_EXIT: non-zero for a signed-out machine (`Not logged in` on stderr)
+// - STUB_EAS_WHOAMI / STUB_EAS_USER / STUB_EAS_ACCOUNTS: `easWhoami.js`
 //
 // `build:configure`
 // - STUB_EAS_CONFIGURE_EXIT: exit code (default 0). Exit 0 writes an `eas.json` with exactly the
@@ -162,11 +161,7 @@ if (process.env.STUB_EAS_CRASH === '1' || process.env.STUB_SIM_CRASH === '1') {
 // ---- The account --------------------------------------------------------------------------------
 
 if (command === 'whoami') {
-  const exitCode = Number(process.env.STUB_EAS_WHOAMI_EXIT || 0);
-  if (exitCode !== 0) {
-    exitWith(process.stderr, 'Not logged in', exitCode);
-  }
-  exitWith(process.stdout, process.env.STUB_EAS_USER || 'e2e-user', 0);
+  require('./easWhoami')(args);
 }
 
 // ---- EAS Build ----------------------------------------------------------------------------------

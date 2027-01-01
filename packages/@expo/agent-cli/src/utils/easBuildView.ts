@@ -4,8 +4,6 @@ import { readEasFailure } from './easFailure';
 import { spawnSubprocessAsync } from './subprocess';
 import { runnerNoiseReason } from './wrapperCrash';
 
-const REASON_MAX_LENGTH = 160;
-
 export interface EasBuildView {
   platform: NativePlatform | null;
   logFiles: string[];
@@ -81,12 +79,8 @@ export function describeLookupFailure(
         invocation,
         said.runnerLine
       );
-    case 'cause':
-      return said.cause.summary;
-    case 'line':
-      return said.line.length > REASON_MAX_LENGTH
-        ? `${said.line.slice(0, REASON_MAX_LENGTH).trimEnd()}…`
-        : said.line;
+    case 'text':
+      return said.text;
     case 'nothing':
       return 'the EAS CLI refused the lookup and printed nothing';
   }

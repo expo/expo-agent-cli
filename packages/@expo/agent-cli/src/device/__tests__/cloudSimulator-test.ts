@@ -49,7 +49,7 @@ import {
 import {
   cloudNeedsTunnelError,
   cloudSessionUnavailableError,
-  cloudSessionUnknownError,
+  cloudSessionUnknownErrorAsync,
   cloudVerbFailedError,
   cloudVerbNotSupportedError,
 } from '../cloudErrors';
@@ -1075,21 +1075,6 @@ describe(cloudVerbFailedError, () => {
     expect(error.message).toContain('unknown command simulator:exec');
   });
 
-  // Layer 3 of the needs-human protocol: signed out is a person's step, not a broken command.
-  it(`hands a signed-out account to a person, with the needs-human payload`, () => {
-    const error = cloudVerbFailedError(
-      {
-        ...base,
-        stderr:
-          'An Expo user account is required. Either log in with "eas login" or set the EXPO_TOKEN environment variable.',
-      },
-      { what: 'nothing was opened.', how: 'Sign in.' }
-    );
-
-    expect(isNeedsHumanError(error) && error.needsHuman.scenario).toBe('eas-login');
-    expect(isNeedsHumanError(error) && error.needsHuman.unattendedEnv).toContain('EXPO_TOKEN');
-  });
-
   // A wrapper's backtrace under "What the tool printed" claims the EAS CLI said it, and a reader
   // then goes looking for a file the CLI never mentioned.
   it(`names the binary instead of quoting it, when what ran was not the CLI`, () => {
@@ -1172,31 +1157,32 @@ describe(cloudVerbNotSupportedError, () => {
   });
 });
 
-describe(`${cloudSessionUnknownError.name} and the signed-out account`, () => {
+describe(cloudSessionUnknownErrorAsync, () => {
   const probe = {
     state: 'unknown' as const,
     sessionId: 'sess-1',
     reason: 'the EAS CLI would not answer',
   };
 
-  it(`never tells a reader to start a session it could not rule out`, () => {
-    const error = cloudSessionUnknownError({ ...probe, failure: null });
+  it(`never tells a reader to start a session it could not rule out`, async () => {
+    const error = await cloudSessionUnknownErrorAsync('/project', { ...probe, failure: null });
 
     expect(error.code).toBe('CLOUD_SIMULATOR_SESSION_UNKNOWN');
     expect(error.message).not.toContain('simulator:start');
     expect(error.message).toContain('sess-1');
   });
 
-  // A signed-out account stops the *question* about the session exactly as it stops the answer,
-  // and both are a login rather than a broken CLI (llp/0010 §Needs-human protocol).
-  it(`hands a signed-out account to a person`, () => {
-    const error = cloudSessionUnknownError({
+  // The listing failed with words that name no login, and the state that EAS answers names it.
+  it(`hands a signed-out account to a person, and still quotes the listing`, async () => {
+    project();
+    mockEas({ stdout: '{"status":"signed-out"}', exitCode: 1 });
+
+    const error = await cloudSessionUnknownErrorAsync('/project', {
       ...probe,
       failure: {
-        command: 'eas simulator:list --status in-progress --limit 25 --json',
+        command: 'eas simulator:list --json',
         stdout: '',
-        stderr:
-          'An Expo user account is required. Either log in with "eas login" or set the EXPO_TOKEN environment variable.',
+        stderr: 'Error: simulator:list command failed.',
         exitCode: 1,
         spawnError: null,
         binPath: '/usr/local/bin/eas',
@@ -1204,5 +1190,8 @@ describe(`${cloudSessionUnknownError.name} and the signed-out account`, () => {
     });
 
     expect(isNeedsHumanError(error) && error.needsHuman.scenario).toBe('eas-login');
+    expect(error.code).toBe('CLOUD_SIMULATOR_SESSION_UNKNOWN');
+    expect(error.message).toContain(probe.reason);
+    expect(spawned.map(({ args }) => args)).toEqual([easArgv(['whoami', '--json'])]);
   });
 });

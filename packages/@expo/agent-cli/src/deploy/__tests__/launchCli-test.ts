@@ -2,7 +2,6 @@ import { vol } from 'memfs';
 import path from 'path';
 
 import { EXIT_NEEDS_HUMAN } from '../../exitCodes';
-import { CommandError } from '../../utils/errors';
 import * as subprocess from '../../utils/subprocess';
 import { buildCreateLaunchArgs, resolveCreateLaunchCli, runCreateLaunchAsync } from '../launchCli';
 import { mockPlatform } from '../../utils/__tests__/mockPlatform';
@@ -98,15 +97,18 @@ describe(resolveCreateLaunchCli, () => {
 });
 
 describe(runCreateLaunchAsync, () => {
-  const cli = { command: 'create-launch', args: [] };
+  const options = {
+    cli: { command: 'create-launch', args: [] },
+    projectRoot,
+    uploadRoot: '/workspace',
+    json: true,
+  };
   const launch = { id: 'launch-1', url: 'https://launch.expo.dev/l/abc', framework: 'expo' };
 
   it(`should run the CLI in the uploaded directory and return the launch`, async () => {
     const run = mockRun({ stdout: `${JSON.stringify(launch)}\n` });
 
-    await expect(
-      runCreateLaunchAsync({ cli, uploadRoot: '/workspace', json: true })
-    ).resolves.toEqual(launch);
+    await expect(runCreateLaunchAsync(options)).resolves.toEqual(launch);
 
     // The upload is whatever the CLI is run in, so the working directory is the whole contract.
     expect(run).toHaveBeenCalledWith(
@@ -119,12 +121,7 @@ describe(runCreateLaunchAsync, () => {
   it(`should pass the app path through and keep progress on the terminal in text mode`, async () => {
     const run = mockRun({ stdout: JSON.stringify(launch) });
 
-    await runCreateLaunchAsync({
-      cli,
-      uploadRoot: '/workspace',
-      projectPath: 'apps/mobile',
-      json: false,
-    });
+    await runCreateLaunchAsync({ ...options, projectPath: 'apps/mobile', json: false });
 
     expect(run).toHaveBeenCalledWith(
       'create-launch',
@@ -137,66 +134,61 @@ describe(runCreateLaunchAsync, () => {
     // A debug line before the payload must not break the parse.
     mockRun({ stdout: `Reading project…\n${JSON.stringify(launch)}\n` });
 
-    await expect(
-      runCreateLaunchAsync({ cli, uploadRoot: '/workspace', json: true })
-    ).resolves.toEqual(launch);
+    await expect(runCreateLaunchAsync(options)).resolves.toEqual(launch);
   });
 
   it(`should report output that is not a launch`, async () => {
     mockRun({ stdout: 'all done!\n' });
 
-    await expect(
-      runCreateLaunchAsync({ cli, uploadRoot: '/workspace', json: true })
-    ).rejects.toMatchObject({ code: 'LAUNCH_UNEXPECTED_OUTPUT' });
+    await expect(runCreateLaunchAsync(options)).rejects.toMatchObject({
+      code: 'LAUNCH_UNEXPECTED_OUTPUT',
+    });
   });
 
-  // A login is not something the CLI can retry: it needs the person this run belongs to
-  // (llp/0010 §Needs-human protocol). The code stays the one this site has always raised.
-  it(`should map the non-interactive auth failure onto the login handoff`, async () => {
-    // What the real CLI prints when nobody is signed in and it cannot prompt.
-    mockRun({
-      exitCode: 1,
-      stderr: 'You need to be authenticated with Expo before launching in non-interactive\n',
-    });
+  /** Answer the launch, then the `eas whoami --json` that follows a failed one. */
+  function mockFailedLaunch(stderr: string, whoami: Partial<subprocess.SubprocessResult>) {
+    vol.fromJSON({ [`${process.env.PATH!.split(path.delimiter)[0]}/npx`]: '#!/bin/sh' });
+    mockRun({ exitCode: 1, stderr }).mockImplementation(async (command) => ({
+      stdout: '',
+      stderr: '',
+      ...(command === 'create-launch' ? { exitCode: 1, stderr } : { exitCode: 0, ...whoami }),
+    }));
+  }
 
-    expect.assertions(5);
-    try {
-      await runCreateLaunchAsync({ cli, uploadRoot: '/workspace', json: true });
-    } catch (error: any) {
-      expect(error).toBeInstanceOf(CommandError);
-      expect(error.code).toBe('LAUNCH_NOT_AUTHENTICATED');
-      expect(error.suggestedCommand).toBe('npx @expo/agent-cli login');
-      expect(error.exitCode).toBe(EXIT_NEEDS_HUMAN);
-      expect(error.needsHuman).toEqual({
-        scenario: 'expo-login',
-        need: 'Sign in to an Expo account on this machine.',
-        command: 'npx @expo/agent-cli login',
-        url: 'https://expo.dev/settings/access-tokens',
-        unattendedEnv: ['EXPO_TOKEN'],
-        resumable: true,
-        detectedBy: 'exit-signature',
-      });
-    }
-  });
+  // The words of `create-launch` decide nothing: it has no error code to read, and a new wording
+  // lost the login while an upload that failed to authenticate somewhere else was taken for one.
+  it.each([
+    [
+      'hands the login to a person when nobody is signed in, whatever the CLI printed',
+      'Please sign in first.\n',
+      { exitCode: 1, stdout: '{"status":"signed-out"}' },
+      {
+        code: 'LAUNCH_NOT_AUTHENTICATED',
+        exitCode: EXIT_NEEDS_HUMAN,
+        needsHuman: { scenario: 'eas-login', command: 'npx @expo/agent-cli login' },
+        message: expect.stringContaining('Please sign in first.'),
+      },
+    ],
+    [
+      'carries the words of the CLI through when an account is signed in',
+      'The registry failed to authenticate this upload.\n',
+      { exitCode: 0, stdout: '{"status":"signed-in","actor":{"displayName":"alice"}}' },
+      {
+        code: 'LAUNCH_FAILED',
+        message: expect.stringContaining('The registry failed to authenticate this upload.'),
+      },
+    ],
+  ])('%s', async (_name, stderr, whoami, expected) => {
+    mockFailedLaunch(stderr, whoami);
 
-  it(`should carry any other failure through with what the CLI said`, async () => {
-    mockRun({ exitCode: 1, stderr: 'Launch has a project size limit of 500 MB\n' });
-
-    await expect(
-      runCreateLaunchAsync({ cli, uploadRoot: '/workspace', json: true })
-    ).rejects.toMatchObject({
-      code: 'LAUNCH_FAILED',
-      message: expect.stringContaining('project size limit of 500 MB'),
-    });
+    await expect(runCreateLaunchAsync(options)).rejects.toMatchObject(expected);
   });
 
   it(`should report a CLI that could not be started at all`, async () => {
     const enoent = Object.assign(new Error('spawn npx ENOENT'), { code: 'ENOENT' });
     mockRun({ exitCode: null, spawnError: enoent });
 
-    await expect(
-      runCreateLaunchAsync({ cli, uploadRoot: '/workspace', json: true })
-    ).rejects.toMatchObject({
+    await expect(runCreateLaunchAsync(options)).rejects.toMatchObject({
       code: 'CREATE_LAUNCH_UNAVAILABLE',
       suggestedCommand: 'npm install -g create-launch',
     });

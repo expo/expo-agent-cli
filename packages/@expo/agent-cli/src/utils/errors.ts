@@ -91,6 +91,9 @@ export interface NeedsHuman {
   /**
    * How the scenario was recognised.
    *
+   * `state-check` is a question asked after a failure, such as who is signed in. It is not read from
+   * the output of the run that failed.
+   *
    * `detached-child-log` is the one that is not this process' own observation: a `dev --detach` run
    * classifies the stop in the *child*, which prints it to a log file, and the parent hands it on
    * (`src/dev/childVerdict.ts`). Named apart from `exit-signature` because the reader of a handoff
@@ -98,6 +101,7 @@ export interface NeedsHuman {
    */
   detectedBy:
     | 'preflight'
+    | 'state-check'
     | 'exit-signature'
     | 'prompt-pattern'
     | 'no-non-interactive-flag'

@@ -21,9 +21,11 @@ import {
   readEvents,
   readJsonLines,
   installStubPackageAsync,
+  linkFixtureToEasAsync,
   waitForAsync,
   waitForExitAsync,
 } from '../utils';
+import { STUB_EAS_WHOAMI_SCRIPT } from '../stubEas';
 
 /** The shape `deploy --json` prints, per `src/deploy/types.ts`. */
 type DeployReport = {
@@ -71,8 +73,7 @@ const STUB_DEPLOYMENT_URL = 'https://go-app--e2e123.expo.app';
  *   wrapper the exact wording the real CLI uses
  * - STUB_EAS_HANG: `1` to print a prompt and then wait forever, like a CLI asking a question
  *   nobody can answer
- * - STUB_EAS_WHOAMI_EXIT_CODE: exit code of the auth preflight's `eas whoami` (default 0)
- * - STUB_EAS_WHOAMI_STDERR: what that `whoami` prints before a non-zero exit
+ * - STUB_EAS_WHOAMI: who is signed in (`e2e/stubs/easWhoami.js`)
  */
 const STUB_EAS = `#!/usr/bin/env node
 'use strict';
@@ -86,17 +87,10 @@ fs.appendFileSync(
   JSON.stringify({ args, cwd, isTTY: !!process.stdin.isTTY }) + '\\n'
 );
 
-// The auth preflight (llp/0010 §Needs-human protocol, layer 1) asks this before anything runs, so
-// it answers on its own switch: a test that steers the *deploy* must not accidentally steer the
-// question that decides whether the deploy happens at all.
+// On its own switch: a test that steers the *deploy* must not steer the question that decides
+// whether the deploy happens at all.
 if (args[0] === 'whoami') {
-  const whoamiExit = Number(process.env.STUB_EAS_WHOAMI_EXIT_CODE || 0);
-  if (whoamiExit !== 0) {
-    process.stderr.write((process.env.STUB_EAS_WHOAMI_STDERR || 'Not logged in') + '\\n');
-    process.exit(whoamiExit);
-  }
-  process.stdout.write('e2e-account\\n');
-  process.exit(0);
+  require(${JSON.stringify(STUB_EAS_WHOAMI_SCRIPT)})(args);
 }
 
 if (process.env.STUB_EAS_HANG === '1') {
@@ -186,16 +180,19 @@ function readStubNpxInvocations(projectRoot: string): { args: string[]; cwd: str
  */
 async function setupAsync(
   fixtureName: string,
-  { pinEasCli = true }: { pinEasCli?: boolean } = {}
+  { pinEasCli = true, linked = true }: { pinEasCli?: boolean; linked?: boolean } = {}
 ): Promise<string> {
   const projectRoot = await setupFixtureAsync(fixtureName);
+  if (linked) {
+    await linkFixtureToEasAsync(projectRoot);
+  }
   // Pinned by default, because that is the shape most of this suite is about: a project that
   // declares `eas-cli` gets the bare spec, which the runner resolves out of `node_modules` without a
   // registry call — and it is what makes the *auth preflight* ask the EAS CLI rather than falling
   // through to the project's `expo whoami` (`src/needsHuman/preflight.ts` §askEasAsync). One test
   // below passes `pinEasCli: false` for the other shape.
   if (pinEasCli) {
-    await installStubPackageAsync(projectRoot, 'eas-cli', '^22.0.0', 'devDependencies');
+    await installStubPackageAsync(projectRoot, 'eas-cli', '^28.0.0', 'devDependencies');
   }
   const binDir = path.join(projectRoot, '.stub-bin');
   await fs.promises.mkdir(binDir, { recursive: true });
@@ -251,10 +248,8 @@ fs.appendFileSync(
 const mode = process.env.STUB_LAUNCH_MODE || 'launch';
 
 if (mode === 'unauthenticated') {
-  // The wording of the real CLI when nobody is signed in and it cannot prompt.
-  process.stderr.write(
-    'You need to be authenticated with Expo before launching in non-interactive\\n'
-  );
+  // Not the sentence of create-launch 0.4.1: nothing may depend on it.
+  process.stderr.write('Sign in to Expo first.\\n');
   process.exit(1);
 }
 
@@ -372,7 +367,7 @@ describe('@expo/agent-cli deploy', () => {
       // because this project declares `eas-cli`: `@latest` would run a different version and ask the
       // registry to find out which (`src/utils/easCli.ts`).
       expect(readStubNpxInvocations(projectRoot)).toEqual([
-        { args: ['--yes', 'eas-cli', 'whoami'], cwd: projectRoot },
+        { args: ['--yes', 'eas-cli', 'whoami', '--json'], cwd: projectRoot },
         { args: ['--yes', 'eas-cli', 'deploy', '--non-interactive'], cwd: projectRoot },
       ]);
       // The upload runs non-interactively, because nothing can answer a prompt here.
@@ -530,90 +525,44 @@ describe('@expo/agent-cli deploy', () => {
         // And no advice about accounts, which is what a crash makes irrelevant.
         expect(result.stderr).not.toContain('EXPO_TOKEN');
       });
+    });
 
-      it(`should let the CLI's own sentence decide the diagnosis when it gave one`, async () => {
-        const projectRoot = await setupAsync('go-app');
+    // @ref llp/0027-everything-on-eas.rfc.md §What EAS said
+    // The answer comes from the app config and the account list, and each case gives the EAS CLI a
+    // sentence that this CLI does not know.
+    describe('a project that is not linked to an EAS project', () => {
+      const unlinkedEnv = {
+        STUB_EAS_EXIT_CODE: '1',
+        STUB_EAS_STDERR: 'Set this project up first.',
+      };
+
+      // The person chooses between the accounts, so the command that just failed is never the line
+      // under `Ask the user` (F143).
+      it.each([
+        { accounts: 'alice,bob', account: '<account-name>' },
+        { accounts: 'bob', account: 'bob' },
+      ])('should hand over the link for accounts $accounts', async ({ accounts, account }) => {
+        const projectRoot = await setupAsync('go-app', { linked: false });
 
         const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web', '--json'], {
-          env: {
-            // Not a crash: the real CLI, refusing for a reason of its own.
-            STUB_EAS_EXIT_CODE: '1',
-            STUB_EAS_STDERR: 'EAS project not configured.',
-          },
+          env: { ...unlinkedEnv, STUB_EAS_ACCOUNTS: accounts },
           reject: false,
         });
 
-        // The handoff band, whatever the length of the CLI's explanation: this short form used to
-        // exit 1 while the full one exited 7, because only the full one carried the "in
-        // non-interactive mode" the generic prompt row keyed on (llp/0027 §What EAS said).
+        const command = `npx --yes eas-cli init --account ${account} --non-interactive`;
         expect(result.exitCode).toBe(EXIT_NEEDS_HUMAN);
-        // The EAS CLI's own sentence decides it, not the exit signature (S2).
-        expect(result.stderr).toContain('not linked');
-        const { error } = JSON.parse(result.stdout);
-        expect(error).toMatchObject({
-          code: 'EAS_DEPLOY_FAILED',
-          // The non-interactive form, because the run that failed had no terminal to prompt in
-          // either (F143).
-          suggestedCommand: 'npx --yes eas-cli init --account <account-name> --non-interactive',
-        });
-        expect(error.needsHuman).toMatchObject({ scenario: 'eas-project-unlinked' });
-        expect(error.message).not.toContain('.stub-bin');
-      });
-
-      // @ref llp/0007-deploy-and-headless.rfc.md §deploy — **F143.** The unlinked
-      // project reaches the person-shaped band, because linking is a decision only they can make.
-      // Exit 7 was right and the line under it was not: `Ask the user  npx --yes eas-cli deploy` named the
-      // command that had just failed, while the `How:` two lines above already said `eas init`
-      // [observed — friction run 9]. The generic registry row fills in the invocation that stopped,
-      // which is right for a tool that went silent and wrong for one that said what was missing.
-      it(`should hand the person the fix, not the command that just failed`, async () => {
-        const projectRoot = await setupAsync('go-app');
-
-        const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web'], {
-          env: {
-            STUB_EAS_EXIT_CODE: '1',
-            // What the real CLI prints, accounts and all [observed — friction run 9].
-            STUB_EAS_STDERR: [
-              'EAS project not configured. This command cannot configure it in non-interactive mode. Run one of the following, then re-run this command:',
-              '  eas init --id <project-id> --non-interactive',
-              '  eas init --account <account-name> --non-interactive',
-              'Accounts you can create projects in: alice, bob',
-            ].join('\n'),
-          },
-          reject: false,
-        });
-
-        expect(result.exitCode).toBe(EXIT_NEEDS_HUMAN);
-        // Its own scenario since llp/0027 §What EAS said: the EAS CLI's explanation contains "in
-        // non-interactive mode", and the generic prompt row used to answer for it.
         expect(lastLines(result.stderr, 2)).toEqual([
           'Needs a human   eas-project-unlinked',
-          'Ask the user    npx --yes eas-cli init --account <account-name> --non-interactive',
+          `Ask the user    ${command}`,
         ]);
-        // The accounts the person has to choose between, quoted from the tool's own output.
-        expect(result.stderr).toContain('alice, bob');
-        // And never the line that produced this failure.
-        expect(result.stderr).not.toContain('Ask the user    npx --yes eas-cli deploy');
-      });
-
-      // One account is not a choice, so the same failure hands back a line that can be run as is.
-      it(`should fill the account in when the EAS CLI named only one`, async () => {
-        const projectRoot = await setupAsync('go-app');
-
-        const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web'], {
-          env: {
-            STUB_EAS_EXIT_CODE: '1',
-            STUB_EAS_STDERR: [
-              'EAS project not configured. This command cannot configure it in non-interactive mode.',
-              'Accounts you can create projects in: bob',
-            ].join('\n'),
-          },
-          reject: false,
+        expect(result.stderr).toContain('not linked');
+        expect(result.stderr).toContain('Set this project up first.');
+        expect(result.stderr.includes('alice, bob')).toBe(accounts === 'alice,bob');
+        expect(JSON.parse(result.stdout).error).toMatchObject({
+          code: 'EAS_DEPLOY_FAILED',
+          suggestedCommand: command,
+          needsHuman: { scenario: 'eas-project-unlinked', detectedBy: 'state-check' },
         });
-
-        expect(lastLines(result.stderr, 1)).toEqual([
-          'Ask the user    npx --yes eas-cli init --account bob --non-interactive',
-        ]);
       });
     });
 
@@ -654,7 +603,7 @@ describe('@expo/agent-cli deploy', () => {
         const eventsFile = path.join(projectRoot, 'events.jsonl');
 
         const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web', '--json'], {
-          env: { STUB_EAS_WHOAMI_EXIT_CODE: '1', LOG_EVENTS: eventsFile },
+          env: { STUB_EAS_WHOAMI: 'signed-out', LOG_EVENTS: eventsFile },
           reject: false,
         });
 
@@ -665,7 +614,7 @@ describe('@expo/agent-cli deploy', () => {
         // The preflight did ask, once.
         expect(
           readStubEasInvocations(projectRoot, { includeProbes: true }).map(({ args }) => args)
-        ).toEqual([['whoami']]);
+        ).toEqual([['whoami', '--json']]);
 
         expect(lastLines(result.stderr, 3)).toEqual([
           'Needs a human   eas-login',
@@ -683,33 +632,27 @@ describe('@expo/agent-cli deploy', () => {
       });
 
       // eas-cli refuses `login` while EXPO_TOKEN is set, so a rejected token hands over no command,
-      // whether the preflight hears it or, after a preflight with no answer, the deploy itself.
+      // whether the preflight hears it or the question after the failed deploy.
       it.each([
         {
           when: 'at the preflight',
-          env: {
-            STUB_EAS_WHOAMI_EXIT_CODE: '1',
-            STUB_EAS_WHOAMI_STDERR: 'The bearer token is invalid.',
-          },
+          pinEasCli: true,
+          env: {},
           code: 'EXPO_TOKEN_INVALID',
         },
         {
-          when: 'at the deploy, after a preflight with no answer',
-          env: {
-            STUB_EAS_WHOAMI_EXIT_CODE: '101',
-            STUB_EAS_WHOAMI_STDERR: 'Stack backtrace:\n   2: tuft::main',
-            STUB_EAS_EXIT_CODE: '1',
-            STUB_EAS_STDERR: 'The bearer token is invalid.\n    Error: GraphQL request failed.',
-          },
+          when: 'at the deploy, after a preflight that did not ask EAS',
+          pinEasCli: false,
+          env: { STUB_EAS_EXIT_CODE: '1', STUB_EAS_STDERR: 'GraphQL request failed.' },
           code: 'EAS_DEPLOY_FAILED',
         },
       ])(
         'should hand over a rejected EXPO_TOKEN $when, and name no login',
-        async ({ env, code }) => {
-          const projectRoot = await setupAsync('go-app');
+        async ({ pinEasCli, env, code }) => {
+          const projectRoot = await setupAsync('go-app', { pinEasCli });
 
           const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web', '--json'], {
-            env,
+            env: { ...env, STUB_EAS_WHOAMI: 'token-rejected' },
             reject: false,
           });
 
@@ -729,10 +672,7 @@ describe('@expo/agent-cli deploy', () => {
         const projectRoot = await setupAsync('go-app');
 
         const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web', '--json'], {
-          env: {
-            STUB_EAS_WHOAMI_EXIT_CODE: '101',
-            STUB_EAS_WHOAMI_STDERR: 'Stack backtrace:\n   2: tuft::main',
-          },
+          env: { STUB_EAS_WHOAMI: 'crash' },
           reject: false,
         });
 
@@ -740,16 +680,17 @@ describe('@expo/agent-cli deploy', () => {
         expect(JSON.parse(result.stdout).web.url).toBe(STUB_DEPLOYMENT_URL);
       });
 
-      it(`should recognise the EAS CLI asking for a login`, async () => {
-        const projectRoot = await setupAsync('go-app');
+      // Without a pin the preflight does not download the EAS CLI, so the failed deploy is the first
+      // that hears of the missing login. Its text names no login here.
+      it(`should ask who is signed in after the EAS CLI failed`, async () => {
+        const projectRoot = await setupAsync('go-app', { pinEasCli: false });
         const eventsFile = path.join(projectRoot, 'events.jsonl');
 
         const result = await executeAgentCliAsync(projectRoot, ['deploy', '--web'], {
           env: {
             STUB_EAS_EXIT_CODE: '1',
-            // The one stable auth error of the real CLI, verbatim.
-            STUB_EAS_STDERR:
-              'Either log in with eas login or set the EXPO_TOKEN environment variable if you’re using EAS CLI on CI (https://docs.expo.dev/accounts/programmatic-access/)',
+            STUB_EAS_STDERR: 'An account is necessary for this.',
+            STUB_EAS_WHOAMI: 'signed-out',
             LOG_EVENTS: eventsFile,
           },
           reject: false,
@@ -768,7 +709,7 @@ describe('@expo/agent-cli deploy', () => {
           code: 'EAS_DEPLOY_FAILED',
           scenario: 'eas-login',
           command: 'npx @expo/agent-cli login',
-          detectedBy: 'exit-signature',
+          detectedBy: 'state-check',
         });
         // The stub never saw a terminal: nothing here can answer a prompt.
         expect(readStubEasInvocations(projectRoot)[0]!.isTTY).toBe(false);
@@ -945,29 +886,33 @@ describe('@expo/agent-cli deploy', () => {
     // A login is a person's job, so this leaves the process in the needs-human band
     // (llp/0010 §Needs-human protocol) instead of looking like a call an agent typed wrong.
     it(`should hand a machine that is not signed in back to its user`, async () => {
-      const projectRoot = await setupAsync('go-app');
+      const projectRoot = await setupAsync('go-app', { pinEasCli: false });
       const logPath = await installStubLaunchAsync(projectRoot);
       const eventsFile = path.join(projectRoot, 'events.jsonl');
 
       const result = await executeAgentCliAsync(projectRoot, ['deploy', '--native'], {
-        env: { ...launchEnv(logPath, { mode: 'unauthenticated' }), LOG_EVENTS: eventsFile },
+        env: {
+          ...launchEnv(logPath, { mode: 'unauthenticated' }),
+          STUB_EAS_WHOAMI: 'signed-out',
+          LOG_EVENTS: eventsFile,
+        },
         reject: false,
       });
 
       expect(result.exitCode).toBe(EXIT_NEEDS_HUMAN);
-      expect(result.stderr).toContain('not signed in');
+      expect(result.stderr).toContain('no Expo account is signed in');
       // The last three lines are the handoff, and the recovery is on the last one.
       expect(lastLines(result.stderr, 3)).toEqual([
-        'Needs a human   expo-login',
+        'Needs a human   eas-login',
         'Ask the user    npx @expo/agent-cli login',
         'Or set          EXPO_TOKEN  (https://expo.dev/settings/access-tokens)',
       ]);
       expect(readEvents(eventsFile).find((entry) => entry._e === 'cli:needs_human')).toMatchObject({
         code: 'LAUNCH_NOT_AUTHENTICATED',
-        scenario: 'expo-login',
+        scenario: 'eas-login',
         unattendedEnv: ['EXPO_TOKEN'],
         resumable: true,
-        detectedBy: 'exit-signature',
+        detectedBy: 'state-check',
       });
       // The class is on the error event too, for a consumer that reads only that one.
       expect(readEvents(eventsFile).find((entry) => entry._e === 'cli:error')).toMatchObject({

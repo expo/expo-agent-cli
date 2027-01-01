@@ -199,23 +199,25 @@ Two words in the layers below:
 Four layers, in priority order:
 
 1. **Preflight.** Before a command that needs an account starts, ask who is signed in, with a short deadline. The answer is cached for the process.
-   - The rungs, in order: `eas whoami`, then the project's own `expo whoami`, then `EXPO_TOKEN`.
-   - A rung that cannot answer passes to the next: no binary, an `eas` that needs a download, a run past the deadline, or a binary that is not the CLI.
+   - The rungs, in order: `eas whoami --json`, then the project's own `expo whoami`, then `EXPO_TOKEN`.
+   - A rung that cannot answer passes to the next: no binary, an `eas` that needs a download, an eas-cli below 28.0.0, which has no JSON answer, a run past the deadline, or a binary that is not the CLI.
    - "Not the CLI" needs both: output with nothing that looks like that CLI's, _and_ a wrapper's exit (`101`, `126`, `127`, `134`, `139`, or a panic signature).
    - When no rung answers, `loggedIn` is `null`, never `false`. A CLI that ran and could not verify the account (a network failure, a stop, a timeout) also makes `EXPO_TOKEN` alone no answer, because the CLI most likely failed on that token.
-   - On `false`, the command stops with `eas-login`, exit `7`, before it spends anything. A rejected `EXPO_TOKEN` stops with `expo-token-rejected` instead, which names no command. Layer 3 recognises the same text in a command's own output (e2e `deploy-test.ts`). On `null`, it runs, and layer 3 recognises a real sign-in failure.
+   - On `false`, the command stops with `eas-login`, exit `7`, before it spends anything. A rejected `EXPO_TOKEN` stops with `expo-token-rejected` instead, which names no command. On `null`, it runs, and layer 3 asks again when it fails.
 2. **Nobody can answer.** A captured child gets no stdin, and its stdout is a pipe, never a terminal.
    - An `eas` command that can prompt also gets `--non-interactive`, or `--json`, which implies it.
    - An `expo` command gets `CI=1` in its environment, because the Expo CLI rejects `--non-interactive`.
    - The exception is the captured run that starts a dev server (`expo start`, `expo run:*`), because `CI` also turns off Metro's file watcher. That child inherits the caller's environment unchanged, not even `CI=0`. The pipe still tells it that nobody can answer.
-3. **Classify the output.** Match the captured output against the registry. The patterns that matter most: eas-cli's `Either log in with … EXPO_TOKEN`, `@expo/cli`'s `is in non-interactive mode`, and the `in non-interactive mode` fragment that eas-cli's prompts share.
+3. **After a failure.** A failed child does not say what a person must do in a form that a program can read.
+   - For an `eas` or `create-launch` child, ask for the state again: `eas whoami --json` for the login, and the app config for the project link ([[0027-everything-on-eas]] §What EAS said). Its sentences are quoted and never matched. The record has `detectedBy: "state-check"`.
+   - For an `expo` child, and for a question that nobody can answer, match the captured output against the registry. The patterns that matter most: `@expo/cli`'s `is in non-interactive mode`, and the `in non-interactive mode` fragment that eas-cli's prompts share.
 4. **Generic prompt fallback.** Only for a captured child, and only when the caller opts in. If the child writes nothing for `AGENT_CLI_PROMPT_TIMEOUT_MS` (default 20 s), _and_ its last non-empty line looks like a prompt, the CLI kills the child. The line is quoted as untrusted text.
 
 A busy port, and this project's own running dev server, are recognised before the classifier runs. Neither is needs-human: no account, permission or click is involved, so the caller or this CLI can recover ([[0004-smart-start-and-project-state]] §A busy port). Neither is a negative signature, so `expo-prompt` still catches every other prompt.
 
 A failed `dev` plan step raises an error. The plan object prints only when every step worked.
 
-- A stop that layer 3 recognises raises that row's needs-human error, with the row's own code (such as `EXPO_NEEDS_INPUT`).
+- A stop that layer 3 finds raises that row's needs-human error, with the row's own code (such as `EXPO_NEEDS_INPUT`).
 - Any other failure is `PLAN_STEP_FAILED`, with the step's own exit code and `needsHuman: null`. This holds even at exit `7`, which Node also uses for an unhandled rejection.
 - Under `--json`, the error also holds the tail of the step's output. Without `--json`, the run already showed it.
 
@@ -327,6 +329,9 @@ Gaps found while building the tool layer, recorded and not yet filed ([[0001-age
 | `eas-cli`           | `--non-interactive` on `build:view` and `submit:view`                                                                        |                                                                            |
 | `eas-cli`           | `env:list --json`                                                                                                            |                                                                            |
 | `eas-cli`           | A typed code when a command needs a prompt                                                                                   | the signature table                                                        |
+| `eas-cli`           | A JSON error with a code from every `--json` command (expo/eas-cli#4966, #4967)                                              | layer 3 asks for the state                                                 |
+| `create-launch`     | A JSON error with a code under `--json`                                                                                      | layer 3 asks for the state                                                 |
+| `@expo/cli`         | `expo whoami --json`                                                                                                         | read the text                                                              |
 | `@expo/cli`         | `expo start --ios` must not take the dev server down                                                                         |                                                                            |
 | `@expo/cli`         | Split "nobody can answer" from "do not watch files"; `CI` means both                                                         | layer 2 exception                                                          |
 | `@expo/cli`         | `cli:error` JSONL for every command error, with `needsInput`                                                                 | layer 3 classify                                                           |
