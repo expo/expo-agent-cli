@@ -657,7 +657,10 @@ function devServerLine(devServer: DevServerStatus): string {
           .map((server) => `port ${server.port} (${server.projectRoot})`)
           .join(', ')}`
       : '';
-    return `${chalk.dim('not running')} (${devServer.url}${foreign})`;
+    const unproved = devServer.unprovedPorts?.length
+      ? `; a server on port ${devServer.unprovedPorts.join(', ')} did not say which project it serves`
+      : '';
+    return `${chalk.dim('not running')} (${devServer.url}${foreign}${unproved})`;
   }
   const apps = pluralize(devServer.appsConnected, 'app', 'apps');
   const facts = [

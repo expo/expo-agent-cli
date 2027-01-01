@@ -395,10 +395,13 @@ export function buildDevServerStatus(
     ...readiness,
     ...reachFields,
   };
-  const withReason = probe.reason ? { ...status, reason: probe.reason } : status;
-  return probe.foreignServers
-    ? { ...withReason, foreignServers: probe.foreignServers }
-    : withReason;
+  const { reason, foreignServers, unprovedPorts } = probe;
+  return {
+    ...status,
+    ...(reason ? { reason } : {}),
+    ...(foreignServers ? { foreignServers } : {}),
+    ...(unprovedPorts ? { unprovedPorts } : {}),
+  };
 }
 
 /**
@@ -448,8 +451,12 @@ export function applyOpenUrls(
   state: ProjectProbe,
   scheme: string | null
 ): void {
+  // Another project's server has no code of this project, so no link opens this app there.
+  if (!devServer?.running || devServer.projectRootMatched === false) {
+    return;
+  }
   // With no answer about Expo Go, only a dev client says which app opens the link.
-  if (!devServer?.running || (state.expoGo == null && !state.usesDevClient)) {
+  if (state.expoGo == null && !state.usesDevClient) {
     return;
   }
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Status — a tunnel the log names and

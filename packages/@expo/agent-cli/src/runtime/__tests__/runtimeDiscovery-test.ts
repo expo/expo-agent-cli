@@ -61,7 +61,6 @@ function mockDiscovered(devServerUrl: string) {
     targets: [TARGET],
     devServerUrl,
     source: 'lock',
-    discovered: true,
   });
 }
 
