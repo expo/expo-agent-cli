@@ -46,7 +46,7 @@ A command returns its code and never exits by itself. The dispatcher is the one 
 
 ### An empty target list is inconclusive
 
-After a reload, the debugger target list is empty for about half a second. So a command that needs a debugger target waits first ([[0005-runtime-loop-tools]] §One preflight for the runtime family). A list that is still empty after the wait is `22`. An attached app that ran no JavaScript bundle is the same question: the same wait, then `22`, with `APP_NOT_LOADED` ([[0005-runtime-loop-tools]] §A loaded app).
+After a reload, the debugger target list is empty for about half a second. So a command that needs a debugger target waits first ([[0005-runtime-loop-tools]] §One preflight for the runtime family). A list that is still empty after the wait is `22`. An attached app that ran no JavaScript bundle is the same question: the same wait, then `22`, with `APP_NOT_LOADED` ([[0005-runtime-loop-tools]] §A loaded app). A listed target with no app behind it, and a connected app that does not answer (`APP_NOT_ANSWERING`), are `22` too: both can change by the next run.
 
 Two other states stay `1`, because neither changes within a second and the fix is a different call: no dev server (start one), and no app in the run's scope, such as an app on another platform, worktree or session (open the app in scope, or change the flag).
 

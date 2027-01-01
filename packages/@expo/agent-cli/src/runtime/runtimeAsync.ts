@@ -87,7 +87,12 @@ export async function runtimeEvalAsync(
     context
   );
 
-  const client = new CdpClient({ metroUrl: devServerUrl, targetSelection, deviceInventory });
+  const client = new CdpClient({
+    metroUrl: devServerUrl,
+    targetSelection,
+    deviceInventory,
+    targetRetryMs: timeoutMs,
+  });
   let result: CdpEvaluateResult;
   try {
     result = await client.evaluateAsync(expression, {
@@ -318,7 +323,12 @@ async function readErrorWindowAsync(options: RuntimeErrorsOptions, context: Runt
     (error: unknown) => {
       if (
         !(error instanceof CommandError) ||
-        !['NO_APP_CONNECTED', 'APP_NOT_LOADED', 'RUNTIME_ERRORS_FAILED'].includes(error.code) ||
+        ![
+          'NO_APP_CONNECTED',
+          'APP_NOT_LOADED',
+          'APP_NOT_ANSWERING',
+          'RUNTIME_ERRORS_FAILED',
+        ].includes(error.code) ||
         typeof error.data?.devServerUrl !== 'string'
       ) {
         throw error;

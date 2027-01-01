@@ -3,7 +3,6 @@ import {
   buildPromiseReleaseExpression,
   createPromiseNonce,
   isPendingPromiseMarker,
-  looksLikeWrapperSyntaxError,
   parseSettledPromiseSlot,
   pendingMarkerKey,
   wrapExpressionForPromises,
@@ -239,26 +238,5 @@ describe(parseSettledPromiseSlot, () => {
     expect(parseSettledPromiseSlot({ _A: null, _x: 0, _y: 1, _z: 42 })).toBeNull();
     expect(parseSettledPromiseSlot(42)).toBeNull();
     expect(parseSettledPromiseSlot(null)).toBeNull();
-  });
-});
-
-describe(looksLikeWrapperSyntaxError, () => {
-  it(`should recognise the answer a statement produces`, () => {
-    expect(looksLikeWrapperSyntaxError("SyntaxError: 'var' is not allowed here")).toBe(true);
-  });
-
-  // Hermes does not throw a SyntaxError; this is its answer to `var x = 1` inside the wrapper
-  // [observed — Expo Go on iOS, SDK 57, 2026-08-23]. Matching only `SyntaxError` left the fallback
-  // unreachable on the one runtime this command talks to.
-  it(`should recognise the words Hermes uses for a compile failure`, () => {
-    expect(
-      looksLikeWrapperSyntaxError('Compiling JS failed: 2:25:invalid expression, sourceURL: ')
-    ).toBe(true);
-  });
-
-  it(`should leave every other exception to the caller`, () => {
-    expect(looksLikeWrapperSyntaxError('TypeError: x is not a function')).toBe(false);
-    expect(looksLikeWrapperSyntaxError(undefined)).toBe(false);
-    expect(looksLikeWrapperSyntaxError('Error: SyntaxError was mentioned')).toBe(false);
   });
 });

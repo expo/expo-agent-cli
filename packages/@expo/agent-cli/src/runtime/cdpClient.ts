@@ -12,17 +12,11 @@ import {
   buildPromiseReleaseExpression,
   createPromiseNonce,
   isPendingPromiseMarker,
-  looksLikeWrapperSyntaxError,
   parseSettledPromiseSlot,
   wrapExpressionForPromises,
 } from './promiseSettling';
-import { emptyScopeError, noAppConnectedError } from './scopeRefusal';
-import {
-  classifyTargets,
-  type DeviceInventory,
-  type ClassifiedTargets,
-  type TargetSelection,
-} from './targetSelection';
+import { appNotAnsweringError, emptyScopeError, noAppConnectedError } from './scopeRefusal';
+import { classifyTargets, type DeviceInventory, type TargetSelection } from './targetSelection';
 
 /**
  * Metro's inspector proxy rejects WebSocket handshakes without a same-origin `Origin`
@@ -95,7 +89,11 @@ export interface CdpTarget {
   [key: string]: unknown;
 }
 
-export type CdpTargetSelector = (targets: CdpTarget[]) => Promise<CdpTarget | null>;
+/**
+ * Picks the app to talk to. `'silent'`: an app is connected, and its JavaScript did not answer.
+ * Null: no app is behind the targets.
+ */
+export type CdpTargetSelector = (targets: CdpTarget[]) => Promise<CdpTarget | 'silent' | null>;
 
 export interface CdpEvaluateOptions {
   /** Wait for a returned promise to settle and report the settled value (default: true). */
@@ -293,51 +291,56 @@ export class CdpClient {
 
     // Re-read the list rather than re-run the selector over the same array: what changes during a
     // reconnect is which targets the dev server lists, not what this can make of a given one.
-    const deadline = Date.now() + (options.targetRetryMs ?? 0);
-    let target: CdpTarget | null = null;
-    let classifiedTargets: ClassifiedTargets;
+    const startedAt = Date.now();
+    const deadline = startedAt + (options.targetRetryMs ?? 0);
     for (;;) {
-      classifiedTargets = classifyTargets(
+      const classified = classifyTargets(
         await this.listTargetsAsync(options.metroUrl),
         options.targetSelection,
         options.deviceInventory
       );
-      target = await selector(classifiedTargets.read);
+      const target = await selector(classified.read);
       options.signal?.throwIfAborted();
-      if (target || Date.now() >= deadline) {
-        break;
+      if (target != null && target !== 'silent') {
+        this.discoveredTarget = target;
+        return target.webSocketDebuggerUrl;
       }
-      await new Promise((resolve) => setTimeout(resolve, TARGET_RETRY_POLL_MS));
-    }
-    if (!target) {
-      const { read, otherPlatform, undetermined, skipped } = classifiedTargets;
-      // An empty list is the preflight's "no app is connected", whatever the scope.
-      if (read.length + otherPlatform.length + undetermined.length + skipped.length === 0) {
-        throw noAppConnectedError({
-          devServerUrl: options.metroUrl,
-          platform: options.targetSelection.platform?.value,
-        });
+      if (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, TARGET_RETRY_POLL_MS));
+        continue;
       }
+      if (target === 'silent') {
+        throw this.notAnsweringError({ waitedMs: Date.now() - startedAt, sent: false });
+      }
+      const { read, otherPlatform, undetermined, skipped } = classified;
       // Two different failures, and only one of them is "the app is not there". A scoped run that
       // found apps on the other platform, only another worktree's app, or only apps nothing placed
       // has to say so, or the reader debugs a healthy app (F51, llp/0005 §Target owner).
-      if (
-        classifiedTargets.read.length === 0 &&
-        (options.targetSelection.platform != null ||
-          classifiedTargets.skipped.length > 0 ||
-          classifiedTargets.undetermined.length > 0)
-      ) {
+      if (read.length === 0 && otherPlatform.length + undetermined.length + skipped.length > 0) {
         throw emptyScopeError(
           options.metroUrl,
           options.targetSelection,
-          classifiedTargets,
+          classified,
           options.deviceInventory
         );
       }
-      throw new Error('No target found.');
+      throw noAppConnectedError({
+        devServerUrl: options.metroUrl,
+        cloud: options.targetSelection.device?.backend === 'cloud',
+        platform: options.targetSelection.platform?.value,
+        debuggerTargets: read.length,
+      });
     }
-    this.discoveredTarget = target;
-    return target.webSocketDebuggerUrl;
+  }
+
+  private notAnsweringError(wait: { waitedMs: number; sent: boolean }): Error {
+    const { metroUrl, targetSelection } = this.options;
+    return appNotAnsweringError({
+      ...wait,
+      devServerUrl: metroUrl ?? deriveInspectorOrigin(this.getWebSocketDebuggerUrl()),
+      cloud: targetSelection.device?.backend === 'cloud',
+      platform: targetSelection.platform?.value,
+    });
   }
 
   async createWebSocketAsync(): Promise<WebSocket> {
@@ -473,8 +476,9 @@ export class CdpClient {
    * A promise the expression returns is settled inside the app and reported with its value — CDP's
    * own `awaitPromise` cannot do it on React Native's promise polyfill; see `./promiseSettling`.
    *
-   * Rejects when the runtime cannot be reached, refuses the request, or does not answer in time,
-   * and with {@link CdpPromisePendingError} when a returned promise outlives the wait.
+   * Rejects when the runtime cannot be reached or refuses the request, with `APP_NOT_ANSWERING` when
+   * it does not answer in time, and with {@link CdpPromisePendingError} when a returned promise
+   * outlives the wait.
    */
   async evaluateAsync(
     expression: string,
@@ -482,12 +486,16 @@ export class CdpClient {
   ): Promise<CdpEvaluateResult> {
     const { awaitPromise = true, returnByValue = true, timeoutMs = 5000 } = options;
     const session = await this.openSessionAsync();
+    const startedAt = Date.now();
     try {
       return await evaluateOverSessionAsync(session, expression, {
         awaitPromise,
         returnByValue,
         timeoutMs,
       });
+    } catch (error: unknown) {
+      if (!(error instanceof CdpTimeoutError)) throw error;
+      throw this.notAnsweringError({ waitedMs: Date.now() - startedAt, sent: true });
     } finally {
       session.close();
     }
@@ -577,14 +585,6 @@ async function evaluateOverSessionAsync(
     wrapExpressionForPromises(expression, nonce, { subscribe: awaitPromise }),
     { returnByValue, timeoutMs }
   );
-
-  // The wrapper puts the expression in an assignment, where a statement is a syntax error. Running
-  // it as written is what this command did before the wrapper, and is the right answer either way:
-  // a syntax error in the caller's own code is reported against the code they wrote.
-  if (looksLikeWrapperSyntaxError(result.exceptionText)) {
-    debugEvent('cdp_eval_unwrapped', { reason: result.exceptionText ?? '' });
-    return await runtimeEvaluateAsync(session, expression, { returnByValue, timeoutMs });
-  }
 
   if (!isPendingPromiseMarker(result.value, nonce)) {
     return result;
@@ -713,6 +713,7 @@ export function createDefaultTargetSelector(options?: {
 }): CdpTargetSelector {
   return async (targets) => {
     const undetermined: CdpTarget[] = [];
+    let silent = false;
 
     for (const target of targets) {
       const capabilities = target.reactNative?.capabilities ?? {};
@@ -738,14 +739,15 @@ export function createDefaultTargetSelector(options?: {
           undetermined.push(target);
           continue;
         }
-        // A target we cannot reach is skipped, not an error: another target may answer.
+        // Another target may answer.
+        silent ||= error instanceof CdpTimeoutError;
         debugEvent('cdp_target_skipped', { url: target.webSocketDebuggerUrl, reason });
         continue;
       }
       return target;
     }
 
-    return undetermined[0] ?? null;
+    return undetermined[0] ?? (silent ? 'silent' : null);
   };
 }
 
@@ -768,16 +770,19 @@ export function evaluateJsFromCdpAsync(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    let opened = false;
     const factory = options?.createWebSocket ?? createInspectorWebSocket;
     const ws = factory(webSocketDebuggerUrl);
 
     timeoutHandle = setTimeout(() => {
-      reject(new Error('Request timeout'));
+      // The dev server opens the socket, so only an open one says that the app is silent.
+      reject(opened ? new CdpTimeoutError('Request timeout') : new Error('Request timeout'));
       settled = true;
       ws.close();
     }, timeoutMs);
 
     ws.on('open', () => {
+      opened = true;
       ws.send(
         JSON.stringify({
           id: REQUEST_ID,

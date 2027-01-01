@@ -68,7 +68,7 @@ export async function reloadOverRuntimeAsync(
     );
   }
   const target = await createDefaultTargetSelector()(own);
-  if (target == null) {
+  if (target == null || target === 'silent') {
     return targetProofAttempt('runtime', [], 'no app of this worktree answered over the debugger');
   }
 

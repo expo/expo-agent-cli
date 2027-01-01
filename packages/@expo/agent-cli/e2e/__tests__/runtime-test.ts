@@ -96,6 +96,39 @@ describe('@expo/agent-cli runtime:eval', () => {
     }
   );
 
+  // A thrown SyntaxError is not a parse error, and a statement does not fit in the promise wrapper.
+  it.each([
+    { expression: 'globalThis.count(), JSON.parse("{")', exitCode: 20, output: { threw: true } },
+    { expression: 'var n = globalThis.count(); n', exitCode: 0, output: { value: 1 } },
+  ])('runs $expression one time', async ({ expression, exitCode, output }) => {
+    const projectRoot = await setupFixtureAsync('go-app');
+    let count = 0;
+    const app = appRuntime({ __r() {}, count: () => ++count });
+    const stub = await startStubDevServerAsync({
+      targets: [EXPO_GO_TARGET],
+      inspectorEvaluate: (sent) => {
+        try {
+          return app.evaluate(sent);
+        } catch (error) {
+          return new InspectorThrows({ description: String(error) });
+        }
+      },
+    });
+    try {
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['runtime:eval', expression, '--dev-server-url', stub.url, '--json'],
+        { env: stubExpoEnv(projectRoot), reject: false }
+      );
+
+      expect(result.exitCode, result.all).toBe(exitCode);
+      expect(JSON.parse(result.stdout)).toMatchObject(output);
+      expect(count).toBe(1);
+    } finally {
+      await stub.close();
+    }
+  });
+
   it('reads the dev server off the project lock rather than assuming 8081', async () => {
     const projectRoot = await setupFixtureAsync('go-app');
     const stub = await startStubDevServerAsync({ projectRoot, targets: [] });

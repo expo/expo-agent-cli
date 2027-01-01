@@ -28,6 +28,8 @@
 
 import { randomBytes } from 'crypto';
 
+import { debugEvent } from './events';
+
 /** The prefix of the key the wrapper marks a pending promise with. */
 const PENDING_MARKER_PREFIX = '__agentCliPendingPromise_';
 
@@ -116,10 +118,10 @@ const SLOTS_GLOBAL = '__agentCliPromiseSlots';
  * Wrap an expression so the app answers "here is the value" or "this is a promise, I am watching
  * it", in one round trip.
  *
- * The expression is evaluated inside a function rather than at the top level, which is the one
- * behaviour this changes: a *statement* (`var x = 1`) is a syntax error where it used to run. The
- * caller detects that answer and re-evaluates the expression as it was written — see
- * `looksLikeWrapperSyntaxError`.
+ * A statement (`var x = 1`) does not fit in the wrapper, so it comes back as it was written, and a
+ * promise in it is not settled. The parser decides that here, before the app runs anything. The app's
+ * answer cannot: a SyntaxError that the expression throws (`JSON.parse`) looks the same as a wrapper
+ * that did not parse, and a second try runs the expression again.
  *
  * @param expression the caller's expression, inlined verbatim.
  * @param nonce this run's nonce.
@@ -183,7 +185,7 @@ export function wrapExpressionForPromises(
   }`
     : '';
 
-  return `(function () {
+  const wrapped = `(function () {
   var __agentCliValue = (${expression});
   if (
     __agentCliValue == null ||
@@ -196,6 +198,14 @@ export function wrapExpressionForPromises(
   __agentCliMarker[${marker}] = ${key};
   return __agentCliMarker;
 })()`;
+  try {
+    // Parses and runs nothing. `vm.Script` is no replacement: Bun parses it only when it runs.
+    new Function(wrapped);
+    return wrapped;
+  } catch (error: unknown) {
+    debugEvent('cdp_eval_unwrapped', { reason: String(error) });
+    return expression;
+  }
 }
 
 /**
@@ -254,29 +264,4 @@ export function buildPromiseReleaseExpression(nonce: string): string {
   }
   return true;
 })()`;
-}
-
-/**
- * Runtimes' own words for "this did not compile".
- *
- * Hermes does not throw a `SyntaxError` for an expression it cannot parse; it reports
- * `Compiling JS failed: 2:25:invalid expression, sourceURL:`
- * [observed — Expo Go on iOS, SDK 57 / RN 0.86.2, 2026-08-23]. Matching only `SyntaxError` left the
- * fallback below unreachable on the one runtime this command actually talks to.
- */
-const COMPILE_FAILURE_PATTERNS = [/^SyntaxError\b/, /^Compiling JS failed\b/];
-
-/**
- * Whether an exception is the wrapper rejecting something that is a statement, not an expression.
- *
- * `var x = 1` is a valid thing to evaluate in a runtime and an invalid thing to put in an
- * assignment, so wrapping it turns a working command into a compile failure. The caller answers
- * that by evaluating the expression exactly as it was written, which is what it did before the
- * wrapper existed — a promise cannot be settled that way, and nothing else changes.
- *
- * A syntax error in the caller's own expression lands here too. Re-running it unwrapped reports the
- * runtime's own complaint about their code, which is the answer they want either way.
- */
-export function looksLikeWrapperSyntaxError(exceptionText: string | undefined): boolean {
-  return exceptionText != null && COMPILE_FAILURE_PATTERNS.some((rule) => rule.test(exceptionText));
 }
