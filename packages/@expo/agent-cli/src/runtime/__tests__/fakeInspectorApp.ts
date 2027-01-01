@@ -29,12 +29,12 @@ export function serveInspectorApp({
   reloadAnswer?: 'answers' | 'drops';
   /** `method-not-found` is a runtime with no debugger to evaluate in, as Expo Go for Android has. */
   evaluate?: 'answers' | 'method-not-found';
-  /** The globals of the context after a reload. The default is a context in which a bundle ran. */
+  /** The globals of each context. The default is a context in which a bundle ran. */
   newContext?: () => Record<string, unknown>;
   /** How long the answer to the bundle question takes. `Infinity` sends no answer. */
   bundleAnswerMs?: number;
 } = {}): { reloaded(): string[] } {
-  let globals: Record<string, unknown> = {};
+  let globals: Record<string, unknown> = newContext();
   const reloaded: string[] = [];
   let readsAfterReload = 0;
   const sockets: MockWebSocket[] = [];

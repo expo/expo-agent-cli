@@ -27,6 +27,8 @@ import { attachRecoveryText, openRouteAsync, type OpenRouteResult } from './open
 import { navigateCommand, type NavigateOptions } from './resolveOptions';
 import type { RouteCheckJson } from './routeCheck';
 import { resolveRouteUrlAsync } from './routeResolution';
+import { describeRouteShown, explainRouteMissing } from './routeShownText';
+import { isRouteMissing } from './showRoute';
 import { CommandError } from '../utils/errors';
 import type { OutcomeExitCode } from '../exitCodes';
 
@@ -115,6 +117,18 @@ export interface NavigateResultJson {
    */
   routeSent: boolean | null;
   /**
+   * Whether the app shows the route. `false` is exit 22, except for `/`: that route asks for the
+   * first screen of the app, so another {@link screen} is an answer. Null when the app was not asked
+   * or cannot tell.
+   *
+   * @see llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
+   */
+  routeShown: boolean | null;
+  /** Why {@link routeShown} is not true, or null. */
+  routeShownReason: string | null;
+  /** The route that the app shows, with its query, or null when the app did not tell one. */
+  screen: string | null;
+  /**
    * Whether the route was checked against the project's routes, and what the check said.
    *
    * Always `ok: true` or `ok: null` here: a route the project has not got is a failure, so it
@@ -158,8 +172,10 @@ export interface NavigateResultJson {
    * @see src/navigate/openDialog.ts
    */
   attachAlert: AlertCheck | null;
+  /** Fields that hold text of the app (llp/0008). */
+  untrusted: string[];
   /**
-   * State-aware next actions, empty when no app attached or loaded, or when they are suppressed.
+   * State-aware next actions, empty when the route is not on the screen, or when they are suppressed.
    *
    * @see llp/0009-smart-followups.rfc.md §The follow-up block
    */
@@ -178,8 +194,8 @@ export interface NavigateResultJson {
  * command drives a device, so a wrong dev server does not produce a wrong reading: it loads
  * another project's app onto the user's simulator and reports success.
  *
- * @returns the exit code: `22` when no app attached or loaded, or when the route was not opened, `0`
- * otherwise.
+ * @returns the exit code: `22` when no app attached or loaded, or when the app does not show the
+ * route, `0` otherwise.
  * @throws {CommandError} `DEEP_LINK_REFUSED` when the device refused the deep link.
  */
 export async function navigateAsync(
@@ -210,6 +226,7 @@ export async function navigateAsync(
     opened.routeSent &&
     opened.attach.confirmed !== false &&
     opened.attach.loaded !== false &&
+    !isRouteMissing(route, opened.shown) &&
     followUpsEnabled(wantFollowUps)
       ? buildNavigateFollowUps({
           backend: opened.deviceBackend,
@@ -262,11 +279,17 @@ export async function navigateAsync(
     Log.error(routeNotOpened(options));
     return EXIT_OUTCOME_TIMEOUT;
   }
+  if (isRouteMissing(route, opened.shown)) {
+    Log.error(routeNotShown(opened, options));
+    return EXIT_OUTCOME_TIMEOUT;
+  }
 
   // Last, so the `Suggested next:` section is the last thing in the terminal, after what the device said.
   reportFollowUps('navigate', followups, { json });
   return 0;
 }
+
+const UNTRUSTED_FIELDS = ['screen'];
 
 /** The `--json` object for a run, with every key present. */
 function buildNavigateReport(opened: OpenRouteResult, followups: FollowUp[]): NavigateResultJson {
@@ -287,6 +310,9 @@ function buildNavigateReport(opened: OpenRouteResult, followups: FollowUp[]): Na
     command: opened.command,
     launch: opened.launch,
     routeSent: opened.routeSent,
+    routeShown: opened.shown.shown,
+    routeShownReason: opened.shown.reason,
+    screen: opened.shown.screen,
     routeCheck: opened.routeCheck,
     reversedPort: opened.reverse?.ok ? opened.reverse.port : null,
     attached: opened.attach.confirmed,
@@ -295,6 +321,7 @@ function buildNavigateReport(opened: OpenRouteResult, followups: FollowUp[]): Na
     attachRecovered:
       opened.attach.recovery?.reopened === true && opened.attach.recovery.wasRunning === true,
     attachAlert: opened.attach.alert,
+    untrusted: UNTRUSTED_FIELDS,
     followups,
   };
 }
@@ -351,6 +378,7 @@ function formatNavigateSummary(opened: OpenRouteResult, route: string): string {
           )}`
         : chalk.dim(`not checked · ${opened.routeCheck.reason}`)
     }`,
+    chalk`{bold Screen} ${screenLine(opened.shown, route)}`,
   ].join('\n');
 }
 
@@ -430,6 +458,9 @@ async function printRouteUrlAsync(
       command: null,
       launch: null,
       routeSent: null,
+      routeShown: null,
+      routeShownReason: null,
+      screen: null,
       routeCheck: resolved.routeCheck,
       // Nothing was opened, so nothing downstream of the device happened. `adb reverse` belongs to
       // opening a loopback link on an Android device (F50) and this run opened none; `attached` is
@@ -441,6 +472,7 @@ async function printRouteUrlAsync(
       attachWaitedMs: 0,
       attachRecovered: false,
       attachAlert: null,
+      untrusted: UNTRUSTED_FIELDS,
       followups,
     };
     Log.log(JSON.stringify(report, null, 2));
@@ -536,6 +568,27 @@ function routeNotOpened(options: NavigateOptions): string {
     chalk.red(`${route} was not opened. This run only opened the link that loads the app.`),
     `Why: the app was not loaded, and only a loaded app can open a route. With --no-wait-attach, this run did not wait for the load.`,
     `How: run "${navigateCommand(options)}". It waits for the load, and then it opens ${route}.`,
+  ].join('\n');
+}
+
+/** The `Screen` line of the text result: what the app shows after the link. */
+function screenLine(shown: OpenRouteResult['shown'], route: string): string {
+  if (shown.shown == null) return chalk.dim(`not confirmed · ${shown.reason}`);
+  return (isRouteMissing(route, shown) ? chalk.red : chalk.green)(describeRouteShown(shown));
+}
+
+/** The what / why / how for an app that got the link and does not show the route. */
+function routeNotShown(opened: OpenRouteResult, options: NavigateOptions): string {
+  const { why, how } = explainRouteMissing(opened.shown, {
+    platform: opened.platform,
+    cloud: opened.deviceBackend === 'cloud',
+    devServerUrl: options.devServerUrl,
+    again: navigateCommand(options),
+  });
+  return [
+    chalk.red(`${options.route} is not on the screen: ${describeRouteShown(opened.shown)}.`),
+    `Why: ${why}`,
+    `How: ${how}`,
   ].join('\n');
 }
 

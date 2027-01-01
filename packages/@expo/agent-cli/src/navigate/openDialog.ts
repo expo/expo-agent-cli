@@ -37,7 +37,7 @@ export interface AlertCheck {
  * `--eas <route>`, which *is* the instruction "open this route on the cloud simulator". iOS then
  * asked whether it may do the thing that was just asked for, on a machine in a datacenter with
  * nobody in front of it. Answering it completes the requested action and authorises nothing beyond
- * it — and the precedent is one file up: the Android stuck-app recovery is already automatic rather
+ * it — and the precedent is in `openRoute.ts`: the Android stuck-app recovery is already automatic rather
  * than suggested, "because the state it clears is one this command caused" [decided — wave 23,
  * llp/0005 §Cloud simulator].
  *

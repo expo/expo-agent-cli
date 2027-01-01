@@ -30,6 +30,7 @@ import {
   type SpawnCall,
 } from '../../../utils/__tests__/fakeSpawn';
 import { mockDevServer } from '../../__tests__/fakeDevServer';
+import { serveInspectorApp } from '../../__tests__/fakeInspectorApp';
 
 vi.mock('ws', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ws')>();
@@ -58,6 +59,7 @@ const EXPO_GO_TARGET = {
   appId: 'host.exp.Exponent',
   deviceName: 'iPhone 17',
   webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=device&page=1',
+  reactNative: { capabilities: { nativePageReloads: true } },
 };
 
 /**
@@ -176,6 +178,7 @@ beforeEach(() => {
   vi.mocked(readLastLoggedDevServerPort).mockReturnValue(null);
   mockPlatform('darwin');
   seedIosBinding(projectRoot, 'IOS-1');
+  serveInspectorApp();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -634,23 +637,21 @@ describe(reloadAsync, () => {
     expect(error.code).toBe('NO_DEV_SERVER');
   });
 
-  it.each<{ name: string; link: SpawnAnswer; exitCode: number; url: string | null; said: string }>([
+  it.each<{ name: string; link: SpawnAnswer; exitCode: number; url: string | null }>([
     {
       name: 'opens the route once the app is back',
       link: { stdout: '' },
       exitCode: EXIT_OK,
       // The app that came back is Expo Go, so the link is the one that Expo Go takes.
       url: 'exp://127.0.0.1:8081/--/notes',
-      said: '',
     },
     {
       name: 'reports a reload whose route the device refused, and does not call it a success',
       link: { exitCode: 194, stderr: 'Simulator device failed to open the URL' },
       exitCode: EXIT_OUTCOME_TIMEOUT,
       url: null,
-      said: 'The app was reloaded, and /notes was not opened.',
     },
-  ])('$name', async ({ link, exitCode, url, said }) => {
+  ])('$name', async ({ link, exitCode, url }) => {
     writeProject({
       [`${projectRoot}/package.json`]: JSON.stringify({
         name: 'demo',
@@ -675,7 +676,8 @@ describe(reloadAsync, () => {
       url,
       routeCheck: { checked: true, ok: true, matched: '/notes' },
     });
-    expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toContain(said);
+    const stderr = vi.mocked(console.error).mock.calls.flat().join('\n');
+    expect(stderr.includes('The app was reloaded, and /notes was not opened.')).toBe(url == null);
   });
 
   // @ref llp/0005-runtime-loop-tools.rfc.md §Verifying the route — a reload that lands on the
@@ -774,6 +776,10 @@ describe(explainReloadFailure, () => {
         routes: [],
       } as any,
       url: null,
+      routeShown: null,
+      routeShownReason: null,
+      screenBefore: null,
+      screen: null,
       platform: 'ios',
       deviceId: 'session-1',
       attempts: [

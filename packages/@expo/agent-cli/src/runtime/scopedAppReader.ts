@@ -1,5 +1,5 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §A loaded app
-import { waitForLoadedAppAsync, type LoadedAppWait } from './appLoaded';
+import { evaluateInAppAsync, waitForLoadedAppAsync, type LoadedAppWait } from './appLoaded';
 import { isSameApp } from '../navigate/target';
 import type { CdpTarget } from './cdpClient';
 import { probeDevServerAsync } from './devServer';
@@ -11,11 +11,19 @@ import {
 } from './targetSelection';
 import { scopedListClassifier } from './waitReady';
 
-/** Wait for a loaded app of one scope until `deadline`. @see waitForLoadedAppAsync */
-export type LoadedAppWaiter = (
-  deadline: number,
-  options?: Parameters<typeof waitForLoadedAppAsync>[3]
-) => Promise<LoadedAppWait>;
+/** How long a device tool can take to place a changed target list for one question. */
+const EVALUATE_MS = 2_000;
+
+/** The app of one scope, while a run opens it. */
+export interface ScopedApp {
+  /** Wait for a loaded app until `deadline`. @see waitForLoadedAppAsync */
+  waitAsync(
+    deadline: number,
+    options?: Parameters<typeof waitForLoadedAppAsync>[3]
+  ): Promise<LoadedAppWait>;
+  /** Evaluate in the app that a read command reads. Undefined when no app of the scope answers. */
+  evaluateAsync(expression: string): Promise<unknown>;
+}
 
 /**
  * Read the apps of one scope: once now, for the decisions before an open, and again on each poll.
@@ -35,7 +43,7 @@ export async function scopedAppReaderAsync(
   appId: string | null = null
 ): Promise<{
   decisionTargets: CdpTarget[];
-  waiter: (readReverse: boolean) => LoadedAppWaiter;
+  app: (readReverse: boolean) => ScopedApp;
 }> {
   const ofApp = (targets: CdpTarget[]) =>
     appId == null ? targets : targets.filter((target) => isSameApp(target.appId, appId));
@@ -50,18 +58,32 @@ export async function scopedAppReaderAsync(
     decisionTargets: first.reachable
       ? ofApp(classifyTargets(first.targets, targetSelection, inventory).read)
       : [],
-    waiter: (readReverse) => {
-      // Read once, on the first wait: a run that never waits asks no device tool.
-      let classify: Parameters<typeof waitForLoadedAppAsync>[1] | null = null;
-      return async (deadline, options) => {
-        if (classify == null) {
-          const facts = readReverse
-            ? await withAndroidReverseAsync(targetSelection, inventory, devServerUrl)
-            : inventory;
-          const place = scopedListClassifier(targetSelection, facts, first.targets, devServerUrl);
-          classify = async (...args) => ({ read: ofApp((await place(...args)).read) });
-        }
-        return await waitForLoadedAppAsync(devServerUrl, classify, deadline, options);
+    app: (readReverse) => {
+      type Classify = Parameters<typeof waitForLoadedAppAsync>[1];
+      // Read once, on the first question: a run that asks nothing asks no device tool.
+      let classifier: Promise<Classify> | null = null;
+      const classifierAsync = async (): Promise<Classify> => {
+        const facts = readReverse
+          ? await withAndroidReverseAsync(targetSelection, inventory, devServerUrl)
+          : inventory;
+        const place = scopedListClassifier(targetSelection, facts, first.targets, devServerUrl);
+        return async (...args) => ({ read: ofApp((await place(...args)).read) });
+      };
+      return {
+        waitAsync: async (deadline, options) =>
+          await waitForLoadedAppAsync(
+            devServerUrl,
+            await (classifier ??= classifierAsync()),
+            deadline,
+            options
+          ),
+        evaluateAsync: async (expression) => {
+          const classify = await (classifier ??= classifierAsync());
+          const { reachable, targets } = await probeDevServerAsync(devServerUrl);
+          if (!reachable) return undefined;
+          const { read } = await classify(targets, Date.now() + EVALUATE_MS);
+          return (await evaluateInAppAsync(read, expression)).answer;
+        },
       };
     },
   };

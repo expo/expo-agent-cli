@@ -25,12 +25,11 @@ import {
 } from '../../followups';
 import * as Log from '../../log';
 import { isFullUrlRoute } from '../../navigate/deepLink';
-import { resolveDeviceAsync, type NavigateDevice } from '../../navigate/device';
-import { openRouteAsync, SECOND_LOAD_MS } from '../../navigate/openRoute';
+import type { NavigateDevice } from '../../navigate/device';
+import { SECOND_LOAD_MS } from '../../navigate/openRoute';
+import { isRouteMissing, notAsked, type RouteShown } from '../../navigate/showRoute';
 import { checkRoute, routeNotFoundError, type RouteCheckJson } from '../../navigate/routeCheck';
-import { isExpoGoAppId } from '../../navigate/target';
 import { readProjectRoutesAsync } from '../../project/routes';
-import { firstLine } from '../../utils/text';
 import {
   bundleToJson,
   checkEntryBundleAsync,
@@ -71,8 +70,14 @@ import {
   type RungOneOutcome,
 } from './rungOne';
 import { reloadOverRuntimeAsync } from './runtimeReload';
-import { openOptionsOf, reloadOnDeviceAsync, resolveReloadDeviceAsync } from './deviceReload';
-import { explainReloadFailure, explainRouteNotOpened, printHumanReport } from './report';
+import { reloadOnDeviceAsync, resolveReloadDeviceAsync } from './deviceReload';
+import {
+  explainReloadFailure,
+  explainRouteNotOpened,
+  explainRouteNotShown,
+  printHumanReport,
+} from './report';
+import { landOnRouteAsync, screenAfterReloadAsync, screenBeforeReloadAsync } from './screen';
 import type { OutcomeExitCode } from '../../exitCodes';
 
 /**
@@ -216,7 +221,21 @@ export interface ReloadResultJson {
    * app again after a relaunch. Null when it opened none.
    */
   url: string | null;
-  platform: string | null;
+  /**
+   * Whether the app shows {@link route}. Null without `--route`, and when the app cannot tell. False
+   * for an app with no view, also without `--route`.
+   */
+  routeShown: boolean | null;
+  /** Why {@link routeShown} is not true, or why {@link screen} is null. Null when the route shows. */
+  routeShownReason: string | null;
+  /** The route of the app before the reload. Null when it told none, and with `--route`. */
+  screenBefore: string | null;
+  /**
+   * The route that the app shows after the reload, with its query. An app with no view on the screen
+   * is exit 22. @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
+   */
+  screen: string | null;
+  platform: NavigateDevice['platform'] | null;
   deviceId: string | null;
   /** Every method that was tried, in order, and what each one did. */
   attempts: ReloadAttempt[];
@@ -304,7 +323,8 @@ interface Observation {
  * Reload the app and report what happened.
  *
  * @returns the exit code: `0` reloaded and reconnected, `20` not reloaded, `22` reloaded but the
- * app had not reconnected when the budget ran out (llp/0010 §Exit codes).
+ * app had not reconnected when the budget ran out, or it does not show `--route` (llp/0010 §Exit
+ * codes).
  */
 export async function reloadAsync(
   projectRoot: string,
@@ -312,17 +332,26 @@ export async function reloadAsync(
 ): Promise<OutcomeExitCode> {
   const startedAt = Date.now();
   const { route, json, followups: wantFollowUps } = options;
-  const remainingMs = () => Math.max(0, options.timeoutMs - (Date.now() - startedAt));
+  let deadline = startedAt + options.timeoutMs;
+  const remainingMs = () => Math.max(0, deadline - Date.now());
 
   const preflight = await preflightAsync(projectRoot, options, remainingMs);
+  const askedAt = Date.now();
+  const before =
+    route == null && preflight.refusal == null
+      ? await screenBeforeReloadAsync(preflight.devServer)
+      : null;
+  // An app that does not answer must not shorten the proof of the reload.
+  deadline += Date.now() - askedAt;
   const ladder = await climbLadderAsync(projectRoot, options, preflight, remainingMs);
   const observation = await observeAsync(projectRoot, options, preflight, ladder, remainingMs);
 
   // The route is opened after the app is back, not before: Expo Go reloads the URL it was launched
   // with [observed — 2026-08-23: an app deep-linked to `/notes` returns to `/notes` after a
   // reload], so a link sent first would be replaced by the reload rather than survive it.
+  const cameBack = ladder.method != null && observation.observed;
   const landing =
-    route != null && ladder.method != null && observation.observed
+    route != null && cameBack
       ? await landOnRouteAsync(projectRoot, options, ladder.device, {
           route,
           devServerUrl: preflight.devServerUrl,
@@ -334,12 +363,18 @@ export async function reloadAsync(
             .filter(Boolean),
         })
       : null;
+  const shown =
+    landing?.shown ??
+    (cameBack && observation.appsConnected > 0
+      ? await screenAfterReloadAsync(ladder.actionConnection, before)
+      : notAsked('no app is connected to the dev server'));
   const device = landing?.device ?? ladder.device;
 
   const reloadExit = exitCodeOf(preflight.refusal, ladder.method, observation.observed);
-  const exitCode =
-    reloadExit === EXIT_OK && landing?.failure != null ? EXIT_OUTCOME_TIMEOUT : reloadExit;
+  const isMissing = landing?.failure != null || isRouteMissing(route, shown);
+  const exitCode = reloadExit === EXIT_OK && isMissing ? EXIT_OUTCOME_TIMEOUT : reloadExit;
 
+  const screenBefore = before?.shows === 'route' ? before.href : null;
   const followups =
     followUpsEnabled(wantFollowUps) && exitCode === EXIT_OK
       ? buildReloadFollowUps({
@@ -349,6 +384,9 @@ export async function reloadAsync(
           backend: device?.backend,
           deviceId: device?.deviceId ?? null,
           route,
+          screenBefore: before?.shows === 'route' && before.unmatched ? null : screenBefore,
+          screen: shown.screen,
+          devServerUrl: options.devServerUrl,
           adbPath: device?.adb?.bin,
         })
       : [];
@@ -360,6 +398,8 @@ export async function reloadAsync(
     observation,
     device,
     url: landing?.url ?? ladder.relaunchUrl,
+    screenBefore,
+    shown,
     followups,
     startedAt,
   });
@@ -381,11 +421,13 @@ export async function reloadAsync(
   if (json) {
     Log.log(JSON.stringify(report, null, 2));
   } else {
-    printHumanReport(report, options, observation.observed);
+    printHumanReport(report, options, observation.observed, shown);
   }
 
   if (route != null && landing?.failure != null) {
     Log.error(explainRouteNotOpened(route, landing.failure, options));
+  } else if (reloadExit === EXIT_OK && isMissing) {
+    Log.error(explainRouteNotShown(shown, report, options));
   } else if (exitCode !== EXIT_OK) {
     Log.error(
       explainReloadFailure(report, options, {
@@ -399,64 +441,6 @@ export async function reloadAsync(
 
   reportFollowUps('runtime:reload', followups, { json });
   return exitCode;
-}
-
-/** What came of `--route` after a reload. */
-export interface Landing {
-  device: NavigateDevice | null;
-  /** The link of the route, or null when the device did not take it. */
-  url: string | null;
-  /** Why the route was not opened, or null. */
-  failure: string | null;
-}
-
-/**
- * Open `--route` in the app that came back, as `navigate` does. Never throws: the reload happened,
- * and a link that fails must not hide its report.
- */
-export async function landOnRouteAsync(
-  projectRoot: string,
-  options: ReloadOptions,
-  known: NavigateDevice | null,
-  {
-    route,
-    devServerUrl,
-    budgetMs,
-    appIds,
-  }: {
-    route: string;
-    devServerUrl: string;
-    budgetMs: number;
-    /** The apps of before the reload: the app that did not attach again is one of them. */
-    appIds: string[];
-  }
-): Promise<Landing> {
-  let device = known;
-  try {
-    device ??= await resolveDeviceAsync(options.platform, {
-      cloud: options.cloud ? 'required' : 'off',
-      projectRoot,
-    });
-    const opened = await openRouteAsync(projectRoot, {
-      ...openOptionsOf(options, devServerUrl, device),
-      route,
-      confirmAttachMs: budgetMs,
-      opensExpoGo: appIds.length > 0 ? appIds.some(isExpoGoAppId) : undefined,
-    });
-    if (opened.routeSent) return { device, url: opened.url, failure: null };
-    const refused = `the device refused the link ("${opened.command}" exited ${opened.exitCode ?? 'on a signal'})`;
-    return {
-      device,
-      url: null,
-      failure: opened.exitCode === 0 ? opened.attach.reason : refused,
-    };
-  } catch (error: unknown) {
-    return {
-      device,
-      url: null,
-      failure: error instanceof Error ? firstLine(error.message) : String(error),
-    };
-  }
 }
 
 async function preflightAsync(
@@ -837,6 +821,8 @@ function buildReport({
   observation: { connection, unwatched, verifiedBy, appsConnected },
   device,
   url,
+  screenBefore,
+  shown,
   followups,
   startedAt,
 }: {
@@ -846,6 +832,8 @@ function buildReport({
   observation: Observation;
   device: NavigateDevice | null;
   url: string | null;
+  screenBefore: string | null;
+  shown: RouteShown;
   followups: FollowUp[];
   startedAt: number;
 }): ReloadResultJson {
@@ -901,11 +889,15 @@ function buildReport({
     route: options.route,
     routeCheck,
     url,
+    routeShown: shown.shown,
+    routeShownReason: shown.reason,
+    screenBefore,
+    screen: shown.screen,
     platform: device?.platform ?? null,
     deviceId: device?.deviceId ?? null,
     attempts,
     waitedMs: Date.now() - startedAt,
-    untrusted: ['bundle.error', 'bundlesAfterReload.line'],
+    untrusted: ['bundle.error', 'bundlesAfterReload.line', 'screenBefore', 'screen'],
     followups,
   };
 }

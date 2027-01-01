@@ -96,6 +96,7 @@ export function opened({
       alert: null,
       reason: 'this run did not wait for the app to attach',
     },
+    shown: { shown: null, screen: null, reason: 'this run did not wait for the app' },
     ...overrides,
   };
 }

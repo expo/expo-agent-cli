@@ -1,6 +1,7 @@
 // @ref llp/0009-smart-followups.rfc.md §Examples per command — the smoke gate.
 // The rule: never suggest re-running `smoke` for a state a re-run cannot change.
 
+import { shellWord } from '../../utils/shellLine';
 import { buildSmokeFollowUps, type SmokeFollowUpInput } from '../smoke';
 import { MAX_FOLLOWUPS } from '../types';
 
@@ -72,6 +73,17 @@ describe(buildSmokeFollowUps, () => {
         expect(followup.why).toMatch(/\S/);
       }
     }
+  });
+
+  it.each<[string, Partial<SmokeFollowUpInput>]>([
+    ['a pass', {}],
+    ['a failure', failed],
+    ['another screen', { notShown: { shown: false, screen: '/', reason: 'x' } }],
+  ])('opens a picture with a space in its path after %s', (_name, overrides) => {
+    const screenshotPath = '/my project/smoke.png';
+    expect(commands({ ...overrides, screenshotPath })).toContain(
+      `open ${shellWord(screenshotPath)}`
+    );
   });
 
   it.each<[string, Partial<SmokeFollowUpInput>, string[]]>([

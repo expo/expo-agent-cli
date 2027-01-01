@@ -173,7 +173,12 @@ describe('@expo/agent-cli runtime:reload', () => {
       });
 
       const report = JSON.parse(result.stdout);
-      expect(report.untrusted).toEqual(['bundle.error', 'bundlesAfterReload.line']);
+      expect(report.untrusted).toEqual([
+        'bundle.error',
+        'bundlesAfterReload.line',
+        'screenBefore',
+        'screen',
+      ]);
       expect(Object.keys(report).sort()).toEqual([
         'appsConnected',
         'appsReconnected',
@@ -197,7 +202,11 @@ describe('@expo/agent-cli runtime:reload', () => {
         'reloaded',
         'route',
         'routeCheck',
+        'routeShown',
+        'routeShownReason',
         'scope',
+        'screen',
+        'screenBefore',
         'skippedApps',
         'untrusted',
         'url',
@@ -368,7 +377,7 @@ describe('@expo/agent-cli runtime:reload', () => {
       });
 
       expect(result.stdout).toContain('Reloaded yes');
-      expect(result.stdout).toContain('Use --route <path>');
+      expect(result.stdout).toContain('--route <path>');
     } finally {
       releaseLock();
       await stub.close();

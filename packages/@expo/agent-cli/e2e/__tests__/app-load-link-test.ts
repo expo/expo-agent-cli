@@ -72,6 +72,49 @@ it('navigate does not stop an Android app that loads inside --attach-timeout', a
   expect(result.exitCode, result.all).toBe(0);
 });
 
+describe('an attached app that ran no bundle', () => {
+  const navigate = ['navigate', '/explore', '--attach-timeout', '1s', '--no-route-check'];
+  const empty = { attached: true, globals: () => ({}) };
+
+  it.concurrent('gets the load link, and a device that can reach the dev server', async () => {
+    await using app = await deviceAppAsync('local-android', empty);
+    const result = await app.runAsync(...navigate);
+
+    expect(app.acts(), result.all).toEqual([app.loadLink]);
+    expect(app.reversedPorts(), result.all).toContain(`tcp:${app.port}`);
+    expect(JSON.parse(result.stdout)).toMatchObject({ reversedPort: Number(app.port) });
+    expect(result.exitCode, result.all).toBe(22);
+  });
+
+  it.concurrent('gets no load link that its session cannot reach', async () => {
+    await using app = await deviceAppAsync('cloud', { ...empty, tunnel: false });
+    const result = await app.runAsync(...navigate);
+
+    expect(app.acts(), result.all).toEqual([]);
+    expect(result.exitCode, result.all).toBe(1);
+    expect(JSON.parse(result.stdout).error.code).toBe('CLOUD_SIMULATOR_UNREACHABLE_DEV_SERVER');
+  });
+});
+
+it.concurrent('runtime:reload does not stop an app again that is slow to attach', async () => {
+  await using app = await deviceAppAsync('local-android', { attaches: false });
+  const reload = ['runtime:reload', '--method', 'device', '--route', '/explore'];
+  const result = await app.runAsync(...reload, '--timeout', '8s', '--no-route-check');
+
+  expect(app.acts(), result.all).toEqual(['stop', app.loadLink]);
+  expect(result.exitCode, result.all).toBe(22);
+  expect(result.stderr).toContain('no android app registered a debugger target');
+});
+
+// Expo Go for Android opens its link one time, so the link that starts it has to name the route.
+it.concurrent('runtime:reload starts Expo Go for Android on the route', async () => {
+  await using app = await deviceAppAsync('local-android', { expoGo: true, attaches: false });
+  const reload = ['runtime:reload', '--method', 'device', '--route', '/explore'];
+  const result = await app.runAsync(...reload, '--timeout', '4s', '--no-route-check');
+
+  expect(app.acts().slice(0, 2), result.all).toEqual(['stop', app.exploreLink]);
+});
+
 // Expo Go for iOS on an EAS session runs the project and never gets on the target list. Its route link
 // names the dev server, so that link is also safe for an app that is still not loaded.
 describe.each(['local-ios', 'cloud'] as const)('an app that never attaches, %s', (backend) => {
@@ -94,7 +137,12 @@ describe.each(['local-ios', 'cloud'] as const)('an app that never attaches, %s',
 
     expect(app.acts().slice(-2), result.all).toEqual([app.loadLink, app.exploreLink]);
     expect(result.exitCode, result.all).toBe(exitCode);
-    expect(JSON.parse(result.stdout)).toMatchObject({ ...report, url: app.exploreLink });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ...report,
+      url: app.exploreLink,
+      routeShown: null,
+      routeShownReason: 'no app is connected to the dev server',
+    });
   });
 
   it('a development build gets no route link, because the dev launcher loses the route', async () => {

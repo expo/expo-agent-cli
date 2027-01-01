@@ -525,6 +525,8 @@ declare module '2g' {
     'cli:navigate': {
       /** The route that the caller named, or null. */
       route: string | null;
+      /** Whether the app showed the route afterwards, or null when the run could not ask. */
+      routeShown: boolean | null;
       url: string;
       /** Dev server the URL was built from. */
       devServerUrl: string;

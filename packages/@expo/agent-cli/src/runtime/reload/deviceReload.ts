@@ -86,7 +86,10 @@ export async function reloadOnDeviceAsync(
   // Before the stop, so a project with no link that starts the app again keeps its app.
   let load: AppLoad;
   try {
-    load = await prepareAppLoadAsync(projectRoot, openOptionsOf(options, devServerUrl, device));
+    load = await prepareAppLoadAsync(projectRoot, {
+      ...openOptionsOf(options, devServerUrl, device),
+      route: options.route,
+    });
   } catch (error: unknown) {
     return {
       attempt: {

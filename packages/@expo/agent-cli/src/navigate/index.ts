@@ -61,6 +61,9 @@ export const navigateHelp: CommandHelp = {
       'command',
       'launch',
       'routeSent',
+      'routeShown',
+      'routeShownReason',
+      'screen',
       'routeCheck',
       'reversedPort',
       'attached',
@@ -68,6 +71,7 @@ export const navigateHelp: CommandHelp = {
       'attachWaitedMs',
       'attachRecovered',
       'attachAlert',
+      'untrusted',
       'followups',
     ],
   },
@@ -79,6 +83,7 @@ export const navigateHelp: CommandHelp = {
     `drive — a phone, a cloud simulator — and hand the URL to whatever opens it.`,
     `A tunnelled dev server changes the host in the URL, and that host is read from the log a`,
     `--detach run wrote. A server started in a terminal leaves none.`,
+    `The run asks Expo Router which screen the app shows. Another screen than the route is exit 22.`,
   ],
 };
 

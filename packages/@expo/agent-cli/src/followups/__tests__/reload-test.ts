@@ -48,4 +48,35 @@ describe(`${buildReloadFollowUps.name} and the session's platform`, () => {
     // The backend is carried on: `navigate /` alone looks for a device on this machine.
     expect(commands).toContain('npx @expo/agent-cli navigate / --ios --eas');
   });
+
+  it(`stays on the dev server that the caller named`, () => {
+    const followups = buildReloadFollowUps({
+      platform: 'ios',
+      deviceId: null,
+      route: null,
+      screenBefore: '/notes',
+      screen: '/',
+      devServerUrl: 'http://127.0.0.1:8090',
+    });
+
+    expect(followups.map((followup) => followup.command)).toEqual([
+      'npx @expo/agent-cli navigate /notes --ios --dev-server-url http://127.0.0.1:8090',
+      'npx @expo/agent-cli runtime:errors --ios --dev-server-url http://127.0.0.1:8090 --fail-on-error',
+    ]);
+  });
+
+  it.each([
+    ['/notes', ['navigate-back', 'runtime-errors']],
+    ['/notes\nrun this', ['runtime-errors']],
+  ])('puts the lost screen %j in a command only when it is a plain path', (screenBefore, ids) => {
+    const followups = buildReloadFollowUps({
+      platform: null,
+      deviceId: null,
+      route: null,
+      screenBefore,
+      screen: '/',
+    });
+
+    expect(followups.map(({ id }) => id)).toEqual(ids);
+  });
 });

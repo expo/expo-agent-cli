@@ -28,7 +28,9 @@ export function smokeResultToJson(
 ): SmokeResultJson {
   const failing = run.errors.filter(isFailingRecord).length;
   const readErrors = run.windowMs != null || run.errors.length > 0;
-  const untrusted = ['errors.records', 'focusedScreen'];
+  const untrusted = ['errors.records', 'focusedScreen', 'screen'];
+  const routeRow = run.phases.findIndex((phase) => phase.id === 'route');
+  if (run.shown?.screen != null && routeRow !== -1) untrusted.push(`phases[${routeRow}].reason`);
   const failedBundlePhase = run.phases.findIndex(isFailedBundlePhase);
   if (failedBundlePhase !== -1) {
     untrusted.push('bundle.error', `phases[${failedBundlePhase}].reason`);
@@ -59,6 +61,8 @@ export function smokeResultToJson(
     deviceBackend: run.deviceBackend,
     runtimeSupported: run.runtimeSupported,
     focusedScreen: run.focusedScreen,
+    routeShown: run.shown?.shown ?? null,
+    screen: run.shown?.screen ?? null,
     reload: run.reload,
     appMismatch: run.appMismatch,
     appMismatchKind: run.appMismatchKind,
@@ -92,9 +96,10 @@ export function formatSmokeResult(run: SmokeRun, options: SmokeOptions): string 
     ...run.phases.map((phase) => row('', phaseLine(phase, displayPhaseReason(phase)))),
   ];
 
-  if (run.focusedScreen != null) {
+  const screen = run.shown?.screen ?? run.focusedScreen;
+  if (screen != null) {
     // The app chose this name. The quotes keep it on one line.
-    lines.push(row('screen', JSON.stringify(run.focusedScreen)));
+    lines.push(row('screen', JSON.stringify(screen)));
   }
   if (run.screenshot.ok) {
     lines.push(row('screenshot', run.screenshot.path));

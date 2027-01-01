@@ -1,6 +1,11 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md §A loaded app
 
-import { createDefaultTargetSelector, evaluateJsFromCdpAsync, type CdpTarget } from './cdpClient';
+import {
+  createDefaultTargetSelector,
+  evaluateJsFromCdpAsync,
+  isMethodNotFoundError,
+  type CdpTarget,
+} from './cdpClient';
 import { probeDevServerAsync } from './devServer';
 
 /** true: a bundle ran. false: the runtime answered that no bundle ran. null: cannot ask. */
@@ -9,9 +14,9 @@ export type AppLoaded = boolean | null;
 // `__r` is the Metro `require`. Each Metro bundle defines it before any module runs.
 export const APP_LOADED_EXPRESSION = `typeof globalThis.__r === 'function' ? 'bundle:ran' : 'bundle:none'`;
 
-const APP_LOADED_PROBE_MS = 1500;
+const APP_PROBE_MS = 1500;
 /** The least a probe gets near a deadline: a probe that times out says nothing. */
-const APP_LOADED_PROBE_FLOOR_MS = 250;
+const APP_PROBE_FLOOR_MS = 250;
 
 /** 'bundle:ran' -> true, 'bundle:none' -> false, each other value -> null. */
 export function appLoadedFromAnswer(value: unknown): AppLoaded {
@@ -26,30 +31,33 @@ export function appLoadedFromAnswer(value: unknown): AppLoaded {
  *
  * @param deadline caps the question at the time left, so a wait ends near its deadline.
  */
-export async function readAppLoadedAsync(
-  targets: readonly CdpTarget[],
-  deadline?: number
-): Promise<AppLoaded> {
-  return (await probeAppLoadedAsync(targets, deadline)).loaded;
+export async function probeAppLoadedAsync(targets: readonly CdpTarget[], deadline?: number) {
+  const { answer, ...app } = await evaluateInAppAsync(targets, APP_LOADED_EXPRESSION, deadline);
+  return { ...app, loaded: appLoadedFromAnswer(answer) };
 }
 
-async function probeAppLoadedAsync(
+/**
+ * Evaluate in the target that a read command reads. `answer` is undefined when none comes.
+ * `hasDebugger` is false for the answer "method not found".
+ */
+export async function evaluateInAppAsync(
   targets: readonly CdpTarget[],
+  expression: string,
   deadline?: number
-): Promise<{ target: CdpTarget | null; loaded: AppLoaded }> {
+): Promise<{ target: CdpTarget | null; answer: unknown; hasDebugger: boolean }> {
   let target: CdpTarget | null = null;
   try {
     target = await createDefaultTargetSelector()([...targets]);
-    if (target == null) return { target, loaded: null };
+    if (target == null) return { target, answer: undefined, hasDebugger: true };
     const left = deadline == null ? Infinity : deadline - Date.now();
     const answer = await evaluateJsFromCdpAsync(
       target.webSocketDebuggerUrl,
-      APP_LOADED_EXPRESSION,
-      Math.min(APP_LOADED_PROBE_MS, Math.max(APP_LOADED_PROBE_FLOOR_MS, left))
+      expression,
+      Math.min(APP_PROBE_MS, Math.max(APP_PROBE_FLOOR_MS, left))
     );
-    return { target, loaded: appLoadedFromAnswer(answer) };
-  } catch {
-    return { target, loaded: null };
+    return { target, answer, hasDebugger: true };
+  } catch (error: unknown) {
+    return { target, answer: undefined, hasDebugger: !isMethodNotFoundError(error) };
   }
 }
 
@@ -63,11 +71,14 @@ async function probeAppLoadedAsync(
  */
 export const STALE_TARGET_SETTLE_MS = 10_000;
 
+/** How long a wait asks a runtime that gives no answer: a runtime that loads a bundle answers late. */
+const UNREADABLE_SETTLE_MS = 15_000;
+
 /**
- * How long a wait asks a runtime that gives no answer, when a link that this run sent loads it. A
- * runtime that loads a bundle answers late. An app with no debugger never answers.
+ * How long a moved app can answer "method not found" before it is an app with no debugger.
+ * @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger
  */
-export const UNREADABLE_SETTLE_MS = 15_000;
+export const UNSUPPORTED_SETTLE_MS = 5_000;
 
 /** How often the debugger target list is read again while a wait for a loaded app runs. */
 const LOADED_APP_POLL_MS = 500;
@@ -77,7 +88,7 @@ const STILL_WANTED_CHECK_MS = 100;
 /** One probe that the deadline and `stillWanted` both cut short, so neither waits on a hung request. */
 async function probeUntilAsync(devServerUrl: string, deadline: number, stillWanted: () => boolean) {
   const stop = new AbortController();
-  const abortAt = Math.max(deadline, Date.now() + APP_LOADED_PROBE_FLOOR_MS);
+  const abortAt = Math.max(deadline, Date.now() + APP_PROBE_FLOOR_MS);
   const timer = setInterval(() => {
     if (!stillWanted() || Date.now() >= abortAt) stop.abort();
   }, STILL_WANTED_CHECK_MS);
@@ -136,7 +147,10 @@ export async function waitForLoadedAppAsync(
   }: {
     stillWanted?: () => boolean;
     staleTargetIds?: readonly string[];
-    /** Ask a runtime that gives no answer again, for {@link UNREADABLE_SETTLE_MS}. */
+    /**
+     * This run moved the app, so ask a runtime that cannot answer again, for
+     * {@link UNREADABLE_SETTLE_MS} or {@link UNSUPPORTED_SETTLE_MS}.
+     */
     settleUnreadable?: boolean;
   } = {}
 ): Promise<LoadedAppWait> {
@@ -146,7 +160,7 @@ export async function waitForLoadedAppAsync(
   // in the list must not start a recovery that stops a loading app.
   let seen: Extract<LoadedAppWait, { kind: 'loaded' | 'not-loaded' }> | null = null;
   let reached = false;
-  let unreadableSince: number | null = null;
+  let settleUntil = Infinity;
   for (;;) {
     const probe = await probeUntilAsync(devServerUrl, deadline, stillWanted);
     reached ||= probe.reachable;
@@ -154,18 +168,20 @@ export async function waitForLoadedAppAsync(
     const read =
       Date.now() < staleUntil ? scoped.filter((target) => !stale.has(target.id)) : scoped;
     if (read.length === 0) {
-      unreadableSince = null;
+      settleUntil = Infinity;
     } else {
-      const { loaded, target } = await probeAppLoadedAsync(read, deadline);
+      const { loaded, target, hasDebugger } = await probeAppLoadedAsync(read, deadline);
       if (loaded === false) {
         seen = { kind: 'not-loaded', targets: read.length };
-        unreadableSince = null;
+        settleUntil = Infinity;
       } else {
         seen = { kind: 'loaded', targets: read.length, loaded, target };
-        // With no single target to ask, a later question gets no answer either.
-        if (loaded || target == null || !settleUnreadable) return seen;
-        unreadableSince ??= Date.now();
-        if (Date.now() - unreadableSince >= UNREADABLE_SETTLE_MS) return seen;
+        if (loaded || !settleUnreadable) return seen;
+        // Each time counts from the first answer of its kind.
+        const now = Date.now();
+        const settleMs = hasDebugger ? UNREADABLE_SETTLE_MS : UNSUPPORTED_SETTLE_MS;
+        settleUntil = Math.min(settleUntil, now + settleMs);
+        if (now >= settleUntil) return seen;
       }
     }
     if (!stillWanted()) return { kind: 'abandoned' };

@@ -6,6 +6,8 @@ import type { ScreenshotResult } from '../device/screenshot';
 import type { AcquireAction, ReleasedDevice } from '../deviceBinding';
 import type { CloudPreference, DeviceBackend } from '../navigate/device';
 import type { OpenRouteResult } from '../navigate/openRoute';
+import type { RouteShown } from '../navigate/showRoute';
+import type { ShownScreen } from '../runtime/shownScreen';
 import type { RouteCheckJson } from '../navigate/routeCheck';
 import type { BundleCheckResult } from '../runtime/bundleCheck';
 import type { DevServerDiscovery } from '../runtime/devServer';
@@ -74,8 +76,8 @@ export interface SmokeEvaluateResult {
    */
   unsupported: boolean;
   reason: string | null;
-  /** Asks the app that answered. Never rejects: a screen that cannot be read is null. */
-  readFocusedScreen?: () => Promise<string | null>;
+  /** Asks the app that answered. Never rejects: null when the app gives no answer. */
+  readShownScreen?: () => Promise<ShownScreen | null>;
 }
 
 /**
@@ -248,6 +250,8 @@ export interface SmokeRun {
   deviceBackend: DeviceBackend | null;
   runtimeSupported: boolean | null;
   focusedScreen: string | null;
+  /** What the app showed at the last read, or null when no read answered. */
+  shown: RouteShown | null;
   observation?: RuntimeAppObservation;
   /** @ref llp/0005-runtime-loop-tools.rfc.md §The app under test is the code on disk */
   reload: SmokeReloadJson;

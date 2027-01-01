@@ -69,6 +69,7 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
     deviceId: 'SIM-1',
     runtimeSupported: true,
     focusedScreen: null,
+    shown: null,
     reload: {
       disposition: 'reloaded',
       verifiedBy: 'message-socket-peers',
@@ -139,7 +140,9 @@ describe(smokeResultToJson, () => {
       'reload',
       'route',
       'routeCheck',
+      'routeShown',
       'runtimeSupported',
+      'screen',
       'screenshot',
       'skippedApps',
       'source',
@@ -237,6 +240,7 @@ describe(smokeResultToJson, () => {
       expect(json(run(report)).untrusted).toEqual([
         'errors.records',
         'focusedScreen',
+        'screen',
         'bundle.error',
         'phases[1].reason',
       ]);

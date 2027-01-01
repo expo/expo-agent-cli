@@ -1,5 +1,6 @@
 import { routePendingReason } from './app';
 import { stopWithPicture } from './capture';
+import { routeRow } from './screen';
 import type { SmokeErrorsResult, SmokeEvaluateResult } from '../contract';
 import { isFailingRecord, noReload } from '../results';
 import {
@@ -18,7 +19,7 @@ export async function reloadStep(walk: PhaseWalk): Promise<void> {
   const reloadJson = noReload();
   walk.report.reload = reloadJson;
 
-  if (walk.app.openedByThisRun) {
+  if (walk.app.opened != null) {
     phases.push({
       id: 'reload',
       status: 'skipped',
@@ -83,19 +84,16 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
     });
     return { next: null };
   }
-  if (walk.app.routeSent) {
-    phases.push({
-      id: 'route',
-      status: 'ok',
-      ms: 0,
-      reason: `sent ${options.route}`,
-    });
+  const { route } = options;
+  if (walk.app.opened?.routeSent) {
+    phases.push({ id: 'route', ms: 0, ...routeRow(route, walk.app.opened.shown) });
     return { next: null };
   }
-  const route = options.route;
   const { value: opened } = await walk.record('route', async () => {
     // A reload empties the target list for a moment, and an app that is not listed gets loaded again.
     await walk.app.settleAsync();
+    // The listed app can still load its bundle, and a link that comes then is lost.
+    if (walk.app.movedByThisRun) await evaluateUntilReadableAsync(walk, walk.attachBudget());
     const result = await deps.openRoute(route, walk.report.devServerUrl, walk.attachBudget());
     walk.app.noteOpened(result);
     if (result.exitCode !== 0) {
@@ -106,7 +104,7 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
       };
     }
     return result.routeSent
-      ? { status: 'ok' as const, reason: `sent ${result.url}`, value: result }
+      ? { ...routeRow(route, result.shown), value: result }
       : { status: 'inconclusive' as const, reason: routePendingReason(result), value: result };
   });
   if (opened.routeSent) {
@@ -130,10 +128,14 @@ export async function routeStep(walk: PhaseWalk): Promise<Step<null>> {
  * @ref ../timeouts §RUNTIME_READY_TIMEOUT_MS. Polls only an app this run moved; asks the
  * runtime whether a bundle ran, since stable target ids do not prove it (llp/0005 §A loaded app).
  */
-async function evaluateUntilReadableAsync(walk: PhaseWalk): Promise<SmokeEvaluateResult> {
+async function evaluateUntilReadableAsync(
+  walk: PhaseWalk,
+  budgetMs = Infinity
+): Promise<SmokeEvaluateResult> {
   const { deps } = walk;
   const { devServerUrl } = walk.report;
-  const deadline = deps.now() + (walk.app.movedByThisRun ? RUNTIME_READY_TIMEOUT_MS : 0);
+  const limitMs = walk.app.movedByThisRun ? RUNTIME_READY_TIMEOUT_MS : 0;
+  const deadline = deps.now() + Math.min(limitMs, budgetMs);
   let unsupportedSince: number | null = null;
   for (;;) {
     const result = await deps.evaluate(devServerUrl);
@@ -209,7 +211,5 @@ export async function runtimeAndErrorsStep(walk: PhaseWalk): Promise<{
     },
     { budgetMs: null }
   );
-  // After the window: until then, a redirect can still change the screen.
-  walk.report.focusedScreen = (await runtime.readFocusedScreen?.()) ?? null;
   return { runtime, collected };
 }

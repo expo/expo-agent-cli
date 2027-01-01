@@ -7,6 +7,8 @@ import { WebSocketServer, type WebSocket } from 'ws';
 
 /** An `inspectorEvaluate` answer that sends no reply, as an app whose answer is lost. */
 export const NO_ANSWER = Symbol('no answer');
+/** An answer of a runtime with no debugger. An Android app that reloads gives it for a moment too. */
+export const NO_METHOD = Symbol('method not found');
 
 /**
  * An `inspectorEvaluate` answer that throws in the app, as CDP reports an uncaught exception: an
@@ -549,6 +551,11 @@ export async function startStubDevServerAsync({
               ? globals.delete(removeMarker[1]!)
               : inspectorEvaluate!(expression, device);
         if (value === NO_ANSWER) {
+          return;
+        }
+        if (value === NO_METHOD) {
+          const error = { code: -32601, message: "Unsupported method 'Runtime.evaluate'" };
+          socket.send(JSON.stringify({ id: message.id, error }));
           return;
         }
         if (value instanceof InspectorThrows) {

@@ -14,7 +14,7 @@ import {
 } from './__tests__/installedAppStubs';
 import { DETACHED_LOG_PATH } from './detachUtils';
 import { appRuntime, runtimeTarget } from './runtimeTargetFixtures';
-import { startStubDevServerAsync } from './stubDevServer';
+import { NO_ANSWER, NO_METHOD, startStubDevServerAsync } from './stubDevServer';
 import {
   installStubEasAsync,
   stubEasArgs,
@@ -39,10 +39,30 @@ const FLAGS: Record<Backend, string[]> = {
  * @param expoGo the project runs in Expo Go, and not in its own development build.
  * @param loadMs how long the app loads before it is on the target list.
  * @param attaches false for an app that runs the bundle and never gets on the target list.
+ * @param attached the app is loaded from this dev server when the command starts.
+ * @param globals the globals of the app now, from the route links that the running app got, or the
+ * symbol of an app that cannot answer now.
  */
 export async function deviceAppAsync(
   backend: Backend,
-  { expoGo = false, tunnel = backend === 'cloud', loadMs = 0, attaches = true } = {}
+  {
+    expoGo = false,
+    tunnel = backend === 'cloud',
+    loadMs = 0,
+    attaches = true,
+    attached = false,
+    globals = () => ({ __r() {} }),
+  }: {
+    expoGo?: boolean;
+    tunnel?: boolean;
+    loadMs?: number;
+    attaches?: boolean;
+    attached?: boolean;
+    globals?: (app: {
+      links: string[];
+      bundleStart: number;
+    }) => Record<string, unknown> | typeof NO_ANSWER | typeof NO_METHOD;
+  } = {}
 ) {
   const root = await fs.promises.realpath(
     await setupFixtureAsync(expoGo ? 'go-app' : 'dev-client-app')
@@ -90,31 +110,44 @@ export async function deviceAppAsync(
           .map((args) => (args.includes('--relaunch') ? 'stop' : args[4]!));
     }
   };
-  const app = runtimeTarget(backend === 'local-android' ? 'android' : 'ios', {
-    appId: APP_ID,
-    deviceName:
-      backend === 'local-android' ? 'sdk_gphone64_arm64 - 15 - API 35' : BOOTED_SIMULATOR.name,
-  });
   let loadLink = '';
+  // Each link of Expo Go names the dev server.
+  const isLoadLink = (link: string) => link === loadLink || link.startsWith('exp://');
   const loadStarts = new Map<number, number>();
   const log = path.join(root, DETACHED_LOG_PATH);
   await fs.promises.mkdir(path.dirname(log), { recursive: true });
   await fs.promises.writeFile(log, 'Starting Metro Bundler\n');
-  /** The app attaches only when a link named this dev server, and each such link loads it again. */
-  const isLoaded = () => {
-    const loads = acts().filter((act) => act === loadLink).length;
-    if (loads > 0 && !loadStarts.has(loads)) {
-      loadStarts.set(loads, Date.now());
+  /** The process of the app that runs now. A stop ends it, and only a load link starts one. */
+  const running = () => {
+    const all = acts();
+    const stops = all.filter((act) => act === 'stop').length;
+    const links = all.slice(all.lastIndexOf('stop') + 1);
+    if (links.some(isLoadLink) && !loadStarts.has(stops)) {
+      loadStarts.set(stops, Date.now());
       const platform = backend === 'local-android' ? 'Android' : 'iOS';
       fs.appendFileSync(log, `${platform} Bundled 25ms index.js (1 module)\n`);
     }
-    return Date.now() - (loadStarts.get(loads) ?? Infinity) >= loadMs;
+    const isLoaded = Date.now() - (loadStarts.get(stops) ?? Infinity) >= loadMs;
+    return { stops, links, isAttached: isLoaded || (attached && stops === 0) };
+  };
+  const targets = () => {
+    const { stops, isAttached } = running();
+    if (!isAttached || !attaches) return [];
+    const id = `${backend === 'local-android' ? 'android' : 'ios'}-${stops}`;
+    const deviceName =
+      backend === 'local-android' ? 'sdk_gphone64_arm64 - 15 - API 35' : BOOTED_SIMULATOR.name;
+    return [runtimeTarget(id, { appId: APP_ID, deviceName })];
   };
   const server = await startStubDevServerAsync({
     projectRoot: root,
-    targets: () => (isLoaded() && attaches ? [app] : []),
+    targets,
     messagePeers: {},
-    inspectorEvaluate: appRuntime({ __r() {} }).evaluate,
+    inspectorEvaluate: (expression) => {
+      const { stops, links } = running();
+      const routes = links.filter((link) => link !== loadLink);
+      const now = globals({ links: routes, bundleStart: stops });
+      return typeof now === 'symbol' ? now : appRuntime(now).evaluate(expression);
+    },
     manifestOrigin: tunnel ? `https://${TUNNEL_HOST}` : undefined,
   });
   const host = tunnel ? TUNNEL_HOST : new URL(server.url).host;
@@ -124,6 +157,10 @@ export async function deviceAppAsync(
   const releaseLock = await holdLockForAsync(root, server);
   return {
     acts,
+    /** The ports that `adb reverse` gave to the device. */
+    reversedPorts: () =>
+      adb.calls().flatMap((args) => (args.includes('reverse') ? [args.at(-1)!] : [])),
+    port: new URL(server.url).port,
     loadLink,
     /** The link of `/explore`. */
     exploreLink: expoGo ? `exp://${host}/--/explore` : 'demoapp://explore',

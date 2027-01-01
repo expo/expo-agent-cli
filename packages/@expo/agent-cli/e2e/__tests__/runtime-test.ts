@@ -483,8 +483,7 @@ describe('what runtime:eval says about the runtime it evaluates in', () => {
     );
     // What picks the rung, in the help rather than only in a failure (wave 21): the command socket,
     // and never `--eas`, which names the device backend that may relaunch.
-    expect(result.stdout).toMatch(/the command socket picks the rung/i);
-    expect(result.stdout).toMatch(/the rung is the socket, not the location/i);
+    expect(result.stdout).toContain('auto broadcasts on the command socket, also with --eas.');
     // ...and what the rung that relaunches costs, where a caller is deciding.
     expect(result.stdout).toMatch(/costs the app's JavaScript state/i);
   });

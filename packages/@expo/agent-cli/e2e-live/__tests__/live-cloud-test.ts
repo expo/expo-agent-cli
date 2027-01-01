@@ -133,9 +133,6 @@ const RELOAD_TIMEOUT = '180s';
 /** Allow a slow cloud reconnect without changing the automatic reload path under test. */
 const APP_SETTLE_TIMEOUT_MS = 300_000;
 
-/** The route the lab screen lives at, for the reload that names one. */
-const LAB_ROUTE = '/lab';
-
 /**
  * Which platform the cloud session runs on. A session has one platform (llp/0022 §Limits), so the
  * suite is run once per platform — the EAS workflow sets `AGENT_CLI_LIVE_CLOUD_PLATFORM=android` for
@@ -149,7 +146,7 @@ const OTHER_PLATFORM = CLOUD_PLATFORM === 'ios' ? 'android' : 'ios';
  * with `--expo-go`. `dev-build` reads the committed `apps/eas-example` in place — already linked to the
  * CI project, with an installed dev client — and starts the session on a real build via `--build-id`.
  * The build id is `AGENT_CLI_LIVE_CLOUD_BUILD_ID`, or the newest finished development build for the
- * platform. `eas-example` has no `/lab` screen, so the route-reload test is expo-go only.
+ * platform.
  */
 const CLOUD_MODE = process.env.AGENT_CLI_LIVE_CLOUD_MODE === 'dev-build' ? 'dev-build' : 'expo-go';
 
@@ -161,7 +158,18 @@ const PROXY_ORIGIN = (process.env.AGENT_CLI_LIVE_PUBLIC_ORIGIN ?? '').replace(/\
 const CLOUD_BUILD_ID = process.env.AGENT_CLI_LIVE_CLOUD_BUILD_ID ?? '';
 /** The dev-build app's URL scheme, declared in `apps/eas-example/app.json`. */
 const EAS_EXAMPLE_SCHEME = 'easexample';
-const onExpoGo = CLOUD_MODE === 'expo-go' ? it : it.skip;
+
+/** A route that the app does not start on: the lab screen of the scaffold, or one of the example. */
+const SECOND_ROUTE = CLOUD_MODE === 'dev-build' ? '/explore' : '/lab';
+/**
+ * Expo Go for iOS runs the project and never attaches: the bundle URL is `http` with no port, and
+ * React Native then opens the debugger socket to port 8081 of the tunnel host. So a command there can
+ * send a route, and cannot read the screen.
+ */
+const NEVER_ATTACHES = CLOUD_MODE === 'expo-go' && CLOUD_PLATFORM === 'ios';
+const read = (answer: unknown) => (NEVER_ATTACHES ? expect.toBeOneOf([answer, null]) : answer);
+/** What a command reports on {@link SECOND_ROUTE}. */
+const ON_SECOND_ROUTE = { routeShown: read(true), screen: read(SECOND_ROUTE) };
 
 describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-ci', () => {
   const run = new LiveRun('live-cloud');
@@ -534,7 +542,7 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     // So the session comes up with the project already loaded, which is what the rest of this suite
     // is about — a reload of an app that is running, not a first launch. The CLI's own answer to the
     // dialog is not what is relied on here: `navigate --cloud` reads and accepts it
-    // (`src/navigate/openRoute.ts §resolveOpenDialogAsync`), and this harness gets the session into
+    // (`src/navigate/openDialog.ts`), and this harness gets the session into
     // the state a person following the `eas-simulator` skill would have.
     // `eas simulator` creates the session **before** it waits for the agent-device to be ready, so a
     // start that hangs on readiness — seen on 2 of 3 runs, 2026-09-05 — still bills one. The
@@ -675,6 +683,19 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     }
   });
 
+  // @ref llp/0005-runtime-loop-tools.rfc.md §The screen that the app shows
+  it('navigate --eas proves the screen of a second route', async () => {
+    const result = await runLiveEasAsync(
+      run,
+      projectRoot,
+      ['navigate', SECOND_ROUTE, '--eas', '--json'],
+      { label: 'navigate-cloud-second', env: suiteEnv() }
+    );
+    const report = parseJson(result);
+    expectExit(result, NEVER_ATTACHES && !report.attached ? 22 : 0);
+    expect(report).toMatchObject({ routeSent: true, ...ON_SECOND_ROUTE });
+  });
+
   // @ref llp/0005-runtime-loop-tools.rfc.md §How it reloads, and §The
   // ladder climbs.
   //
@@ -714,6 +735,8 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     }
     expectExit(result, 0);
 
+    // The test before this one left the app on the second route.
+    expect(report).toMatchObject({ screenBefore: ON_SECOND_ROUTE.screen });
     expect(report.reloaded).toBe(true);
     // Never a bare success: `reloaded` is `verifiedBy != null` by construction, and this asserts the
     // label is one of the three that can show its own evidence (F95).
@@ -774,42 +797,51 @@ describeLive('live-cloud', gate)('live-cloud: an EAS Simulator session, on expo-
     }
   });
 
-  // Expo Go only: the route reload needs the `/lab` screen, which the scaffold has and the minimal
-  // dev-build app (`apps/eas-example`) does not.
-  onExpoGo('runtime:reload --eas --route puts the app on the route it names', async () => {
+  it('runtime:reload --eas --route puts the app on the route it names', async () => {
     await waitForCloudPeersSettledAsync('before-reload-route');
 
     const result = await runLiveEasAsync(
       run,
       projectRoot,
-      ['runtime:reload', '--eas', '--route', LAB_ROUTE, '--timeout', RELOAD_TIMEOUT, '--json'],
+      ['runtime:reload', '--eas', '--route', SECOND_ROUTE, '--timeout', RELOAD_TIMEOUT, '--json'],
       { label: 'reload-cloud-route', env: suiteEnv() }
     );
     expectExit(result, 0);
     const report = parseJson(result);
     expect(report.reloaded).toBe(true);
-    expect(report.route).toBe(LAB_ROUTE);
+    expect(report).toMatchObject({ route: SECOND_ROUTE, ...ON_SECOND_ROUTE });
     expect(report.routeCheck.ok).toBe(true);
-    // The link that was opened, on the public origin. A flag that names a target *is* the target
-    // (llp/0021), so a route reload that opened the root would be a wrong report, not a slow one.
-    expect(report.url).toBe(`exp://${publicHost}/--${LAB_ROUTE}`);
+    // The link that was opened. A flag that names a target *is* the target (llp/0021), so a route
+    // reload that opened the root would be a wrong report, not a slow one.
+    expect(report.url).toBe(
+      CLOUD_MODE === 'dev-build'
+        ? `${EAS_EXAMPLE_SCHEME}://${SECOND_ROUTE.slice(1)}`
+        : `exp://${publicHost}/--${SECOND_ROUTE}`
+    );
   });
 
-  it('smoke --eas reports the phases it could reach, and stays on the backend it was given', async () => {
+  it('smoke --eas --route proves the screen, and stays on the backend it was given', async () => {
+    // The app leaves the second route first, so the screen below is the work of `smoke`.
+    const home = await runLiveEasAsync(run, projectRoot, ['navigate', '/', '--eas', '--json'], {
+      label: 'navigate-cloud-home',
+      env: suiteEnv(),
+    });
+    expect(parseJson(home)).toMatchObject({ screen: read('/') });
+
     const result = await runLiveEasAsync(
       run,
       projectRoot,
-      ['smoke', '--eas', `--${CLOUD_PLATFORM}`, '--json'],
+      ['smoke', '--eas', `--${CLOUD_PLATFORM}`, '--route', SECOND_ROUTE, '--json'],
       {
         label: 'smoke-cloud',
         env: suiteEnv(),
       }
     );
     const report = parseJson(result);
-    // 20 and 22 are both possible and both honest: S11 means the runtime phase has nothing to read, and
-    // "could not decide" is the answer for that. What is asserted is which device it was about.
+    // 20 and 22 are both possible: the window can hold an error, and a runtime can give no answer.
     expect([0, 20, 22]).toContain(result.exitCode);
     expect(report.deviceBackend).toBe('cloud');
+    expect(report, result.all).toMatchObject(ON_SECOND_ROUTE);
     // A `--cloud` follow-up names which cloud simulator by platform, so a follow-up on the session's
     // own platform is right — the CLI builds it on purpose and its own hermetic test asserts it
     // (followups reload-test.ts). What a cloud run must never do is send you to the *other* platform,

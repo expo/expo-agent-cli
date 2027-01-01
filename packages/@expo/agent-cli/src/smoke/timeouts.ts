@@ -31,13 +31,9 @@ export const RELOAD_TIMEOUT_MS = 10_000;
 export const RUNTIME_READY_POLL_MS = 500;
 
 /** Bounds one evaluate, with its connection. The answer is optional. */
-export const FOCUSED_SCREEN_TIMEOUT_MS = 2_000;
+export const SCREEN_READ_TIMEOUT_MS = 2_000;
 
-/**
- * @ref llp/0005-runtime-loop-tools.rfc.md §A reloading runtime answers like one with no debugger.
- * How long a moved app may answer "method not found" before it counts as a runtime with no debugger.
- */
-export const RUNTIME_UNSUPPORTED_GRACE_MS = 5_000;
+export { UNSUPPORTED_SETTLE_MS as RUNTIME_UNSUPPORTED_GRACE_MS } from '../runtime/appLoaded';
 
 /**
  * @ref llp/0027-everything-on-eas.rfc.md §smoke

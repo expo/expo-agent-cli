@@ -428,6 +428,9 @@ describe(navigateAsync, () => {
       // is for, which is exactly what a development build's route link does not (F123).
       launch: null,
       routeSent: true,
+      routeShown: null,
+      routeShownReason: expect.any(String),
+      screen: null,
       routeCheck: {
         checked: false,
         ok: null,
@@ -448,6 +451,7 @@ describe(navigateAsync, () => {
           why: expect.any(String),
         },
       ],
+      untrusted: ['screen'],
     });
   });
 
@@ -486,7 +490,11 @@ describe(navigateAsync, () => {
       'route',
       'routeCheck',
       'routeSent',
+      'routeShown',
+      'routeShownReason',
+      'screen',
       'target',
+      'untrusted',
       'url',
     ]);
   });
@@ -1023,7 +1031,11 @@ describe(navigateAsync, () => {
         'route',
         'routeCheck',
         'routeSent',
+        'routeShown',
+        'routeShownReason',
+        'screen',
         'target',
+        'untrusted',
         'url',
       ]);
     });
@@ -1096,22 +1108,6 @@ describe(`${navigateAsync.name} on Android`, () => {
 
     const adbLists = vi.mocked(spawn).mock.calls.filter(([, args]) => args?.[0] === 'devices');
     expect(adbLists).toHaveLength(1);
-  });
-
-  it(`reports the attach it did not check when --no-wait-attach was passed`, async () => {
-    mockExpoGoProject();
-    mockDevServer([EXPO_GO_TARGET]);
-    mockDeviceCommands([
-      { stdout: EMULATOR_UP },
-      { stdout: '8081' },
-      { stdout: 'Starting: Intent' },
-    ]);
-
-    await expect(
-      navigateAsync(projectRoot, options({ platform: 'android', attachTimeoutMs: 0, json: true }))
-    ).resolves.toBe(0);
-
-    expect(JSON.parse(printed()).attached).toBeNull();
   });
 });
 

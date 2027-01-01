@@ -5,8 +5,7 @@ import type { SmokeRunReport } from './walk';
 
 // Mutable: later phases write it and closures made earlier read it.
 export class AppSession {
-  #opened = false;
-  #routeSent = false;
+  #opened: OpenRouteResult | null = null;
   #moved = false;
   #devLauncherLeftOnScreen = false;
   #settled = false;
@@ -17,11 +16,8 @@ export class AppSession {
     private readonly remaining: () => number
   ) {}
 
-  get routeSent(): boolean {
-    return this.#routeSent;
-  }
-
-  get openedByThisRun(): boolean {
+  /** The last open of this run, or null. */
+  get opened(): OpenRouteResult | null {
     return this.#opened;
   }
 
@@ -31,8 +27,7 @@ export class AppSession {
   }
 
   noteOpened(opened: OpenRouteResult): void {
-    this.#opened = true;
-    this.#routeSent = opened.routeSent;
+    this.#opened = opened;
     this.#moved = true;
     // @ref llp/0005-runtime-loop-tools.rfc.md §Loading the app is not navigating it.
     // Only a link that a development build took leaves its launcher on the screen.
@@ -40,6 +35,7 @@ export class AppSession {
       !opened.isExpoGo && opened.launch?.exitCode === 0 && opened.attach.confirmed === false;
     this.report.deviceId = opened.deviceId;
     this.report.deviceBackend = opened.deviceBackend;
+    this.report.shown = opened.shown;
     if (this.report.route != null) {
       this.report.routeCheck = opened.routeCheck;
     }
@@ -53,7 +49,7 @@ export class AppSession {
     return this.#devLauncherLeftOnScreen ? 'dev-launcher' : 'device';
   }
 
-  /** @ref ../timeouts §APP_SETTLE_MS. At most once, shared by the runtime read and the picture. */
+  /** @ref ../timeouts §APP_SETTLE_MS. At most once, shared by the first read and the picture. */
   async settleAsync(): Promise<void> {
     if (!this.#moved || this.#settled) {
       return;

@@ -66,10 +66,10 @@ export async function reloadOnCloudSimulatorAsync(
     session,
   }: { devServerUrl: string; targetAppIds: string[]; session?: NavigateDevice }
 ): Promise<RelaunchResult> {
-  const load = await prepareAppLoadAsync(
-    projectRoot,
-    openOptionsOf(options, devServerUrl, session ?? null)
-  );
+  const load = await prepareAppLoadAsync(projectRoot, {
+    ...openOptionsOf(options, devServerUrl, session ?? null),
+    route: options.route,
+  });
   const { device } = load;
 
   // @see ../appId — the same rule the local device method applies: the dev server outranks the app
