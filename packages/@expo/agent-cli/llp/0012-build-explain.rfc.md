@@ -41,6 +41,18 @@ eas-cli has no `build:logs` command ([[0010-agent-conventions]] §Upstream asks)
 
 Local logs are most of the value. `npx expo run:ios 2>&1 | npx @expo/agent-cli inspect:build-log --json` is the loop an agent driving a local build actually has.
 
+### The failed step names its cause
+
+The end of a failed build's output is often about something else: a tool can go on after the write that failed, and stop on a later step. So the `PLAN_STEP_FAILED` error of a failed local build reads the output with this command's rules.
+
+| What the rules find                    | The error says                                                |
+| -------------------------------------- | ------------------------------------------------------------- |
+| a `cause`                              | `Cause:`, the sentence of the rule, and the line that matched |
+| no `cause`, and lines marked as errors | the first three of those lines                                |
+| the app reached the device, or no mark | nothing: a later error line is from the app or its dev server |
+
+The error reads the output from memory and not from `build-<platform>.log`, because a full disk stops the write of that log too. A `dev --detach` ends with the error of its run, so it names the same cause. Test: e2e `dev-test` §a run with no terminal.
+
 ## Two layers of phase detection
 
 A log is cut into phases before any rule is asked about a line, because where a failure happened decides which rules can explain it. The phases are `install-dependencies`, `prebuild`, `pod-install`, `bundle-js`, `gradle`, `xcodebuild`, `fastlane`, `archive`, `upload`, and `unknown`.
@@ -63,7 +75,7 @@ A specifier in `Cannot find module` is reduced to its package: two segments when
 
 The table is capped and in-repo. That cap used to live in [[0010-agent-conventions]]. This document implements it. `MAX_SIGNATURES` is a constant with a test on it. Forty is the cap. A cap nothing enforces is a preference.
 
-Each rule is `{ signature, phase, kind, pattern, message, suggestedCommand?, docsUrl?, provenance }`.
+Each rule is `{ signature, phase, kind, pattern, message, suggestedCommand?, docsUrl?, provenance }`. `phase` is null for a fault of the machine.
 
 - `signature` is a stable kebab id, such as `ios.pods.sandbox-out-of-sync`. An eval asserts the signature, never the wording.
 - `suggestedCommand` is a function of the match, not a template. An unresolved `expo-camera` is `npx expo install expo-camera`. An unresolved `../utils/format` is a file to create, so that rule answers `null`.
@@ -74,6 +86,8 @@ Each rule is `{ signature, phase, kind, pattern, message, suggestedCommand?, doc
 Two classes per phase. A `cause` is the thing that broke. A `summary` is the tool's own after-the-fact report that it stopped (`** BUILD FAILED **`, `FAILURE: Build failed with an exception.`).
 
 The failing phase is the one the last failure marker is in, and inside it the earliest `cause` wins.
+
+A fault of the machine wins over both: a full disk stops each tool, so its rule has no phase, and its first line is the answer in each phase. A tool can go on after it and fail later on something else (`extract-test`).
 
 Last marker decides the phase, because a build stops where it fails, and every marker before that belongs to a step it went on past. Earliest cause decides the line, because a tool reports its own failure afterwards. Gradle's `* What went wrong:` is near the end of the log and says nothing. The compiler error twenty lines below it is the answer.
 
@@ -120,7 +134,7 @@ There is no magic-number check. The brotli stream format has none. The only soun
 
 ## The fixtures are the feature
 
-Twenty-three logs ship, each with an expectation next to it. `fixtures/README.md` says per file how it was produced. Twelve were captured on a real machine by breaking a real SDK 57 app in one specific way and running the real tool. Eleven were not (Gradle, signing, fastlane), because this machine had no JDK and a signing failure needs credentials a fixture must not carry. Those are written from documented output formats and marked `written`. The rules they cover carry `provenance: 'format'`. A test asserts the captured count does not fall as the table grows.
+Each log ships with an expectation next to it. `fixtures/README.md` says per file how it was produced. About half were captured on a real machine, most by breaking a real SDK 57 app in one specific way and running the real tool. The others were not (Gradle, signing, fastlane, a full disk), because this machine had no JDK, a signing failure needs credentials a fixture must not carry, and no disk was filled for a fixture. Those are written from documented output formats and marked `written`. The rules they cover carry `provenance: 'format'`. A test asserts the captured count does not fall as the table grows.
 
 One edit was applied to every captured file, and only one: the home directory became `/Users/expo`. Nothing was reordered, normalized, or de-coloured.
 

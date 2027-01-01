@@ -1,0 +1,25 @@
+{
+  "phases": [
+    {
+      "name": "unknown",
+      "status": "succeeded",
+      "startLine": 1,
+      "endLine": 1
+    },
+    {
+      "name": "pod-install",
+      "status": "failed",
+      "startLine": 2,
+      "endLine": 22
+    }
+  ],
+  "failure": {
+    "phase": "pod-install",
+    "signature": "machine.disk-full",
+    "line": 7,
+    "matchedLine": "[!] Invalid `ExpoSQLite.podspec` file: No space left on device - fcopyfile.",
+    "confidence": "high",
+    "suggestedCommand": null
+  },
+  "otherSignatures": ["16:pods.install-error"]
+}

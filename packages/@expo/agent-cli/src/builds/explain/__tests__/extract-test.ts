@@ -119,7 +119,6 @@ describe('extractFailure, over the committed fixtures', () => {
       // fixture's first line matches the narrower `prebuild.plugin-not-found` rule instead.
       'prebuild.plugin-error',
       'pods.version-conflict',
-      'pods.install-error',
       'bundle.transform-error',
       'ios.clang.compile-error',
       'ios.script-phase-failed',
@@ -129,6 +128,18 @@ describe('extractFailure, over the committed fixtures', () => {
 });
 
 describe('the rules the fixtures exist to prove', () => {
+  it('reports the full disk that stopped an earlier phase, not what failed after it', async () => {
+    const logs = ['pod-install-disk-full.log', 'xcodebuild-pods-out-of-sync.log'];
+    const lines = logs.flatMap((name) =>
+      fs.readFileSync(path.join(FIXTURES, name), 'utf8').split('\n')
+    );
+
+    const { failure, phases } = extractFailure(lines, detectPhases(lines, 'ios'));
+
+    expect(failure).toMatchObject({ signature: 'machine.disk-full', phase: 'pod-install' });
+    expect(phases.at(-1)).toMatchObject({ name: 'xcodebuild' });
+  });
+
   it('reports the phase the build stopped in, not one an error word appeared in earlier', async () => {
     // A pod install that printed eight `[!]` lines and succeeded, then an xcodebuild that failed.
     const { failure, phases } = await runFixtureAsync(

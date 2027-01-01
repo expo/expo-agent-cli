@@ -1,0 +1,22 @@
+- Installing CocoaPods...
+Using Expo modules
+[Expo] Enabling modular headers for pod ExpoModulesCore
+Auto-linking React Native modules for target `notesapp`: RNScreens and react-native-safe-area-context
+Analyzing dependencies
+Fetching podspec for `ExpoSQLite` from `../node_modules/expo-sqlite/ios`
+[!] Invalid `ExpoSQLite.podspec` file: No space left on device - fcopyfile.
+
+ #  from /Users/expo/notesapp/node_modules/expo-sqlite/ios/ExpoSQLite.podspec:54
+ #  -------------------------------------------
+ #    unless File.exist?(File.join(__dir__, 'sqlite3.c'))
+ >      FileUtils.cp(sqlite_c, File.join(__dir__, 'sqlite3.c'))
+ #    end
+ #  -------------------------------------------
+
+⚠️  Something went wrong running `pod install` in the `ios` directory.
+Command `pod install` failed.
+└─ Cause: pod install --repo-update --ansi exited with non-zero code: 1
+JsonFileError: Can't read JSON file: /var/folders/zz/T/faf694edd86d4244a67446bd4b21d27c
+└─ Cause: Error: ENOENT: no such file or directory, open '/var/folders/zz/T/faf694edd86d4244a67446bd4b21d27c'
+    at JsonFile.readAsync (/Users/expo/notesapp/node_modules/@expo/json-file/build/JsonFile.js:202:19)
+    at async Object.getConnectedAppleDevicesAsync (/Users/expo/notesapp/node_modules/@expo/cli/build/src/start/platforms/ios/devicectl.js:191:25)

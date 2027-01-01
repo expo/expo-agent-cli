@@ -1,0 +1,23 @@
+{
+  "phases": [
+    {
+      "name": "gradle",
+      "status": "failed",
+      "startLine": 1,
+      "endLine": 12
+    }
+  ],
+  "failure": {
+    "phase": "gradle",
+    "signature": "android.gradle.cache-locked",
+    "line": 7,
+    "matchedLine": "> Cannot lock execution history cache (/Users/expo/notesapp/android/.gradle/9.4.1/executionHistory) as it has already been locked by this process.",
+    "confidence": "high",
+    "suggestedCommand": "cd android && ./gradlew --stop"
+  },
+  "otherSignatures": [
+    "3:android.gradle.build-failed",
+    "5:android.gradle.build-failed",
+    "6:android.gradle.task-failed"
+  ]
+}

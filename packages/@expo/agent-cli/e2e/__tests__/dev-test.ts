@@ -49,6 +49,8 @@ const CHANGED_HASH = 'b1c2d3e4f5061728394a5b6c7d8e9f0011223344';
 
 const APP_ID = 'com.example.devclientfreshapp';
 
+const BUILD_LOGS = path.join(__dirname, '../../src/builds/explain/__tests__/fixtures');
+
 async function setupAsync(fixtureName: string): Promise<string> {
   const projectRoot = await setupFixtureAsync(fixtureName);
   await installStubFingerprintAsync(projectRoot);
@@ -645,16 +647,35 @@ describe('@expo/agent-cli dev', () => {
 
   // @ref llp/0010-agent-conventions.rfc.md §The `--json` error envelope, §Needs-human protocol
   describe('a run with no terminal', () => {
+    const NO_RULE = {
+      printed: 'error: no such module\nerror: cannot link',
+      says: 'The build marked these lines as errors:\nerror: no such module\nerror: cannot link',
+      errorLine: 'error: no such module',
+    };
+    const diskFull = (log: string, errorLine: string) => ({
+      printed: fs.readFileSync(path.join(BUILD_LOGS, log), 'utf8'),
+      says: `Cause: The disk is full, so a tool could not write a file. Free disk space, then build again.\n${errorLine}`,
+      errorLine,
+    });
+    const IOS_DISK_FULL = diskFull(
+      'pod-install-disk-full.log',
+      '[!] Invalid `ExpoSQLite.podspec` file: No space left on device - fcopyfile.'
+    );
+    const ANDROID_DISK_FULL = diskFull(
+      'gradle-disk-full.log',
+      '> java.io.IOException: No space left on device'
+    );
+
     // @ref llp/0012-build-explain.rfc.md §What ships — `dev-client-fresh-app` builds in a step of
     // its own; `bare-app` has no expo-dev-client, so its `run:<platform>` is the dev-server step.
     it.each([
-      { platform: 'ios', fixture: 'dev-client-fresh-app' },
-      { platform: 'android', fixture: 'dev-client-fresh-app' },
-      { platform: 'ios', fixture: 'bare-app' },
-      { platform: 'android', fixture: 'bare-app' },
+      { platform: 'ios', fixture: 'dev-client-fresh-app', ...IOS_DISK_FULL },
+      { platform: 'android', fixture: 'dev-client-fresh-app', ...ANDROID_DISK_FULL },
+      { platform: 'ios', fixture: 'bare-app', ...NO_RULE },
+      { platform: 'android', fixture: 'bare-app', ...NO_RULE },
     ] as const)(
-      'keeps the log of a failed $platform build in $fixture for inspect:build-log --last',
-      async ({ platform, fixture }) => {
+      'says why the $platform build in $fixture failed, and keeps its log for inspect:build-log --last',
+      async ({ platform, fixture, printed, says, errorLine }) => {
         const projectRoot = await setupAsync(fixture);
         const nativeDir = path.join(projectRoot, platform);
         await fs.promises.mkdir(nativeDir, { recursive: true });
@@ -666,31 +687,27 @@ describe('@expo/agent-cli dev', () => {
         await fs.promises.mkdir(path.dirname(logPath), { recursive: true });
         await fs.promises.writeFile(logPath, 'an older build\n');
 
-        const result = await executeAgentCliAsync(
-          projectRoot,
-          ['dev', `--${platform}`, '--local', '--json'],
-          {
-            env: {
-              STUB_FINGERPRINT_HASH: CHANGED_HASH,
-              STUB_EXPO_EXIT_CODE: '1',
-              STUB_EXPO_STDOUT: '› Compiling the app',
-              STUB_EXPO_STDERR: 'error: no such module',
-            },
-            reject: false,
-          }
-        );
+        const env = {
+          STUB_FINGERPRINT_HASH: CHANGED_HASH,
+          STUB_EXPO_EXIT_CODE: '1',
+          STUB_EXPO_STDOUT: '› Compiling the app',
+          STUB_EXPO_STDERR: printed,
+        };
+        const args = ['dev', `--${platform}`, '--local', '--json'];
+        const result = await executeAgentCliAsync(projectRoot, args, { env, reject: false });
 
         expect(result.exitCode, result.all).toBe(1);
         expect(invocationArgs(projectRoot).map((args) => args[0])).toEqual([`run:${platform}`]);
         const { error } = JSON.parse(result.stdout);
         expect(error).toMatchObject({
           code: 'PLAN_STEP_FAILED',
+          message: expect.stringContaining(says),
           suggestedCommand: `npx @expo/agent-cli inspect:build-log --${platform} --last`,
         });
         const log = fs.readFileSync(logPath, 'utf8');
         expect(log).not.toContain('an older build');
         expect(log).toContain('› Compiling the app');
-        expect(log).toContain('error: no such module');
+        expect(log).toContain(errorLine);
 
         const explained = await executeAgentCliAsync(projectRoot, [
           'inspect:build-log',
@@ -699,10 +716,42 @@ describe('@expo/agent-cli dev', () => {
           '--json',
         ]);
         expect(JSON.parse(explained.stdout).errorLines).toContainEqual(
-          expect.objectContaining({ text: 'error: no such module' })
+          expect.objectContaining({ text: errorLine })
         );
+
+        const detached = await executeAgentCliAsync(
+          projectRoot,
+          [...args, '--detach', '--wait-ready'],
+          { env, reject: false }
+        );
+        expect(JSON.parse(detached.stdout).error).toMatchObject({
+          code: 'PLAN_STEP_FAILED',
+          message: expect.stringContaining(says),
+        });
       }
     );
+
+    it('blames no build for an error of an app that ran', async () => {
+      const projectRoot = await setupAsync('bare-app');
+
+      const result = await executeAgentCliAsync(
+        projectRoot,
+        ['dev', '--android', '--local', '--json'],
+        {
+          env: {
+            STUB_EXPO_EXIT_CODE: '1',
+            STUB_EXPO_STDOUT: '› Installing app-debug.apk',
+            STUB_EXPO_STDERR: 'Unable to resolve module ./gone from /app/index.ts:',
+          },
+          reject: false,
+        }
+      );
+
+      const { error } = JSON.parse(result.stdout);
+      expect(error.code).toBe('PLAN_STEP_FAILED');
+      expect(error.message).toMatch(/What the tool printed:\n(.*\n)*Unable to resolve module/);
+      expect(error.message).not.toContain('Cause:');
+    });
 
     it.each(['bare-app', 'dev-client-fresh-app'] as const)(
       'omits the --last hint when the failed build log cannot be saved in %s',

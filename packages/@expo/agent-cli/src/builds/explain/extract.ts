@@ -162,8 +162,14 @@ export function extractFailure(
  * A `summary` is what identifies the failing phase when there is one, because it is the tool
  * saying "I stopped here". With no summary anywhere, the last `cause` is the best evidence of
  * where the log ends, and the same "earliest inside that phase" rule then applies.
+ *
+ * A fault of the machine has no phase, and it wins over both.
  */
 function chooseMatch(matches: Match[]): Match {
+  // A tool can go on after the first write that failed, and stop later on something else.
+  const machine = matches.find((candidate) => candidate.anchor.phase === null);
+  if (machine) return machine;
+
   const summaries = matches.filter((candidate) => candidate.anchor.kind === 'summary');
   const markers = summaries.length ? summaries : matches;
   const marker = markers[markers.length - 1]!;

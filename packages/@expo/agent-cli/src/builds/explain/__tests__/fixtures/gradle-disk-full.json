@@ -1,0 +1,24 @@
+{
+  "phases": [
+    {
+      "name": "gradle",
+      "status": "failed",
+      "startLine": 1,
+      "endLine": 26
+    }
+  ],
+  "failure": {
+    "phase": "gradle",
+    "signature": "machine.disk-full",
+    "line": 10,
+    "matchedLine": "> java.io.IOException: No space left on device",
+    "confidence": "high",
+    "suggestedCommand": null
+  },
+  "otherSignatures": [
+    "8:android.gradle.build-failed",
+    "9:android.gradle.task-failed",
+    "18:android.gradle.build-failed",
+    "20:machine.disk-full"
+  ]
+}
