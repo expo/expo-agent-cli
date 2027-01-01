@@ -16,7 +16,7 @@ export interface NewOptions {
   template?: string;
   /** Example from expo/examples to pass to `create-expo`. */
   example?: string;
-  /** Let `create-expo` install the dependencies, cleared by `--no-install`. */
+  /** Install the dependencies, cleared by `--no-install`. */
   install: boolean;
   /** Initialize a git repository when the new project is not in one, cleared by `--no-git`. */
   git: boolean;
@@ -69,7 +69,9 @@ export function resolveNewOptions(argv: string[]): NewOptions {
   }
 
   const positional = args._;
-  if (positional.length === 0) {
+  // create-expo trims the name too.
+  const directory = positional[0]?.trim();
+  if (!directory) {
     throw badArgs(
       `Missing directory. The directory is what makes this command headless, so it is never prompted for. Usage: ${USAGE_COMMAND}, for example: ${PROGRAM_PREFIX} new my-app`
     );
@@ -101,7 +103,7 @@ export function resolveNewOptions(argv: string[]): NewOptions {
   }
 
   return {
-    directory: positional[0]!,
+    directory,
     name,
     template,
     example,

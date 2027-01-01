@@ -1,31 +1,104 @@
-// @ref llp/0021-honest-reports.rfc.md §The rules (rule 10: an observed signal, or the band)
-// Whether `new` may say the dependencies are installed. `create-expo` exits 0 when its own install
-// fails (npm `ERESOLVE`, no network), leaving a scaffold with no `node_modules`, so the exit code
-// is not evidence. The project's own `expo` on disk is: every later verb needs it.
+// @ref llp/0007-deploy-and-headless.rfc.md §new
+// The dependency install of a new project. `new` runs it, and not `create-expo`, because
+// `create-expo` exits 0 when its own install fails.
 
+import {
+  type NodePackageManager,
+  RESOLUTION_ORDER,
+  resolvePackageManager,
+  resolveWorkspaceRoot,
+} from '@expo/package-manager';
+import * as ciInfo from 'ci-info';
+import fs from 'fs';
 import path from 'path';
 
-import { resolvePackageRootSync } from '../project/nodeModules';
+import { runBareInstallAsync } from '../install/bareInstall';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
+import { CommandError } from '../utils/errors';
 
-/** What `new` knows about the dependencies of the project it created. */
-export type InstallState =
-  /** `expo` resolves from the project directory. */
-  | 'installed'
-  /** `--no-install` was passed; no install ran. */
-  | 'skipped'
-  /** create-expo ran its install, but `expo` does not resolve from the project. */
-  | 'missing';
+export type InstallOutcome =
+  | { state: 'installed' | 'skipped' }
+  /** `signal` is the one that stopped the install, when one did. */
+  | { state: 'failed'; error: string; signal?: string };
+
+export type InstallState = InstallOutcome['state'];
+
+type PackageManagerName = NodePackageManager['name'];
+
+/** How much of a failed run is repeated in the report. */
+const FAILURE_TAIL_LINES = 20;
 
 /**
- * Decide from the disk, not from what was requested. `expo` is looked up the way every later verb
- * looks it up (`resolvePackageRootSync`), so `installed` means those verbs will find it.
+ * The manager of the workspace that the project will be in, or else the one that started this
+ * process. Resolved before `create-expo` runs, because it configures the project for one manager.
  */
-export function resolveInstallState(projectRoot: string, requested: boolean): InstallState {
-  if (!requested) {
-    return 'skipped';
+export function resolveNewProjectManager(
+  projectRoot: string,
+  env: NodeJS.ProcessEnv = process.env
+): PackageManagerName {
+  const manager = resolvePackageManager(projectRoot);
+  if (manager) return manager;
+  // Only pnpm reads this file, so it decides for a workspace that has no lockfile yet.
+  const workspaceRoot = resolveWorkspaceRoot(projectRoot);
+  if (workspaceRoot && fs.existsSync(path.join(workspaceRoot, 'pnpm-workspace.yaml')))
+    return 'pnpm';
+  const userAgent = env.npm_config_user_agent ?? '';
+  return RESOLUTION_ORDER.find((name) => userAgent.startsWith(name)) ?? 'npm';
+}
+
+/** A new project changes the lockfile, and on CI pnpm and Yarn refuse that without these flags. */
+function installFlags(manager: PackageManagerName): string[] {
+  if (!ciInfo.isCI) return [];
+  if (manager === 'pnpm') return ['--no-frozen-lockfile'];
+  return manager === 'yarn' ? ['--no-immutable'] : [];
+}
+
+/** The install of a new project, as the reader runs it in the project. */
+export function newProjectInstallCommand(manager: PackageManagerName): string {
+  return [manager, 'install', ...installFlags(manager)].join(' ');
+}
+
+/** Install the dependencies. An install that fails is an outcome, because the project exists. */
+export async function installNewProjectAsync(
+  projectRoot: string,
+  {
+    manager,
+    installCommand,
+    json,
+  }: { manager: PackageManagerName; installCommand: string; json: boolean }
+): Promise<InstallOutcome> {
+  try {
+    const { exitCode, command, cwd, output, signal } = await runBareInstallAsync(projectRoot, {
+      json,
+      manager,
+      flags: installFlags(manager),
+    });
+    if (exitCode === 0) return { state: 'installed' };
+    const tail = tailLines(output, FAILURE_TAIL_LINES);
+    const error = [
+      `Dependencies are not installed: "${command}" ${signal ? `was stopped by ${signal}` : `exited with code ${exitCode}`} in ${cwd}.`,
+      `How: fix what it reported, run "${installCommand}", then continue with the next steps.`,
+      ...(tail ? [wrapUntrustedAppOutput(tail)] : []),
+    ].join('\n');
+    return { state: 'failed', error, signal };
+  } catch (error) {
+    if (!(error instanceof CommandError)) throw error;
+    return { state: 'failed', error: `Dependencies are not installed: ${error.message}` };
   }
-  return resolvePackageRootSync(projectRoot, 'expo') ? 'installed' : 'missing';
+}
+
+/**
+ * Whether the project has an `ios` directory that still needs its Swift Package Manager setup.
+ * `create-expo` does that setup only after an install of its own.
+ */
+export function needsSwiftPMSetup(projectRoot: string): boolean {
+  if (process.platform !== 'darwin' || !fs.existsSync(path.join(projectRoot, 'ios'))) return false;
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(projectRoot, 'app.json'), 'utf8'));
+    return config.expo?.ios?.useCocoaPods === false;
+  } catch {
+    return false;
+  }
 }
 
 /** The last non-empty lines of a captured run, which is where a tool says what went wrong. */
@@ -36,18 +109,4 @@ export function tailLines(output: string, maxLines: number): string {
     .filter(Boolean)
     .slice(-maxLines)
     .join('\n');
-}
-
-/** The report's reason for `installed: false` after a `create-expo` that exited 0. */
-export function describeMissingInstall(
-  projectRoot: string,
-  installCommand: string,
-  outputTail: string
-): string {
-  return [
-    `Dependencies are not installed: create-expo exited 0, but expo/package.json does not resolve from the project (looked for ${path.join(projectRoot, 'node_modules', 'expo', 'package.json')} and in the parent directories).`,
-    `Why: create-expo's own dependency install did not finish, and it exited successfully anyway${outputTail ? '; its output ends with the lines below' : ''}.`,
-    `How: run "${installCommand}", then continue with the next steps.`,
-    ...(outputTail ? [wrapUntrustedAppOutput(outputTail)] : []),
-  ].join('\n');
 }

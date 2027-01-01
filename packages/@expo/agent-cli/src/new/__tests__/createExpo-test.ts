@@ -8,20 +8,13 @@ afterEach(() => {
 });
 
 describe(buildCreateExpoArgs, () => {
-  it(`should always answer the prompts of create-expo with --yes`, () => {
-    expect(buildCreateExpoArgs('my-app', { install: true })).toEqual(['my-app', '--yes']);
-  });
-
-  it(`should forward --no-install`, () => {
-    expect(buildCreateExpoArgs('my-app', { install: false })).toEqual([
-      'my-app',
+  it(`should answer the prompts, leave the install out, and pass the directory as typed`, () => {
+    // create-expo names the app from the directory.
+    expect(buildCreateExpoArgs('apps/my-app', {})).toEqual([
+      'apps/my-app',
       '--yes',
       '--no-install',
     ]);
-  });
-
-  it(`should pass the directory as typed, so create-expo names the app from it`, () => {
-    expect(buildCreateExpoArgs('apps/my-app', { install: true })).toEqual(['apps/my-app', '--yes']);
   });
 
   it.each([
@@ -30,7 +23,7 @@ describe(buildCreateExpoArgs, () => {
     { template: './local template.tgz', flag: '--template', value: './local template.tgz' },
     { example: 'with-router', flag: '--example', value: 'with-router' },
   ])('should forward $flag $value with headless options', ({ flag, value, ...options }) => {
-    expect(buildCreateExpoArgs('my-app', { install: false, ...options })).toEqual([
+    expect(buildCreateExpoArgs('my-app', options)).toEqual([
       'my-app',
       '--yes',
       '--no-install',

@@ -54,7 +54,11 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   const before = installs && !missing.length ? readNpmStateSync(projectRoot, plan.expoArgs) : null;
   const { exitCode, method, checkPayload, checkOutput } = missing.length
     ? {
-        ...(await runBareInstallAsync(projectRoot, plan.json, managerFlags)),
+        ...(await runBareInstallAsync(projectRoot, {
+          json: plan.json,
+          flags: managerFlags,
+          canAsk: !plan.json && process.stdin.isTTY,
+        })),
         checkPayload: null,
         checkOutput: null,
       }

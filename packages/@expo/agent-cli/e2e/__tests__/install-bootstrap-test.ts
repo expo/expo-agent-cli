@@ -8,23 +8,44 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import {
+  bin,
+  collectOutput,
   executeAgentCliAsync,
   getTemporaryPath,
   installStubBinAsync,
   isolatedPath,
+  killAsync,
   pathEnvVars,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
+  waitForAsync,
+  waitForExitAsync,
 } from '../utils';
 import { INSTALL_DEPENDENCIES_COMMAND } from '../../src/project/expoApp';
 
 // Records each call. A plain `install` writes the lockfile, as npm does. On success it installs an
-// expo the way a real install does, unless told not to.
+// expo the way a real install does, unless told not to. `canAsk` is there when a person can answer
+// it: npm reads stdin, and ssh opens the terminal itself.
 const STUB_PACKAGE_MANAGER = `const fs = require('fs');
 const path = require('path');
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.STUB_PM_LOG, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
+let canAsk;
+try {
+  fs.closeSync(fs.openSync('/dev/tty', 'r+'));
+  canAsk = process.stdin.isTTY;
+} catch {}
+fs.appendFileSync(process.env.STUB_PM_LOG, JSON.stringify({ args, cwd: process.cwd(), canAsk }) + '\\n');
+if (process.env.STUB_PM_KILLED) process.kill(process.pid, 'SIGKILL');
 const code = Number(process.env.STUB_PM_EXIT_CODE ?? 0);
+if (process.env.STUB_PM_DELAY_MS) {
+  // npm catches a signal and exits 1.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+  setTimeout(run, Number(process.env.STUB_PM_DELAY_MS));
+} else {
+  run();
+}
+function run() {
 if (code === 0 && args.join(' ') === 'install') {
   fs.writeFileSync('package-lock.json', '{}');
 }
@@ -33,6 +54,7 @@ if (code === 0 && !process.env.STUB_PM_SKIP_EXPO) {
   fs.writeFileSync(path.join('node_modules', 'expo', 'package.json'), '{"name":"expo","version":"54.0.0"}');
 }
 process.exit(code);
+}
 `;
 
 interface UninstalledProjectOptions {
@@ -71,7 +93,7 @@ async function setupUninstalledProjectAsync({
     ...pathEnvVars(`${binDir}${path.delimiter}${stubExpoEnv(projectRoot).PATH}`),
     STUB_PM_LOG: log,
   };
-  const calls = (): { args: string[]; cwd: string }[] =>
+  const calls = (): { args: string[]; cwd: string; canAsk?: boolean }[] =>
     fs.existsSync(log)
       ? fs
           .readFileSync(log, 'utf8')
@@ -307,16 +329,81 @@ describe('@expo/agent-cli install with no installed dependencies', () => {
     }
   );
 
-  it(`should exit with the package manager's code when its install fails`, async () => {
+  // SIGHUP is a terminal that closes. Windows has none of them: a kill there runs no handler.
+  it.skipIf(process.platform === 'win32').each([
+    { signal: 'SIGINT', exitCode: 130 },
+    { signal: 'SIGHUP', exitCode: 129 },
+  ] as const)(
+    'should stop the package manager and exit $exitCode on $signal',
+    async ({ signal, exitCode }) => {
+      const { projectRoot, env, calls } = await setupUninstalledProjectAsync({ lockfile: null });
+      const child = spawnAgentCli(projectRoot, ['install'], {
+        env: { ...env, STUB_PM_DELAY_MS: '3000' },
+      });
+      const output = collectOutput(child);
+      const exited = waitForExitAsync(child, output);
+      try {
+        expect(await waitForAsync(() => calls().length > 0, 30_000)).toBe(true);
+        child.kill(signal);
+        const result = await exited;
+        expect(result.exitCode, result.all).toBe(exitCode);
+        // An install that still runs writes the lockfile when its delay ends.
+        await new Promise((resolve) => setTimeout(resolve, 3500));
+        expect(fs.existsSync(path.join(projectRoot, 'package-lock.json'))).toBe(false);
+      } finally {
+        await killAsync(child);
+      }
+    }
+  );
+
+  it.each([
+    { ends: 'exits with 3', stub: { STUB_PM_EXIT_CODE: '3' }, exitCode: 3 },
+    // Windows has no signals: a killed process exits with 1.
+    {
+      ends: 'is killed',
+      stub: { STUB_PM_KILLED: '1' },
+      exitCode: process.platform === 'win32' ? 1 : 137,
+    },
+  ])(`should exit with $exitCode when the package manager $ends`, async ({ stub, exitCode }) => {
     const { projectRoot, env } = await setupUninstalledProjectAsync();
 
     const result = await executeAgentCliAsync(projectRoot, ['install'], {
-      env: { ...env, STUB_PM_EXIT_CODE: '3' },
+      env: { ...env, ...stub },
       reject: false,
     });
 
-    expect(result.exitCode).toBe(3);
+    expect(result.exitCode).toBe(exitCode);
   });
+
+  // `script` runs a command in a terminal. Windows has no such command.
+  it.skipIf(process.platform === 'win32')(
+    'should let the package manager ask the person at the terminal',
+    async () => {
+      const { projectRoot, env, calls } = await setupUninstalledProjectAsync();
+      const cli = [process.execPath, bin, 'install'];
+
+      execFileSync(
+        'script',
+        process.platform === 'darwin'
+          ? ['-q', '/dev/null', ...cli]
+          : ['-qec', cli.map((arg) => `'${arg}'`).join(' '), '/dev/null'],
+        {
+          cwd: projectRoot,
+          env: {
+            ...process.env,
+            ...stubExpoEnv(projectRoot),
+            ...env,
+            AGENT_CLI_NO_DOCS_SYNC: '1',
+            EXPO_NO_TELEMETRY: '1',
+          },
+          stdio: 'ignore',
+          timeout: 30_000,
+        }
+      );
+
+      expect(calls()).toMatchObject([{ args: ['install'], canAsk: true }]);
+    }
+  );
 
   // A machine without the lockfile's package manager is an ordinary bootstrap failure, in both modes.
   it.each([[['--json']], [[]]])(

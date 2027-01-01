@@ -242,6 +242,12 @@ async function deployWebAsync(
   if (exported.spawnError) {
     throw expoCliUnavailable(expoCli.command, exported.spawnError);
   }
+  if (exported.signal) {
+    throw new CommandError(
+      'EXPORT_FAILED',
+      `${exported.signal} stopped the export of the web bundle, so nothing was deployed. Run the same command again to deploy.`
+    );
+  }
   if (exported.exitCode !== 0 || exported.promptHang) {
     const error = new CommandError(
       'EXPORT_FAILED',
@@ -262,6 +268,12 @@ async function deployWebAsync(
   const deployed = upload.result;
   if (deployed.spawnError) {
     throw easCliUnavailable(upload.command, deployed.spawnError);
+  }
+  if (deployed.signal) {
+    throw new CommandError(
+      'EAS_DEPLOY_FAILED',
+      `${deployed.signal} stopped the upload, so the deployment can be there or not. Run the same command again to deploy.`
+    );
   }
   const outputText = `${deployed.stdout}${deployed.stderr}`;
   if (deployed.exitCode !== 0 || deployed.promptHang) {

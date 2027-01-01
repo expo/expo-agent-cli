@@ -336,6 +336,28 @@ describe(runDevServerAsync, () => {
     );
   });
 
+  // @ref llp/0010-agent-conventions.rfc.md §Forwarded codes, and the exception
+  it.each([
+    { signal: 'SIGTERM', ended: 143, exitCode: 0 },
+    { signal: 'SIGKILL', ended: 137, exitCode: 137 },
+  ] as const)(
+    'should exit $exitCode when $signal ends the dev server',
+    async ({ signal, ended, exitCode }) => {
+      vi.mocked(spawnExpoAsync).mockResolvedValue({
+        cli: { command: 'expo', args: [] },
+        result: { exitCode: ended, signal, stdout: '', stderr: '' },
+      });
+
+      const run = runDevServerAsync(projectRoot, ['start'], {
+        ...step(),
+        agentSkills: false,
+        output: 'capture',
+      });
+
+      await expect(run).resolves.toMatchObject({ exitCode });
+    }
+  );
+
   // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock
   describe('the dev server lock', () => {
     it(`should publish the dev server alongside the subprocess`, async () => {

@@ -18,7 +18,7 @@ describe(resolveNewOptions, () => {
   it(`should resolve every flag of the command`, () => {
     expect(
       resolveNewOptions([
-        'apps/my-app',
+        ' apps/my-app ',
         '--name',
         'My App',
         '--json',
@@ -45,6 +45,7 @@ describe(resolveNewOptions, () => {
     // avoid (llp/0007 §new).
     expect(() => resolveNewOptions([])).toThrow(/Missing directory/);
     expect(() => resolveNewOptions(['--json'])).toThrow(/Missing directory/);
+    expect(() => resolveNewOptions([' '])).toThrow(/Missing directory/);
   });
 
   it(`should throw when more than one directory is given`, () => {

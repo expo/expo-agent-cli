@@ -156,6 +156,7 @@ describe('the flags this CLI writes onto a command line', () => {
     // `--template` and `--example` in `src/new/createExpo.ts` were verified outside this repo
     // [observed — live, 2026-09-16: `npx --yes create-expo@latest <dir> --yes --no-install`
     // with `--template blank-typescript` and `--example with-router` both scaffolded and exited 0].
+    // The other `src/new/git.ts` rows are git's own, not an Expo CLI's.
     // The clone rows are macOS osascript flags. A live run with -l JavaScript -e called
     // clonefile and produced a matching destination on APFS.
     // npm 10 and 11 report effective tree settings via npm config list --json.
@@ -180,6 +181,8 @@ describe('the flags this CLI writes onto a command line', () => {
       .toMatchInlineSnapshot(`
         [
           "--  src/skills/linking.ts",
+          "--all  src/new/git.ts",
+          "--amend  src/new/git.ts",
           "--cached  src/patch/patchPackage.ts",
           "--check  src/patch/patchPackage.ts",
           "--detach  src/smoke/deps/startArgs.ts",
@@ -209,6 +212,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--listFiles  src/typecheck/checkAsync.ts",
           "--no-bundler  src/device/installDevBuild.ts",
           "--no-color  src/patch/patchPackage.ts",
+          "--no-edit  src/new/git.ts",
           "--no-ext-diff  src/patch/patchPackage.ts",
           "--no-first-run  src/smoke/webBrowser.ts",
           "--no-followups  src/docs/autoSync.ts",
@@ -216,6 +220,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--no-open  src/smoke/deps/startArgs.ts",
           "--no-renames  src/patch/patchPackage.ts",
           "--no-textconv  src/patch/patchPackage.ts",
+          "--no-verify  src/new/git.ts",
           "--noEmit  src/typecheck/checkAsync.ts",
           "--non-interactive  src/deploy/deployAsync.ts",
           "--numstat  src/patch/upstream.ts",

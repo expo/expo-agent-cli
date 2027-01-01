@@ -297,8 +297,10 @@ async function spawnDevServerAsync(
       `Could not run the Expo CLI (${result.spawnError.code ?? result.spawnError.message}), so no dev server was started. Install Expo in the project with "npm install expo", then run this command again.`
     );
   }
+  // A stop is the normal end of a dev server, as in `runExpoAsync`.
+  const isStopped = result.signal === 'SIGINT' || result.signal === 'SIGTERM';
   return {
-    exitCode: result.exitCode ?? 1,
+    exitCode: isStopped ? 0 : (result.exitCode ?? 1),
     stdout: result.stdout,
     stderr: result.stderr,
     logFileWritten: result.logFileWritten,

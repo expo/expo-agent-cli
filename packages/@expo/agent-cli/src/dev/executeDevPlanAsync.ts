@@ -1,5 +1,4 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Plan contract
-import os from 'os';
 
 import { outputTail } from '../deploy/parseOutput';
 import { deviceIdOf, type AcquireResult, type BoundDevice } from '../deviceBinding';
@@ -43,11 +42,7 @@ import { EXIT_ERROR } from '../exitCodes';
 import { CommandError } from '../utils/errors';
 import { runExpoAsync, spawnExpoAsync } from '../utils/expoCli';
 import { isInteractive } from '../utils/interactive';
-import {
-  spawnSubprocessAsync,
-  type SubprocessOutput,
-  type SubprocessResult,
-} from '../utils/subprocess';
+import { spawnSubprocessAsync, type SubprocessOutput } from '../utils/subprocess';
 import {
   looksLikeWrapperCrash,
   wrapperCrashDetail,
@@ -450,7 +445,7 @@ async function runStepAsync(
     });
     if (result.timedOut)
       return { exitCode: 1, stdout: '', stderr: 'installer timed out after 120 seconds', binPath };
-    return { ...result, exitCode: stepExitCode(result), binPath };
+    return { ...result, exitCode: result.exitCode ?? 1, binPath };
   }
   if (step.argv[0] === 'eas') {
     return await runEasStepAsync(projectRoot, args, output, signal);
@@ -490,16 +485,11 @@ async function runEasStepAsync(
     signal,
   });
   return {
-    exitCode: stepExitCode(result),
+    exitCode: result.exitCode ?? 1,
     stdout: result.stdout,
     stderr: result.stderr,
     binPath: easCli.command,
   };
-}
-
-/** A signal ends a dev server well, so the subprocess layer calls it 0. It ends no other step well. */
-function stepExitCode({ exitCode, signal }: SubprocessResult): number {
-  return signal ? 128 + os.constants.signals[signal] : (exitCode ?? 1);
 }
 
 function assertNotNeedsHuman(failure: StepFailure, platform: PlanPlatform): void {

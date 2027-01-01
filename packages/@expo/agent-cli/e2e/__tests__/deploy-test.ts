@@ -9,15 +9,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  collectOutput,
   executeAgentCliAsync,
   getTemporaryPath,
   installStubBinAsync,
+  killAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
   readEvents,
   readJsonLines,
   installStubPackageAsync,
+  waitForAsync,
+  waitForExitAsync,
 } from '../utils';
 
 /** The shape `deploy --json` prints, per `src/deploy/types.ts`. */
@@ -393,6 +398,42 @@ describe('@expo/agent-cli deploy', () => {
         'open-deployment',
         'eas-deploy-prod',
       ]);
+    });
+
+    // Windows has no SIGINT: a kill there ends the process with no handler.
+    it.skipIf(process.platform === 'win32').each([
+      {
+        step: 'export',
+        env: { STUB_EXPO_CATCHES_SIGNALS: '1', STUB_EXPO_DELAY_MS: '30000' },
+        uploads: 0,
+        message: 'SIGINT stopped the export of the web bundle, so nothing was deployed.',
+      },
+      {
+        step: 'upload',
+        env: { STUB_EAS_HANG: '1' },
+        uploads: 1,
+        message: 'SIGINT stopped the upload, so the deployment can be there or not.',
+      },
+    ])('should report a stop of the $step as a stop', async ({ env, uploads, message }) => {
+      const projectRoot = await setupAsync('go-app');
+      const child = spawnAgentCli(projectRoot, ['deploy', '--web', '--json'], { env });
+      const output = collectOutput(child);
+      const exited = waitForExitAsync(child, output);
+      const isRunning = () =>
+        readStubExpoInvocations(projectRoot).length === 1 &&
+        readStubEasInvocations(projectRoot).length === uploads;
+      try {
+        expect(await waitForAsync(isRunning, 30_000)).toBe(true);
+        child.kill('SIGINT');
+
+        const result = await exited;
+
+        expect(result.exitCode, result.all).toBe(1);
+        expect(JSON.parse(result.stdout).error.message).toContain(message);
+        expect(readStubEasInvocations(projectRoot)).toHaveLength(uploads);
+      } finally {
+        await killAsync(child);
+      }
     });
 
     it(`should deploy the web app of a project that has one, without a target flag`, async () => {

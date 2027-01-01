@@ -1,8 +1,16 @@
-import { buildNewFollowUps } from '../new';
+import { buildNewFollowUps, type NewFollowUpInput } from '../new';
+
+const makeInput = (overrides: Partial<NewFollowUpInput> = {}): NewFollowUpInput => ({
+  directory: 'my-app',
+  install: 'installed',
+  installCommand: 'npm install',
+  needsSwiftPMSetup: false,
+  ...overrides,
+});
 
 describe(buildNewFollowUps, () => {
   it(`should name the commands that orient, run and wire up the new project`, () => {
-    expect(buildNewFollowUps({ directory: 'my-app', install: 'installed' })).toEqual([
+    expect(buildNewFollowUps(makeInput())).toEqual([
       expect.objectContaining({ id: 'status', command: 'cd my-app && npx @expo/agent-cli status' }),
       expect.objectContaining({
         id: 'dev',
@@ -15,38 +23,33 @@ describe(buildNewFollowUps, () => {
     ]);
   });
 
-  it(`should ask for the skipped install first`, () => {
-    // Nothing else in the list can work before `node_modules` exists.
-    const followups = buildNewFollowUps({ directory: 'my-app', install: 'skipped' });
+  // Nothing else in the list can work before `node_modules` exists, and no iOS build before its setup.
+  it.each([
+    {
+      install: 'skipped',
+      needsSwiftPMSetup: false,
+      ids: ['install-dependencies', 'status', 'dev'],
+    },
+    { install: 'failed', needsSwiftPMSetup: false, ids: ['install-dependencies', 'status', 'dev'] },
+    { install: 'installed', needsSwiftPMSetup: true, ids: ['ios-setup', 'status', 'dev'] },
+    {
+      install: 'skipped',
+      needsSwiftPMSetup: true,
+      ids: ['install-dependencies', 'ios-setup', 'status'],
+    },
+  ] as const)(
+    'should start with what is missing: install $install, SwiftPM setup $needsSwiftPMSetup',
+    ({ ids, ...input }) => {
+      expect(buildNewFollowUps(makeInput(input)).map(({ id }) => id)).toEqual(ids);
+    }
+  );
 
-    expect(followups[0]).toEqual(
-      expect.objectContaining({ id: 'install-dependencies', command: 'cd my-app && npm install' })
+  it.each([
+    { directory: 'apps/my-app', cd: 'cd apps/my-app' },
+    { directory: 'My Projects/my-app', cd: "cd 'My Projects/my-app'" },
+  ])('should name a directory that the shell of the reader can open: $cd', ({ directory, cd }) => {
+    expect(buildNewFollowUps(makeInput({ directory }))[0]!.command).toBe(
+      `${cd} && npx @expo/agent-cli status`
     );
-    expect(followups).toHaveLength(3);
-  });
-
-  it(`should ask for the install that did not finish, with the project's own command`, () => {
-    const [first] = buildNewFollowUps({
-      directory: 'my-app',
-      install: 'missing',
-      installCommand: 'bun install',
-    });
-
-    expect(first).toEqual({
-      id: 'install-dependencies',
-      command: 'cd my-app && bun install',
-      why: expect.stringContaining('did not finish'),
-    });
-  });
-
-  it(`should keep the directory as typed, so the commands can be pasted`, () => {
-    expect(buildNewFollowUps({ directory: 'apps/my-app', install: 'installed' })[0]!.command).toBe(
-      'cd apps/my-app && npx @expo/agent-cli status'
-    );
-  });
-
-  it(`should never print more than the three lines a follow-up block allows`, () => {
-    expect(buildNewFollowUps({ directory: 'my-app', install: 'skipped' })).toHaveLength(3);
-    expect(buildNewFollowUps({ directory: 'my-app', install: 'installed' })).toHaveLength(3);
   });
 });

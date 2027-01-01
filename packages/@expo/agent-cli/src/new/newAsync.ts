@@ -1,6 +1,6 @@
 // @ref llp/0007-deploy-and-headless.rfc.md §new
-// One project, created from flags alone: `create-expo` as a subprocess, then the steps it does not
-// do (the display name, a repository when there is none), then the report and the next actions.
+// One project, created from flags alone: `create-expo` writes the files and makes the repository,
+// and `new` does each step after that itself, so that each step has its own outcome in the report.
 import chalk from 'chalk';
 import path from 'path';
 
@@ -9,28 +9,30 @@ import { writeProjectInstructionsAsync } from '../agents/projectInstructions';
 import type { AgentsMdResult } from '../agents/types';
 import { EXIT_OUTCOME_FAILED } from '../exitCodes';
 import { followUpsEnabled, reportFollowUps } from '../followups';
-import { buildNewFollowUps } from '../followups/new';
+import { buildNewFollowUps, inProject } from '../followups/new';
 import type { FollowUp } from '../followups/types';
 import * as Log from '../log';
 import { directoryExistsSync } from '../utils/dir';
 import { CommandError } from '../utils/errors';
-import { isInteractive } from '../utils/interactive';
-import { detectInvoker } from '../utils/invoker';
-import { spawnSubprocessAsync, type SubprocessOptions } from '../utils/subprocess';
+import { spawnSubprocessAsync, type SubprocessResult } from '../utils/subprocess';
 import { applyAppNameAsync } from './appName';
 import { buildCreateExpoArgs, resolveCreateExpoCli } from './createExpo';
 import { debugEvent, event } from './events';
-import { resolveGitStateAsync, withoutGitMaintenance } from './git';
-import type { InstallState } from './install';
-import { describeMissingInstall, resolveInstallState, tailLines } from './install';
-import { createExpoOutputFilter } from './output';
+import { amendInitialCommitAsync, resolveGitStateAsync, withoutGitMaintenance } from './git';
+import type { InstallOutcome, InstallState } from './install';
+import {
+  installNewProjectAsync,
+  needsSwiftPMSetup,
+  newProjectInstallCommand,
+  resolveNewProjectManager,
+} from './install';
 import type { NewOptions } from './resolveOptions';
 
 /** Width of the label column of the human readable summary, as in `@expo/agent-cli status`. */
 const LABEL_WIDTH = 12;
 
-/** How much of a failed `create-expo` run is repeated on stderr in `--json` mode. */
-const FAILURE_TAIL_LINES = 20;
+/** The frames of create-expo's spinner. With no terminal, nothing separates them. */
+const SPINNER_FRAMES = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] [^⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✔✖\n]*/g;
 
 /** The shape `@expo/agent-cli new --json` prints. Top-level keys are the stable contract (llp/0006). */
 export interface NewProjectReport {
@@ -40,7 +42,7 @@ export interface NewProjectReport {
   name: string | null;
   /** `create-expo` finished successfully. */
   created: boolean;
-  /** `expo` resolves from the project directory (its `node_modules` or a parent's). False after `--no-install` and after a `create-expo` whose install failed. */
+  /** The dependency install finished. False after `--no-install` and after an install that failed. */
   installed: boolean;
   /** The project is its own git repository. */
   gitInitialized: boolean;
@@ -56,25 +58,25 @@ export interface NewProjectReport {
  * Create a new Expo project without a terminal.
  *
  * @returns the scaffolder's exit code on failure, or 20 if the project was created but its
- * dependency install did not finish or its instructions could not be written.
+ * dependency install failed or its instructions could not be written.
  */
 export async function createNewProjectAsync(cwd: string, options: NewOptions): Promise<number> {
   const projectRoot = path.resolve(cwd, options.directory);
   // Read before create-expo runs, because create-expo makes a repository of its own.
   const hadRepository = directoryExistsSync(path.join(projectRoot, '.git'));
+  const manager = resolveNewProjectManager(projectRoot);
   const cli = resolveCreateExpoCli();
   const args = [...cli.args, ...buildCreateExpoArgs(options.directory, options)];
   debugEvent('create_expo', { command: cli.command, args });
 
+  Log.progress(`Creating ${projectRoot} with create-expo`);
+  // Captured in each mode: create-expo ends with next steps of its own, which name an install that
+  // `new` is about to run. A failure prints what it said.
   const result = await spawnSubprocessAsync(cli.command, args, {
     cwd,
-    // Three cases, not two. `--json` owns stdout, so the scaffold output is captured and printed
-    // nowhere. A person at a terminal gets the tool's own stdio, spinner and all — it was written
-    // for exactly that. Anything else — an agent, a log file, CI — gets the output filtered,
-    // because a spinner with no cursor to move lands as one line of frames and the tool's closing
-    // next-steps block arrives directly above this command's own (`./output.ts`).
-    ...spawnOutputFor(options),
-    ...(!options.git && { env: withoutGitMaintenance() }),
+    output: 'capture',
+    // create-expo reads this to choose the manager that it configures the project for.
+    env: { npm_config_user_agent: `${manager}/?`, ...(!options.git && withoutGitMaintenance()) },
   });
 
   if (result.spawnError) {
@@ -102,28 +104,32 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
     );
   }
 
-  const installState = resolveInstallState(projectRoot, options.install);
-  const installed = installState === 'installed';
-  const createExpoOutput = `${result.stdout}${result.stderr}`;
-  const installCommand = detectInvoker() === 'bunx' ? 'bun install' : 'npm install';
   const git = await resolveGitStateAsync(projectRoot, { git: options.git, hadRepository });
-  let agentsMd: AgentsMdResult | null = null;
   const errors: string[] = [];
-  if (installState === 'missing') {
-    errors.push(
-      describeMissingInstall(
-        projectRoot,
-        `cd ${options.directory} && ${installCommand}`,
-        tailLines(createExpoOutput, FAILURE_TAIL_LINES)
-      )
-    );
-  }
+
+  const installCommand = inProject(options.directory, newProjectInstallCommand(manager));
+  const install: InstallOutcome = options.install
+    ? await installNewProjectAsync(projectRoot, { manager, installCommand, json: options.json })
+    : { state: 'skipped' };
+  const installed = install.state === 'installed';
+  const stoppedBy = install.state === 'failed' ? install.signal : undefined;
+  if (install.state === 'failed') errors.push(install.error);
+
+  let agentsMd: AgentsMdResult | null = null;
   try {
     agentsMd = await writeProjectInstructionsAsync(projectRoot);
   } catch (error) {
     errors.push(`AGENTS.md: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const docs = options.docs ? await syncDocsForProjectAsync(projectRoot) : null;
+  let docs: DocsAutoSyncResult | null = null;
+  if (options.docs) {
+    docs = stoppedBy
+      ? { status: 'skipped', reason: `${stoppedBy} stopped the install` }
+      : await syncDocsForProjectAsync(projectRoot);
+  }
+  if (options.git && git.initialized && !hadRepository) {
+    await amendInitialCommitAsync(projectRoot);
+  }
   event('created', {
     projectRoot,
     name,
@@ -134,7 +140,12 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
   });
 
   const followups = followUpsEnabled(options.followups)
-    ? buildNewFollowUps({ directory: options.directory, install: installState, installCommand })
+    ? buildNewFollowUps({
+        directory: options.directory,
+        install: install.state,
+        installCommand,
+        needsSwiftPMSetup: needsSwiftPMSetup(projectRoot),
+      })
     : [];
 
   const report: NewProjectReport = {
@@ -152,7 +163,7 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
   if (options.json) {
     Log.log(JSON.stringify(report, null, 2));
   } else {
-    for (const line of summaryLines(report, git.detail, installState)) {
+    for (const line of summaryLines(report, git.detail, install.state)) {
       Log.log(line);
     }
   }
@@ -162,34 +173,33 @@ export async function createNewProjectAsync(cwd: string, options: NewOptions): P
   return errors.length ? EXIT_OUTCOME_FAILED : 0;
 }
 
-/** How the `create-expo` subprocess is wired, per the three cases above. */
-function spawnOutputFor(options: NewOptions): Pick<SubprocessOptions, 'output' | 'printFilter'> {
-  if (options.json) {
-    return { output: 'capture' };
-  }
-  return isInteractive()
-    ? { output: 'inherit' }
-    : { output: 'tee', printFilter: createExpoOutputFilter() };
-}
-
 /**
- * Report a scaffold that failed, and hand its exit code back.
+ * Report a scaffold that failed or was stopped, and return the exit code.
  *
  * `--json` still prints exactly one object, because a caller that parses stdout has to be able to
- * parse a failure too; the captured output goes to stderr, where nothing is parsing.
+ * parse a failure too. What create-expo printed goes to stderr in each mode.
  */
 function reportFailure(
   projectRoot: string,
   options: NewOptions,
-  result: { exitCode: number | null; stdout: string; stderr: string }
+  { exitCode, signal, stdout, stderr }: SubprocessResult
 ): number {
-  const exitCode = result.exitCode ?? 1;
+  const printed = `${stdout}${stderr}`.replace(SPINNER_FRAMES, '').trim();
+  if (printed) Log.error(printed);
+  Log.error(
+    signal
+      ? [
+          `Creating the project at ${projectRoot} did not finish: create-expo was stopped by ${signal}.`,
+          `How: remove what create-expo wrote to that directory, then run this command again.`,
+        ].join('\n')
+      : [
+          `Creating the project at ${projectRoot} failed: create-expo exited with code ${exitCode}.`,
+          `Why: the scaffolding step could not finish; its own output above says what stopped it.`,
+          `How: fix what it reported — a directory that already has files, no network access, or an unsupported Node.js version — then run this command again.`,
+        ].join('\n')
+  );
 
   if (options.json) {
-    const captured = tailLines(`${result.stdout}${result.stderr}`, FAILURE_TAIL_LINES);
-    if (captured) {
-      Log.error(captured);
-    }
     const report: NewProjectReport = {
       projectRoot,
       name: null,
@@ -202,17 +212,8 @@ function reportFailure(
       followups: [],
     };
     Log.log(JSON.stringify(report, null, 2));
-    return exitCode;
   }
-
-  Log.error(
-    [
-      `Creating the project at ${projectRoot} failed: create-expo exited with code ${exitCode}.`,
-      `Why: the scaffolding step could not finish; its own output above says what stopped it.`,
-      `How: fix what it reported — a directory that already has files, no network access, or an unsupported Node.js version — then run this command again.`,
-    ].join('\n')
-  );
-  return exitCode;
+  return exitCode ?? 1;
 }
 
 function summaryLines(
@@ -230,7 +231,7 @@ function summaryLines(
   }
   row(
     'Install',
-    { installed: 'done', skipped: 'skipped (--no-install)', missing: 'failed (see errors)' }[
+    { installed: 'done', skipped: 'skipped (--no-install)', failed: 'failed (see errors)' }[
       installState
     ]
   );
