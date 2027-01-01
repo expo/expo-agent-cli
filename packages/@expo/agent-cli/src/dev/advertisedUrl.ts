@@ -167,7 +167,8 @@ export async function resolveDevServerReachAsync(
       };
     }
   }
-  if (lock == null || fromLog.advertised?.hostType === 'tunnel') {
+  // A run that builds has no server yet, so what answers on its port can be another project's.
+  if (lock == null || lock.phase === 'building' || fromLog.advertised?.hostType === 'tunnel') {
     return fromLog;
   }
   // A detached `--tunnel` log can lack the tunnel host, and a proxied dev server prints

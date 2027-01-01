@@ -2,7 +2,11 @@
 // Find the dev server a runtime command talks to: the discovery ladder over `./devServer.ts`'s probe.
 
 import { readLastDevRequest } from '../dev/lastRequest';
-import { readDevServerLockAsync, readLastLoggedDevServerPort } from '../devLock';
+import {
+  readDevServerLockAsync,
+  readLastLoggedDevServerPort,
+  type DevServerLockInfo,
+} from '../devLock';
 import { raceWithTimeoutAsync } from '../utils/raceWithTimeout';
 import { matchProjectRoot, readReportedProjectRootAsync } from './projectRootHeader';
 import { rejectedServersMiss } from './rejectedServers';
@@ -24,8 +28,7 @@ const DEFAULT_STEP: Step = { devServerUrl: DEFAULT_DEV_SERVER_URL, source: 'defa
  * names this project: the lock names its port before Metro binds it, and the log and the last
  * request outlive their server. The log finds a server that `expo start` started with no lock.
  */
-async function recordedStepsAsync(projectRoot: string): Promise<Step[]> {
-  const lock = await readDevServerLockAsync(projectRoot);
+function recordedSteps(projectRoot: string, lock: DevServerLockInfo | null): Step[] {
   const ports = [
     { port: readLastLoggedDevServerPort(projectRoot), source: 'log' as const },
     { port: readLastDevRequest(projectRoot)?.port, source: 'last-request' as const },
@@ -91,6 +94,9 @@ export async function discoverDevServerAsync(
     return { ...probe, devServerUrl: normalizeDevServerUrl(explicitUrl), source: 'flag' };
   }
 
+  const lock = projectRoot == null ? null : await readDevServerLockAsync(projectRoot);
+  /** A run that builds has no server yet, so its port is only a candidate, as each other port. */
+  const provedByLock = ({ source }: Step) => source === 'lock' && lock?.phase !== 'building';
   /** The servers that answered and are not accepted: port to project root, null when it named none. */
   const rejected = new Map<number, string | null>();
   /** Why the other ports did not answer. */
@@ -110,13 +116,9 @@ export async function discoverDevServerAsync(
       return null;
     }
     if (projectRoot != null) {
-      let reported = await readReportedProjectRootAsync(url, statusMs, stepSignal);
-      if (reported.kind === 'unreachable' && !reported.timedOut) {
-        // One retry for a socket that hung up at once [observed]; a read that used its budget gets none.
-        reported = await readReportedProjectRootAsync(url, statusMs, stepSignal);
-      }
-      // The lock already proves a server of this project, so there only another root is a no.
-      if (reported.kind === 'unreachable' && step.source !== 'lock') {
+      const reported = await readProjectRootAsync(url, statusMs, stepSignal);
+      // Where the lock proves a server of this project, only another root is a no.
+      if (reported.kind === 'unreachable' && !provedByLock(step)) {
         rejected.set(portOf(url), null);
         return null;
       }
@@ -128,7 +130,7 @@ export async function discoverDevServerAsync(
     return { ...probe, ...step };
   };
 
-  const recorded = projectRoot == null ? [] : await recordedStepsAsync(projectRoot);
+  const recorded = projectRoot == null ? [] : recordedSteps(projectRoot, lock);
   const tried = new Set<string>();
   // A bundler that is busy answers late. The requests to the recorded ports stay open while the
   // ladder goes on, and end when it returns.
@@ -142,7 +144,7 @@ export async function discoverDevServerAsync(
       tried.add(step.devServerUrl);
       // The lock proves a live run, so the other ports wait longer for its server.
       const isLock = step.source === 'lock';
-      const attempt = tryAsync(step, lateMs, isLock ? timeoutMs : lateMs, lateSignal);
+      const attempt = tryAsync(step, lateMs, provedByLock(step) ? timeoutMs : lateMs, lateSignal);
       late.push(attempt);
       const found = await raceWithTimeoutAsync(attempt, isLock ? statusTimeoutMs : timeoutMs);
       if (found) return found;
@@ -180,6 +182,7 @@ export async function discoverDevServerAsync(
   const miss = rejectedServersMiss(rejected, { projectRoot, statusTimeoutMs });
   const lockMiss =
     expected.source === 'lock' &&
+    silence != null &&
     `the project's dev-server lock named ${expected.devServerUrl}, which did not answer (${silence})`;
   return {
     reachable: false,
@@ -188,6 +191,14 @@ export async function discoverDevServerAsync(
     reason: [miss?.reason, lockMiss].filter(Boolean).join('; ') || silence,
     ...expected,
   };
+}
+
+/** One retry for a socket that hung up at once [observed]; a read that used its budget gets none. */
+async function readProjectRootAsync(url: string, budgetMs: number, signal?: AbortSignal) {
+  const reported = await readReportedProjectRootAsync(url, budgetMs, signal);
+  return reported.kind === 'unreachable' && !reported.timedOut
+    ? await readReportedProjectRootAsync(url, budgetMs, signal)
+    : reported;
 }
 
 /** One probe with a budget. The budget cancels the request, so no socket keeps the process open. */

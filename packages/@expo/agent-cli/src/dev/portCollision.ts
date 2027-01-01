@@ -104,10 +104,10 @@ export async function resolvePlannedPortAsync(
 }
 
 /**
- * Only `null`, the unspecified address, sees a dual-stack listener on `::`, which is how Metro
- * binds. Only `127.0.0.1` sees a listener bound to `127.0.0.1` alone.
+ * On macOS, `127.0.0.1` does not see a dual-stack listener on `::`, which is how Metro binds, and
+ * only the same address sees a listener bound to `0.0.0.0` or to `127.0.0.1` alone.
  */
-const PROBE_HOSTS = [null, '127.0.0.1'];
+const PROBE_HOSTS = [null, '0.0.0.0', '127.0.0.1'];
 
 /**
  * Bound and released, not probed with a connection: a port that refuses a connection can still be

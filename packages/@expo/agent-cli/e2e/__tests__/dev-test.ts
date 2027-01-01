@@ -196,8 +196,7 @@ describe('@expo/agent-cli dev', () => {
               30_000
             )
           ).toBe(true);
-          // The run publishes nothing on a port another project already answers on, so the
-          // foreign server binds after the lock.
+          // A busy port stops a run that names it, so the foreign server binds after the lock.
           const building = { pid: child.pid, port, phase: 'building' };
           expect(await waitForDevLockAsync(projectRoot, 10_000)).toMatchObject(building);
           await new Promise<void>((resolve) => foreign.listen(port, '127.0.0.1', resolve));

@@ -797,7 +797,13 @@ describe('@expo/agent-cli dev --detach', () => {
       logFile,
       `Detached dev run, pid ${logPid === 'own' ? process.pid : process.pid + 1}.\n`
     );
-    const release = await holdLockAsync(projectRoot, await freePortAsync(), {
+    // The error names the planned port of the run, and another project can answer there.
+    const foreign = http.createServer((_request, response) => {
+      response.writeHead(200, { 'X-React-Native-Project-Root': '/another/project' }).end();
+    });
+    await new Promise<void>((resolve) => foreign.listen(0, '127.0.0.1', resolve));
+    const { port } = foreign.address() as net.AddressInfo;
+    const release = await holdLockAsync(projectRoot, port, {
       phase: 'building',
       localOpenPlatform: 'android',
     });
@@ -814,7 +820,9 @@ describe('@expo/agent-cli dev --detach', () => {
       expect(result.stderr.includes(`Log: ${fs.realpathSync.native(logFile)}`), result.all).toBe(
         named
       );
+      expect(result.stderr).toContain(`another project answers on port ${port} now`);
     } finally {
+      foreign.close();
       release();
     }
   });

@@ -1,7 +1,9 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Daemonization
 import { readDevServerLockAsync, type DevServerLockInfo } from '../devLock';
-import { PORT_WATCH_TIMEOUT_MS } from '../devLock/port';
+import { PORT_WATCH_TIMEOUT_MS, servesAnotherProjectAsync } from '../devLock/port';
 import { sharedBuildTimeoutError } from '../localBuilds/lock';
+import * as Log from '../log';
+import { PROGRAM_PREFIX } from '../programName';
 import { env } from '../utils/env';
 import { isProcessAlive } from './processLiveness';
 import type { DevOptions } from './resolveOptions';
@@ -156,6 +158,12 @@ export async function waitForDetachedStartupAsync(
   if (lock.phase !== 'building') return { kind: lock.phase, lock, readyBy: wait.readyBy };
   if (hasExited() || !isProcessAlive(lock.pid)) {
     return { kind: 'build-ended', lock, readyBy: wait.readyBy };
+  }
+  // The report and the error below name this port, and a `building` lock claims no server there.
+  if (await servesAnotherProjectAsync(projectRoot, lock.port)) {
+    Log.warn(
+      `The dev server of another project answers on port ${lock.port} now. So when the build ends, this run can take another port, or stop if its command named that port. "${PROGRAM_PREFIX} status" names the port it serves on.`
+    );
   }
   if (options.waitReady) {
     const rerunFollows = options.deviceBackend === 'eas' || followsBuild(options, lock);
