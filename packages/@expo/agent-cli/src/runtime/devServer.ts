@@ -137,7 +137,7 @@ export const DEV_SERVER_SCAN_PORTS = [8081, 8082, 8083, 8084, 8085];
  * `--dev-server-url` to remove it.
  */
 export type DevServerSource =
-  /** Requested by the last dev invocation; a recovery hint, not a live ownership claim. */
+  /** The port that the last `dev` asked for. */
   | 'last-request'
   /** An explicit `--dev-server-url`. */
   | 'flag'
@@ -145,7 +145,8 @@ export type DevServerSource =
   | 'lock'
   /** The port the project's own `start.log` last recorded. */
   | 'log'
-  /** Metro's default port, 8081. Also the reported source when nothing answered anywhere. */
+  /** Metro's default port, 8081. Also the reported source when no server was found and no
+   * recorded port can be this project's. */
   | 'default'
   /** One of the fallback ports `expo start` walks to, found by scanning. */
   | 'scan';
@@ -155,13 +156,6 @@ export interface DevServerDiscovery extends DevServerProbe {
   devServerUrl: string;
   /** The step that produced {@link devServerUrl}. */
   source: DevServerSource;
-  /**
-   * True when the URL was found rather than named: the lock, the log, or the port scan.
-   *
-   * Kept as the coarse form of {@link source}, for callers that only ask whether the URL was
-   * guessed at.
-   */
-  discovered: boolean;
 }
 
 /** A dev server the scan reached that serves another project. */
@@ -183,6 +177,8 @@ export interface DevServerProbe {
    * found, so "no dev server" is never said of a machine where another project's server answered.
    */
   foreignServers?: ForeignDevServer[];
+  /** Ports where a server answered and did not say in time which project it serves. */
+  unprovedPorts?: number[];
 }
 
 /**
@@ -209,7 +205,11 @@ export async function probeDevServerAsync(
     return {
       reachable: false,
       targets: [],
-      reason: error instanceof Error ? error.message : String(error),
+      reason: signal?.aborted
+        ? 'no answer in time'
+        : error instanceof Error
+          ? error.message
+          : String(error),
     };
   }
 

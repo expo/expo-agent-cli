@@ -3,12 +3,14 @@
 // differs across Windows versions, so a lookup that cannot run answers none, and never throws.
 
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 import { spawnCaptureAsync } from '../utils/spawnCapture';
 import { isPortBindableAsync } from './portCollision';
 
 const LOOKUP_TIMEOUT_MS = 2000;
+const CONNECT_TIMEOUT_MS = 500;
 
 export interface PortListener {
   pid: number;
@@ -42,6 +44,23 @@ export async function findPortListenersAsync(port: number): Promise<PortListener
  */
 export async function isPortInUseAsync(port: number): Promise<boolean> {
   return !(await isPortBindableAsync(port));
+}
+
+/**
+ * Whether something accepts a connection on 127.0.0.1. For a command that only reads: a bind test
+ * takes the port for a moment, also from a `dev` that starts at that time.
+ */
+export async function acceptsConnectionAsync(port: number): Promise<boolean> {
+  return await new Promise((resolve) => {
+    const socket = net.connect({ port, host: '127.0.0.1', timeout: CONNECT_TIMEOUT_MS });
+    const settle = (accepts: boolean) => {
+      socket.destroy();
+      resolve(accepts);
+    };
+    socket.once('connect', () => settle(true));
+    socket.once('error', () => settle(false));
+    socket.once('timeout', () => settle(false));
+  });
 }
 
 async function findPosixListenersAsync(port: number): Promise<PortListener[]> {

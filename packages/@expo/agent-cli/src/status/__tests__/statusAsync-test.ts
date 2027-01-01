@@ -3,6 +3,7 @@ import { vol } from 'memfs';
 import { resetSettingsCache } from '../../settings';
 
 import * as devLock from '../../devLock';
+import { lockInfo } from '../../devLock/__tests__/fakeLock';
 import * as localDevice from '../../device/localDevice';
 import * as deviceBinding from '../../deviceBinding';
 import { event } from '../../events';
@@ -138,7 +139,6 @@ beforeEach(() => {
     targets: [{} as any],
     devServerUrl,
     source: 'default',
-    discovered: false,
   });
   vi.mocked(waitForBundlerReadyAsync).mockResolvedValue({
     ready: true,
@@ -366,12 +366,10 @@ describe('status retains discovery results at its deadline', () => {
     targets = [target],
     root = projectRoot,
     unanswered = false,
-    lateMatch = false,
   }: {
     targets?: (typeof target)[];
     root?: string | null;
     unanswered?: boolean;
-    lateMatch?: boolean;
   } = {}) {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = new URL(String(input));
@@ -385,12 +383,7 @@ describe('status retains discovery results at its deadline', () => {
       if (url.pathname === '/') return Promise.resolve(new Response('{}'));
       const hang = url.port === '8084' || (url.port === '8082' && status && unanswered);
       const delay = url.port === '8082' ? 0 : 60;
-      const reportedRoot =
-        url.port === '8082'
-          ? root
-          : url.port === '8083' && lateMatch
-            ? projectRoot
-            : '/other-project';
+      const reportedRoot = url.port === '8082' ? root : '/other-project';
       const answer = () =>
         status
           ? new Response('', {
@@ -401,8 +394,6 @@ describe('status retains discovery results at its deadline', () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const onAbort = () => {
           aborted.push(key);
-          // An uncooperative late response must not replace the report's chosen server.
-          if (lateMatch && url.port === '8083' && status) return;
           clearTimeout(timer);
           reject(new Error('aborted'));
         };
@@ -506,27 +497,29 @@ describe('status retains discovery results at its deadline', () => {
     expectProbeTimersCleared();
   });
 
-  it('returns without waiting for a late preferred candidate and keeps its chosen result', async () => {
-    mockSlowScan({ targets: [], lateMatch: true });
-    const pendingReport = collectStatusReportAsync(projectRoot, {
-      devServerUrl: null,
-      devServerTimeoutMs: 100,
+  it('asks a silent server for nothing more', async () => {
+    const silent = {
+      devServerUrl: 'http://127.0.0.1:8090',
+      source: 'lock',
+    } as const;
+    vi.spyOn(devLock, 'readDevServerLockAsync').mockResolvedValue(
+      lockInfo({ url: silent.devServerUrl, port: 8090 })
+    );
+    vi.mocked(discoverDevServerAsync).mockResolvedValue({
+      reachable: false,
+      targets: [],
+      reason: 'silent',
+      ...silent,
     });
-    await vi.advanceTimersByTimeAsync(200);
-    const { report } = await pendingReport;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
+
+    const { report } = await collectStatusReportAsync(projectRoot, { devServerUrl: null });
+
     expect(report.devServer).toMatchObject({
-      running: true,
-      url: 'http://127.0.0.1:8082',
-      appsListed: 0,
+      running: false,
+      url: silent.devServerUrl,
+      source: 'lock',
+      reason: 'silent',
     });
-    expect(discoverySettled).toBe(false);
-    await vi.advanceTimersByTimeAsync(40);
-    expect(discoverySettled).toBe(true);
-    expect(report.devServer).toMatchObject({
-      running: true,
-      url: 'http://127.0.0.1:8082',
-      appsListed: 0,
-    });
-    expectProbeTimersCleared();
   });
 });

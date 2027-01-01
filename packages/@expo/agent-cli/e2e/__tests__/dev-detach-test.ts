@@ -61,6 +61,19 @@ function servingEnv(projectRoot: string): Record<string, string> {
   return { ...stubExpoEnv(projectRoot), STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: STUB_ALIVE_MS };
 }
 
+async function holdPortAsync(holder: 'another project' | 'another program', otherRoot: string) {
+  if (holder === 'another project') {
+    const metro = await startStubDevServerAsync({ projectRoot: otherRoot });
+    return { port: Number(new URL(metro.url).port), closeAsync: () => metro.close() };
+  }
+  const server = http.createServer((_request, response) => response.writeHead(404).end());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as net.AddressInfo).port,
+    closeAsync: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
 /** Hold a lock for this test process, as a dev server of this project on `port` would. */
 function holdLockAsync(projectRoot: string, port: number, fields: Record<string, unknown> = {}) {
   return holdDevLockAsync(projectRoot, {
@@ -113,6 +126,43 @@ describe('@expo/agent-cli dev --detach', () => {
       await cleanUpDetachedAsync(projectRoot);
     }
   });
+
+  // The last request names a port. Only the server there says whose it is.
+  it.each([
+    ['another project', 'default'],
+    ['another program', 'last-request'],
+  ] as const)(
+    'reports no dev server on a port that %s holds, and next starts one',
+    async (holder, source) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const { port, closeAsync } = await holdPortAsync(
+        holder,
+        path.join(projectRoot, '..', 'other')
+      );
+      const env = servingEnv(projectRoot);
+      const runAsync = (args: string[]) =>
+        executeAgentCliAsync(projectRoot, args, { env, reject: false });
+      const readStatusAsync = async () => JSON.parse((await runAsync(['status', '--json'])).stdout);
+      try {
+        const args = ['dev', '--android', '--local', '--go', '--detach', '--wait-ready'];
+        const refused = await runAsync([...args, '--port', String(port), '--json']);
+        expect(JSON.parse(refused.stdout).error.code, refused.all).toBe('PORT_IN_USE');
+
+        const report = await readStatusAsync();
+        expect(report.devServer).toMatchObject({ running: false, source });
+        expect(report.next.command).toBe(`npx @expo/agent-cli ${args.join(' ')}`);
+
+        const started = await runAsync(report.next.command.split(' ').slice(2));
+        expect(started.exitCode, started.all).toBe(0);
+        const { url, running } = (await readStatusAsync()).devServer;
+        expect(running).toBe(true);
+        expect(url).not.toBe(`http://127.0.0.1:${port}`);
+      } finally {
+        await cleanUpDetachedAsync(projectRoot);
+        await closeAsync();
+      }
+    }
+  );
 
   it.each(['foreign', 'hanging'] as const)(
     'refuses a repeat at once beside a %s status endpoint',

@@ -1,9 +1,11 @@
 // @ref llp/0005-runtime-loop-tools.rfc.md
 // Find the dev server a runtime command talks to: the discovery ladder over `./devServer.ts`'s probe.
 
-import { readLastLoggedDevServerPort } from '../devLock';
-import { discoverByLockAsync } from './discoverByLock';
+import { readLastDevRequest } from '../dev/lastRequest';
+import { readDevServerLockAsync, readLastLoggedDevServerPort } from '../devLock';
+import { raceWithTimeoutAsync } from '../utils/raceWithTimeout';
 import { matchProjectRoot, readReportedProjectRootAsync } from './projectRootHeader';
+import { rejectedServersMiss } from './rejectedServers';
 import {
   DEFAULT_DEV_SERVER_URL,
   DEV_SERVER_SCAN_PORTS,
@@ -11,13 +13,33 @@ import {
   probeDevServerAsync,
   type DevServerDiscovery,
   type DevServerProbe,
-  type DevServerSource,
-  type ForeignDevServer,
 } from './devServer';
 
-/** The two ways of describing one discovery step, so the sources and the flag stay in step. */
-function foundBy(source: DevServerSource): { source: DevServerSource; discovered: boolean } {
-  return { source, discovered: source === 'lock' || source === 'log' || source === 'scan' };
+type Step = Pick<DevServerDiscovery, 'devServerUrl' | 'source'>;
+
+const DEFAULT_STEP: Step = { devServerUrl: DEFAULT_DEV_SERVER_URL, source: 'default' };
+
+/**
+ * The servers that this project recorded, best first. Each is only a candidate until its `/status`
+ * names this project: the lock names its port before Metro binds it, and the log and the last
+ * request outlive their server. The log finds a server that `expo start` started with no lock.
+ */
+async function recordedStepsAsync(projectRoot: string): Promise<Step[]> {
+  const lock = await readDevServerLockAsync(projectRoot);
+  const ports = [
+    { port: readLastLoggedDevServerPort(projectRoot), source: 'log' as const },
+    { port: readLastDevRequest(projectRoot)?.port, source: 'last-request' as const },
+  ];
+  return [
+    ...(lock ? [{ devServerUrl: normalizeDevServerUrl(lock.url), source: 'lock' as const }] : []),
+    ...ports.flatMap(({ port, source }) =>
+      port == null ? [] : [{ devServerUrl: localUrl(port), source }]
+    ),
+  ];
+}
+
+function localUrl(port: number): string {
+  return `http://127.0.0.1:${port}`;
 }
 
 /**
@@ -28,29 +50,28 @@ function foundBy(source: DevServerSource): { source: DevServerSource; discovered
  */
 const STATUS_READ_TIMEOUT_MS = 3000;
 
-// @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder — the five steps, what
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder — the steps, what
 // each one proves, and why none may be skipped on the strength of a faster one.
 /**
  * Probe for a dev server. An explicit URL is probed alone (the user named it, so no guessing);
- * without one, 8081 is tried first and, only when it does not answer, the next few ports
- * `expo start` falls back to are scanned in parallel with a short timeout each.
+ * without one, the project's lock and the ports it used before are tried, then 8081, and, only when
+ * none of them answers, the next few ports `expo start` falls back to are scanned in parallel with a
+ * short timeout each.
  *
- * A server found by the log or the port scan must prove it is this project's: when `projectRoot`
- * is given, the `X-React-Native-Project-Root` header of its `GET /status` is compared with it. A
- * mismatch is a foreign server and the scan goes on; when nothing else matches, the result is
- * unreachable and names the foreign servers in {@link DevServerProbe.foreignServers}. A server that
- * sends no header (an older dev server) is accepted. A server whose `/status` does not answer
- * within `statusTimeoutMs` proves nothing and is not accepted; the reason names it. A socket error
- * on that read gets one retry.
- * The explicit URL and the lock are trusted.
+ * A server found on a port must prove it is this project's: when `projectRoot` is given, the
+ * `X-React-Native-Project-Root` header of its `GET /status` is compared with it. A mismatch is a
+ * foreign server and the search goes on; when nothing else matches, the result is unreachable and
+ * names the foreign servers in {@link DevServerProbe.foreignServers}. A server that sends no header
+ * (an older dev server) is accepted. A server whose `/status` does not answer within
+ * `statusTimeoutMs` proves nothing and is not accepted; the reason names it. A socket error on that
+ * read gets one retry.
  *
- * @param signal the caller's own deadline, for a caller that has one. An **explicit** URL gets no
- *   timeout from this function on purpose — a dev server on another host or behind a tunnel may
- *   legitimately be slow, and cutting it off would report a running server as unreachable — so this
- *   is the only thing that can stop that probe. The scan's own budget applies as well as it, never
- *   instead of it.
+ * @param signal the caller's own deadline, for a caller that has one. When it aborts, the search
+ *   ends at once and answers with what it knows. An **explicit** URL gets no timeout from this
+ *   function on purpose — a dev server on another host or behind a tunnel may legitimately be slow,
+ *   and cutting it off would report a running server as unreachable — so this is the only thing that
+ *   can stop that probe. The scan's own budget applies as well as it, never instead of it.
  */
-// oxlint-disable-next-line max-lines-per-function -- known debt: split this before it grows
 export async function discoverDevServerAsync(
   explicitUrl?: string,
   {
@@ -58,219 +79,132 @@ export async function discoverDevServerAsync(
     statusTimeoutMs = STATUS_READ_TIMEOUT_MS,
     projectRoot,
     signal,
-    onScanCandidate,
   }: {
     timeoutMs?: number;
     statusTimeoutMs?: number;
     projectRoot?: string;
     signal?: AbortSignal;
-    /** The best accepted scan result so far, whenever it changes. Callers with a deadline can
-     * retain this result while the remaining ports are judged. Never called after cancellation. */
-    onScanCandidate?: (candidate: DevServerDiscovery) => void;
   } = {}
 ): Promise<DevServerDiscovery> {
   if (explicitUrl != null) {
     const probe = await probeDevServerAsync(explicitUrl, { signal });
-    return { ...probe, devServerUrl: normalizeDevServerUrl(explicitUrl), ...foundBy('flag') };
+    return { ...probe, devServerUrl: normalizeDevServerUrl(explicitUrl), source: 'flag' };
   }
 
-  const withTimeout = async (url: string, budgetMs = timeoutMs): Promise<DevServerProbe> => {
-    const abort = new AbortController();
-    const probeSignal = signal == null ? abort.signal : AbortSignal.any([signal, abort.signal]);
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      return await Promise.race([
-        probeDevServerAsync(url, { signal: probeSignal }),
-        new Promise<DevServerProbe>((resolve) => {
-          timer = setTimeout(() => {
-            // The request this gave up on is cancelled, not merely stopped being waited for.
-            // Without it, `no answer within ${timeoutMs}ms` is a claim about the report and not
-            // about the socket, and the socket is what the process waits on before it exits: a dev
-            // server that accepted the connection and then never answered — a Metro mid-restart,
-            // from this side — held the process open for undici's 300 s header timeout. Report
-            // complete at 3.07 s, process still alive at 45 s; it now exits at 3.12 s
-            // [observed — 2026-08-27].
-            //
-            // The limit, measured rather than assumed: this frees a socket that has *connected*. A
-            // socket still in its TCP connect phase is not freed — `fetch` rejects at once and
-            // undici keeps the `ConnectWrap` until its own 10 s connect ceiling. That case cannot
-            // arise on this ladder, which only ever probes localhost, where a refusal is immediate.
-            abort.abort();
-            resolve({ reachable: false, targets: [], reason: `no answer within ${budgetMs}ms` });
-          }, budgetMs);
-          // Belt to the `clearTimeout` braces below: a timer this function somehow loses track of
-          // still cannot hold the process open on its own.
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      // The probes below answer in about a millisecond — `ECONNREFUSED` on localhost is immediate —
-      // and each one used to leave its whole budget pending. A Node process exits when its event
-      // loop empties, so six probes' worth of unfired timers were paid at exit rather than in the
-      // answer: a default `status` whose report was complete at 263 ms exited at 1584 ms
-      // [observed — `friction/run7/tapapp`, 2026-08-27]. The scan was never slow; this was.
-      clearTimeout(timer);
+  /** The servers that answered and are not accepted: port to project root, null when it named none. */
+  const rejected = new Map<number, string | null>();
+  /** Why the other ports did not answer. */
+  const unanswered = new Map<string, string | undefined>();
+
+  /** The server of one step when it is this project's, else null. */
+  const tryAsync = async (
+    step: Step,
+    listMs = timeoutMs,
+    statusMs = statusTimeoutMs,
+    stepSignal = signal
+  ): Promise<DevServerDiscovery | null> => {
+    const url = step.devServerUrl;
+    const probe = await probeWithinAsync(url, listMs, stepSignal);
+    if (!probe.reachable) {
+      unanswered.set(url, probe.reason);
+      return null;
     }
+    if (projectRoot != null) {
+      let reported = await readReportedProjectRootAsync(url, statusMs, stepSignal);
+      if (reported.kind === 'unreachable' && !reported.timedOut) {
+        // One retry for a socket that hung up at once [observed]; a read that used its budget gets none.
+        reported = await readReportedProjectRootAsync(url, statusMs, stepSignal);
+      }
+      // The lock already proves a server of this project, so there only another root is a no.
+      if (reported.kind === 'unreachable' && step.source !== 'lock') {
+        rejected.set(portOf(url), null);
+        return null;
+      }
+      if (reported.kind === 'header' && !matchProjectRoot(reported.root, projectRoot)) {
+        rejected.set(portOf(url), reported.root);
+        return null;
+      }
+    }
+    return { ...probe, ...step };
   };
 
-  // Step 0 — the project's dev-server lock, in `./discoverByLock`. A lock proves a live server of
-  // this project, so its probe gets the `/status` budget, not the port scan's.
-  let lockMiss: string | null = null;
-  if (projectRoot != null) {
-    const lock = await discoverByLockAsync(
-      projectRoot,
-      (url) => withTimeout(url, statusTimeoutMs),
-      timeoutMs
+  const recorded = projectRoot == null ? [] : await recordedStepsAsync(projectRoot);
+  const tried = new Set<string>();
+  // A bundler that is busy answers late. The requests to the recorded ports stay open while the
+  // ladder goes on, and end when it returns.
+  const late: Promise<DevServerDiscovery | null>[] = [];
+  const release = new AbortController();
+  const lateSignal = signal == null ? release.signal : AbortSignal.any([signal, release.signal]);
+  const lateMs = timeoutMs + statusTimeoutMs;
+  try {
+    for (const step of recorded) {
+      if (tried.has(step.devServerUrl)) continue;
+      tried.add(step.devServerUrl);
+      // The lock proves a live run, so the other ports wait longer for its server.
+      const isLock = step.source === 'lock';
+      const attempt = tryAsync(step, lateMs, isLock ? timeoutMs : lateMs, lateSignal);
+      late.push(attempt);
+      const found = await raceWithTimeoutAsync(attempt, isLock ? statusTimeoutMs : timeoutMs);
+      if (found) return found;
+    }
+
+    if (!tried.has(DEFAULT_DEV_SERVER_URL)) {
+      const found = await tryAsync(DEFAULT_STEP);
+      if (found) return found;
+    }
+
+    const scanned = await Promise.all(
+      DEV_SERVER_SCAN_PORTS.slice(1)
+        .map(localUrl)
+        .filter((url) => !tried.has(url))
+        .map((devServerUrl) => tryAsync({ devServerUrl, source: 'scan' }))
     );
-    if (lock.found) return lock.found;
-    lockMiss = lock.miss;
-  }
-  const withLockMiss = (reason: string | undefined): string | undefined =>
-    lockMiss == null ? reason : [reason, lockMiss].filter(Boolean).join('; ');
+    // In port order, and a server with an app before an empty one.
+    const hit = scanned.find((found) => found?.targets.length) ?? scanned.find(Boolean);
+    if (hit) return hit;
 
-  /** Judge a server that answered: this project's, foreign, or unproved. */
-  const judgeAsync = async (url: string): Promise<Judgement> => {
-    if (projectRoot == null) {
-      return { kind: 'accepted' };
+    for (const attempt of late) {
+      const found = await attempt;
+      if (found) return found;
     }
-    let reported = await readReportedProjectRootAsync(url, statusTimeoutMs, signal);
-    if (reported.kind === 'unreachable' && !reported.timedOut) {
-      // One retry for a socket that hung up at once [observed]; a read that used its budget gets none.
-      reported = await readReportedProjectRootAsync(url, statusTimeoutMs, signal);
-    }
-    const port = Number(new URL(url).port);
-    switch (reported.kind) {
-      case 'no-header':
-        return { kind: 'accepted' };
-      case 'unreachable':
-        return { kind: 'unproved', port };
-      case 'header':
-        return matchProjectRoot(reported.root, projectRoot)
-          ? { kind: 'accepted' }
-          : { kind: 'foreign', server: { port, projectRoot: reported.root } };
-    }
+  } finally {
+    release.abort();
+  }
+
+  // Where the server of this project is expected: on no recorded port that another project holds.
+  const expected =
+    recorded.find(
+      ({ devServerUrl, source }) => source !== 'log' && rejected.get(portOf(devServerUrl)) == null
+    ) ?? DEFAULT_STEP;
+  const silence = unanswered.get(expected.devServerUrl);
+  const miss = rejectedServersMiss(rejected, { projectRoot, statusTimeoutMs });
+  const lockMiss =
+    expected.source === 'lock' &&
+    `the project's dev-server lock named ${expected.devServerUrl}, which did not answer (${silence})`;
+  return {
+    reachable: false,
+    targets: [],
+    ...miss,
+    reason: [miss?.reason, lockMiss].filter(Boolean).join('; ') || silence,
+    ...expected,
   };
-  const foreignServers: ForeignDevServer[] = [];
-  const unprovedPorts: number[] = [];
-  const recordRejected = (judged: Judgement) => {
-    if (judged.kind === 'foreign') {
-      foreignServers.push(judged.server);
-    } else if (judged.kind === 'unproved') {
-      unprovedPorts.push(judged.port);
-    }
-  };
-
-  // Step 1 — the project's own log: `expo start` logs a `metro:instantiate` event with the port
-  // into `.expo/dev/logs/start.log`. Project-scoped, but the log outlives the server that wrote
-  // it and names no PID, so the port is only a candidate until it answers a probe *and* its
-  // `/status` names this project: another worktree's Metro can bind the port after the logged
-  // server is gone. This is what finds a dev server started by `expo start` directly, with no
-  // `@expo/agent-cli` wrapper to hold a lock.
-  const loggedPort = projectRoot != null ? readLastLoggedDevServerPort(projectRoot) : null;
-  let judgedLoggedUrl: string | null = null;
-  if (loggedPort != null && loggedPort !== 8081) {
-    const loggedUrl = `http://127.0.0.1:${loggedPort}`;
-    const loggedProbe = await withTimeout(loggedUrl);
-    if (loggedProbe.reachable) {
-      const judged = await judgeAsync(loggedUrl);
-      if (judged.kind === 'accepted') {
-        return {
-          ...loggedProbe,
-          devServerUrl: loggedUrl,
-          ...foundBy('log'),
-        };
-      }
-      judgedLoggedUrl = loggedUrl;
-      recordRejected(judged);
-    }
-  }
-
-  const defaultProbe = await withTimeout(DEFAULT_DEV_SERVER_URL);
-  if (defaultProbe.reachable) {
-    const judged = await judgeAsync(DEFAULT_DEV_SERVER_URL);
-    if (judged.kind === 'accepted') {
-      return {
-        ...defaultProbe,
-        devServerUrl: DEFAULT_DEV_SERVER_URL,
-        ...foundBy('default'),
-      };
-    }
-    recordRejected(judged);
-  }
-
-  const candidates = DEV_SERVER_SCAN_PORTS.slice(1)
-    .map((port) => `http://127.0.0.1:${port}`)
-    .filter((url) => url !== judgedLoggedUrl);
-  const accepted: (DevServerDiscovery | undefined)[] = [];
-  let published: DevServerDiscovery | undefined;
-  const probes = await Promise.all(
-    candidates.map(async (url, index) => {
-      const probe = await withTimeout(url);
-      const judged = probe.reachable ? await judgeAsync(url) : null;
-      if (judged?.kind === 'accepted' && !signal?.aborted) {
-        // Keep scan order rather than completion order. A fast empty server is a useful fallback,
-        // but a later server with targets (or an earlier equally useful port) still takes priority.
-        accepted[index] = { ...probe, devServerUrl: url, ...foundBy('scan') };
-        const best = selectScanCandidate(accepted);
-        if (best && best !== published) {
-          published = best;
-          onScanCandidate?.(best);
-        }
-      }
-      return { judged };
-    })
-  );
-  for (const { judged } of probes) {
-    if (judged != null) {
-      recordRejected(judged);
-    }
-  }
-  const hit = selectScanCandidate(accepted);
-  if (hit) {
-    return hit;
-  }
-
-  if (foreignServers.length > 0 || unprovedPorts.length > 0) {
-    const reasons: string[] = [];
-    if (foreignServers.length > 0) {
-      const named = foreignServers.map((s) => `${s.port} (${s.projectRoot})`).join(', ');
-      reasons.push(
-        `a dev server answered on port ${named}, but it serves another project, not ${projectRoot}`
-      );
-    }
-    if (unprovedPorts.length > 0) {
-      reasons.push(
-        `a dev server answered on port ${unprovedPorts.join(', ')}, but its /status did not answer within ${statusTimeoutMs}ms, so it is not shown to serve ${projectRoot}`
-      );
-    }
-    return {
-      reachable: false,
-      targets: [],
-      reason: withLockMiss(reasons.join('; ')),
-      ...(foreignServers.length > 0 ? { foreignServers } : {}),
-      devServerUrl: DEFAULT_DEV_SERVER_URL,
-      ...foundBy('default'),
-    };
-  }
-
-  // Nothing answered anywhere. The default URL is reported so the caller has a dev server to name
-  // in its error, and `default` is the step that produced it.
-  const reason = withLockMiss(defaultProbe.reason);
-  return { ...defaultProbe, reason, devServerUrl: DEFAULT_DEV_SERVER_URL, ...foundBy('default') };
 }
 
-/** Prefer listed targets, then scan-port order, for both progress and the final answer. */
-function selectScanCandidate(
-  accepted: (DevServerDiscovery | undefined)[]
-): DevServerDiscovery | undefined {
-  return (
-    accepted.find((candidate) => candidate != null && candidate.targets.length > 0) ??
-    accepted.find((candidate) => candidate != null)
-  );
+/** One probe with a budget. The budget cancels the request, so no socket keeps the process open. */
+async function probeWithinAsync(
+  url: string,
+  budgetMs: number,
+  signal?: AbortSignal
+): Promise<DevServerProbe> {
+  const budget = AbortSignal.timeout(budgetMs);
+  const probe = await probeDevServerAsync(url, {
+    signal: signal == null ? budget : AbortSignal.any([signal, budget]),
+  });
+  return probe.reachable || !budget.aborted
+    ? probe
+    : { ...probe, reason: `no answer within ${budgetMs}ms` };
 }
 
-type Judgement =
-  | { kind: 'accepted' }
-  | { kind: 'foreign'; server: ForeignDevServer }
-  /** `/status` never answered, so the server could be anyone's. Not accepted. */
-  | { kind: 'unproved'; port: number };
+function portOf(url: string): number {
+  return Number(new URL(url).port);
+}

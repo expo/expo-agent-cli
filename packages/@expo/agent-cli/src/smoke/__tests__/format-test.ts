@@ -51,7 +51,6 @@ function run(overrides: Partial<SmokeRun> = {}): SmokeRun {
       targets: [],
       devServerUrl: 'http://127.0.0.1:8210',
       source: 'lock',
-      discovered: true,
     },
     projectRootMatched: true,
     started: false,

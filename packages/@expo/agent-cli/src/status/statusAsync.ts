@@ -12,6 +12,7 @@ import path from 'path';
 import { readDevServerLockAsync } from '../devLock';
 import { childStartsSessionSync } from '../dev/detachEasProgress';
 import { readLastDevRequest, type LastDevRequest } from '../dev/lastRequest';
+import { acceptsConnectionAsync } from '../dev/portListener';
 import { judgeEndedRunAsync } from '../dev/untrackedDevServer';
 import { lookUpEasSimulatorBuildAsync } from '../plan/easBuildLookup';
 import { cloudStopCommand } from '../deviceBinding/cleanup';
@@ -44,7 +45,7 @@ import { packageJsonErrorSync } from '../project/expoApp';
 import { readProjectPackageJsonAsync } from '../project/nodeModules';
 import { probeProjectStateAsync } from '../project/probe';
 import type { NoAppRule, ProjectProbe, ProjectState, StartPlan } from '../project/types';
-import { type DevServerDiscovery, type DevServerProbe } from '../runtime/devServer';
+import type { DevServerDiscovery } from '../runtime/devServer';
 import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { probeTargetLivenessAsync } from '../runtime/targetLiveness';
 import { waitForBundlerReadyAsync } from '../runtime/waitReady';
@@ -52,6 +53,7 @@ import { getAllAgents, getPersistedAgentIdsAsync } from '../skills/agents';
 import { discoverSkillsAsync } from '../skills/discovery';
 import type { DiscoveredSkill } from '../skills/types';
 import { resolveEasCli } from '../utils/easCli';
+import { raceWithTimeoutAsync } from '../utils/raceWithTimeout';
 import { withSubprocessDeadlineAsync } from '../utils/subprocessDeadline';
 import { buildAssertStatus } from './assert';
 import {
@@ -70,7 +72,7 @@ import { readInstalledStatusAsync, withCloudSessions } from './installed';
 import {
   chooseNextAction,
   cloudBindings,
-  resolveNextTarget,
+  resolveNextTargetAsync,
   type NextActionFacts,
 } from './nextAction';
 import {
@@ -317,7 +319,7 @@ export async function collectStatusReportAsync(
   );
   const [project, devServer, device, skills, auth, binding, ownLock] = await Promise.all([
     projectRead,
-    attemptAsync(() => probeDevServerStatusAsync(projectRoot, options, request, bindingRead)),
+    attemptAsync(() => probeDevServerStatusAsync(projectRoot, options, bindingRead)),
     attemptAsync(() => readLocalDeviceStatusAsync(projectRoot, options)),
     attemptAsync(() => readSkillsStatusAsync(projectRoot)),
     authRead,
@@ -467,7 +469,7 @@ export async function collectStatusReportAsync(
     // (K7(c)).
     const devBuildScheme = devBuildSchemeSync(projectRoot);
     applyOpenUrls(report.devServer, state, devBuildScheme);
-    const { platform, recoveryPort } = resolveNextTarget({
+    const { platform, recoveryPort } = await resolveNextTargetAsync({
       platform: options.platform,
       devServerUrl: options.devServerUrl,
       ownLock,
@@ -475,6 +477,7 @@ export async function collectStatusReportAsync(
       bindings,
       devServer: report.devServer,
       state,
+      acceptsConnectionAsync,
     });
     // @ref llp/0015-backend-selection-and-config.rfc.md §The device backend — where `dev` would put
     // the app, read once: the plan reports it, and a device on EAS needs no local binding.
@@ -729,62 +732,21 @@ async function readProjectAsync(
 async function probeDevServerStatusAsync(
   projectRoot: string,
   options: StatusOptions,
-  request: LastDevRequest | null,
   bindingRead: Promise<BindingSummary[]>
 ): Promise<DevServerStatus> {
   const timeoutMs = options.devServerTimeoutMs ?? DEV_SERVER_PROBE_TIMEOUT_MS;
-  const own =
-    options.devServerUrl == null && request?.port != null
-      ? await readDevServerLockAsync(projectRoot, { timeoutMs })
-      : null;
-  const inferredUrl =
-    own?.url ?? (request?.port != null ? `http://127.0.0.1:${request.port}` : null);
-  const url = options.devServerUrl ?? inferredUrl;
-  const giveUp = new AbortController();
-  let bestCandidate: DevServerDiscovery | null = null;
-  let acceptingCandidates = true;
-  // No explicit URL: 8081 first, then the ports `expo start` walks to (see devServer.ts).
-  const completed = await raceWithTimeoutAsync(
-    discoverDevServerAsync(url ?? undefined, {
-      timeoutMs,
-      // Each read is bounded too; the whole ladder can still exceed the deadline below.
-      statusTimeoutMs: timeoutMs,
-      projectRoot,
-      signal: giveUp.signal,
-      onScanCandidate: (candidate) => {
-        if (acceptingCandidates) bestCandidate = candidate;
-      },
-    }),
-    timeoutMs * 2
-  );
-  acceptingCandidates = false;
-  const discovery = completed ?? bestCandidate;
-  if (discovery && options.devServerUrl == null && inferredUrl != null) {
-    discovery.source = own ? 'lock' : 'last-request';
-  }
-  if (completed == null) {
-    // Snapshot before aborting, including when we have a successful fallback. Do not await the
-    // unfinished discovery again: an uncooperative request must not extend this deadline.
-    giveUp.abort();
-  }
-  if (discovery == null) {
-    const timedOut: DevServerProbe = {
-      reachable: false,
-      targets: [],
-      reason: `the dev server did not answer within ${timeoutMs}ms`,
-    };
-    return buildDevServerStatus(url ?? 'http://127.0.0.1:8081', timedOut, {
-      source:
-        options.devServerUrl != null
-          ? 'flag'
-          : own
-            ? 'lock'
-            : inferredUrl
-              ? 'last-request'
-              : 'default',
-      ready: null,
-      projectRootMatched: null,
-    });
+  const discovery = await discoverDevServerAsync(options.devServerUrl ?? undefined, {
+    timeoutMs,
+    statusTimeoutMs: timeoutMs,
+    projectRoot,
+    // Each request is bounded too, and the whole ladder can still exceed this deadline.
+    signal: AbortSignal.timeout(timeoutMs * 2),
+  });
+  const { devServerUrl, source } = discovery;
+  // A server that did not answer has no bundler, no app and no manifest to ask.
+  if (!discovery.reachable) {
+    const unread = { source, ready: null, projectRootMatched: null };
+    return buildDevServerStatus(devServerUrl, discovery, unread);
   }
   // The listing is not the count (F56): a page an app left behind stays in `/json/list`, and every
   // runtime command a reader runs next would refuse it. One handshake per target, in parallel.
@@ -794,28 +756,22 @@ async function probeDevServerStatusAsync(
     // What the dev server printed about where a *device* reaches it (`src/dev/advertisedUrl.ts`).
     // One file read and one lock probe, and the answer the `url` above cannot give: a tunnelled run
     // listens on `127.0.0.1` and is reached at its tunnel host.
-    // Only a server that answered has a manifest worth asking (llp/0004 §Daemonization).
-    resolveDevServerReachAsync(
-      projectRoot,
-      discovery.reachable ? discovery.devServerUrl : undefined
-    ),
+    resolveDevServerReachAsync(projectRoot, devServerUrl),
   ]);
   const status = buildDevServerStatus(
-    discovery.devServerUrl,
+    devServerUrl,
     discovery,
     readiness,
     { live: liveness.live, stale: liveness.stale.length },
     reach
   );
   const live = discovery.targets.filter((target) => !liveness.stale.includes(target));
-  const owners = status.running
-    ? await readConnectedAppsAsync(
-        projectRoot,
-        live,
-        bindingRead,
-        options.deviceProbeTimeoutMs ?? DEVICE_PROBE_TIMEOUT_MS
-      )
-    : null;
+  const owners = await readConnectedAppsAsync(
+    projectRoot,
+    live,
+    bindingRead,
+    options.deviceProbeTimeoutMs ?? DEVICE_PROBE_TIMEOUT_MS
+  );
   return owners ? { ...status, owners } : status;
 }
 
@@ -864,9 +820,6 @@ async function readDevServerReadinessAsync(
   discovery: DevServerDiscovery,
   options: StatusOptions
 ): Promise<DevServerReadiness> {
-  if (!discovery.reachable) {
-    return { source: discovery.source, ready: null, projectRootMatched: null };
-  }
   const readiness = await waitForBundlerReadyAsync(discovery.devServerUrl, {
     timeoutMs: options.devServerReadyTimeoutMs ?? DEV_SERVER_READY_PROBE_TIMEOUT_MS,
     projectRoot,
@@ -946,24 +899,6 @@ async function attemptAsync<T>(work: () => Promise<T>): Promise<Attempt<T>> {
     return { value: await work() };
   } catch (error: unknown) {
     return { error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-/** Await a promise, resolving to null when it takes longer than `timeoutMs`. */
-async function raceWithTimeoutAsync<T>(work: Promise<T>, timeoutMs: number): Promise<T | null> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), timeoutMs);
-    // An unreferenced timer never keeps the process alive on its own.
-    timer.unref?.();
-  });
-
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
   }
 }
 

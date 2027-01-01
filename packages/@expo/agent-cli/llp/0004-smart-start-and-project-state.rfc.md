@@ -159,23 +159,26 @@ A usable dev server is one that runs and does not answer for another project. A 
 
 Every command that needs the dev server finds it by one ladder. Every step probes; none trusts. The result names its step as `source`.
 
-| #   | Step                                           | `source`  | Proves                                                       |
-| --- | ---------------------------------------------- | --------- | ------------------------------------------------------------ |
-| 0   | An explicit `--dev-server-url` or `--port`     | `flag`    | the caller named it; nothing else is tried                   |
-| 1   | The project's dev-server lock                  | `lock`    | an `@expo/agent-cli` wrapper is alive, and its URL answered  |
-| 2   | The port `.expo/dev/logs/start.log` last named | `log`     | this project started a server there once, and it answers now |
-| 3   | 8081                                           | `default` | Metro's default answered                                     |
-| 4   | 8082-8085, in parallel                         | `scan`    | a Metro answered; not that it is this project's              |
+| #   | Step                                           | `source`       | Proves                                                       |
+| --- | ---------------------------------------------- | -------------- | ------------------------------------------------------------ |
+| 0   | An explicit `--dev-server-url` or `--port`     | `flag`         | the caller named it; nothing else is tried                   |
+| 1   | The project's dev-server lock                  | `lock`         | an `@expo/agent-cli` wrapper is alive, and its URL answered  |
+| 2   | The port `.expo/dev/logs/start.log` last named | `log`          | this project started a server there once, and it answers now |
+| 3   | The port the last `dev` request named          | `last-request` | this project wanted a server there, and one answers now      |
+| 4   | 8081                                           | `default`      | Metro's default answered                                     |
+| 5   | 8082-8085, in parallel                         | `scan`         | a Metro answered; not that it is this project's              |
 
-- Steps 1 to 4 read the project root that `/status` names, by the rule in §A busy port. A server of another project is skipped; a lock whose port another project answers is a miss, and the ladder goes on.
+- Steps 1 to 5 read the project root that `/status` names, by the rule in §A busy port. A server of another project is skipped; a lock whose port another project answers is a miss, and the ladder goes on.
 - A `/status` that does not answer within 3 s proves nothing and is not accepted; a socket error gets one retry.
-- The lock proves a live server of this project, so the probe of its URL gets the same 3 s. The port steps probe with 800 ms by default.
+- The lock proves a live run of this project, so the ladder waits 3 s for its server before the next step. A port step waits 800 ms by default.
+- A busy bundler answers late. So the requests of steps 1 to 3 stay open while the later steps run, and the ladder waits for them before it answers that there is no server (unit `devServerLockDiscovery-test.ts`, `devServerDiscovery-test.ts`).
 - The scan prefers a server with listed debugger targets, then port order. A server with no targets is still a running server.
-- No step is skipped for speed: an `expo start` run by hand holds no lock, and a cleaned `.expo` names no port. `default` is also the source when nothing answered, because the error still needs a URL.
+- No step is skipped for speed: an `expo start` run by hand holds no lock, and a cleaned `.expo` names no port. When no step finds this project's server, the result still needs a URL for its error, and its `source` names the step: the URL of a live lock where nothing answered (e2e `status-devices-test.ts`), else the port of step 3, else 8081. A recorded port where another project answers is never that URL (e2e `dev-detach-test.ts`).
+- Only step 0 can end on another project's server, because the caller named it. `status` then says so, and prints no link that opens this app there (e2e `status-devices-test.ts`).
 - An explicit URL gets no timeout of its own, because a tunnel may be slow; the caller's signal stops it.
-- Every probe timer is cleared, so a finished command exits at once.
+- No probe keeps the process open, so a finished command exits at once.
 
-`status` is a report with a deadline: 1.5 s per request and 3 s for the ladder. At the deadline it keeps the best server accepted so far, cancels the rest, and accepts nothing later. When the last `dev` request recorded a port, `status` asks the lock or that port directly and reports `lock` or `last-request`. `dev:stop` reads the lock and never enters the ladder.
+`status` is a report with a deadline: 1.5 s per request and 3 s for the ladder. At the deadline the ladder cancels its open requests and answers with the best server accepted so far. `next` keeps the port of the last request, or of a typed URL, only when this project's own server is there or nothing accepts a connection there (unit `nextAction-test.ts`, e2e `dev-detach-test.ts`). `status` does not test the port with a bind, because a bind can take the port from a `dev` that starts at that time. `dev:stop` reads the lock and never enters the ladder.
 
 ## Dev-server lock
 

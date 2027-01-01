@@ -548,6 +548,8 @@ describe('@expo/agent-cli status', () => {
           `npx @expo/agent-cli dev --${process.platform === 'darwin' ? 'ios' : 'android'}`
         );
         expect(report.next?.why).toBeNull();
+        // That server has no code of this project for an app to open.
+        expect(report.devServer).toMatchObject({ projectRootMatched: false, openUrls: [] });
       } finally {
         await stub.close();
       }
@@ -661,22 +663,27 @@ describe('@expo/agent-cli status', () => {
     });
 
     // The lock names the port this worktree's dev server holds now; a saved request names the one
-    // it asked for last time.
-    it('follows a running own lock over the port of the saved request', async () => {
+    // it asked for last time. The lock is probed, never trusted: a silent port is not `running`.
+    it.each([
+      { saved: true, flags: '--android --local --go' },
+      { saved: false, flags: `--${process.platform === 'darwin' ? 'ios' : 'android'}` },
+    ])('names the port of a silent held lock (saved request: $saved)', async ({ saved, flags }) => {
       const projectRoot = await setupAsync('go-app');
       const ownUrl = await getUnusedDevServerUrlAsync();
       const ownPort = Number(new URL(ownUrl).port);
-      await fs.promises.mkdir(path.join(projectRoot, '.expo'), { recursive: true });
-      await fs.promises.writeFile(
-        path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
-        JSON.stringify({
-          version: 1,
-          platform: 'android',
-          port: ownPort + 1,
-          buildBackend: 'local',
-          runTarget: 'expo-go',
-        })
-      );
+      if (saved) {
+        await fs.promises.mkdir(path.join(projectRoot, '.expo'), { recursive: true });
+        await fs.promises.writeFile(
+          path.join(projectRoot, '.expo', 'agent-cli-last-dev.json'),
+          JSON.stringify({
+            version: 1,
+            platform: 'android',
+            port: ownPort + 1,
+            buildBackend: 'local',
+            runTarget: 'expo-go',
+          })
+        );
+      }
       const releaseLock = await holdDevLockAsync(projectRoot, {
         url: ownUrl,
         port: ownPort,
@@ -692,7 +699,7 @@ describe('@expo/agent-cli status', () => {
         const report: StatusReport = JSON.parse(result.stdout);
         expect(report.devServer).toMatchObject({ url: ownUrl, running: false, source: 'lock' });
         expect(report.next?.command).toBe(
-          `npx @expo/agent-cli dev --android --local --go --port ${ownPort} --detach --wait-ready`
+          `npx @expo/agent-cli dev ${flags} --port ${ownPort} --detach --wait-ready`
         );
       } finally {
         releaseLock();
@@ -733,30 +740,6 @@ describe('@expo/agent-cli status', () => {
           hostType: null,
           tunnelUrl: null,
         });
-      } finally {
-        releaseLock();
-      }
-    });
-
-    it('ignores a lock whose dev server is gone', async () => {
-      const projectRoot = await setupAsync('go-app');
-      const goneUrl = await getUnusedDevServerUrlAsync();
-      const releaseLock = await holdDevLockAsync(projectRoot, {
-        url: goneUrl,
-        port: Number(new URL(goneUrl).port),
-        pid: process.pid,
-        startedAt: new Date().toISOString(),
-        projectRoot,
-      });
-
-      try {
-        const result = await executeAgentCliAsync(projectRoot, ['status', '--json']);
-
-        expect(result.exitCode).toBe(0);
-        const report: StatusReport = JSON.parse(result.stdout);
-        // The lock is probed, never trusted, so a URL that does not answer is not the answer.
-        // What discovery falls through to depends on the machine, so only this is asserted.
-        expect(report.devServer?.url).not.toBe(goneUrl);
       } finally {
         releaseLock();
       }

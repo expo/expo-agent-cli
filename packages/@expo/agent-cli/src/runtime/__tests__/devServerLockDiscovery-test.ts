@@ -80,7 +80,6 @@ describe('discoverDevServerAsync — the project lock', () => {
       reachable: true,
       devServerUrl: 'http://127.0.0.1:8090',
       source: 'lock',
-      discovered: true,
     });
     // The lock answered and the URL it named answered, `/json/list` and `/status`: nothing else
     // was tried.
@@ -121,6 +120,52 @@ describe('discoverDevServerAsync — the project lock', () => {
     expect(result.devServerUrl).toBe('http://127.0.0.1:8083');
   });
 
+  it(`names the silent URL of the lock when nothing else answers, and asks it once`, async () => {
+    const projectRoot = makeTempProject();
+    await holdLockAsync(projectRoot, 8090);
+    mockFetchByPort({});
+
+    const result = await discoverDevServerAsync(undefined, { projectRoot, timeoutMs: 200 });
+
+    expect(result).toMatchObject({
+      reachable: false,
+      devServerUrl: 'http://127.0.0.1:8090',
+      source: 'lock',
+      reason:
+        "the project's dev-server lock named http://127.0.0.1:8090, which did not answer (ECONNREFUSED)",
+    });
+    const asked = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes(':8090'));
+    expect(asked).toHaveLength(1);
+  });
+
+  // A busy Metro. The lock proves that it is this project's, so it gets no less time than a port
+  // that the project only used before, and a `/status` that is silent rejects nothing.
+  it.each(['/json/list', '/status'])('takes the URL of the lock when %s is late', async (late) => {
+    const projectRoot = makeTempProject();
+    await holdLockAsync(projectRoot, 8090);
+    mockFetchByPort({ '8090': [target] });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname === late) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        init?.signal?.throwIfAborted();
+      }
+      return await answer(input, init);
+    });
+
+    const result = await discoverDevServerAsync(undefined, {
+      projectRoot,
+      timeoutMs: 100,
+      statusTimeoutMs: 100,
+    });
+
+    expect(result).toMatchObject({
+      reachable: true,
+      devServerUrl: 'http://127.0.0.1:8090',
+      source: 'lock',
+    });
+  });
+
   it(`does not consult the lock when an explicit URL was given`, async () => {
     const projectRoot = makeTempProject();
     await holdLockAsync(projectRoot, 8090);
@@ -131,7 +176,6 @@ describe('discoverDevServerAsync — the project lock', () => {
     expect(result).toMatchObject({
       devServerUrl: 'http://127.0.0.1:9999',
       source: 'flag',
-      discovered: false,
     });
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +192,6 @@ describe('discoverDevServerAsync — the project lock', () => {
     expect(result).toMatchObject({
       devServerUrl: 'http://127.0.0.1:8081',
       source: 'default',
-      discovered: false,
     });
   });
 
@@ -177,6 +220,6 @@ describe('discoverDevServerAsync — the project lock', () => {
 
     // The file says 8090 and 8090 answers, and discovery still went to 8081: a file is not a
     // lock, so nothing was read out of it.
-    expect(result).toMatchObject({ devServerUrl: 'http://127.0.0.1:8081', discovered: false });
+    expect(result).toMatchObject({ devServerUrl: 'http://127.0.0.1:8081' });
   });
 });

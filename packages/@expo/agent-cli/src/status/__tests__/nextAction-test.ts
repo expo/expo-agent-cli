@@ -6,7 +6,7 @@ import { PROGRAM_PREFIX } from '../../programName';
 import type { StartPlan } from '../../project/types';
 import {
   chooseNextAction,
-  resolveNextTarget,
+  resolveNextTargetAsync,
   type NextActionFacts,
   type NextActionHost,
   type NextTargetFacts,
@@ -99,7 +99,10 @@ const staleBesideOwnServer = (platform: 'ios' | 'android'): Partial<Facts> => ({
   bindings: [binding({ platform })],
 });
 
-type Facts = Omit<NextTargetFacts & NextActionFacts, 'host' | 'bindings' | 'recoveryPort'> & {
+type Facts = Omit<
+  NextTargetFacts & NextActionFacts,
+  'host' | 'bindings' | 'recoveryPort' | 'acceptsConnectionAsync'
+> & {
   bindings: BindingSummary[] | null;
 };
 
@@ -132,6 +135,8 @@ interface Row {
   facts?: Partial<Facts>;
   host?: Partial<NextActionHost>;
   plan?: (plan: StartPlan) => StartPlan;
+  /** A port that a process with no lock of this project holds. */
+  busyPort?: number;
   command: string;
   /** Null when the plan's own reason stands. */
   why: unknown;
@@ -187,19 +192,9 @@ describe(chooseNextAction, () => {
       why: unbound('android'),
     },
     {
-      name: 'names no saved port that now serves another project',
-      facts: {
-        platform: undefined,
-        request: androidRequest,
-        devServerUrl: null,
-        devServer: server({
-          url: 'http://127.0.0.1:19082',
-          appsConnected: 0,
-          appsListed: 0,
-          ready: false,
-          projectRootMatched: false,
-        }),
-      },
+      name: 'names no saved port that something else holds',
+      facts: { platform: undefined, request: androidRequest, devServerUrl: null },
+      busyPort: 19082,
       command: `${dev} --android --local --dev-client --device emulator-5556 --detach --wait-ready`,
       why: unbound('android'),
       stepsPort: null,
@@ -385,6 +380,12 @@ describe(chooseNextAction, () => {
         /^This project's dev run \(pid 4242\) is building before it serves on port 8090\./
       ),
     },
+    {
+      name: "keeps the port of this project's own server that holds no lock",
+      facts: { devServer: server({ appsConnected: 0, appsListed: 0 }) },
+      command: `${dev} --ios --port 8081 --detach --wait-ready`,
+      why: unbound('ios'),
+    },
     // @ref llp/0004-smart-start-and-project-state.rfc.md §Dependencies not installed
     {
       name: 'puts the install before a restart, and keeps its reason',
@@ -479,6 +480,18 @@ describe(chooseNextAction, () => {
       facts: { devServer: server({ projectRootMatched: false }) },
       command: `${dev} --ios --detach --wait-ready`,
       why: unbound('ios'),
+    },
+    {
+      name: "names no port for this project's run when another project's server answers there",
+      facts: {
+        platform: 'web',
+        devServerUrl: null,
+        ownLock: own,
+        devServer: { ...stopped, foreignServers: [{ port: 8081, projectRoot: '/other' }] },
+      },
+      busyPort: 8081,
+      command: `${dev} --web`,
+      why: null,
     },
     {
       name: "keeps a saved port that differs from the port of another project's server",
@@ -594,26 +607,33 @@ describe(chooseNextAction, () => {
       command: `rm -f '/bindings/local-ios.json' && ${dev} --ios --port 8081 --detach --wait-ready`,
       why: 'The binding file /bindings/local-ios.json does not parse; a newer CLI may have written it.',
     },
-  ])('$name', ({ facts, host: hostOverrides, plan: editPlan, command, why, stepsPort }) => {
-    const input = { ...defaults, ...facts };
-    const { platform, recoveryPort } = resolveNextTarget({
-      ...input,
-      bindings: input.bindings ?? [],
-    });
-    const plan = decideStartPlan(input.state, { platform, lastBuild: input.record });
+  ])(
+    '$name',
+    async ({ facts, host: hostOverrides, plan: editPlan, busyPort, command, why, stepsPort }) => {
+      const input = { ...defaults, ...facts };
+      const { platform, recoveryPort } = await resolveNextTargetAsync({
+        ...input,
+        // A running server holds its port, whoever it belongs to.
+        acceptsConnectionAsync: async (port) =>
+          port === busyPort ||
+          (input.devServer?.running === true && input.devServer.url.endsWith(`:${port}`)),
+        bindings: input.bindings ?? [],
+      });
+      const plan = decideStartPlan(input.state, { platform, lastBuild: input.record });
 
-    const next = chooseNextAction({
-      ...input,
-      platform,
-      recoveryPort,
-      plan: editPlan ? editPlan(plan) : plan,
-      host: { ...host, ...hostOverrides },
-    });
+      const next = chooseNextAction({
+        ...input,
+        platform,
+        recoveryPort,
+        plan: editPlan ? editPlan(plan) : plan,
+        host: { ...host, ...hostOverrides },
+      });
 
-    expect({ command: next.command, why: next.why }).toEqual({ command, why });
-    if (stepsPort !== undefined) {
-      const argv = next.steps[0]!.argv;
-      expect(argv.includes('--port') ? argv[argv.indexOf('--port') + 1] : null).toBe(stepsPort);
+      expect({ command: next.command, why: next.why }).toEqual({ command, why });
+      if (stepsPort !== undefined) {
+        const argv = next.steps[0]!.argv;
+        expect(argv.includes('--port') ? argv[argv.indexOf('--port') + 1] : null).toBe(stepsPort);
+      }
     }
-  });
+  );
 });

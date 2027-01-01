@@ -385,6 +385,8 @@ export interface DevServerStatus {
    * @ref llp/0004-smart-start-and-project-state.rfc.md §Discovery ladder
    */
   foreignServers?: ForeignDevServer[];
+  /** Ports where a server answered and did not say in time which project it serves. */
+  unprovedPorts?: number[];
 }
 
 /** One device this machine has, as the status report lists it. */

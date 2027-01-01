@@ -77,10 +77,11 @@ export interface NextTargetFacts {
   bindings: BindingSummary[];
   devServer: DevServerStatus | null;
   state: ProjectState;
+  acceptsConnectionAsync(port: number): Promise<boolean>;
 }
 
 /** The platform `next` is for, and the local port a re-run of `dev` keeps. */
-export function resolveNextTarget({
+export async function resolveNextTargetAsync({
   platform: named,
   devServerUrl,
   ownLock,
@@ -88,7 +89,8 @@ export function resolveNextTarget({
   bindings,
   devServer,
   state,
-}: NextTargetFacts): { platform: PlanPlatform; recoveryPort: number | null } {
+  acceptsConnectionAsync,
+}: NextTargetFacts): Promise<{ platform: PlanPlatform; recoveryPort: number | null }> {
   const ownServer = servingLock(ownLock);
   const boundPlatforms = [...new Set(bindings.map((entry) => entry.platform))];
   const platform =
@@ -98,12 +100,17 @@ export function resolveNextTarget({
     (boundPlatforms.length === 1 ? boundPlatforms[0]! : resolveDefaultPlatform(state));
   const requestedPort =
     devServerUrl != null ? localPortOf(devServerUrl) : (ownServer?.port ?? request?.port ?? null);
-  // A selected address is a preference, not permission to take another project's port.
-  const recoveryPort =
-    devServer?.projectRootMatched === false && requestedPort === localPortOf(devServer.url)
-      ? null
-      : requestedPort;
-  return { platform, recoveryPort };
+  if (requestedPort == null) return { platform, recoveryPort: null };
+  // `dev` refuses a `--port` that something else holds. The lock names its port before Metro binds
+  // it, so another project's server can answer there.
+  const isOwnPort =
+    (ownLock?.port === requestedPort &&
+      !devServer?.foreignServers?.some(({ port }) => port === requestedPort)) ||
+    (devServer?.running &&
+      devServer.projectRootMatched !== false &&
+      localPortOf(devServer.url) === requestedPort);
+  const keepsPort = isOwnPort || !(await acceptsConnectionAsync(requestedPort));
+  return { platform, recoveryPort: keepsPort ? requestedPort : null };
 }
 
 /** What the next line reads from the machine, kept out of the choice so the choice stays pure. */

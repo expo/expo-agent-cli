@@ -854,6 +854,20 @@ describe(formatStatusReport, () => {
     });
   });
 
+  it('names the server that keeps the dev server line at "not running"', () => {
+    const devServer = {
+      ...mockReport().devServer!,
+      running: false,
+      url: 'http://127.0.0.1:8090',
+      foreignServers: [{ port: 8081, projectRoot: '/other' }],
+      unprovedPorts: [8090],
+    };
+
+    expect(line(mockReport({ devServer }), 'dev server')).toBe(
+      "dev server  not running (http://127.0.0.1:8090; another project's dev server answered on port 8081 (/other); a server on port 8090 did not say which project it serves)"
+    );
+  });
+
   // @ref llp/0005-runtime-loop-tools.rfc.md §Where a device reaches the dev server
   describe('the dev server line, tunnelled', () => {
     it(`names the tunnel, which the listen address does not contain`, () => {
