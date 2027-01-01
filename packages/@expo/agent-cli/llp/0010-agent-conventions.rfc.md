@@ -75,19 +75,19 @@ A bare `install` in an Expo app with a declared package that does not resolve ru
 
 With npm, `expo install` writes the new ranges to `package.json` and then runs npm. When npm fails, no package is installed, and the declared range stops each later command. An agent then follows `Try:` to a bare `install`, which asks npm for the same range again.
 
-So `install` undoes each change to `package.json` that npm did not install. The npm lockfile is the record: npm writes there the ranges of the project that it installed. With `package-lock=false` it writes none, and then `node_modules` decides. npm writes `node_modules/.package-lock.json` at the end of each install that it completes, so a run that did not write that file installed nothing. The exit code cannot show this, because a signal also gives `0`.
+So `install` undoes each change to `package.json` that npm did not install. npm writes `node_modules/.package-lock.json` at the end of each install that it completes. When that file did not change, npm installed nothing, and the old `package.json` is right. When it did change, the lockfile is right: it has a copy of the `package.json` that npm installed. The exit code cannot show this, because a signal also gives `0`.
 
 | The run                                                        | `package.json` after it                                                |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | npm fails                                                      | as before the command                                                  |
 | npm installs `expo`, then fails in its next run                | keeps the new `expo`, and no other change                              |
 | npm installs, then a later step fails, such as a `postinstall` | keeps the new entries: the packages are there                          |
-| a signal stops it (exit `0`, §Forwarded codes)                 | as before the command, and `installed: false` when that undid a change |
+| a signal stops the first npm run (exit `0`, §Forwarded codes)  | as before the command, and `installed: false` when that undid a change |
 | another `install` changes the file at the same time            | keeps the new packages of that `install`                               |
 | `--check` with no prompt                                       | no change                                                              |
 | bun, pnpm or yarn does the install                             | what that manager left. It writes last                                 |
 
-A comparison of the whole lockfile cannot replace this rule, because the second row changes the lockfile and still leaves a broken entry. The right place for the fix is `@expo/package-manager`, which can give the versions to npm in place of the edit. A project runs the version of its own SDK, so this rule stays until the oldest supported SDK has that change.
+The right place for the fix is `@expo/package-manager`, which can give the versions to npm in place of the edit. A project runs the version of its own SDK, so this rule stays until the oldest supported SDK has that change.
 
 ### The fourth: `typecheck`
 

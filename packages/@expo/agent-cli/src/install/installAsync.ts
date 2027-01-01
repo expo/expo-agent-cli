@@ -15,7 +15,7 @@ import { isInteractive } from '../utils/interactive';
 import { diagnoseCheckedPackagesAsync, type InstallCheckReport } from './checkReport';
 import { runBareInstallAsync } from './bareInstall';
 import { reportInstallImpactAsync } from './impactReport';
-import { readNpmStateSync, restoreNpmManifestSync } from './npmManifest';
+import { readNpmStateSync, undoUninstalledEntriesSync } from './npmManifest';
 import type { InstallPlan } from './resolveOptions';
 import type { InstallReport } from './types';
 
@@ -43,7 +43,9 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
   if (missing.length && plan.expoArgs.length > 0) {
     throw dependenciesNotInstalledError(missing, 'nothing was installed or checked');
   }
-  const before = missing.length ? null : readNpmStateSync(projectRoot, plan.expoArgs);
+  // Only a person can answer the prompt of `--check`, and then it installs.
+  const installs = !plan.check || (!plan.json && isInteractive());
+  const before = installs && !missing.length ? readNpmStateSync(projectRoot, plan.expoArgs) : null;
   const { exitCode, method, checkPayload, checkOutput } = missing.length
     ? {
         ...(await runBareInstallAsync(projectRoot, plan.json)),
@@ -52,15 +54,8 @@ export async function installAsync(projectRoot: string, plan: InstallPlan): Prom
       }
     : await runInstallAsync(projectRoot, plan);
   // @ref llp/0010-agent-conventions.rfc.md §A failed install leaves package.json as it was
-  // Only a person can answer the prompt of `--check`, which does the same as `--fix`.
-  const fixes = plan.expoArgs.includes('--fix') || (plan.check && !plan.json && isInteractive());
   const undone = before
-    ? restoreNpmManifestSync(projectRoot, before, {
-        // A check with `expo@<version>` installs that version, and only compares the other packages.
-        packages: plan.packages.filter((spec) => !plan.check || spec.startsWith('expo@')),
-        fixes,
-        exitCode,
-      })
+    ? undoUninstalledEntriesSync(projectRoot, before, { packages: plan.packages, exitCode })
     : [];
   if (undone.length) {
     Log.error(

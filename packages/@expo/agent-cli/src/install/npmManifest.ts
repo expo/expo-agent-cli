@@ -1,47 +1,47 @@
 // @ref llp/0010-agent-conventions.rfc.md §A failed install leaves package.json as it was
-// `expo install` adds packages with `@expo/package-manager`. For npm only, that library writes the
-// new ranges to package.json and then runs `npm install`, so a failed run leaves ranges that npm
-// did not install, and each later command stops on them.
+// `@expo/package-manager` writes the new ranges to package.json and then runs `npm install`. It does
+// so only for npm, and it does not undo the ranges when npm fails. Delete this file when the
+// package manager of the oldest supported SDK does.
 
 import { createForProject, NPM_LOCK_FILE, resolveWorkspaceRoot } from '@expo/package-manager';
 import fs from 'fs';
 import path from 'path';
-import semver from 'semver';
 import { isDeepStrictEqual } from 'util';
 
 import {
   parsePackageName,
   readJsonFileSync,
-  resolvePackageRootSync,
   type ProjectPackageJson,
 } from '../project/nodeModules';
 
-type Section = 'dependencies' | 'devDependencies';
-
 /** An entry of package.json that npm did not install. */
 export interface UninstalledEntry {
-  section: Section;
+  section: 'dependencies' | 'devDependencies';
   name: string;
   range: string;
 }
 
-/** What a project declares, and what npm installed for it. */
+/** A project before npm runs in it. */
 export interface NpmState {
   text: string;
   manifest: ProjectPackageJson | null;
-  /** The ranges of this project in the lockfile. npm copies them from package.json. */
-  installed: ProjectPackageJson | null;
-  /** When npm wrote the lockfile. */
-  lockedAt: number | null;
-  /** When npm completed an install. npm then writes this file, also when it writes no lockfile. */
-  completedAt: number | null;
+  completedAt: number | undefined;
 }
 
-/**
- * Whether npm does the install.
- *
- * @param expoArgs the arguments of `expo install`, where a flag can select another manager.
- */
+/** The project before `expo install`, or null when npm does not do the install. */
+export function readNpmStateSync(projectRoot: string, expoArgs: string[]): NpmState | null {
+  if (!usesNpm(projectRoot, expoArgs)) {
+    return null;
+  }
+  const file = path.join(projectRoot, 'package.json');
+  return {
+    text: fs.readFileSync(file, 'utf8'),
+    manifest: readJsonFileSync(file),
+    completedAt: readCompletedAt(projectRoot),
+  };
+}
+
+/** @param expoArgs the arguments of `expo install`, where a flag can select another manager. */
 function usesNpm(projectRoot: string, expoArgs: string[]): boolean {
   const manager = createForProject(projectRoot, {
     npm: expoArgs.includes('--npm'),
@@ -52,61 +52,48 @@ function usesNpm(projectRoot: string, expoArgs: string[]): boolean {
   return manager.name === 'npm';
 }
 
-/** The project before `expo install`, or null when npm does not do the install. */
-export function readNpmStateSync(projectRoot: string, expoArgs: string[]): NpmState | null {
-  return usesNpm(projectRoot, expoArgs) ? readStateSync(projectRoot) : null;
-}
-
 /**
  * Put back each entry of package.json that a run changed and npm did not install.
  *
  * One `expo install` can run npm more than one time: for `expo`, then for the other packages. So the
- * entries that npm installed stay, also when a later step fails.
+ * entries that npm installed stay, also when a later run fails.
  *
- * Another install can change package.json at the same time, so only the entries that this run can
- * change go back.
- *
- * @param before the project before the run.
- * @param packages the specs that the run installs.
- * @param fixes the run can also change each package that the project declared before it.
+ * @param packages the specs that the command names. Another install can add its own packages to
+ * package.json at the same time, and these stay.
  * @returns the entries that were in package.json and are not there now.
  */
-export function restoreNpmManifestSync(
+export function undoUninstalledEntriesSync(
   projectRoot: string,
   before: NpmState,
-  { packages, fixes, exitCode }: { packages: string[]; fixes: boolean; exitCode: number }
+  { packages, exitCode }: { packages: string[]; exitCode: number }
 ): UninstalledEntry[] {
-  const after = readStateSync(projectRoot);
-  const { manifest } = after;
-  const previous = before.manifest;
-  if (!manifest || !previous) {
+  const completed = readCompletedAt(projectRoot) !== before.completedAt;
+  // The exit code alone is not sufficient: the Expo CLI exits 0 when a signal stops it.
+  if (completed && exitCode === 0) {
     return [];
   }
-  const names = packages.map(parsePackageName);
-  const lockfileChanged = (section: Section, name: string) =>
-    before.installed?.[section]?.[name] !== after.installed?.[section]?.[name];
-  // The lockfile cannot show each install that npm completed: npm can write no lockfile, and after a
-  // good run it can have the package in another section. A signal also gives exit 0.
-  const nodeModulesDecide =
-    after.completedAt !== before.completedAt &&
-    (exitCode === 0 || after.lockedAt === before.lockedAt);
-  const undone = listUninstalledEntries(manifest, after.installed).filter(
-    ({ section, name, range }) =>
-      (previous[section]?.[name] !== range || lockfileChanged(section, name)) &&
-      // The entry of a file or a URL has no name in the command.
-      (names.includes(name) ||
-        packages.includes(range) ||
-        (fixes && previous[section]?.[name] != null)) &&
-      !(nodeModulesDecide && isInstalled(projectRoot, name, range))
-  );
-  if (!undone.length) {
+  const file = path.join(projectRoot, 'package.json');
+  const manifest = readJsonFileSync<ProjectPackageJson>(file);
+  const previous = before.manifest;
+  const installed = completed ? readLockedManifest(projectRoot) : previous;
+  if (!manifest || !previous || !installed) {
     return [];
   }
 
+  const names = packages.map(parsePackageName);
+  const undone = (['dependencies', 'devDependencies'] as const).flatMap((section) =>
+    Object.entries(manifest[section] ?? {})
+      .filter(
+        ([name, range]) =>
+          range !== installed[section]?.[name] &&
+          // The entry of a file or a URL has no name in the command.
+          (names.includes(name) || packages.includes(range) || previous[section]?.[name] != null)
+      )
+      .map(([name, range]) => ({ section, name, range }))
+  );
   for (const { section, name } of undone) {
     const ranges = manifest[section]!;
-    // `expo install expo@<version> --fix` can install one version and then fail on a newer one.
-    const range = (lockfileChanged(section, name) ? after.installed : previous)?.[section]?.[name];
+    const range = installed[section]?.[name];
     if (range != null) {
       ranges[name] = range;
     } else {
@@ -116,59 +103,26 @@ export function restoreNpmManifestSync(
       delete manifest[section];
     }
   }
-  fs.writeFileSync(
-    manifestPath(projectRoot),
+  if (undone.length) {
     // The old text keeps the format of the project.
-    isDeepStrictEqual(manifest, previous) ? before.text : `${JSON.stringify(manifest, null, 2)}\n`
-  );
+    const isSame = isDeepStrictEqual(manifest, previous);
+    fs.writeFileSync(file, isSame ? before.text : `${JSON.stringify(manifest, null, 2)}\n`);
+  }
   return undone;
 }
 
-function listUninstalledEntries(
-  manifest: ProjectPackageJson,
-  installed: ProjectPackageJson | null
-): UninstalledEntry[] {
-  return (['dependencies', 'devDependencies'] as const).flatMap((section) =>
-    Object.entries(manifest[section] ?? {})
-      .filter(([name, range]) => installed?.[section]?.[name] !== range)
-      .map(([name, range]) => ({ section, name, range }))
-  );
-}
-
-/** Whether node_modules has the package, in a version that the range accepts if it is a semver range. */
-function isInstalled(projectRoot: string, name: string, range: string): boolean {
-  const version = readInstalledVersion(projectRoot, name);
-  return (
-    version != null &&
-    (!semver.validRange(range) || semver.satisfies(version, range, { includePrerelease: true }))
-  );
-}
-
-/** The version of a package in the node_modules that this project uses. */
-function readInstalledVersion(projectRoot: string, name: string): string | null {
-  const root = resolvePackageRootSync(projectRoot, name);
-  const manifest = root && readJsonFileSync<{ version?: string }>(path.join(root, 'package.json'));
-  return (manifest && manifest.version) || null;
-}
-
-function readStateSync(projectRoot: string): NpmState {
+/** When npm completed an install. npm writes this file then, also when it writes no lockfile. */
+function readCompletedAt(projectRoot: string): number | undefined {
   const root = resolveWorkspaceRoot(projectRoot) ?? projectRoot;
-  const lockfile = path.join(root, NPM_LOCK_FILE);
-  const lock = readJsonFileSync<{ packages?: Record<string, ProjectPackageJson> }>(lockfile);
-  return {
-    installed: lock?.packages?.[path.relative(root, projectRoot).split(path.sep).join('/')] ?? null,
-    lockedAt: modifiedAt(lockfile),
-    completedAt: modifiedAt(path.join(root, 'node_modules', '.package-lock.json')),
-    text: fs.readFileSync(manifestPath(projectRoot), 'utf8'),
-    // Read last: another install can write package.json, and a restore must not undo that.
-    manifest: readJsonFileSync<ProjectPackageJson>(manifestPath(projectRoot)),
-  };
+  const file = path.join(root, 'node_modules', '.package-lock.json');
+  return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
 }
 
-function modifiedAt(file: string): number | null {
-  return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null;
-}
-
-function manifestPath(projectRoot: string): string {
-  return path.join(projectRoot, 'package.json');
+/** The package.json of the last install that npm completed. npm keeps a copy in the lockfile. */
+function readLockedManifest(projectRoot: string): ProjectPackageJson | undefined {
+  const root = resolveWorkspaceRoot(projectRoot) ?? projectRoot;
+  const lock = readJsonFileSync<{ packages?: Record<string, ProjectPackageJson> }>(
+    path.join(root, NPM_LOCK_FILE)
+  );
+  return lock?.packages?.[path.relative(root, projectRoot).split(path.sep).join('/')];
 }
