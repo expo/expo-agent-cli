@@ -1,7 +1,7 @@
 import { vol } from 'memfs';
 
 import * as Log from '../../log';
-import { resolveAgentsAsync, getPersistedAgentIdsAsync } from '../../skills/agents';
+import { getConfiguredAgentsAsync, resolveAgentsAsync } from '../../skills/agents';
 import { discoverSkillsAsync } from '../../skills/discovery';
 import { syncSkillsAsync } from '../../skills/skillsAsync';
 import type { DiscoveredSkill } from '../../skills/types';
@@ -17,8 +17,7 @@ vi.mock('../../skills/discovery', () => ({ discoverSkillsAsync: vi.fn(async () =
 vi.mock('../../skills/agents', async () => ({
   ...(await vi.importActual('../../skills/agents')),
   resolveAgentsAsync: vi.fn(),
-  getPersistedAgentIdsAsync: vi.fn(async () => null),
-  detectInstalledAgentsAsync: vi.fn(async () => []),
+  getConfiguredAgentsAsync: vi.fn(async () => []),
 }));
 
 const projectRoot = '/project';
@@ -110,7 +109,7 @@ describe(runSetupAsync, () => {
   });
 
   it('should skip the skill sync with agentSkills disabled, and still write the block', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValue(['claude-code']);
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValue([claudeCode]);
 
     const report = await runSetupAsync(projectRoot, options({ agentSkills: false }));
 

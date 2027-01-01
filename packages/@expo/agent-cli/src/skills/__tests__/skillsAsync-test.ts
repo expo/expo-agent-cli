@@ -7,6 +7,7 @@ import { getAgentTelemetryContext } from '../../utils/agent';
 import {
   detectInstalledAgentsAsync,
   getAllAgents,
+  getConfiguredAgentsAsync,
   getPersistedAgentIdsAsync,
   persistAgentSelectionAsync,
   resolveAgentsAsync,
@@ -29,9 +30,11 @@ vi.mock('../../utils/agent', () => ({
   getAgentTelemetryContext: vi.fn(() => null),
 }));
 vi.mock('../discovery', () => ({ discoverSkillsAsync: vi.fn() }));
-vi.mock('../agents', () => ({
+vi.mock('../agents', async () => ({
+  ...(await vi.importActual('../agents')),
   getAllAgents: vi.fn(),
   detectInstalledAgentsAsync: vi.fn(),
+  getConfiguredAgentsAsync: vi.fn(),
   getPersistedAgentIdsAsync: vi.fn(),
   resolveAgentsAsync: vi.fn(),
   persistAgentSelectionAsync: vi.fn(),
@@ -66,9 +69,9 @@ const testSkill: DiscoveredSkill = {
 };
 
 beforeEach(() => {
-  // The sync refreshes the gitignore block for every known agent directory.
   vi.mocked(getAllAgents).mockReturnValue([claudeAgent, cursorAgent, codexCliAgent]);
   vi.mocked(detectInstalledAgentsAsync).mockResolvedValue([]);
+  vi.mocked(getConfiguredAgentsAsync).mockResolvedValue([]);
 });
 
 describe('syncSkillsAsync', () => {
@@ -284,8 +287,7 @@ describe('listSkillsAsync', () => {
 
   it('should list discovered skills without prompting', async () => {
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
-    vi.mocked(detectInstalledAgentsAsync).mockResolvedValueOnce([claudeAgent]);
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([claudeAgent]);
 
     await listSkillsAsync('/root');
 
@@ -301,8 +303,7 @@ describe('listSkillsAsync with json output', () => {
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([
       { ...testSkill, title: 'My skill', description: 'Does things' },
     ]);
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(['claude-code']);
-    vi.mocked(getAllAgents).mockReturnValueOnce([claudeAgent]);
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([claudeAgent]);
 
     await listSkillsAsync('/root', { json: true });
 
@@ -324,8 +325,6 @@ describe('listSkillsAsync with json output', () => {
 
   it('should print an empty json array when nothing is discovered', async () => {
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([]);
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
-    vi.mocked(detectInstalledAgentsAsync).mockResolvedValueOnce([]);
 
     await listSkillsAsync('/root', { json: true });
 
@@ -546,8 +545,6 @@ describe('cleanSkillsAsync', () => {
 
 describe('autoSyncSkillsAsync', () => {
   it('should do nothing when no agents are cached or detected', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
-
     await autoSyncSkillsAsync('/root');
 
     expect(discoverSkillsAsync).not.toHaveBeenCalled();
@@ -560,7 +557,6 @@ describe('autoSyncSkillsAsync', () => {
       [path.join(testSkill.path, 'SKILL.md')]: '# Guidance',
     });
     try {
-      vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
       vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
 
       await autoSyncSkillsAsync('/root');
@@ -574,36 +570,8 @@ describe('autoSyncSkillsAsync', () => {
     }
   });
 
-  it('should link installed package skills for detected agents without saving a selection', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
-    vi.mocked(detectInstalledAgentsAsync).mockResolvedValueOnce([cursorAgent]);
-    vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
-    vi.mocked(syncSkillLinksAsync).mockResolvedValueOnce({
-      created: ['x'],
-      pruned: [],
-      skipped: [],
-    });
-
-    await autoSyncSkillsAsync('/root', { packages: ['@acme/tool'] });
-
-    expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.agents/skills'], {
-      prune: false,
-    });
-    expect(persistAgentSelectionAsync).not.toHaveBeenCalled();
-  });
-
-  it('should honor an explicitly empty selection without detecting agents', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce([]);
-
-    await autoSyncSkillsAsync('/root');
-
-    expect(detectInstalledAgentsAsync).not.toHaveBeenCalled();
-    expect(discoverSkillsAsync).not.toHaveBeenCalled();
-  });
-
-  it('should handle detected agents when installed packages ship no skills', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
-    vi.mocked(detectInstalledAgentsAsync).mockResolvedValueOnce([cursorAgent]);
+  it('should prune nothing when the installed packages ship no skills', async () => {
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([cursorAgent]);
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([]);
     vi.mocked(syncSkillLinksAsync).mockResolvedValueOnce({ created: [], pruned: [], skipped: [] });
 
@@ -615,8 +583,7 @@ describe('autoSyncSkillsAsync', () => {
   });
 
   it('should warn instead of failing when agent detection fails', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(null);
-    vi.mocked(detectInstalledAgentsAsync).mockRejectedValueOnce(new Error('detection failed'));
+    vi.mocked(getConfiguredAgentsAsync).mockRejectedValueOnce(new Error('detection failed'));
 
     await expect(autoSyncSkillsAsync('/root')).resolves.toBeUndefined();
 
@@ -624,9 +591,8 @@ describe('autoSyncSkillsAsync', () => {
     expect(discoverSkillsAsync).not.toHaveBeenCalled();
   });
 
-  it('should sync without prompting for the cached agents', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(['claude-code']);
-    vi.mocked(getAllAgents).mockReturnValueOnce([claudeAgent, cursorAgent, codexCliAgent]);
+  it('should sync for the configured agents without prompting', async () => {
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([claudeAgent]);
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
     vi.mocked(syncSkillLinksAsync).mockResolvedValueOnce({
       created: ['x'],
@@ -637,11 +603,10 @@ describe('autoSyncSkillsAsync', () => {
     await autoSyncSkillsAsync('/root');
 
     expect(resolveAgentsAsync).not.toHaveBeenCalled();
-    expect(detectInstalledAgentsAsync).not.toHaveBeenCalled();
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {});
   });
 
-  it('should only link skills from the given packages and skip pruning', async () => {
+  it('should only link skills from the given packages, prune nothing, and save no selection', async () => {
     const otherSkill: DiscoveredSkill = {
       name: 'other-skill',
       path: '/root/node_modules/other/skills/other-skill',
@@ -649,8 +614,7 @@ describe('autoSyncSkillsAsync', () => {
       packageName: 'other',
       linkName: 'other-skill',
     };
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(['claude-code']);
-    vi.mocked(getAllAgents).mockReturnValueOnce([claudeAgent]);
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([claudeAgent]);
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill, otherSkill]);
     vi.mocked(syncSkillLinksAsync).mockResolvedValueOnce({ created: [], pruned: [], skipped: [] });
 
@@ -659,11 +623,11 @@ describe('autoSyncSkillsAsync', () => {
     expect(syncSkillLinksAsync).toHaveBeenCalledWith('/root', [testSkill], ['.claude/skills'], {
       prune: false,
     });
+    expect(persistAgentSelectionAsync).not.toHaveBeenCalled();
   });
 
   it('should parse versioned package specs when scoping the sync', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(['claude-code']);
-    vi.mocked(getAllAgents).mockReturnValueOnce([claudeAgent]);
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([claudeAgent]);
     vi.mocked(discoverSkillsAsync).mockResolvedValueOnce([testSkill]);
     vi.mocked(syncSkillLinksAsync).mockResolvedValueOnce({ created: [], pruned: [], skipped: [] });
 
@@ -675,8 +639,7 @@ describe('autoSyncSkillsAsync', () => {
   });
 
   it('should warn instead of throwing when the sync fails', async () => {
-    vi.mocked(getPersistedAgentIdsAsync).mockResolvedValueOnce(['claude-code']);
-    vi.mocked(getAllAgents).mockReturnValueOnce([claudeAgent]);
+    vi.mocked(getConfiguredAgentsAsync).mockResolvedValueOnce([claudeAgent]);
     vi.mocked(discoverSkillsAsync).mockRejectedValueOnce(new Error('boom'));
 
     await expect(autoSyncSkillsAsync('/root')).resolves.toBeUndefined();

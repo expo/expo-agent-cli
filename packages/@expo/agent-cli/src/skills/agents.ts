@@ -125,6 +125,20 @@ export async function getPersistedAgentIdsAsync(projectRoot: string): Promise<st
   return knownIds;
 }
 
+/** The agents of this project without a question or an error: the cached selection, or the detected ones. */
+export async function getConfiguredAgentsAsync(projectRoot: string): Promise<SkillsAgent[]> {
+  const persistedIds = await getPersistedAgentIdsAsync(projectRoot);
+  if (persistedIds != null) {
+    return getAllAgents().filter((agent) => persistedIds.includes(agent.id));
+  }
+  return await detectInstalledAgentsAsync(projectRoot);
+}
+
+/** The skill directories of these agents. Several agents read `.agents/skills`. */
+export function uniqueSkillsDirs(agents: SkillsAgent[]): string[] {
+  return [...new Set(agents.map((agent) => agent.skillsDir))];
+}
+
 /** Where a resolved agent selection came from. `flags` becomes the new cache. */
 export type AgentSelectionSource = 'flags' | 'cache' | 'detected';
 

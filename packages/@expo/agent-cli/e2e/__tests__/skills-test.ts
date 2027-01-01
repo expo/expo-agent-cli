@@ -254,23 +254,30 @@ describe('@expo/agent-cli skills', () => {
       expect(result.stderr).toContain('was not created by Expo');
     });
 
-    it('says on the human summary that a skill was not linked', async () => {
-      const own = path.join(projectRoot, CLAUDE_SKILLS_DIR, 'usage');
-      await fs.promises.mkdir(own, { recursive: true });
-      await fs.promises.writeFile(path.join(own, 'SKILL.md'), '# my own skill\n');
+    it('counts skills, not links, in the summary of `skills:sync` and `install`', async () => {
+      const summary = '1 skill(s) from 1 package(s) linked for: Claude Code, Cursor';
+      const sync = ['skills:sync', '--agent', 'claude-code', '--agent', 'cursor'];
+      const run = async (...args: string[]) =>
+        (await executeAgentCliAsync(projectRoot, args)).stdout;
 
-      const result = await executeAgentCliAsync(projectRoot, [
-        'skills:sync',
-        '--agent',
-        'claude-code',
-      ]);
+      expect(await run(...sync)).toContain(summary);
+      await run('skills:clean');
+      expect(await run('install', 'fake-module-with-skills')).toContain(summary);
 
-      expect(result.exitCode).toBe(0);
-      // The line above counts what the project ships and says "linked", which is untrue here, so
-      // the correction has to be beside it or the summary reads as "1 skill linked".
-      expect(result.stdout).toContain('1 skill(s) from 1 package(s) linked for');
-      expect(result.stdout).toContain('1 of those skill(s) is not linked');
-      expect(result.stdout).toContain('fake-module-with-skills/usage (occupied)');
+      const shipped = path.join(projectRoot, 'node_modules/fake-module-with-skills/skills');
+      await fs.promises.rename(shipped, `${shipped}-moved`);
+      expect(await run(...sync)).toContain('1 skill(s) removed: usage');
+      await fs.promises.rename(`${shipped}-moved`, shipped);
+
+      // The first line says "linked", which is not true for a name that the user already owns.
+      for (const skillsDir of [CLAUDE_SKILLS_DIR, '.agents/skills']) {
+        const own = path.join(projectRoot, skillsDir, 'usage');
+        await fs.promises.mkdir(own, { recursive: true });
+        await fs.promises.writeFile(path.join(own, 'SKILL.md'), '# my own skill\n');
+      }
+      expect(await run(...sync)).toContain(
+        `${summary}\n1 of those skill(s) is not linked: fake-module-with-skills/usage (occupied)`
+      );
     });
 
     // @ref llp/0009-smart-followups.rfc.md §Examples per command — `skills:sync`.
