@@ -190,7 +190,8 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
     }
   );
 
-  it.each(LOCAL_PLATFORMS)(
+  // On Windows `dev:stop` ends the process tree of the run, and its emulator is in that tree.
+  it.skipIf(process.platform === 'win32').each(LOCAL_PLATFORMS)(
     'says whether the run made the %s device or reused it',
     async (platform) => {
       const made = platform === 'ios' ? 'created' : 'spawned';
