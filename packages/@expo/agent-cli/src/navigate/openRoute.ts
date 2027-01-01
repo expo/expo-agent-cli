@@ -32,6 +32,7 @@ import {
 } from '../runtime/appLoaded';
 import { stopAppOnDeviceAsync } from '../runtime/appProcess';
 import { scopedAppReaderAsync, type LoadedAppWaiter } from '../runtime/scopedAppReader';
+import { unservedRunErrorAsync } from '../runtime/scopeRefusal';
 import { reverseLoopbackPortAsync, type ReverseResult } from './adbReverse';
 import { isFullUrlRoute, openUrlOnDeviceAsync } from './deepLink';
 import {
@@ -289,6 +290,10 @@ export async function openRouteAsync(
   const { platform, appId } = options;
   const facts = await loadRouteFactsAsync(projectRoot, options);
   const devServerUrl = facts.devServer.devServerUrl;
+  if (options.devServerUrl == null && !facts.devServer.reachable) {
+    const beside = await unservedRunErrorAsync(projectRoot, { ...facts.devServer, platform });
+    if (beside) throw beside;
+  }
 
   // A project-only URL makes the no-device diagnostic useful. The authoritative app kind and
   // URL are finalized below, after the concrete device is known.

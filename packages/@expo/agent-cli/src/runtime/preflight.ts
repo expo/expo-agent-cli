@@ -56,6 +56,7 @@ import {
   emptyScopeError,
   noAppConnectedError,
   reachTheAppLadder,
+  unservedRunErrorAsync,
   withData,
 } from './scopeRefusal';
 import {
@@ -257,7 +258,7 @@ export async function preflightRuntimeAsync(
         deviceInventory: knownDeviceInventory ?? EMPTY_DEVICE_INVENTORY,
       };
     }
-    throw noDevServerError({
+    throw await unreachableErrorAsync(context.projectRoot, {
       devServerUrl: url,
       reason: unreachableReason,
       named,
@@ -426,6 +427,15 @@ function withLiveSessionNote(
     }
   }
   return error;
+}
+
+async function unreachableErrorAsync(
+  projectRoot: string | null | undefined,
+  options: Parameters<typeof noDevServerError>[0]
+): Promise<CommandError> {
+  const ownRoot = options.named ? null : projectRoot;
+  const beside = ownRoot && (await unservedRunErrorAsync(ownRoot, options));
+  return beside || noDevServerError(options);
 }
 
 /**

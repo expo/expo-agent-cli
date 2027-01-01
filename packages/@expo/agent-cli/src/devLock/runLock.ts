@@ -1,5 +1,6 @@
 // @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the one writer of a run's lock.
 
+import { removeOlderLogSync } from '../dev/logFile';
 import * as Log from '../log';
 import { PROGRAM_NAME } from '../programName';
 import type { StartPlan } from '../project/types';
@@ -203,7 +204,10 @@ export class RunLock {
     }
     if (holdsLock(next)) {
       this.#answer();
-      if (!namesServer(from) && runEvent.type === 'published') this.#reportServer(runEvent);
+      if (!namesServer(from) && runEvent.type === 'published') {
+        removeOlderLogSync(this.#projectRoot);
+        this.#reportServer(runEvent);
+      }
       return;
     }
     this.#handle?.release();

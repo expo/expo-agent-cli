@@ -109,8 +109,8 @@ async function assertEasDeviceBackendAsync(projectRoot: string, options: DevOpti
 }
 
 /**
- * Take the project's lock, then record the request: a run that comes second stops before both the
- * record and the device. A plan reads the lock instead, goes on, and stops in its port block.
+ * Take the project's lock: a run that comes second stops before the device. A plan reads the lock
+ * instead, goes on, and stops in its port block.
  *
  * @ref llp/0004-smart-start-and-project-state.rfc.md §A busy port
  */
@@ -123,7 +123,6 @@ async function becomeProjectRunAsync(
   // From here this run is the project's dev run, so its output is the project's log.
   claimDetachedLog(projectRoot);
   await assertEasDeviceBackendAsync(projectRoot, options);
-  recordLastDevRequest(projectRoot, options);
 }
 
 /** @returns the run of the plan, or null for `--plan`. */
@@ -220,6 +219,9 @@ async function planOrRunAsync(
       plan.devServerPort.movedFrom
     );
   }
+
+  // After the last refusal: `status` and `smoke` suggest the record as the command to run again.
+  recordLastDevRequest(projectRoot, options);
 
   // The shared-build lookup can change the plan while this run waits for its fingerprint.
   return await executeDevPlanAsync(

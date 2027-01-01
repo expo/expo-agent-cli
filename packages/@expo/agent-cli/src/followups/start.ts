@@ -12,6 +12,7 @@ import type { ToolchainStatus } from '../toolchain/types';
 import { capFollowUps, type FollowUp } from './types';
 import { rerunDevCommand } from '../plan/rerun';
 import { withoutDeviceArgs } from '../dev/deviceOption';
+import { readDetachedLogSync } from '../dev/logFile';
 import { runningRow } from '../dev/runPhase';
 import { easCommandPrefix } from '../utils/easCli';
 
@@ -330,7 +331,7 @@ export function buildStartPlanFollowUps(
     const row = runningRow(
       plan.devServerPort,
       rerunDevCommand(requestedPlatform ?? hostPlatform(), callerArgv),
-      { eas }
+      { eas, hasLog: readDetachedLogSync(state.projectRoot, 1) != null }
     );
     return [
       ...(requestedPlatform === 'web' && plan.devServerPort.phase === 'serving'

@@ -162,7 +162,7 @@ describe('the phase table', () => {
       'building',
       "This project's dev run (pid 4242) is building before it serves on port 8081",
       'one',
-      'npx @expo/agent-cli dev:logs',
+      'npx @expo/agent-cli status',
     ],
     [
       'serving',

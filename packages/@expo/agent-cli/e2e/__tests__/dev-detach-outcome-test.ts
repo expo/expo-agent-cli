@@ -361,6 +361,60 @@ describe('dev --detach, when the run does not reach a loaded app', () => {
   );
 });
 
+// @ref llp/0004-smart-start-and-project-state.rfc.md §Dev-server lock — the phase table.
+describe('beside a run that has no dev server yet', () => {
+  it.each(
+    LOCAL_PLATFORMS.flatMap((platform) =>
+      (['planning', 'building'] as const).flatMap((phase) =>
+        (['detached', 'in a terminal'] as const).map((start) => ({ platform, phase, start }))
+      )
+    )
+  )(
+    'each command names the $phase $platform run that is $start, and a command that shows it',
+    async ({ platform, phase, start }) => {
+      const building = phase === 'building';
+      if (building) projectRoot = await setupFixtureAsync('bare-app');
+      const { env } = await setupLocalAsync(building ? {} : { bootFailsAfterMs: 20_000 });
+      env.STUB_EXPO_BUILD_GATE = path.join(projectRoot, 'never');
+      const args = ['dev', `--${platform}`, '--local'];
+      const run = spawnAgentCli(
+        projectRoot,
+        start === 'detached' ? [...args, '--detach', '--wait-ready'] : args,
+        { env }
+      );
+      try {
+        const own = await vi.waitFor(
+          async () => {
+            const { report } = await runJsonAsync(['status'], env);
+            expect(report.devServer.run).toMatchObject({ phase });
+            return report.devServer.run;
+          },
+          { timeout: 20_000 }
+        );
+        const commands = [['navigate', '/', `--${platform}`], ['runtime:errors']];
+        if (building) commands.push(args);
+
+        for (const command of commands) {
+          const { all, report } = await runJsonAsync(command, env);
+          expect(report.error, all).toMatchObject({
+            code: command === args ? 'DEV_SERVER_RUNNING' : 'NO_DEV_SERVER',
+            message: expect.stringMatching(
+              new RegExp(`dev run \\(pid ${own.pid}\\) is ${building ? 'building' : 'starting'}`)
+            ),
+            suggestedCommand: `npx @expo/agent-cli ${start === 'detached' ? 'dev:logs' : 'status'}`,
+          });
+          const next = await runJsonAsync(argsOf(report.error.suggestedCommand), env);
+          expect(next.exitCode, next.all).toBe(0);
+          expect(next.report.devRun ?? next.report.devServer.run).toMatchObject({ pid: own.pid });
+        }
+      } finally {
+        await cleanUpDetachedAsync(projectRoot);
+        await killAsync(run);
+      }
+    }
+  );
+});
+
 describe('dev --eas --detach --wait-ready, when the open on the session fails', () => {
   it.each<{
     name: string;

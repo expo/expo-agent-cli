@@ -86,7 +86,7 @@ export async function devLogsAsync(
   // Not the `--tail` read: the `Waiting on` line is near the top of the log.
   const reach = resolveDevServerReach(
     readDevServerLogSync(projectRoot),
-    lock?.phase === 'planning' ? null : lock
+    lock != null && lock.phase !== 'planning'
   );
 
   const report: DevLogsResultJson = {
@@ -228,7 +228,7 @@ function noLogError(
         ].join('\n')
       : [
           `This project has no detached dev server log, so there is nothing to read.`,
-          `Why: nothing has been written to ${logFile}, which means no "${PROGRAM_PREFIX} dev --detach" has run in this project.`,
+          `Why: only "${PROGRAM_PREFIX} dev --detach" writes to ${logFile}, and the last dev server of this project, if it had one, did not start that way. What that dev server printed is in the terminal that ran it.`,
           `How: start one with "${devCommand(smokePlatform, '--detach --wait-ready')}", then run this command again.`,
         ].join('\n')
   );

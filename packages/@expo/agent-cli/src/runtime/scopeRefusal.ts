@@ -2,6 +2,9 @@
 // The refusals for "there is no app to read": no app connected, or none in this run's scope. They
 // live apart from the preflight so the transport client can refuse the same way without importing it.
 
+import { runLogFileSync } from '../dev/logFile';
+import { unansweredPhase, unservedRow } from '../dev/runPhase';
+import { readDevRunAsync } from '../devLock';
 import type { NavigatePlatform } from '../navigate/device';
 import { PROGRAM_PREFIX } from '../programName';
 import { EXIT_OUTCOME_TIMEOUT } from '../exitCodes';
@@ -56,6 +59,33 @@ export function reachTheAppLadder({
   // device of some platform, and the host's default is the right guess when nothing else said.
   const smokePlatform = platform ?? (process.platform === 'darwin' ? 'ios' : 'android');
   return `open the app on a device or simulator with "${navigate}" — or, when the device is a phone or a cloud simulator this machine cannot drive, get the URL to open on it with "${PROGRAM_PREFIX} navigate /${platformFlag} --print-url". Then let "${PROGRAM_PREFIX} smoke --${smokePlatform}${cloudFlag}" wait for the bundle and the app together, and run this command again.`;
+}
+
+/**
+ * The refusal beside this project's own run when nothing of it answers, or null when no run is
+ * there. It never names a `dev`, which that run's lock refuses.
+ */
+export async function unservedRunErrorAsync(
+  projectRoot: string,
+  {
+    devServerUrl,
+    reason,
+    platform,
+  }: { devServerUrl: string; reason?: string | null; platform?: NavigatePlatform }
+): Promise<CommandError | null> {
+  const run = await readDevRunAsync(projectRoot);
+  if (!run) return null;
+  const row = unservedRow(unansweredPhase(run.phase), runLogFileSync(projectRoot, run.pid) != null);
+  const error = new CommandError(
+    'NO_DEV_SERVER',
+    [
+      `${row.state(run)}, so no dev server of this project answers.`,
+      `Why: a command that opens or reads the app needs the dev server that the app loads from, and the request for its debugger target list failed (${reason ?? 'no answer'}).`,
+      `How: run "${row.command}". ${row.does} Run this command again when a dev server answers.`,
+    ].join('\n')
+  );
+  error.suggestedCommand = row.command;
+  return withData(error, { devServerUrl: run.url ?? devServerUrl, platform });
 }
 
 /** Attach the observed counts to a refusal, in the shape the whole family uses. */

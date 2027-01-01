@@ -6,15 +6,21 @@ import path from 'node:path';
 
 import { devCommand, smokeCommand } from '../../src/smoke/suggest';
 import {
+  collectOutput,
   executeAgentCliAsync,
   freePortAsync,
   installStubFingerprintAsync,
+  killAsync,
   readStubExpoInvocations,
   setupFixtureAsync,
+  spawnAgentCli,
   stubExpoEnv,
   waitForAsync,
+  waitForDevLockAsync,
+  waitForExitAsync,
 } from '../utils';
 import { DETACHED_LOG_PATH, cleanUpDetachedAsync, detachEnv } from '../detachUtils';
+import { answersStatusAsync } from '../orphanedDevServer';
 
 describe('@expo/agent-cli dev:logs', () => {
   it('reads what the detached dev server printed, and fences it as untrusted in the human report', async () => {
@@ -110,6 +116,66 @@ describe('@expo/agent-cli dev:logs', () => {
       expect(stopped.devServer).toBeNull();
       expect(stopped.devRun).toBeNull();
       expect(stopped.followups[0].command).toBe(devCommand(platform, '--detach --wait-ready'));
+    },
+    45_000
+  );
+
+  it.each([
+    { command: 'dev', flags: ['--web'] },
+    { command: 'start', flags: [] },
+  ])(
+    'shows no log of an earlier run while $command runs in a terminal, nor after it',
+    async ({ command, flags }) => {
+      const projectRoot = await setupFixtureAsync('go-app');
+      const detachedPort = await freePortAsync();
+      const logs = async () => {
+        const result = await executeAgentCliAsync(projectRoot, ['dev:logs', '--json'], {
+          reject: false,
+        });
+        return { exitCode: result.exitCode, ...JSON.parse(result.stdout) };
+      };
+      const detachAsync = () =>
+        executeAgentCliAsync(projectRoot, ['dev', '--web', '--detach', '--json'], {
+          env: { ...detachEnv(projectRoot, detachedPort), STUB_EXPO_LISTEN: '1' },
+        });
+      const spawnInTerminal = (port: number) =>
+        spawnAgentCli(projectRoot, [command, ...flags, '--port', String(port)], {
+          env: { ...stubExpoEnv(projectRoot), STUB_EXPO_LISTEN: '1', STUB_EXPO_DELAY_MS: '20000' },
+        });
+      const port = await freePortAsync();
+      let run: ReturnType<typeof spawnAgentCli> | null = null;
+
+      try {
+        await detachAsync();
+        expect((await logs()).exitCode).toBe(0);
+        // Another run beside the live server, which keeps the project's lock and its log.
+        run = spawnInTerminal(port);
+        if (command === 'start') {
+          expect(await waitForAsync(() => answersStatusAsync(port), 15_000)).toBe(true);
+        } else {
+          await waitForExitAsync(run, collectOutput(run));
+        }
+        expect((await logs()).devServer).toMatchObject({ port: detachedPort });
+        await killAsync(run);
+        await cleanUpDetachedAsync(projectRoot);
+
+        run = spawnInTerminal(port);
+        expect(await waitForDevLockAsync(projectRoot)).toMatchObject({ pid: run.pid, port });
+        const serving = await logs();
+        expect(serving.error).toMatchObject({
+          code: 'NO_DEV_LOG',
+          message: expect.stringContaining('in the terminal it is running in'),
+        });
+        await killAsync(run);
+        const stopped = await logs();
+        expect(stopped.error).toMatchObject({
+          code: 'NO_DEV_LOG',
+          message: expect.stringContaining('in the terminal that ran it'),
+        });
+      } finally {
+        if (run) await killAsync(run);
+        await cleanUpDetachedAsync(projectRoot);
+      }
     },
     45_000
   );

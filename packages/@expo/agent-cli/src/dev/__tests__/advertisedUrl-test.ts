@@ -13,7 +13,6 @@ import {
   readDevServerLog,
   resolveDevServerReach,
   resolveDevServerReachAsync,
-  type CapturedDevServerLog,
 } from '../advertisedUrl';
 import { detachedLogPath } from '../logFile';
 import { lockInfo } from '../../devLock/__tests__/fakeLock';
@@ -116,20 +115,11 @@ describe(readDevServerLog, () => {
 });
 
 describe(resolveDevServerReach, () => {
-  const startedAt = '2026-08-25T10:00:00.000Z';
-  const lock = { startedAt };
-  const captured = (
-    lines: string[],
-    modifiedAt: number | null = Date.parse(startedAt) + 1000
-  ): CapturedDevServerLog => ({ ...readDevServerLog(lines), modifiedAt });
-
-  // An earlier log is where a stale URL comes from: the dev server that is up was started
-  // attached, and the log on disk is a detached run that ended.
   it.each([
     [
       'passes the tunnel through for a log this run wrote',
-      captured(TUNNELLED_LOG),
-      lock,
+      readDevServerLog(TUNNELLED_LOG),
+      true,
       expect.objectContaining({
         advertised: expect.objectContaining({ host: TUNNEL_HOST }),
         running: true,
@@ -137,27 +127,26 @@ describe(resolveDevServerReach, () => {
       true,
     ],
     [
-      'refuses a log written before the dev server that is running started',
-      captured(TUNNELLED_LOG, Date.parse(startedAt) - 60_000),
-      lock,
-      expect.objectContaining({ advertised: null, reason: expect.stringContaining('earlier run') }),
-      false,
-    ],
-    [
       'keeps the URL but calls no tunnel current once the dev server is gone',
-      captured(TUNNELLED_LOG),
-      null,
+      readDevServerLog(TUNNELLED_LOG),
+      false,
       expect.objectContaining({
         advertised: expect.objectContaining({ host: TUNNEL_HOST }),
         running: false,
       }),
       false,
     ],
-    ['never calls a localhost run a tunnel', captured(LOCAL_LOG), lock, expect.anything(), false],
+    [
+      'never calls a localhost run a tunnel',
+      readDevServerLog(LOCAL_LOG),
+      true,
+      expect.anything(),
+      false,
+    ],
     [
       'says why an attached dev server has nothing to read',
       null,
-      lock,
+      true,
       {
         advertised: null,
         running: true,
@@ -168,12 +157,12 @@ describe(resolveDevServerReach, () => {
     [
       'says why a project that never detached has nothing to read',
       null,
-      null,
+      false,
       { advertised: null, running: false, reason: 'this project has no detached dev server log' },
       false,
     ],
-  ])(`%s`, (_case, log, lockOrNull, expected, tunnelCurrent) => {
-    const reach = resolveDevServerReach(log, lockOrNull);
+  ])(`%s`, (_case, log, running, expected, tunnelCurrent) => {
+    const reach = resolveDevServerReach(log, running);
 
     expect(reach).toEqual(expected);
     expect(isTunnelCurrent(reach)).toBe(tunnelCurrent);
