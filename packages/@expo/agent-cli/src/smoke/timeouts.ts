@@ -38,3 +38,10 @@ export const SCREEN_READ_TIMEOUT_MS = 2_000;
  * The EAS CLI's own readiness wait, and then some. Not charged to `--timeout`.
  */
 export const START_SESSION_TIMEOUT_MS = 900_000;
+
+/**
+ * @ref llp/0041-web-smoke.rfc.md
+ * Not charged to `--timeout`, which covers the page, but a longer `--timeout` extends it. The first
+ * Chrome on a Windows CI runner took more than 20 s.
+ */
+export const BROWSER_START_MIN_MS = 60_000;

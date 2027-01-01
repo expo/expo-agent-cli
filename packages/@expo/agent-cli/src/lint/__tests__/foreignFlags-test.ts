@@ -224,6 +224,7 @@ describe('the flags this CLI writes onto a command line', () => {
           "--type  src/config/introspectAsync.ts",
           "--type  src/impact/runtimeVersion.ts",
           "--udid  src/runtime/interact/touchRoute.ts",
+          "--use-mock-keychain  src/smoke/webBrowser.ts",
           "--verbose  src/doctor/checkAsync.ts",
           "--wait-ready  src/smoke/deps/startArgs.ts",
           "--yes  src/device/expoGoVersion.ts",

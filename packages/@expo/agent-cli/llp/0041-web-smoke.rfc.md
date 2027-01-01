@@ -15,7 +15,7 @@ Rejected: HTTP requests with no browser. An HTTP 200 with a loaded script can st
 | The check follows the page through redirects. The error window starts when no document, script or Wasm file is on its way, and restarts after each later one.                                                  | `smoke-web-test.ts`               |
 | A page that ends on another origin, or that is not HTML, fails the check: the check then has no page of this project to read. A download or a link of another app keeps the page.                              | `smoke-web-test.ts`               |
 | The check closes the dialogs of the page, because an open dialog stops its scripts.                                                                                                                            | `smoke-web-test.ts`               |
-| A page that does not load and answer in `--timeout` plus `--window`, or a browser that stops, is inconclusive (exit 22). An interrupted run stops its browser.                                                 | `smoke-web-test.ts`               |
+| A page that does not load and answer in `--timeout` plus `--window`, or a browser that stops, is inconclusive (exit 22). This time starts when the browser is ready. An interrupted run stops its browser.     | `smoke-web-test.ts`               |
 | A route that the project does not have is refused before the browser starts.                                                                                                                                   | `smoke-web-test.ts`               |
 | A named server of another project fails the check. So does a server that cannot start. The follow-up names the next command.                                                                                   | `smoke-web-test.ts`               |
 | A run with no dev server starts one, opens no browser window of the user, and leaves the server running. Runs at the same time share one server.                                                               | `smoke-web-test.ts`               |
@@ -28,6 +28,10 @@ Native smoke stops the dev server that it started ([[0005-runtime-loop-tools]] Â
 Rejected: a count of the users of a server. Each command that reads a server must then register and must survive a kill. Rejected: no start at all, because the caller must then leave its loop for one command.
 
 The report says `started: true` and its follow-up names `dev:stop`. The start has the budget of `dev --detach`. `--timeout` covers the page.
+
+## The start of the browser has its own limit
+
+The first Chrome on a cold computer can take longer to start than the page takes to load. A limit that covers both calls a correct page inconclusive, and a longer `--timeout` only hides it. So the browser gets 60 s to start, or the time of the page when that is longer, and then the time of the page begins. A browser that does not start in that time is inconclusive too, and the report names the browser and not the page (`webBrowser-test.ts`). No follow-up names `dev:logs` then, because the log of the dev server has no cause of it. After a slow page one does (`smoke-web-test.ts`).
 
 ## What a pass does not say
 

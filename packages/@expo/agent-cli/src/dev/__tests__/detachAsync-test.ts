@@ -572,9 +572,11 @@ describe('the bound device', () => {
       vi.mocked(isProcessAlive).mockReturnValue(false);
       vi.mocked(waitForBundlerReadyAsync).mockResolvedValue(readiness(false));
 
-      expect(
-        await settle(detach({ ...resolveDevOptions(['--ios', '--detach', '--eas']), waitReady }))
-      ).toMatchObject({ code: 'DEV_DETACH_DIED' });
+      const error = await settle(
+        detach({ ...resolveDevOptions(['--ios', '--detach', '--eas']), waitReady })
+      );
+      expect(error).toMatchObject({ code: 'DEV_DETACH_DIED' });
+      expect(error.message).not.toContain('bundler answered');
       expect(reopenEasAsync).not.toHaveBeenCalled();
     }
   );
