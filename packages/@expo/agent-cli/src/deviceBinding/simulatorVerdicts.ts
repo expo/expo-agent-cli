@@ -3,12 +3,12 @@
 // its list is not reap inventory.
 
 import type { SimulatorEntry } from '../device/simulators';
+import { rootDeleted } from '../utils/dir';
 import { firstLine } from '../utils/text';
 import { isCreatedSimulatorName } from './choose';
 import { READ_LOCK_WAIT_MS } from './inspect';
 import { readIosInventoryAsync } from './ios';
 import { isExpired } from './lease';
-import { rootDeleted } from './reap';
 import {
   allRegistryDirectories,
   listBindingFiles,

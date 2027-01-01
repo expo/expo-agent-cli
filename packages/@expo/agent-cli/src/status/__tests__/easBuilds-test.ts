@@ -62,6 +62,7 @@ function iosOf(platforms: PlatformBuild[]): PlatformBuild {
 
 beforeEach(() => {
   vol.reset();
+  vol.mkdirSync(projectRoot, { recursive: true });
   vi.mocked(resolveEasCli).mockReturnValue({
     command: 'npx',
     prefixArgs: ['--yes', 'eas-cli'],

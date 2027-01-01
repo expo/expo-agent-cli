@@ -116,11 +116,10 @@ describe(runExpoAsync, () => {
     const child = mockSpawnChild({ piped: false });
 
     const promise = runExpoAsync(projectRoot, ['start']);
-    process.emit('SIGINT');
-    process.emit('SIGTERM');
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
+    for (const signal of signals) process.emit(signal, signal);
 
-    expect(child.kill).toHaveBeenCalledWith('SIGINT');
-    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(child.kill.mock.calls).toEqual(signals.map((signal) => [signal]));
 
     child.emit('close', null, 'SIGINT');
     await promise;

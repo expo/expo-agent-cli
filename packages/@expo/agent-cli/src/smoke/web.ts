@@ -12,6 +12,7 @@ import { discoverDevServerAsync } from '../runtime/discoverDevServer';
 import { matchProjectRoot, readReportedProjectRootAsync } from '../runtime/projectRootHeader';
 import { wrapUntrustedAppOutput } from '../runtime/untrusted';
 import { CommandError } from '../utils/errors';
+import { onStopSignal } from '../utils/stopSignals';
 import { START_DEV_SERVER_ARGV, startPortArgs } from './deps/startArgs';
 import { smokeExitCode } from './phases';
 import type { WebSmokeOptions } from './resolveOptions';
@@ -133,8 +134,7 @@ async function checkPageAsync(
   const interrupted = new AbortController();
   const interrupt = () => interrupted.abort(new Error('Web smoke was interrupted.'));
   // Chrome has its own process group, so a signal to this process does not stop it.
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
-  for (const signal of signals) process.on(signal, interrupt);
+  const stopListening = onStopSignal(interrupt);
   const budgetMs = options.timeoutMs + options.windowMs;
   const timeout = AbortSignal.timeout(budgetMs);
   try {
@@ -156,7 +156,7 @@ async function checkPageAsync(
           : String(error);
     return { outcome: 'inconclusive', page: null, errors: [reason] };
   } finally {
-    for (const signal of signals) process.off(signal, interrupt);
+    stopListening();
   }
 }
 

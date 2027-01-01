@@ -292,7 +292,6 @@ describe('device lifecycle across two worktrees', () => {
           shutDown: true,
           reason: 'deleted-worktree',
           projectRoot: roots.deleted,
-          devServerCleanup: 'not-checked',
         }),
       ]);
       const named = { name: expect.stringMatching(/^agent-cli /) };

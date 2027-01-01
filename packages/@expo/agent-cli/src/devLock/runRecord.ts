@@ -9,6 +9,8 @@
 import fs from 'fs';
 import path from 'path';
 
+import { makeDotExpoDirectorySync } from '../utils/dotExpo';
+
 /** The holder of a lock, the port its dev server serves on, and the process that listens there. */
 export interface DevRunRecord {
   pid: number;
@@ -26,12 +28,7 @@ function recordPath(projectRoot: string): string {
 /** Only a lock holder writes it (`DevServerLockHandle.noteServerPid`). Best effort: a run never fails on it. */
 export function writeDevRunRecord(projectRoot: string, record: DevRunRecord): void {
   try {
-    // Nonrecursive: a late write must not bring back a deleted checkout.
-    try {
-      fs.mkdirSync(path.join(projectRoot, '.expo'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return;
-    }
+    makeDotExpoDirectorySync(projectRoot);
     fs.writeFileSync(recordPath(projectRoot), JSON.stringify({ version: 1, ...record }) + '\n');
   } catch {
     // Without it a killed run's dev server is treated as anyone's, which is the safe side.

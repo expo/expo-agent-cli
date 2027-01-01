@@ -4,6 +4,7 @@ import path from 'path';
 
 import { live, readCloudBindings } from '../deviceBinding/cloud';
 import type { Binding, DevicePlatform } from '../deviceBinding/types';
+import { makeDotExpoDirectorySync } from '../utils/dotExpo';
 import { easOpenPlatform, type DevOptions } from './resolveOptions';
 
 /** Recovery preferences, never evidence that a process or device is alive. */
@@ -64,12 +65,7 @@ export function recordLastDevRequest(
       ? (readLastDevRequest(projectRoot)?.deviceBackend ?? 'local')
       : 'local';
   try {
-    // Nonrecursive: a late invocation must not resurrect a deleted checkout.
-    try {
-      fs.mkdirSync(path.join(projectRoot, '.expo'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return;
-    }
+    makeDotExpoDirectorySync(projectRoot);
     const { platform, port, device, buildBackend, runTarget } = options;
     fs.writeFileSync(
       path.join(projectRoot, '.expo', FILE),

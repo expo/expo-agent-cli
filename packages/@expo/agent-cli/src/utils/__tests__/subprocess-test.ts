@@ -126,13 +126,40 @@ describe(spawnSubprocessAsync, () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it(`should treat an interrupt as a clean stop, like the expo wrapper does`, async () => {
+  it.each([
+    { signal: 'SIGINT', exitCode: 130 },
+    { signal: 'SIGTERM', exitCode: 143 },
+    { signal: 'SIGHUP', exitCode: 129 },
+    { signal: 'SIGQUIT', exitCode: 131 },
+  ] as const)(
+    `forwards $signal, and rejects also when the child then exits 0`,
+    async ({ signal, exitCode }) => {
+      const child = mockSpawnChild();
+      const before = process.listenerCount(signal);
+
+      const promise = spawnSubprocessAsync('expo', ['export'], { output: 'capture' });
+      process.emit(signal, signal);
+      expect(child.kill).toHaveBeenCalledWith(signal);
+      child.emit('close', 0, null);
+
+      await expect(promise).rejects.toMatchObject({ code: 'INTERRUPTED', exitCode });
+      // The listener is removed once the child is gone, or `@expo/agent-cli` would keep ignoring signals.
+      expect(process.listenerCount(signal)).toBe(before);
+    }
+  );
+
+  it(`gives the result to a command that listens to the signal itself`, async () => {
     const child = mockSpawnChild();
+    const listener = vi.fn();
+    process.on('SIGTERM', listener);
 
-    const promise = spawnSubprocessAsync('eas', ['build'], { output: 'capture' });
-    child.emit('close', null, 'SIGINT');
+    const promise = spawnSubprocessAsync('expo', ['export'], { output: 'capture' });
+    process.emit('SIGTERM', 'SIGTERM');
+    child.emit('close', 0, null);
 
-    await expect(promise).resolves.toMatchObject({ exitCode: 0 });
+    await expect(promise).resolves.toMatchObject({ exitCode: 143, signal: 'SIGTERM' });
+    expect(listener).toHaveBeenCalledOnce();
+    process.off('SIGTERM', listener);
   });
 
   // Layer 2 of the needs-human detection: a child is told that nobody can answer it, in the way
@@ -240,21 +267,6 @@ describe(spawnSubprocessAsync, () => {
 
       await promise;
     });
-  });
-
-  it(`should forward terminal signals to the child while it runs`, async () => {
-    const child = mockSpawnChild();
-    const listenersBefore = process.listenerCount('SIGTERM');
-
-    const promise = spawnSubprocessAsync('eas', ['build'], { output: 'capture' });
-    expect(process.listenerCount('SIGTERM')).toBe(listenersBefore + 1);
-    process.emit('SIGTERM');
-    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
-
-    child.emit('close', 0, null);
-    await promise;
-    // The listener is removed once the child is gone, or `@expo/agent-cli` would keep ignoring signals.
-    expect(process.listenerCount('SIGTERM')).toBe(listenersBefore);
   });
 });
 

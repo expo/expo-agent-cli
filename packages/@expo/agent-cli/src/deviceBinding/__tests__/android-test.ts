@@ -222,21 +222,21 @@ describe(acquireDeviceAsync, () => {
 
   // failed-boot-lets-go
   it('lets go of the binding when the child exits during the boot', async () => {
-    const tools = fakeTools({ exitsWith: 1 });
+    const tools = fakeTools({ exits: true });
 
     const error = await acquireDeviceAsync(ROOT, 'android', { tools }).catch((e) => e);
 
     expect(error.data).toEqual({ reason: 'boot-failed' });
-    expect(error.message).toContain('exited with 1');
+    expect(error.message).toMatch(/the emulator pid \d+ is gone/);
     expect(readBindingFile(file())).toEqual({ kind: 'none' });
   });
 
   it.each([
     [
       'an exit during the boot',
-      { exitsWith: 1, prints: 'PANIC: Missing emulator engine' },
+      { exits: true, prints: 'PANIC: Missing emulator engine' },
       'boot-failed',
-      'exited with 1: PANIC: Missing emulator engine',
+      'is gone: PANIC: Missing emulator engine',
     ],
     [
       'a spawn that fails',
@@ -257,28 +257,14 @@ describe(acquireDeviceAsync, () => {
     'refuses another emulator answering when the child exits during %s',
     async (exitDuring) => {
       const tools = fakeTools();
-      const spawnEmulator = tools.spawnEmulator;
       const isPidAlive = tools.isPidAlive;
-      let exitedPid: number | undefined;
-      let exitChild!: () => void;
-      tools.spawnEmulator = (args) => {
-        const child = spawnEmulator(args);
-        return {
-          ...child,
-          exited: new Promise<number | null>((resolve) => {
-            exitChild = () => {
-              exitedPid = child.pid;
-              resolve(1);
-            };
-          }),
-        };
-      };
-      tools.isPidAlive = (pid) => pid !== exitedPid && isPidAlive(pid);
+      let exited = false;
+      tools.isPidAlive = (pid) => !exited && isPidAlive(pid);
       const adb = tools.adb;
       tools.adb = async (args, options) => {
         const result = await adb(args, options);
         if (args.join(' ') === exitDuring) {
-          exitChild();
+          exited = true;
           // A human's emulator won the port and keeps answering under the same serial.
           tools.emulators.splice(0, 1, { serial: 'emulator-5554', state: 'device' });
         }
@@ -288,7 +274,7 @@ describe(acquireDeviceAsync, () => {
       await expect(acquireDeviceAsync(ROOT, 'android', { tools })).rejects.toMatchObject({
         code: 'DEVICE_UNAVAILABLE',
         data: { reason: 'boot-failed' },
-        message: expect.stringContaining('exited with 1'),
+        message: expect.stringMatching(/the emulator pid \d+ is gone/),
       });
       expect(readBindingFile(file())).toEqual({ kind: 'none' });
       expect(tools.killed).toEqual([]);
